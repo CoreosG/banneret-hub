@@ -85,9 +85,16 @@ type ScratchThread = {
   readonly source?: { readonly scratchWorkspaceId?: string | null | undefined };
 };
 
-type ScratchProject = Pick<Project, "isScratch" | "legacyScratch">;
+// The Hub's scratch roots: `scratch` in its data folder or in T3 Code's, on any machine. The server
+// flags the roots it knows; the path still names one it does not, such as an earlier install's home.
+const SCRATCH_ROOT = /[\\/]\.(?:banneret|t3)[\\/]scratch[\\/]?$/i;
+
+type ScratchProject = Pick<Project, "isScratch" | "legacyScratch" | "workspaceRoot">;
+/** Whether a project is a No project home. Every check for No project goes through this. */
 export const isWorkspaceScratch = (project: ScratchProject) =>
-  project.isScratch === true || project.legacyScratch === true;
+  project.isScratch === true ||
+  project.legacyScratch === true ||
+  SCRATCH_ROOT.test(project.workspaceRoot);
 
 export function workspaceIdForThread(
   thread: ScratchThread,

@@ -7,12 +7,12 @@ import {
 } from "@t3tools/contracts";
 
 import type { Project } from "../types";
-import { workspaceIdForProject } from "./workspaces.logic";
+import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 
 function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
   const groups = new Map<string | null, Project[]>();
   for (const project of projects) {
-    if (project.isScratch || project.legacyScratch) continue;
+    if (isWorkspaceScratch(project)) continue;
     const id = workspaceIdForProject(project, workspaces);
     const group = groups.get(id);
     if (group) group.push(project);
@@ -60,7 +60,7 @@ export function moveGroups(input: {
       isLocal: environmentId === input.local,
       scratch:
         projects.find((project) => project.isScratch && !project.legacyScratch) ??
-        projects.find((project) => project.legacyScratch),
+        projects.find(isWorkspaceScratch),
       workspaces: groupByWorkspace(projects, input.workspaces),
     }))
     .sort((a, b) => Number(b.isLocal) - Number(a.isLocal) || a.name.localeCompare(b.name));

@@ -1,6 +1,6 @@
-// Banneret Hub: "No project" in the sidebar with two machines. Their No project homes each have a
-// folder; another project with the same title says where it is. The sidebar sits in its frame, at
-// the default width the app gives it.
+// Banneret Hub: "No project" in the sidebar across machines. Each machine with No project threads
+// has one folder named after it, this machine's first; its scratch roots share that folder. The
+// sidebar sits in its frame, at the default width the app gives it.
 import "../index.css";
 
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -41,13 +41,15 @@ vi.mock("../components/sidebar/SidebarChrome", () => ({
 await page.viewport(900, 700);
 
 const PC = EnvironmentId.make("pc");
+const MAC = EnvironmentId.make("mac");
 const WSL = EnvironmentId.make("wsl");
+const LABELS = { [PC]: "PC", [MAC]: "Mac", [WSL]: "WSL" } as Record<EnvironmentId, string>;
 
 function noProject(
   environmentId: EnvironmentId,
   id: string,
   workspaceRoot: string,
-  isScratch: boolean,
+  kind: "home" | "legacy" | "unflagged",
 ): Project {
   return {
     id: ProjectId.make(id),
@@ -59,7 +61,8 @@ function noProject(
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     scripts: [],
-    ...(isScratch ? { isScratch: true as const } : {}),
+    ...(kind === "home" ? { isScratch: true as const } : {}),
+    ...(kind === "legacy" ? { legacyScratch: true as const } : {}),
   };
 }
 
@@ -87,7 +90,7 @@ function expectSidebarLayout() {
     if (name.scrollWidth > name.clientWidth) {
       expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
       // Machine names this short are never cut.
-      expect(name.textContent).not.toMatch(/· (PC|WSL)$/);
+      expect(name.textContent).not.toMatch(/· (PC|Mac|WSL)$/);
     }
   }
 }
@@ -110,21 +113,27 @@ async function expectFolderMenu() {
 }
 
 async function folderNames(
+  primary: EnvironmentId,
   projects: ReadonlyArray<Project>,
   /** Runs while the sidebar is up. */
   whileShown?: () => Promise<void>,
+  /** Projects listed here have no threads. */
+  empty: ReadonlyArray<Project> = [],
 ) {
   const stack = new DisposableStack();
   const previous = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previous));
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(PC);
-  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([PC, WSL]);
-  vi.mocked(useEnvironmentIdentities).mockReturnValue([
-    { environmentId: PC, label: "PC" },
-    { environmentId: WSL, label: "WSL" },
-  ] as ReturnType<typeof useEnvironmentIdentities>);
-  vi.mocked(useProjects).mockReturnValue(projects as Project[]);
+  const machines = [...new Set([primary, ...projects.map((project) => project.environmentId)])];
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue(machines);
+  vi.mocked(useEnvironmentIdentities).mockReturnValue(
+    machines.map((environmentId) => ({
+      environmentId,
+      label: LABELS[environmentId],
+    })) as ReturnType<typeof useEnvironmentIdentities>,
+  );
+  vi.mocked(useProjects).mockReturnValue([...projects, ...empty] as Project[]);
   vi.mocked(useQuietThreadShells).mockReturnValue(
     projects.map((project) =>
       makeThreadFixture({
@@ -143,87 +152,70 @@ async function folderNames(
     </SidebarProvider>,
   );
   await expect.element(screen.getByTestId("sidebar-project-folder").first()).toBeVisible();
+  await vi.waitFor(expectSidebarLayout);
+  await whileShown?.();
   const names = [...document.querySelectorAll('[data-testid="sidebar-project-folder"]')].map(
     (folder) => folder.querySelector("button .truncate")!.textContent,
   );
-  await vi.waitFor(expectSidebarLayout);
   await expectFolderMenu();
-  await whileShown?.();
   await screen.unmount();
   stack.dispose();
-  return names.toSorted();
+  return names;
 }
 
-// The two cases with the longest names: machine labels that are never cut, and a path that is.
-forEachViewport("No project folders with machine names stay inside the sidebar", async (at) => {
-  await folderNames(
-    [
-      noProject(PC, "pc-home", "C:\\Users\\a\\.banneret\\scratch", true),
-      noProject(WSL, "wsl-stray", "/home/a/.t3/scratch", false),
-    ],
-    () => at.screenshot(),
-  );
-});
+const windowsHome = noProject(PC, "pc-home", "C:\\Users\\user-a\\.banneret\\scratch", "home");
+const windowsLegacy = noProject(PC, "pc-legacy", "C:\\Users\\user-a\\.t3\\scratch", "legacy");
+const windowsUnflagged = noProject(
+  PC,
+  "pc-old",
+  "C:\\Users\\user-a\\.banneret\\scratch",
+  "unflagged",
+);
+const macHome = noProject(MAC, "mac-home", "/Users/user-a/.banneret/scratch", "home");
+const macUnflagged = noProject(MAC, "mac-old", "/Users/user-a/.t3/scratch", "unflagged");
+const wslHome = noProject(WSL, "wsl-home", "/home/user-a/.banneret/scratch", "home");
 
-forEachViewport("a No project folder named by its path stays inside the sidebar", async (at) => {
-  await folderNames(
-    [
-      noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
-      noProject(WSL, "wsl-stray", "/home/a/.t3/scratch", false),
-    ],
-    () => at.screenshot(),
-  );
-});
+// The tested report: a Windows machine with two scratch roots, a Mac, and a machine with no threads.
+forEachViewport(
+  "No project folders name their machines and stay inside the sidebar",
+  async (at) => {
+    await folderNames(PC, [windowsLegacy, windowsUnflagged, macHome], () => at.screenshot(), [
+      wslHome,
+    ]);
+  },
+);
 
-describe("No project folders across two machines", () => {
-  it("shows threads from current and legacy scratch in one folder on their machine", async () => {
+describe("No project folders across machines", () => {
+  it("merges every scratch root on a machine into one folder named after it", async () => {
     expect(
-      await folderNames(
-        [
-          noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
-          { ...noProject(WSL, "wsl-legacy", "/home/a/.t3/scratch", false), legacyScratch: true },
-        ],
-        async () => {
-          await expect.element(page.getByText("Work in wsl-home", { exact: true })).toBeVisible();
-          await expect.element(page.getByText("Work in wsl-legacy", { exact: true })).toBeVisible();
-        },
-      ),
-    ).toEqual(["No project"]);
+      await folderNames(PC, [windowsLegacy, windowsUnflagged], async () => {
+        await expect.element(page.getByText("Work in pc-legacy", { exact: true })).toBeVisible();
+        await expect.element(page.getByText("Work in pc-old", { exact: true })).toBeVisible();
+      }),
+    ).toEqual(["No project · PC"]);
   });
 
-  it("gives each machine its own No project folder", async () => {
-    expect(
-      await folderNames([
-        noProject(PC, "pc-home", "C:\\Users\\a\\.banneret\\scratch", true),
-        noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
-      ]),
-    ).toEqual(["No project · PC", "No project · WSL"]);
+  it("names the machine when it is the only one, on macOS too", async () => {
+    expect(await folderNames(MAC, [macHome, macUnflagged])).toEqual(["No project · Mac"]);
   });
 
-  it("name their machines when one of them is not its machine's home", async () => {
-    expect(
-      await folderNames([
-        noProject(PC, "pc-home", "C:\\Users\\a\\.banneret\\scratch", true),
-        noProject(WSL, "wsl-stray", "/home/a/.t3/scratch", false),
-      ]),
-    ).toEqual(["No project · PC", "No project · WSL"]);
+  it("puts this machine first and the others by name", async () => {
+    expect(await folderNames(PC, [wslHome, macHome, windowsHome])).toEqual([
+      "No project · PC",
+      "No project · Mac",
+      "No project · WSL",
+    ]);
   });
 
-  it("name their machines when neither is known to be a home", async () => {
-    expect(
-      await folderNames([
-        noProject(PC, "pc-stray", "C:\\Users\\a\\.t3\\scratch", false),
-        noProject(WSL, "wsl-stray", "/home/a/.t3/scratch", false),
-      ]),
-    ).toEqual(["No project · PC", "No project · WSL"]);
+  it("never shows a folder path", async () => {
+    const names = await folderNames(MAC, [windowsHome, windowsLegacy, macUnflagged]);
+    expect(names).toEqual(["No project · Mac", "No project · PC"]);
+    for (const name of names) expect(name).not.toMatch(/[\\/]/);
   });
 
-  it("show the folder of a second one on the same machine", async () => {
-    expect(
-      await folderNames([
-        noProject(WSL, "wsl-home", "/home/a/.banneret/scratch", true),
-        noProject(WSL, "wsl-stray", "/home/a/.t3/scratch", false),
-      ]),
-    ).toEqual(["No project", "No project · /home/a/.t3/scratch"]);
+  it("hides a machine whose No project has no threads", async () => {
+    expect(await folderNames(PC, [macHome], undefined, [windowsHome, wslHome])).toEqual([
+      "No project · Mac",
+    ]);
   });
 });
