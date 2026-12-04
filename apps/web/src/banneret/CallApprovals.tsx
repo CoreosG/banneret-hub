@@ -146,6 +146,7 @@ function useExpiry(call: CallApproval, environmentId: EnvironmentId | undefined)
 const stateLabel: Record<CallApproval["state"], string> = {
   pending: "Waiting for you",
   running: "Running",
+  scheduled: "Waiting for the turn to end",
   ran: "Ran",
   failed: "Failed",
   refused: "Denied",
@@ -313,15 +314,29 @@ export function CallApprovalCard({
           </div>
         </>
       ) : (
-        <p role="status">
-          {shown.state === "unknown"
-            ? "The call may or may not have run."
-            : shown.state === "refused"
-              ? "Denied"
-              : shown.actor && "Decision saved"}
-          {shown.actor && " by " + shown.actor}
-          {shown.reason && ". " + shown.reason}
-        </p>
+        <>
+          <p role="status">
+            {shown.state === "unknown"
+              ? "The call may or may not have run."
+              : shown.state === "refused"
+                ? "Denied"
+                : shown.actor && "Decision saved"}
+            {shown.actor && " by " + shown.actor}
+            {shown.reason && ". " + shown.reason}
+          </p>
+          {shown.state === "scheduled" && (
+            <div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void choose("refuse")}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
+        </>
       )}
       {problem && <p role="alert">{problem}</p>}
     </section>

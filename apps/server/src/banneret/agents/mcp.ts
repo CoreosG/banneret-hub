@@ -32,6 +32,7 @@ import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
+import * as TurnEndCalls from "./turnEndCalls.ts";
 import { renamedServersOf } from "../sources/ownCopies.ts";
 import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
 import { threadChat } from "../chat/AgentChat.ts";
@@ -465,6 +466,10 @@ export const layer = (
     joinResource,
     SandboxHandoff.lifecycle,
     relistOnOfferChange(options.relistEvery ?? "5 seconds"),
-  ).pipe(Layer.provide(toolkitLevels), Layer.provide(AgentRelays.layer));
+  ).pipe(
+    Layer.provide(toolkitLevels),
+    Layer.provide(AgentRelays.layer),
+    Layer.provide(TurnEndCalls.layer),
+  );
 export { pluginRoute } from "../plugins/proxy.ts";
 export { withSkillResources } from "../skills/resources.ts";

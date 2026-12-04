@@ -23,7 +23,7 @@ const call = {
   context: "{}",
   allowAlways: true,
 };
-test("decisions bind the stored call, and exact refused repeats get the original reason", () => {
+test("decisions bind the stored call, and exact repeats in the same turn get the original reason", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const first = store.hold(call);
@@ -206,4 +206,73 @@ test("a held call carries its expiry, and one that expires by age waits in Needs
   expect(store.list(call.threadId).map((row) => row.id)).toEqual([ended.id]);
   store.decide(ended.id, "dismiss", "Ana", "");
   expect(store.list(call.threadId)).toEqual([]);
+});
+
+test("a Deny covers one call: the same call in a later turn is held again", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const denied = store.hold(call);
+  store.decide(denied.id, "refuse", "Ana", "Not now");
+  expect(store.hold(call)).toMatchObject({ id: denied.id, state: "refused", reason: "Not now" });
+  const later = store.hold({ ...call, turn: "next turn" });
+  expect(later).toMatchObject({ state: "pending", reason: "" });
+  expect(later.id).not.toBe(denied.id);
+  expect(store.list().map((row) => row.id)).toEqual([later.id]);
+});
+
+test("a call kept for its turn's end waits, survives restart, runs once, and can be cancelled", () => {
+  using dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "call-approvals-"));
+  const file = NodePath.join(dir.path, "calls.sqlite");
+  const db = new NodeSqlite.DatabaseSync(file);
+  const store = approvalStore(db);
+  const move = { ...call, name: "banneret_thread_move" };
+  const first = store.hold(move);
+  expect(() => store.runAtTurnEnd(first.id, "Later")).toThrow();
+  store.decide(first.id, "once", "Ana", "");
+  store.runAtTurnEnd(first.id, "Will move when this turn ends.");
+  expect(store.get(first.id)).toMatchObject({
+    state: "scheduled",
+    reason: "Will move when this turn ends.",
+  });
+  // The call returning to the agent does not end the wait.
+  store.finish(first.id, "ran");
+  expect(store.get(first.id).state).toBe("scheduled");
+
+  // One per thread: a later approved move replaces the earlier one.
+  const second = store.hold({ ...move, args: '{"text":"second"}' });
+  store.decide(second.id, "once", "Ana", "");
+  store.runAtTurnEnd(second.id, "Will move when this turn ends.");
+  expect(store.get(first.id)).toMatchObject({
+    state: "failed",
+    reason: "A later call replaced this one.",
+  });
+  expect(store.waitingForTurnEnd()).toEqual([
+    { threadId: call.threadId, id: second.id, turn: call.turn },
+  ]);
+  expect(store.list(call.threadId).map((row) => row.state)).toEqual(["failed", "scheduled"]);
+  db.close();
+
+  using reopened = new NodeSqlite.DatabaseSync(file);
+  const recovered = approvalStore(reopened);
+  expect(recovered.get(second.id).state).toBe("scheduled");
+  expect(recovered.waitingForTurnEnd()).toHaveLength(1);
+  expect(recovered.claimAtTurnEnd(second.id)).toBe(true);
+  expect(recovered.claimAtTurnEnd(second.id)).toBe(false);
+  expect(recovered.waitingForTurnEnd()).toEqual([]);
+  recovered.finish(second.id, "failed", "Finish or stop the current turn first.");
+  expect(recovered.get(second.id)).toMatchObject({
+    state: "failed",
+    reason: "Finish or stop the current turn first.",
+  });
+
+  const third = recovered.hold({ ...move, args: '{"text":"third"}' });
+  recovered.decide(third.id, "once", "Ana", "");
+  recovered.runAtTurnEnd(third.id, "Will move when this turn ends.");
+  expect(recovered.decide(third.id, "refuse", "Leo", "").call).toMatchObject({
+    state: "refused",
+    actor: "Leo",
+    reason: "Cancelled before the turn ended.",
+  });
+  expect(recovered.waitingForTurnEnd()).toEqual([]);
+  expect(recovered.claimAtTurnEnd(third.id)).toBe(false);
 });

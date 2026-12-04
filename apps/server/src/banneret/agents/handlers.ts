@@ -75,8 +75,11 @@ import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
+import { TurnEndCalls } from "./turnEndCalls.ts";
+import { ThreadMoveTool } from "./threadTools.ts";
 
 const DEFAULT_BOARD_LIMIT = 50;
+const isTaskLeaseError = Schema.is(TaskLeaseError);
 
 /**
  * Needs kinds whose titles are fixed words or board content. The relay reads Needs only as the person, so
@@ -200,6 +203,14 @@ const make = Effect.gen(function* () {
         | ReturnType<typeof withdrawTask>
       >
     >();
+  const turnEnd = yield* Effect.serviceOption(TurnEndCalls);
+  if (Option.isSome(turnEnd))
+    yield* turnEnd.value.register(ThreadMoveTool.name, (caller, args) =>
+      moveHandler(caller, args as Parameters<typeof moveHandler>[1]).pipe(
+        Effect.mapError(reason),
+        Effect.provideContext(threadContext),
+      ),
+    );
   const callerThreadId = Effect.flatMap(callerThread, (thread) =>
     thread === undefined
       ? Effect.fail(
@@ -1154,7 +1165,7 @@ const make = Effect.gen(function* () {
             Effect.mapError((error) =>
               sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
                 ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
-                : Schema.is(TaskLeaseError)(error)
+                : isTaskLeaseError(error)
                   ? error
                   : reason(error),
             ),

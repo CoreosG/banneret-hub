@@ -6,8 +6,9 @@ import { pluginToolAvailable } from "./features.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import * as NodeSqlite from "node:sqlite";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, OrchestratorMcpFailure, RunId, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
@@ -36,6 +37,7 @@ import { contractName, isPersonTool, offeredToThread } from "../sources/filters.
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
+  ApprovedCall,
   isOrchestratorRead,
   isReadAction,
   orchestratorReadAccess,
@@ -43,6 +45,7 @@ import {
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
 import { withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
+import { TurnEndCalls } from "../agents/turnEndCalls.ts";
 import { callTaskWrite } from "../sources/providerLeases.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
@@ -171,6 +174,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         (db) => Effect.sync(() => db.close()),
       );
       const store = approvalStore(db, (yield* LocalSecretPolicy).scanners);
+      const turnEndCalls = yield* Effect.serviceOption(TurnEndCalls);
       const services =
         yield* Effect.context<
           Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>
@@ -224,6 +228,22 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 capabilities: new Set(ctx.caller.capabilities),
               }),
               Effect.provideService(replay, row.name),
+              Effect.provideService(
+                ApprovedCall,
+                Option.isNone(turnEndCalls)
+                  ? undefined
+                  : {
+                      runAtTurnEnd: (note: string) =>
+                        Effect.try({
+                          try: () => store.runAtTurnEnd(row.id, note),
+                          catch: () =>
+                            new OrchestratorMcpFailure({
+                              code: "orchestration_error",
+                              message: "Could not keep this move for the turn's end.",
+                            }),
+                        }),
+                    },
+              ),
             );
           }
           const records = yield* threads.getThreadRecords(thread, []);
@@ -322,6 +342,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         const result = yield* execute(row);
         store.finish(row.id, result.isError ? "failed" : "ran");
         yield* changed;
+        // The turn may have ended while the call ran, before it was kept for the turn's end.
+        if (store.get(row.id).state === "scheduled") yield* runEndedTurns(row.threadId);
         yield* wake(row.id, result);
         return result;
       });
@@ -329,6 +351,62 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         resultError(
           row.reason === expiredByAgeMessage ? row.reason : "The original turn has ended.",
         );
+      // A call kept for its turn's end runs once that turn is over, with the approval it had: the
+      // source must still be writable and bound where it was, and the tool checks its own rules again.
+      const executeAtTurnEnd = Effect.fn(function* (row: Approval) {
+        if (Option.isNone(turnEndCalls)) return yield* error("The stored call failed.");
+        const thread = ThreadId.make(row.threadId);
+        const ctx = (yield* decode(row.context)) as CallContext;
+        const args = yield* decodeArgs(row.args);
+        if ((yield* destination(thread, ctx.transport?.endpoint)).key !== row.destination)
+          return yield* error("The tool source changed.");
+        if ((yield* levelFor(thread, row.source)) !== "read_write")
+          return yield* error("This source no longer has write access.");
+        const run = yield* turnEndCalls.value.runner(row.name);
+        yield* run(thread, args).pipe(Effect.mapError((e) => error(e.message)));
+      }, Effect.provideContext(services));
+      const runAtTurnEnd = Effect.fn(function* (id: string) {
+        if (!store.claimAtTurnEnd(id)) return;
+        yield* changed;
+        const failure = yield* executeAtTurnEnd(store.get(id)).pipe(
+          Effect.matchCause({
+            onSuccess: () => undefined,
+            onFailure: (cause) => {
+              const e = Cause.findErrorOption(cause);
+              return Option.isSome(e) && isApprovalError(e.value)
+                ? e.value.message
+                : "The stored call failed.";
+            },
+          }),
+        );
+        store.finish(id, failure === undefined ? "ran" : "failed", failure ?? "");
+        yield* changed;
+      });
+      const ended = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
+      /** `endedRun`: an event just reported this run ended, so its record need not be read. */
+      const runEndedTurns = Effect.fn(function* (threadId?: string, endedRun?: string) {
+        for (const call of store.waitingForTurnEnd()) {
+          if (threadId !== undefined && call.threadId !== threadId) continue;
+          if (call.turn !== endedRun) {
+            const records = yield* threads
+              .getThreadRecords(ThreadId.make(call.threadId), ["runs"], {
+                runIds: [RunId.make(call.turn)],
+              })
+              .pipe(Effect.orElseSucceed(() => undefined));
+            const run = records?.runs.find((candidate) => candidate.id === call.turn);
+            if (records && run && !ended.has(run.status)) continue;
+          }
+          // The move takes locks and writes events, so it must not hold up this event stream.
+          yield* Effect.forkIn(
+            runAtTurnEnd(call.id).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("A call kept for a turn's end could not run", cause),
+              ),
+            ),
+            machineScope,
+          );
+        }
+      });
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending" && !(yield* current(row))) store.expire(row.id);
         const actual = store.get(row.id);
@@ -475,6 +553,28 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           Effect.mapError((e) => error(e.message)),
         ),
       };
+      yield* Stream.suspend(() => threads.streamDomainEvents).pipe(
+        Stream.runForEach((event) =>
+          event.type === "run.updated" && ended.has(event.payload.status)
+            ? runEndedTurns(event.threadId, event.payload.id).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("A call kept for a turn's end could not run", cause),
+                ),
+              )
+            : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Calls kept for a turn's end stopped", cause),
+        ),
+        Effect.forkScoped,
+      );
+      // Turns that ended while the Hub was down.
+      yield* runEndedTurns().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("A call kept for a turn's end could not run", cause),
+        ),
+        Effect.forkScoped,
+      );
       const turns = yield* activity.changes;
       yield* Effect.gen(function* () {
         const { active, threadId } = yield* PubSub.take(turns);

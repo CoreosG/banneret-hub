@@ -183,7 +183,9 @@ deciding client's session label, or `Local owner` [apps/server/src/banneret/leas
 The first decision wins. A later click returns the stored result and the actor who decided
 [plugins/approvalStore.ts:117-148; CallApprovals.tsx:161]. **Deny** may carry a reason; the reason is the tool
 result the agent reads. Without one the agent reads `The person denied this call.`
-[plugins/approvalStore.ts; plugins/approvals.ts].
+[plugins/approvalStore.ts; plugins/approvals.ts]. A Deny covers that one call. The same call asked again in the
+same turn gets the same answer at once, with no new card, so an agent that repeats itself cannot flood the
+person. The same call in a later turn is held again, with a new card and a new **Needs you** entry.
 
 **Before running an approved call** the Hub checks again [plugins/approvals.ts:173-225]:
 
@@ -195,23 +197,33 @@ result the agent reads. Without one the agent reads `The person denied this call
 
 Any failure returns an error result to the agent; nothing retries.
 
+**A call kept for its turn's end.** A tool may answer an approved call by keeping it until the calling turn
+ends; today only an agent's move of its own thread does (see
+[Moving a thread](orchestrators.md#moving-a-thread)). The row waits as `scheduled`, and table `turnEnd` holds
+one such call per thread. When the turn's run ends the Hub runs the call directly, not through MCP, because the
+agent's write access ends with its run. It checks again that the source is still `read_write` and bound where it
+was, and the tool checks its own rules [plugins/approvals.ts; agents/turnEndCalls.ts].
+
 **State table** (persistent: table `calls` in `approvals.sqlite`, file mode 600, one per machine
 [plugins/approvals.ts:136-145; plugins/approvalStore.ts:42-49]):
 
-| From      | Event                                                                           | To                                                                 | On restart                                                                        |
-| --------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| (none)    | A held call arrives                                                             | `pending`                                                          | kept                                                                              |
-| (none)    | Same call refused before in this thread                                         | `refused`, earlier reason                                          | final                                                                             |
-| (none)    | An Always allow rule matches                                                    | `running`                                                          | becomes `unknown`                                                                 |
-| (none)    | Workspace & relay is Allow and the call qualifies                               | `running`, no actor and no card                                    | becomes `unknown`                                                                 |
-| `pending` | Approve once                                                                    | `running`; the stored call runs                                    | becomes `unknown`                                                                 |
-| `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
-| `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
-| `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
-| `pending` | 24 hours pass                                                                   | `expired`; `This approval expired after 24 hours; ask again.`      | final                                                                             |
-| `expired` | Dismiss                                                                         | `expired`, hidden from its thread and **Needs you**                | final                                                                             |
-| `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
-| `running` | The process stops                                                               | `unknown` (set when the store opens)                               | final; the card says `The call may or may not have run.` The Hub never re-runs it |
+| From        | Event                                                                           | To                                                                                                  | On restart                                                                        |
+| ----------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| (none)      | A held call arrives                                                             | `pending`                                                                                           | kept                                                                              |
+| (none)      | Same call refused before in this turn                                           | `refused`, earlier reason; no new card                                                              | final                                                                             |
+| (none)      | An Always allow rule matches                                                    | `running`                                                                                           | becomes `unknown`                                                                 |
+| (none)      | Workspace & relay is Allow and the call qualifies                               | `running`, no actor and no card                                                                     | becomes `unknown`                                                                 |
+| `pending`   | Approve once                                                                    | `running`; the stored call runs                                                                     | becomes `unknown`                                                                 |
+| `pending`   | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                                                       | becomes `unknown`                                                                 |
+| `pending`   | Deny, with or without a reason                                                  | `refused`                                                                                           | final                                                                             |
+| `pending`   | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.`                                  | final                                                                             |
+| `pending`   | 24 hours pass                                                                   | `expired`; `This approval expired after 24 hours; ask again.`                                       | final                                                                             |
+| `expired`   | Dismiss                                                                         | `expired`, hidden from its thread and **Needs you**                                                 | final                                                                             |
+| `running`   | The call returns                                                                | `ran`, or `failed` if the result is an error                                                        | final                                                                             |
+| `running`   | The tool keeps the call for its turn's end                                      | `scheduled`, with what the card says meanwhile; an earlier kept call of the thread becomes `failed` | kept                                                                              |
+| `scheduled` | Deny on the card (**Cancel**)                                                   | `refused`; reason `Cancelled before the turn ended.` or the one given                               | final                                                                             |
+| `scheduled` | The turn's run ends, also while the Hub was down                                | `running`; the call runs                                                                            | becomes `unknown`                                                                 |
+| `running`   | The process stops                                                               | `unknown` (set when the store opens)                                                                | final; the card says `The call may or may not have run.` The Hub never re-runs it |
 
 Sources: [plugins/approvalStore.ts:21, 49-54, 117-155; plugins/approvals.ts:276-289, 386-421; CallApprovals.tsx:122-127].
 A secret match that blocks the call leaves no approval row. A call that can run with masked arguments uses

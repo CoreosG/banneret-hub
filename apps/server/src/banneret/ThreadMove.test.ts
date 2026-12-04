@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   EventId,
   ProjectId,
+  RunId,
   ThreadId,
   type RepositoryIdentity,
   repositoryGroupingKeyOf,
@@ -43,6 +44,7 @@ import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
+import { ApprovedCall, movesAtTurnEnd } from "./agents/threadTools.ts";
 import * as Workspaces from "./Workspaces.ts";
 import {
   trackThreadRelease,
@@ -115,10 +117,14 @@ function world(options: Options = {}) {
     const thread = threads.get(threadId);
     if (thread) threads.set(threadId, { ...thread, ...change });
   };
+  for (const name of options.running ?? [])
+    patch(name, { activeRunId: RunId.make(`turn-${name}`) });
   const getThreadRecords = ((threadId: ThreadId) =>
     Effect.succeed({
       thread: threads.get(threadId),
-      runs: options.running?.includes(threadId) ? [{ status: "running" }] : [],
+      runs: options.running?.includes(threadId)
+        ? [{ id: threads.get(threadId)?.activeRunId, status: "running" }]
+        : [],
       runtimeRequests: [],
     })) as OrchestratorV2["Service"]["getThreadRecords"];
   const infra = Layer.mergeAll(
@@ -371,6 +377,46 @@ it.effect("a move is refused while the thread has unfinished work", () => {
       });
       yield* Effect.flip(move({ threadId: id("busy"), projectId: personal }));
       expect(w.commands).toEqual([]);
+    }),
+  );
+});
+
+it.effect("an approved move of the caller's own thread waits for its turn to end", () => {
+  const running = ["in-company", "busy"];
+  const w = world({ running });
+  const kept: string[] = [];
+  const approved = { runAtTurnEnd: (note: string) => Effect.sync(() => void kept.push(note)) };
+  return w.run(
+    Effect.gen(function* () {
+      const ask = (caller: string, threadId = caller) =>
+        moveHandler(id(caller), { action: "move", projectId: other, threadId: id(threadId) });
+      expect(yield* ask("in-company").pipe(Effect.provideService(ApprovedCall, approved))).toEqual({
+        threadId: "in-company",
+        status: movesAtTurnEnd,
+      });
+      expect(kept).toEqual([movesAtTurnEnd]);
+      expect(w.threads.get("in-company")?.projectId).toBe(company);
+      expect(w.commands).toEqual([]);
+
+      // Another thread's unfinished work still refuses the move, approved or not.
+      const other_ = yield* Effect.flip(
+        ask("in-company", "busy").pipe(Effect.provideService(ApprovedCall, approved)),
+      );
+      expect(other_.message).toBe("Finish or stop the current turn first.");
+      // Without an approval to keep it, a busy thread's own move is refused as before.
+      expect((yield* Effect.flip(ask("in-company"))).message).toBe(
+        "Finish or stop the current turn first.",
+      );
+      expect(kept).toHaveLength(1);
+
+      // The turn ends: the approval machine runs the same call again, and it moves.
+      running.splice(running.indexOf("in-company"), 1);
+      w.patch("in-company", { activeRunId: null });
+      expect(yield* ask("in-company").pipe(Effect.provideService(ApprovedCall, {}))).toEqual({
+        threadId: "in-company",
+      });
+      expect(w.threads.get("in-company")?.projectId).toBe(other);
+      expect(kept).toHaveLength(1);
     }),
   );
 });

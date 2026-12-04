@@ -34,7 +34,7 @@ export interface Approval extends HeldCall {
   created: number;
   /** When a pending call expires, on this machine's clock. */
   expiresAt: number;
-  state: "pending" | "running" | "ran" | "failed" | "unknown" | "refused" | "expired";
+  state: "pending" | "running" | "scheduled" | "ran" | "failed" | "unknown" | "refused" | "expired";
   actor: string;
   reason: string;
 }
@@ -99,7 +99,9 @@ export function approvalStore(
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
     CREATE TABLE IF NOT EXISTS dismissed(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
+    CREATE TABLE IF NOT EXISTS turnEnd(threadId TEXT PRIMARY KEY, id TEXT NOT NULL, turn TEXT NOT NULL);
     UPDATE calls SET state='unknown' WHERE state='running';
+    DELETE FROM turnEnd WHERE id NOT IN (SELECT id FROM calls WHERE state='scheduled');
     UPDATE calls SET state='expired' WHERE state='pending' AND context='null'`);
   const maskedCallKey = NodeCrypto.randomBytes(32);
   // Only an age expiry gets this reason, which keeps it apart from a turn that ended.
@@ -123,6 +125,17 @@ export function approvalStore(
     return row;
   }
   const get = (id: string) => unpack(getRow(id));
+  function transaction<T>(body: () => T) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = body();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   return {
     get,
     list(thread?: string) {
@@ -131,7 +144,7 @@ export function approvalStore(
         thread
           ? db
               .prepare(
-                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
+                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired','scheduled')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
               )
               .all(thread)
           : db
@@ -157,11 +170,12 @@ export function approvalStore(
           ? NodeCrypto.createHmac("sha256", maskedCallKey)
           : NodeCrypto.createHash("sha256");
       const hash = digest.update(canonical(JSON.parse(exactArgs))).digest("hex");
+      // A Deny covers one call: only the same turn asking again gets the same denial without a card.
       const refused = db
         .prepare(
-          "SELECT * FROM calls WHERE threadId=? AND source=? AND name=? AND hash=? AND destination=? AND state='refused' LIMIT 1",
+          "SELECT * FROM calls WHERE threadId=? AND turn=? AND source=? AND name=? AND hash=? AND destination=? AND state='refused' LIMIT 1",
         )
-        .get(threadId, source, name, hash, call.destination);
+        .get(threadId, turn, source, name, hash, call.destination);
       if (refused) return unpack(refused);
       // A call an always rule runs has no actor: nobody decided it, so it gets no approval card.
       const rule =
@@ -223,6 +237,18 @@ export function approvalStore(
               call.destination,
               decision.actor,
             );
+        } else if (row.state === "scheduled" && choice === "refuse") {
+          won = true;
+          const decision = maskRow({
+            actor: actor.trim() || "Unknown client",
+            reason: reason.trim() || "Cancelled before the turn ended.",
+          });
+          db.prepare("UPDATE calls SET state='refused', actor=?, reason=? WHERE id=?").run(
+            decision.actor,
+            decision.reason,
+            id,
+          );
+          db.prepare("DELETE FROM turnEnd WHERE id=?").run(id);
         }
         db.exec("COMMIT");
       } catch (error) {
@@ -237,6 +263,50 @@ export function approvalStore(
         maskRow({ reason }).reason,
         id,
       );
+    },
+    /**
+     * The running call asks to finish when its turn ends: one per thread, so a later one replaces
+     * an earlier one still waiting. `note` is what its card says meanwhile.
+     */
+    runAtTurnEnd(id: string, note: string) {
+      transaction(() => {
+        const row = getRow(id);
+        if (row.state !== "running") throw new Error("This call is no longer running.");
+        const threadId = row.threadId as string;
+        const earlier = db.prepare("SELECT id FROM turnEnd WHERE threadId=?").get(threadId);
+        if (earlier && earlier.id !== id)
+          db.prepare(
+            "UPDATE calls SET state='failed', reason='A later call replaced this one.' WHERE id=? AND state='scheduled'",
+          ).run(earlier.id as string);
+        db.prepare("INSERT OR REPLACE INTO turnEnd VALUES(?,?,?)").run(
+          threadId,
+          id,
+          row.turn as string,
+        );
+        db.prepare("UPDATE calls SET state='scheduled', reason=? WHERE id=?").run(
+          maskRow({ note }).note,
+          id,
+        );
+      });
+    },
+    /** Calls waiting for their turn to end. */
+    waitingForTurnEnd() {
+      return db.prepare("SELECT threadId,id,turn FROM turnEnd").all() as Array<{
+        threadId: string;
+        id: string;
+        turn: string;
+      }>;
+    },
+    /** Takes a waiting call to run it; false when it already ran or was cancelled. */
+    claimAtTurnEnd(id: string) {
+      return transaction(() => {
+        db.prepare("DELETE FROM turnEnd WHERE id=?").run(id);
+        return (
+          db
+            .prepare("UPDATE calls SET state='running', reason='' WHERE id=? AND state='scheduled'")
+            .run(id).changes > 0
+        );
+      });
     },
     expire(id: string) {
       db.prepare("UPDATE calls SET state='expired' WHERE id=? AND state='pending'").run(id);
