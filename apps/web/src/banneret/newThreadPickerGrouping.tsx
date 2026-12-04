@@ -166,8 +166,8 @@ const silentSince = new Map<string, number>();
 
 /**
  * The machines this machine links to that this client has not added: known only through a link.
- * Whether each answers comes from listing the links, which asks every linked machine, so only the
- * grouped list reads it; until then each counts as answering.
+ * Whether each answers comes from listing the links, which asks every linked machine, so it is read
+ * only while grouping is switched on; until then each counts as answering.
  */
 function useLinkOnlyMachines(withHealth: boolean) {
   const identities = useEnvironmentIdentities();

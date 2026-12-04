@@ -170,7 +170,8 @@ reconciliation loop per relay when the switch is on.
   because the palette's group label is plain text; "not heard from for" counts from when this window first saw
   the machine silent, since the Hub keeps no earlier time. Basis: no upstream edit fits the line budget, and no
   disconnect time reaches the client. A machine known only through a link is not heard from when its link does
-  not answer; the picker lists links for that only while grouped, because listing asks every linked machine.
+  not answer; the palette lists links for that only while grouping is switched on, because listing asks every
+  linked machine.
 - **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
   the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
   `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),
