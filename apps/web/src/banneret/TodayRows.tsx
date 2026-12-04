@@ -69,6 +69,8 @@ type StuckItem = BanneretFeedToday["stuck"]["items"][number];
 export function FeedFrame(props: {
   readonly title: string;
   readonly company?: string;
+  /** A page above this one in the trail, such as Personas above one persona. */
+  readonly parent?: { readonly label: string; readonly onOpen: () => void };
   readonly children: ReactNode;
 }) {
   return (
@@ -83,7 +85,21 @@ export function FeedFrame(props: {
               </span>
             </>
           )}
-          <span className="font-medium">{props.title}</span>
+          {props.parent === undefined ? null : (
+            <>
+              <button
+                type="button"
+                className="truncate text-muted-foreground hover:text-foreground"
+                onClick={props.parent.onOpen}
+              >
+                {props.parent.label}
+              </button>
+              <span aria-hidden className="text-muted-foreground">
+                /
+              </span>
+            </>
+          )}
+          <span className="truncate font-medium">{props.title}</span>
         </span>
       </WorkspacePageHeader>
       <ScrollArea className="min-h-0 flex-1">

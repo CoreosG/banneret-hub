@@ -1,0 +1,109 @@
+import type { PersonaHubGrant, PersonaHubItem } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  dutyLine,
+  expiryText,
+  grantConditions,
+  grantScope,
+  leadAction,
+  permissionLabel,
+  personaAbilities,
+  refusalMessage,
+} from "./personas.logic";
+
+const ada = { id: "p_ada", login: "ada" };
+const kim = { id: "p_kim", login: "kim" };
+const base = { id: "release-guide", name: "Release guide", ready: true } as const;
+const unheld: PersonaHubItem = { ...base, duty: { kind: "unheld" } };
+const held = (
+  kind: "you" | "elsewhere" | "other",
+  stale = false,
+  usagePercent?: number,
+): PersonaHubItem => ({
+  ...base,
+  duty: {
+    kind,
+    holder: kind === "other" ? kim : ada,
+    expiresAt: "2026-12-04T10:00:00Z",
+    stale,
+    ...(usagePercent !== undefined && { usagePercent }),
+  },
+});
+const all = personaAbilities({ dutyTimeoutSeconds: 60, permissions: ["assume", "approve"] })!;
+
+describe("personaAbilities", () => {
+  it("is off without the capability and reads only the listed permissions", () => {
+    expect(personaAbilities(undefined)).toBeNull();
+    expect(personaAbilities({ dutyTimeoutSeconds: 60, permissions: [] })).toEqual({
+      assume: false,
+      approve: false,
+      reports: false,
+    });
+    expect(all).toEqual({ assume: true, approve: true, reports: false });
+  });
+});
+
+describe("duty", () => {
+  it("names the holder, the stale bundle and a shared usage figure", () => {
+    expect(dutyLine(unheld)).toEqual({ text: "No one on duty", tone: "muted" });
+    expect(dutyLine(held("you"))).toEqual({ text: "On duty · You", tone: "good" });
+    expect(dutyLine(held("other", false, 40))).toEqual({
+      text: "On duty · kim · 40% used",
+      tone: "good",
+    });
+    expect(dutyLine(held("you", true))).toEqual({ text: "Bundle out of date · You", tone: "warn" });
+    expect(dutyLine(held("elsewhere")).text).toBe("On duty · You, on another machine");
+  });
+
+  it("offers one lead action: assume when free, load the approved version when stale", () => {
+    expect(leadAction(unheld, all)).toBe("assume");
+    expect(leadAction(held("you", true), all)).toBe("reload");
+    expect(leadAction(held("you"), all)).toBeNull();
+    expect(leadAction(held("other"), all)).toBeNull();
+    expect(leadAction({ ...unheld, ready: false }, all)).toBeNull();
+    expect(leadAction(unheld, { ...all, assume: false })).toBeNull();
+  });
+});
+
+describe("refusalMessage", () => {
+  it("explains refusals and leaves answers alone", () => {
+    expect(refusalMessage({ kind: "held" })).toBe(
+      "Someone else assumed this persona's duty first.",
+    );
+    expect(refusalMessage({ kind: "closed" })).toBe("Someone else already decided this.");
+    expect(refusalMessage({ kind: "decided" })).toBeNull();
+    expect(refusalMessage({ kind: "catalog", items: [] })).toBeNull();
+  });
+});
+
+describe("grants", () => {
+  const grant: PersonaHubGrant = {
+    id: "g1",
+    permission: "board.signOff",
+    requestId: "r1",
+    operator: kim,
+    requester: ada,
+    expiresAt: "2026-12-04T10:30:00Z",
+    scope: {
+      kind: "pull_request",
+      repository: "github.com/example-org/example-app",
+      number: 48,
+      head: "b57c3d2918a4c4ae80d3cb5e406c8af756d20275",
+    },
+    conditions: ["checks_passed", "review_clear", "requester_role:maintainer", "later_kind"],
+  };
+
+  it("shows the pull request, its head, the conditions and the expiry in words", () => {
+    expect(grantScope(grant)).toBe("Pull request #48 in example-org/example-app at b57c3d2");
+    expect(grantConditions(grant)).toBe(
+      "Only while checks pass, the review is clear, the requester has the maintainer role and a company condition holds.",
+    );
+    expect(grantConditions({ ...grant, conditions: [] })).toBeNull();
+    const now = Date.parse("2026-12-04T10:00:00Z");
+    expect(expiryText(grant.expiresAt, now)).toBe("Expires in 30 minutes");
+    expect(expiryText("2026-12-04T13:00:00Z", now)).toBe("Expires in 3 hours");
+    expect(expiryText("2026-12-04T09:00:00Z", now)).toBe("Expired");
+    expect(permissionLabel(grant.permission)).toBe("Sign off");
+  });
+});

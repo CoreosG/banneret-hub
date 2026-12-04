@@ -1,0 +1,188 @@
+// Banneret Hub: company persona screens as pure functions. `personaAbilities` is the one place the
+// screens decide what a person may do; the relay stays authoritative and refuses anything else.
+import type {
+  PersonaFeature,
+  PersonaHubGrant,
+  PersonaHubItem,
+  PersonaHubModel,
+  PersonaHubNote,
+  PersonaHubRequest,
+  PersonaHubResult,
+  ServerProvider,
+} from "@t3tools/contracts";
+
+export interface PersonaAbilities {
+  /** Assume, release and work the queue. */
+  readonly assume: boolean;
+  /** Decide requests and grants in Needs you. */
+  readonly approve: boolean;
+  readonly reports: boolean;
+}
+
+/** Null while the relay does not advertise personas: the screens and the sidebar row stay hidden. */
+export function personaAbilities(feature: PersonaFeature | undefined): PersonaAbilities | null {
+  if (feature === undefined) return null;
+  const has = (name: PersonaFeature["permissions"][number]) => feature.permissions.includes(name);
+  return { assume: has("assume"), approve: has("approve"), reports: has("reports") };
+}
+
+export type DutyTone = "good" | "warn" | "muted";
+
+/** The duty status next to a persona: who holds it, and whether its bundle is out of date. */
+export function dutyLine(item: PersonaHubItem): { readonly text: string; readonly tone: DutyTone } {
+  const { duty } = item;
+  if (duty.kind === "unheld") return { text: "No one on duty", tone: "muted" };
+  const who =
+    duty.kind === "you"
+      ? "You"
+      : duty.kind === "elsewhere"
+        ? "You, on another machine"
+        : duty.holder.login;
+  if (duty.stale) return { text: `Bundle out of date · ${who}`, tone: "warn" };
+  const usage = duty.usagePercent === undefined ? "" : ` · ${duty.usagePercent}% used`;
+  return { text: `On duty · ${who}${usage}`, tone: "good" };
+}
+
+/** The one sentence under the duty status. */
+export function dutyHint(item: PersonaHubItem): string {
+  const { duty } = item;
+  if (!item.ready) return "A persona manager approves a version before anyone can assume it.";
+  if (duty.kind === "unheld") return "Requests wait in the queue until someone assumes duty.";
+  if (duty.kind === "you" && duty.stale)
+    return "Duty actions are paused until this machine loads the approved version.";
+  if (duty.kind === "you") return "This machine keeps the duty while the Hub runs.";
+  if (duty.kind === "elsewhere")
+    return "Your session on another machine holds it. It ends when that session stops.";
+  return "Only the person on duty reads the queue and the hand-off note.";
+}
+
+export type LeadAction = "assume" | "reload" | null;
+
+/** The page header's one primary action. */
+export function leadAction(item: PersonaHubItem, abilities: PersonaAbilities): LeadAction {
+  if (!abilities.assume || !item.ready) return null;
+  if (item.duty.kind === "unheld") return "assume";
+  if (item.duty.kind === "you" && item.duty.stale) return "reload";
+  return null;
+}
+
+export const holdsDuty = (item: PersonaHubItem) => item.duty.kind === "you";
+
+export const EMPTY_NOTE: PersonaHubNote = { goal: "", done: "", next: "" };
+
+export const NOTE_FIELDS = [
+  ["goal", "Goal"],
+  ["done", "Done"],
+  ["next", "Next"],
+] as const satisfies ReadonlyArray<readonly [keyof PersonaHubNote, string]>;
+
+export const modelKey = (model: PersonaHubModel) => `${model.provider}/${model.id}`;
+
+export interface ModelChoice {
+  readonly model: PersonaHubModel;
+  readonly label: string;
+}
+
+/** This machine's ready providers' models, offered when the persona's own list cannot be read. */
+export function machineModels(
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ModelChoice> {
+  return providers
+    .filter((provider) => provider.enabled && provider.installed)
+    .flatMap((provider) =>
+      provider.models
+        .filter((model) => !model.isLegacy)
+        .map((model) => ({
+          model: { provider: provider.driver, id: model.slug },
+          label: `${provider.displayName ?? provider.driver} · ${model.name}`,
+        })),
+    );
+}
+
+/** What to say when the relay refused an action; null for an answer that is not a refusal. */
+export function refusalMessage(result: PersonaHubResult): string | null {
+  switch (result.kind) {
+    case "off":
+      return "Company personas are off in this workspace.";
+    case "held":
+      return "Someone else assumed this persona's duty first.";
+    case "forbidden":
+      return "Your role does not allow this.";
+    case "notHolding":
+      return "This machine no longer holds the duty.";
+    case "outdated":
+      return "A newer version was approved. Load the approved version first.";
+    case "modelNotAllowed":
+      return "This persona does not allow that model. Choose another.";
+    case "closed":
+      return "Someone else already decided this.";
+    case "conditionFailed":
+      return "A condition for this grant no longer holds.";
+    case "unavailable":
+      return "The company relay could not be reached. Try again.";
+    default:
+      return null;
+  }
+}
+
+export const requestStateLabel: Record<PersonaHubRequest["state"], string> = {
+  queued: "Queued",
+  awaiting_approval: "Awaiting approval",
+  judging: "Persona decides",
+  accepted: "Ready",
+  refused: "Declined",
+  done: "Done",
+};
+
+const shortHead = (head: string) => head.slice(0, 7);
+
+/** "Pull request #48 in example-org/app at b57c3d2", or the environment the grant covers. */
+export function grantScope(grant: PersonaHubGrant): string {
+  const { scope } = grant;
+  if (scope.kind === "environment") return `One environment (${scope.environmentId})`;
+  const repository = scope.repository.split("/").slice(1).join("/") || scope.repository;
+  return `Pull request #${scope.number} in ${repository} at ${shortHead(scope.head)}`;
+}
+
+const CONDITION_TEXT: Record<string, string> = {
+  checks_passed: "checks pass",
+  review_clear: "the review is clear",
+  up_to_date: "the branch is up to date",
+};
+
+/** The grant's conditions as one sentence; unknown conditions are named as conditions. */
+export function grantConditions(grant: PersonaHubGrant): string | null {
+  if (grant.conditions.length === 0) return null;
+  const parts = grant.conditions.map((condition) =>
+    condition.startsWith("requester_role:")
+      ? `the requester has the ${condition.slice("requester_role:".length)} role`
+      : (CONDITION_TEXT[condition] ?? "a company condition holds"),
+  );
+  const text =
+    parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!}`;
+  return `Only while ${text}.`;
+}
+
+/** "Expires in 30 minutes", "Expires in 2 hours" or "Expired". */
+export function expiryText(expiresAt: string, now: number): string {
+  const left = Date.parse(expiresAt) - now;
+  if (!Number.isFinite(left) || left <= 0) return "Expired";
+  const minutes = Math.ceil(left / 60_000);
+  if (minutes < 120) return `Expires in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `Expires in ${hours} hours`;
+  return `Expires in ${Math.round(hours / 24)} days`;
+}
+
+/** Turns a permission id such as `board.signOff` into words for a grant title. */
+export function permissionLabel(permission: string): string {
+  const last = permission.split(".").at(-1) ?? permission;
+  const words = last
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The fixed reason sent with an approval: the relay requires one, and a click approves. */
+export const APPROVE_REASON = "Approved.";

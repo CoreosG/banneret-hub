@@ -1,22 +1,7 @@
-// Banneret Hub: company personas for one joined relay. The screens send a narrow action; this
-// module builds the signed relay commands, keeps this machine's duty sessions and sends their
-// heartbeats. It imports nothing server-only, so browser tests run it against the fake relay.
-//
-// Duty session on this machine, per persona:
-//
-// | State   | Event                                              | Next                         |
-// | ------- | -------------------------------------------------- | ---------------------------- |
-// | none    | assume: start (duty) + assume succeed              | holding                      |
-// | none    | assume refused                                     | none (the session is ended)  |
-// | holding | heartbeat answered                                 | holding                      |
-// | holding | heartbeat refused as out of date                   | holding; the relay shows it stale |
-// | holding | reload: read the approved bundle, heartbeat on it  | holding on the approved hash |
-// | holding | release, or the relay no longer names this holder  | none                         |
-// | holding | heartbeat refused for any other reason             | none                         |
-// | any     | leave, another machine id, personas withdrawn      | none                         |
-//
-// Sessions live in memory: after a restart the relay lets the duty time out. Heartbeats run on a
-// timer only; nothing about what the person does in the Hub is reported.
+// Banneret Hub: company personas for one joined relay. Screens send a narrow action; this builds the
+// signed commands, keeps this machine's duty sessions in memory and beats them on a timer only.
+// Duty session states: docs/hub/map/orchestrators.md, "Company personas". Imports nothing
+// server-only, so browser tests run it against the fake relay.
 import {
   PERSONA_PERMISSIONS,
   PersonaCatalog,
@@ -144,9 +129,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     );
   const proofOf = (personaId: string) => {
     const session = sessions.get(personaId);
-    return session
-      ? Effect.succeed(session)
-      : Effect.fail(refused({ kind: "notHolding" }));
+    return session ? Effect.succeed(session) : Effect.fail(refused({ kind: "notHolding" }));
   };
   const catalog = relay.get("/relay/v1/personas").pipe(
     Effect.mapError((error) => refused(refusal(error))),
@@ -258,7 +241,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const models = Effect.fn("BanneretPersonas.models")(function* (personaId: string) {
     const reply = yield* Effect.result(send(personaId, { op: "settings" }, "settings"));
     if (reply._tag === "Failure") {
-      if (reply.failure.result.kind === "forbidden") return { kind: "models", models: null } as const;
+      if (reply.failure.result.kind === "forbidden")
+        return { kind: "models", models: null } as const;
       return yield* reply.failure;
     }
     const { models, minimumTier = 1 } = reply.success.config;
@@ -295,7 +279,9 @@ export function makePersonaDesk(relay: PersonaRelay) {
                     head: grant.scope.head,
                   },
             conditions: grant.conditions.map((condition) =>
-              condition.kind === "requester_role" ? `requester_role:${condition.role}` : condition.kind,
+              condition.kind === "requester_role"
+                ? `requester_role:${condition.role}`
+                : condition.kind,
             ),
           })),
         })),
@@ -384,25 +370,25 @@ export function makePersonaDesk(relay: PersonaRelay) {
   const heartbeat = lock.withPermits(1)(
     Effect.suspend(() =>
       Effect.forEach(
-      [...sessions],
-      ([personaId, session]) =>
-        send(personaId, { op: "heartbeat", proof: session.proof, exhausted: false }, "duty").pipe(
-          Effect.tap((reply) =>
-            Effect.sync(() => {
-              if (reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
-            }),
+        [...sessions],
+        ([personaId, session]) =>
+          send(personaId, { op: "heartbeat", proof: session.proof, exhausted: false }, "duty").pipe(
+            Effect.tap((reply) =>
+              Effect.sync(() => {
+                if (reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
+              }),
+            ),
+            Effect.catch(({ result }) =>
+              Effect.sync(() => {
+                // An out-of-date bundle keeps the session so the holder can load the approved one;
+                // a relay that cannot be reached keeps it for the next beat.
+                if (result.kind !== "outdated" && result.kind !== "unavailable")
+                  sessions.delete(personaId);
+              }),
+            ),
           ),
-          Effect.catch(({ result }) =>
-            Effect.sync(() => {
-              // An out-of-date bundle keeps the session so the holder can load the approved one;
-              // a relay that cannot be reached keeps it for the next beat.
-              if (result.kind !== "outdated" && result.kind !== "unavailable")
-                sessions.delete(personaId);
-            }),
-          ),
-        ),
-      { discard: true },
-    ),
+        { discard: true },
+      ),
     ),
   );
 

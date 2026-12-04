@@ -25,6 +25,7 @@ import { Route as ChatTeamRouteImport } from './routes/_chat.team'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatPoolRouteImport } from './routes/_chat.pool'
+import { Route as ChatPersonasRouteImport } from './routes/_chat.personas'
 import { Route as ChatOfferMachineRouteImport } from './routes/_chat.offer-machine'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatNeedsRouteImport } from './routes/_chat.needs'
@@ -146,6 +147,11 @@ const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
 const ChatPoolRoute = ChatPoolRouteImport.update({
   id: '/pool',
   path: '/pool',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatPersonasRoute = ChatPersonasRouteImport.update({
+  id: '/personas',
+  path: '/personas',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatOfferMachineRoute = ChatOfferMachineRouteImport.update({
@@ -390,6 +396,7 @@ export interface FileRoutesByFullPath {
   '/needs': typeof ChatNeedsRoute
   '/new': typeof ChatNewRoute
   '/offer-machine': typeof ChatOfferMachineRoute
+  '/personas': typeof ChatPersonasRoute
   '/pool': typeof ChatPoolRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -449,6 +456,7 @@ export interface FileRoutesByTo {
   '/needs': typeof ChatNeedsRoute
   '/new': typeof ChatNewRoute
   '/offer-machine': typeof ChatOfferMachineRoute
+  '/personas': typeof ChatPersonasRoute
   '/pool': typeof ChatPoolRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -511,6 +519,7 @@ export interface FileRoutesById {
   '/_chat/needs': typeof ChatNeedsRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/offer-machine': typeof ChatOfferMachineRoute
+  '/_chat/personas': typeof ChatPersonasRoute
   '/_chat/pool': typeof ChatPoolRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
@@ -574,6 +583,7 @@ export interface FileRouteTypes {
     | '/needs'
     | '/new'
     | '/offer-machine'
+    | '/personas'
     | '/pool'
     | '/pull-requests'
     | '/settings'
@@ -633,6 +643,7 @@ export interface FileRouteTypes {
     | '/needs'
     | '/new'
     | '/offer-machine'
+    | '/personas'
     | '/pool'
     | '/pull-requests'
     | '/settings'
@@ -694,6 +705,7 @@ export interface FileRouteTypes {
     | '/_chat/needs'
     | '/_chat/new'
     | '/_chat/offer-machine'
+    | '/_chat/personas'
     | '/_chat/pool'
     | '/_chat/pull-requests'
     | '/_chat/settings'
@@ -864,6 +876,13 @@ declare module '@tanstack/react-router' {
       path: '/pool'
       fullPath: '/pool'
       preLoaderRoute: typeof ChatPoolRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/personas': {
+      id: '/_chat/personas'
+      path: '/personas'
+      fullPath: '/personas'
+      preLoaderRoute: typeof ChatPersonasRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/offer-machine': {
@@ -1249,6 +1268,7 @@ interface ChatRouteChildren {
   ChatNeedsRoute: typeof ChatNeedsRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatOfferMachineRoute: typeof ChatOfferMachineRoute
+  ChatPersonasRoute: typeof ChatPersonasRoute
   ChatPoolRoute: typeof ChatPoolRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
@@ -1272,6 +1292,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatNeedsRoute: ChatNeedsRoute,
   ChatNewRoute: ChatNewRoute,
   ChatOfferMachineRoute: ChatOfferMachineRoute,
+  ChatPersonasRoute: ChatPersonasRoute,
   ChatPoolRoute: ChatPoolRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
