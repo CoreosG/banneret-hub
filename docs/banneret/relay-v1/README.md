@@ -1265,8 +1265,11 @@ a pinned enrolment, or to a replacement of one that is still in setup, never del
 token or kept policy. The Hub shows the machine as refused. While the Hub shows a set-up machine as
 refused, for any reason, it sends no data: no facts, activity, usage, chat, memory or other calls. The
 only calls are a body-free signed `GET /relay/v1/capabilities`, repeated on a backoff at most a minute
-apart, and the person's own Leave (`DELETE /relay/v1/machines/{id}`). Data calls resume once that read succeeds with a full answer, which must
-verify on a pinned enrolment. The refused state is kept in memory, so after a restart the first heartbeat
+apart (in setup too), and the person's own Leave (`DELETE /relay/v1/machines/{id}`). The Hub checks the
+refusal right before each call goes out, retries included, so a call that was waiting when the refusal
+arrived is not sent. Data calls resume only once that read returns a full answer that decodes as enrolled
+capabilities and, on a pinned enrolment, verifies; a 304 or a body that does not decode keeps the machine
+refused. The refused state is kept in memory, so after a restart the first heartbeat
 is sent before the relay can refuse again. A person confirms a real revocation by forgetting the machine
 or joining again. Unpinned enrolments still move to revoked on `token_revoked`.
 

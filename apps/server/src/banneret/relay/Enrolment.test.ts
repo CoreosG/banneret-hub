@@ -24,8 +24,10 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
@@ -2971,21 +2973,28 @@ describe("signed capabilities rollout", () => {
           signingRequired: true,
         });
         expect(yield* device.sandboxesRequired!).toBe(true);
+        // The refusal backs off (here capped at 1 s) instead of retrying at once.
+        const retries = yield* requestsDuring(relay, 500);
+        expect(retries.filter((r) => r.url === CAPABILITIES_PATH).length).toBeLessThanOrEqual(1);
         relay.intercept = undefined;
         const configured = yield* waitForState("configured");
         expect(configured.featurePolicy).toEqual(locks);
         expect(JSON.parse(yield* stateFileText)).toHaveProperty("pin");
-      }).pipe(onFreshHub()),
+      }).pipe(onFreshHub({ maxBackoffMs: 1000 })),
     ),
   );
 
-  it.live("a refused device sends no data until a capabilities check verifies", () =>
+  it.live.each([
+    ["pinned", "token_revoked"],
+    ["unsigned", "unknown_device"],
+  ] as const)("a refused %s device sends no data until a full answer decodes", ([pin, code]) =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        relay.unsigned = pin === "unsigned";
         yield* join(fake, relay);
         const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
         relay.intercept = (request) =>
-          request.headers.authorization ? relayError(401, "token_revoked") : undefined;
+          request.headers.authorization ? relayError(401, code) : undefined;
         yield* waitFor(status, (view) => view.health === "refused");
         expect(
           yield* device.signedChat("POST", "channels", { name: "x" }).pipe(Effect.flip),
@@ -3000,12 +3009,12 @@ describe("signed capabilities rollout", () => {
             body: "",
           });
         }
-        // An answer that does not verify keeps the device quiet.
+        // An answer that does not verify, or (unsigned) fails the schema, keeps the device quiet.
         relay.intercept = (request) =>
           request.url === CAPABILITIES_PATH && request.headers.authorization
-            ? { status: 200, body: "{}" }
+            ? { status: 200, body: '{"me":5}' }
             : request.headers.authorization
-              ? relayError(401, "token_revoked")
+              ? relayError(401, code)
               : undefined;
         const unverified = yield* requestsDuring(relay, 400);
         expect(unverified.every((r) => r.url === CAPABILITIES_PATH)).toBe(true);
@@ -3018,6 +3027,67 @@ describe("signed capabilities rollout", () => {
         );
       }).pipe(onFreshHub()),
     ),
+  );
+
+  it.live.each(["clock wait", "counter retry"] as const)(
+    "a call parked at the %s is not sent once the device is refused",
+    (parkAt) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const base = yield* makeBaseDir;
+          yield* join(fake, relay).pipe(Effect.provide(hubLayer(base)));
+          if (parkAt === "clock wait") {
+            // A saved mark just ahead: after the restart, every signed call first waits for it.
+            const fs = yield* FileSystem.FileSystem;
+            const file = `${base}/userdata/banneret/relays/${Enrolment.relayHash(relay.origin)}.json`;
+            const saved = JSON.parse(yield* fs.readFileString(file));
+            saved.counterMark = String(BigInt((yield* Clock.currentTimeMillis) + 2000) * 1000n);
+            yield* fs.writeFileString(file, JSON.stringify(saved));
+          }
+          const parked = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<{ status: number; body: string }>();
+          let refuse = false;
+          relay.intercept = (request) => {
+            if (request.url === "/relay/v1/facts" && refuse)
+              return relayError(401, "token_revoked");
+            if (request.url === "/relay/v1/machines" && parkAt === "counter retry") {
+              parked.resolve();
+              return release.promise;
+            }
+          };
+          yield* Effect.gen(function* () {
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const clock = yield* Clock.Clock;
+            let sleeps = 0;
+            // Only this call sees a clock far behind the mark; its first sleep is the clock wait.
+            const behind: Clock.Clock = Object.assign(Object.create(clock), {
+              currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now - 10_000),
+              sleep: (duration: Duration.Duration) =>
+                sleeps++ > 0
+                  ? clock.sleep(duration)
+                  : Effect.sync(() => parked.resolve()).pipe(
+                      Effect.andThen(Effect.promise(() => release.promise)),
+                      Effect.asVoid,
+                    ),
+            });
+            const before = relay.requests.length;
+            const call = yield* device
+              .signedGet("/relay/v1/machines")
+              .pipe(
+                parkAt === "clock wait" ? Effect.provideService(Clock.Clock, behind) : (e) => e,
+                Effect.flip,
+                Effect.forkScoped,
+              );
+            yield* Effect.promise(() => parked.promise);
+            refuse = true;
+            yield* waitFor(status, (view) => view.health === "refused");
+            release.resolve(relayError(401, "counter_reused"));
+            expect(yield* Fiber.join(call)).toMatchObject({ code: "suspended" });
+            const sent = relay.requests.slice(before).filter((r) => r.url === "/relay/v1/machines");
+            expect(sent).toHaveLength(parkAt === "clock wait" ? 0 : 1);
+          }).pipe(Effect.provide(hubLayer(base)), Effect.scoped);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
   );
 
   it.live("refuses a first pattern document that does not match the signed digest", () =>

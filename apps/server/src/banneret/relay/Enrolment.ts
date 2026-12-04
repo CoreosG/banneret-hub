@@ -1107,28 +1107,34 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     maxResponseBytes?: number,
   ): Effect.fn.Return<RelayReply, RelayCallError> {
     // Refused: no data leaves this machine. Only a body-free capabilities check (to recover) and
-    // the person's own Leave go out; credentials and policy stay.
-    if (
+    // the person's own Leave go out; credentials and policy stay. Checked again right before each
+    // send, retries included, since a refusal can land while this call waits.
+    const notRefused = Effect.suspend(() =>
       from.state === "configured" &&
       suspended === from.machineId &&
       !(method === "GET" && target === CAPABILITIES_PATH && ifNoneMatch === undefined) &&
       !(
         method === "DELETE" && target === `/relay/v1/machines/${encodeURIComponent(from.machineId)}`
       )
-    )
-      return yield* new RelayCallError({
-        status: 401,
-        code: "suspended",
-        message: "The relay refused this machine, so nothing is sent until it accepts it again.",
-        retryable: false,
-      });
+        ? Effect.fail(
+            new RelayCallError({
+              status: 401,
+              code: "suspended",
+              message:
+                "The relay refused this machine, so nothing is sent until it accepts it again.",
+              retryable: false,
+            }),
+          )
+        : Effect.void,
+    );
+    yield* notRefused;
     const policy =
       from.state === "configured" && relayBodyNeedsScan(method, target, body)
         ? yield* scannerFor(from)
         : undefined;
     const credentials = yield* loadCredentials.pipe(Effect.tapError(updateHealth));
     yield* awaitClock.pipe(Effect.tapError(updateHealth));
-    const attempt = Effect.suspend(() =>
+    const attempt = Effect.andThen(notRefused, () =>
       Effect.flatMap(nowMs(), (now) =>
         relayFetch({
           origin: from.relayOrigin,
@@ -1399,7 +1405,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       };
     }).pipe(Effect.result);
     if (Result.isFailure(outcome)) {
-      if (outcome.failure.code === "token_revoked") return 0;
+      // Unpinned: signedCall already moved to revoked. Pinned: the refusal holds, so back off.
+      if (outcome.failure.code === "token_revoked") return isPinned(from) ? nextBackoff() : 0;
       if (outcome.failure.status === 401 && outcome.failure.code === "unauthenticated") {
         return yield* reissue(from, outcome.failure);
       }
@@ -1473,8 +1480,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         if (current.state !== "configured" || secretRevision !== secretPolicy.revision())
           return false;
-        // Only a full answer lifts a refusal: a 304 proves nothing new.
-        if (reply.status === 304 && suspended === from.machineId) return false;
+        // Only a full, decoded answer lifts a refusal: a 304 or a schema-invalid body proves nothing.
+        if ((reply.status === 304 || read === undefined) && suspended === from.machineId)
+          return false;
         suspended = undefined;
         const healthChanged = health !== "healthy";
         health = "healthy";
