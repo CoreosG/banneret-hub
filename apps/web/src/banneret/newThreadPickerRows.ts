@@ -7,12 +7,26 @@ import type { CommandPaletteActionItem } from "../components/CommandPalette.logi
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  NO_PROJECT_ON,
+  notHeardFromRow,
+  useActiveWorkspaceName,
+  useGroupByMachineStore,
+  useGroupingAvailable,
+  usePickerMachines,
+  withWorkspaceDescription,
+} from "./newThreadPickerGrouping";
 import { noProjectName } from "./sidebarProjectSnapshots";
 
 export function useNoProjectRows(
   items: ReadonlyArray<CommandPaletteActionItem>,
 ): CommandPaletteActionItem[] {
   const environments = useEnvironmentIdentities();
+  const groupingOn = useGroupByMachineStore((state) => state.on);
+  const groupingAvailable = useGroupingAvailable();
+  const grouped = groupingOn && groupingAvailable;
+  const { machines: pickerMachines, now } = usePickerMachines();
+  const workspace = useActiveWorkspaceName();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { activeThread, activeDraftThread } = useHandleNewThread();
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
@@ -22,7 +36,13 @@ export function useNoProjectRows(
   const target = scratchEnvironmentId(
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
   );
-  if (home === undefined || target === null) return [...items];
+  // Rows name the workspace in place of a folder path.
+  const projects = items.map((item) =>
+    item.value.startsWith("new-thread-in:no-project")
+      ? item
+      : withWorkspaceDescription(item, workspace, !grouped),
+  );
+  if (home === undefined || target === null) return projects;
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label] as const));
   const machines = {
     primaryEnvironmentId,
@@ -41,10 +61,22 @@ export function useNoProjectRows(
     .map(({ environmentId }) =>
       row(environmentId, {
         ...plain,
-        value: `${home.value}:${environmentId}`,
+        value: `${NO_PROJECT_ON}${environmentId}`,
         run: () => startScratchThread(environmentId),
       }),
     )
     .toSorted((a, b) => String(a.title).localeCompare(String(b.title)));
-  return [...items.slice(0, at), row(target, home), ...others, ...items.slice(at + 1)];
+  // A machine not heard from leaves one quiet line at the end, and only in the grouped list.
+  const silent = grouped
+    ? pickerMachines
+        .filter((machine) => machine.silentSince !== null)
+        .map((machine) => notHeardFromRow(machine, now))
+    : [];
+  return [
+    ...projects.slice(0, at),
+    row(target, home),
+    ...others,
+    ...projects.slice(at + 1),
+    ...silent,
+  ];
 }

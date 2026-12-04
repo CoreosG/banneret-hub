@@ -269,6 +269,7 @@ import {
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
 import { useBanneretPaletteItems, useNoProjectRows } from "../banneret/workspacePaletteItems";
+import { machineSwitch } from "../banneret/newThreadPickerGrouping";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -1983,7 +1984,7 @@ function OpenCommandPaletteDialog(props: {
         group.items.filter(
           (item): item is CommandPaletteActionItem =>
             item.kind === "action" &&
-            !item.value.startsWith(NEW_THREAD_NO_PROJECT_VALUE) &&
+            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
             item.value !== addProjectAction.value,
         ),
       ).map((item) => [item.value, item] as const),
@@ -3107,7 +3108,9 @@ function OpenCommandPaletteDialog(props: {
     <span className="text-muted-foreground text-xs">
       <T>Searching messages…</T>
     </span>
-  ) : null;
+  ) : (
+    machineSwitch(currentView)
+  );
 
   return (
     <CommandPaletteContent

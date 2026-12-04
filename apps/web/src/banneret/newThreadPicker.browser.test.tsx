@@ -5,7 +5,7 @@ import "../index.css";
 import type { BanneretWorkspace } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -13,8 +13,14 @@ import { useCommandPaletteStore } from "../commandPaletteStore";
 import { CommandPalette } from "../components/CommandPalette";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
-import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentIdentities,
+  useConnectedEnvironmentIds,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import type { Project } from "../types";
+import { useGroupByMachineStore } from "./newThreadPickerGrouping";
+import { expectClickable, expectUnclipped, forEachViewport } from "./test/viewports";
 import { workspaceProjectKey } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
 
@@ -28,6 +34,7 @@ const ROOTS: Record<string, string> = {
 const state = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   startScratchThread: vi.fn(async (_environmentId: string) => undefined),
+  silent: new Set<string>(),
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
@@ -40,7 +47,9 @@ vi.mock("../hooks/useScratchProject", async (original) => ({
   useScratchProject: () => ({
     scratchEnvironmentId: () => PC,
     scratchWorkspaceRootFor: (environmentId: string | null) =>
-      environmentId === null ? null : (ROOTS[environmentId] ?? null),
+      environmentId === null || state.silent.has(environmentId)
+        ? null
+        : (ROOTS[environmentId] ?? null),
     startScratchThread: state.startScratchThread,
     openScratchProject: vi.fn(async () => null),
   }),
@@ -91,14 +100,23 @@ const company: BanneretWorkspace = {
   updatedAt: "2026-11-26T10:00:00.000Z",
 };
 
-async function openPicker(activeId: string | null) {
+const GROUP_KEY = "banneret:new-thread-picker:group-by-machine";
+
+async function openPicker(
+  activeId: string | null,
+  options: { readonly linked?: boolean; readonly silent?: boolean } = {},
+) {
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
+  localStorage.removeItem(GROUP_KEY);
+  useGroupByMachineStore.setState({ on: false });
+  state.silent = new Set(options.silent ? [MAC] : []);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue(options.silent ? [PC] : [PC, MAC]);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   useWorkspacesStore.setState({ byEnvironment: { [PC]: [company] }, local: [], activeId });
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(PC);
   vi.mocked(useEnvironmentIdentities).mockReturnValue([
     { environmentId: PC, label: "Workstation" },
-    { environmentId: MAC, label: "Laptop" },
+    ...(options.linked === false ? [] : [{ environmentId: MAC, label: "Laptop" }]),
   ]);
   state.projects = [pcHome, pcLegacy, macHome, personalApp, clientPortal, claimedFolder];
   state.startScratchThread.mockClear();
@@ -161,3 +179,106 @@ describe("New thread picker", () => {
     await vi.waitFor(() => expect(state.startScratchThread).toHaveBeenCalledWith(PC));
   });
 });
+
+const groupSwitch = () => page.getByRole("switch", { name: "Group by machine" });
+const headings = () =>
+  [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent ?? "");
+
+describe("New thread picker, grouped by machine", () => {
+  it("shows the switch only while another machine is linked, off by default", async () => {
+    {
+      await using _picker = await openPicker(null, { linked: false });
+      await expect.element(row("Personal app")).toBeVisible();
+      await expect.element(groupSwitch()).not.toBeInTheDocument();
+    }
+    await using _picker = await openPicker(null);
+    await expect.element(groupSwitch()).toBeVisible();
+    await expect.element(groupSwitch()).not.toBeChecked();
+    await expect.element(row("Personal app")).toBeVisible();
+    // Flat: the rows name the workspace, never a folder path.
+    expect(headings().find((text) => text.includes("Personal app"))).toMatch(
+      /Personal app.*Personal/,
+    );
+    expect(headings().join("\n")).not.toMatch(/C:|\/Users/);
+  });
+
+  it("groups by machine with the switch or Alt+G, and remembers the choice", async () => {
+    await using _picker = await openPicker("company");
+    await groupSwitch().click();
+    await expect.element(groupSwitch()).toBeChecked();
+    expect(localStorage.getItem(GROUP_KEY)).toBe("1");
+    await expect.element(page.getByText("Workstation", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Laptop", { exact: true })).toBeVisible();
+    expect(headings().find((text) => text.includes("Client portal"))).toMatch(/Company/);
+
+    await page.getByPlaceholder("Search...").click();
+    await userEvent.keyboard("{Alt>}g{/Alt}");
+    await expect.element(groupSwitch()).not.toBeChecked();
+    expect(localStorage.getItem(GROUP_KEY)).toBeNull();
+    await userEvent.keyboard("{Alt>}g{/Alt}");
+    await expect.element(groupSwitch()).toBeChecked();
+  });
+
+  it("starts the grouped list with this machine, and numbers projects only", async () => {
+    await using _picker = await openPicker(null);
+    await groupSwitch().click();
+    const options = headings();
+    expect(options[0]).toMatch(/^No project · Workstation/);
+    const laptop = options.findIndex((text) => text.startsWith("No project · Laptop"));
+    expect(laptop).toBeGreaterThan(0);
+    // Numbered shortcuts follow the shown order, so the first project comes before the next machine.
+    expect(options.findIndex((text) => text.includes("Personal app"))).toBeLessThan(laptop);
+  });
+
+  it("keeps only the groups a search matches while grouped", async () => {
+    await using _picker = await openPicker("company");
+    await groupSwitch().click();
+    await page.getByPlaceholder("Search...").fill("client");
+    await expect.element(row("Client portal")).toBeVisible();
+    await expect.element(page.getByText("Workstation", { exact: true })).not.toBeInTheDocument();
+    await expect.element(row("No project · Laptop")).not.toBeInTheDocument();
+  });
+
+  it("gives a machine not heard from one line at the end, and hides it in a search", async () => {
+    await using _picker = await openPicker(null, { silent: true });
+    await groupSwitch().click();
+    await expect.element(page.getByText(/Not heard from for/)).toBeVisible();
+    await expect
+      .element(page.getByText("Its projects show here again when it reconnects."))
+      .toBeVisible();
+    await expect.element(row("No project · Laptop")).not.toBeInTheDocument();
+    await expect.element(row("Client portal")).not.toBeInTheDocument();
+    await page.getByPlaceholder("Search...").fill("personal");
+    await expect.element(page.getByText(/Not heard from for/)).not.toBeInTheDocument();
+  });
+});
+
+forEachViewport("the New thread picker, grouped by machine, fits", async (at) => {
+  await using _picker = await openPicker(null, { silent: true });
+  await groupSwitch().click();
+  await expect.element(page.getByText(/Not heard from for/)).toBeVisible();
+  await expect.element(row("Personal app")).toBeVisible();
+  const dialog = page.getByRole("dialog").element();
+  await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+  expectUnclipped(dialog, "picker");
+  expectUnclipped(page.getByText(/Not heard from for/).element(), "not heard from line");
+  expectClickable(groupSwitch().element(), "Group by machine switch");
+  // The dialog keeps its CSS size, as every palette does, and never grows with the window.
+  expect(dialog.getBoundingClientRect().height).toBeLessThanOrEqual(560);
+  expect(dialog.getBoundingClientRect().width).toBeLessThanOrEqual(640);
+  await at.screenshot();
+});
+
+forEachViewport(
+  "the New thread picker, grouped, with every machine answering, fits",
+  async (at) => {
+    await using _picker = await openPicker(null);
+    await groupSwitch().click();
+    await expect.element(row("No project · Laptop")).toBeVisible();
+    const dialog = page.getByRole("dialog").element();
+    await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+    expectUnclipped(dialog, "picker");
+    expectClickable(groupSwitch().element(), "Group by machine switch");
+    await at.screenshot();
+  },
+);
