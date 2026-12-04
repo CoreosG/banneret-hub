@@ -4,9 +4,12 @@ import { it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  type MilestoneEvent,
+  MilestoneId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -18,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -29,6 +33,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
   ThreadManagementService,
@@ -42,6 +47,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { makeAgentWorkspaceThreads, scopedThreads } from "./agentWorkspaceThreads.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
+import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { put } from "./Workspaces.ts";
 
@@ -57,6 +63,7 @@ const environmentId = EnvironmentId.make("local");
 const personalThread = ThreadId.make("personal");
 const companyThread = ThreadId.make("company");
 const orchestrator = ThreadId.make("orchestrator");
+const peerThread = ThreadId.make("peer-work");
 
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "cross-workspace-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -92,10 +99,13 @@ const orchestratorCaller = caller({
   },
 });
 
-const shells = [personalThread, companyThread, orchestrator].map((id) => ({
+const shells = [personalThread, companyThread, orchestrator, peerThread].map((id) => ({
   ...liveThreadShell(id),
   projectId: scratch,
+  ...(id === peerThread ? { linkOrigin: { sessionId: "peer", label: "Peer" } } : {}),
 }));
+const peer = (access: "full-access" | "approval-required") =>
+  caller({ client: { sessionId: "peer", label: "Peer", linked: true, access } });
 const threadMocks = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
@@ -252,6 +262,163 @@ it.effect("searches only threads the caller can reach", () =>
       companyThread,
     ]);
     expect(yield* found(outsideAgent)).not.toContain(companyThread);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+const searchHit = (threadId: ThreadId, source: "title" | "user") => ({
+  threadId,
+  projectId: scratch,
+  title: threadId,
+  source,
+});
+const searchMatch = (threadId: ThreadId) => ({
+  threadId,
+  projectId: scratch,
+  source: "user" as const,
+  snippet: `about ${threadId}`,
+  messageCreatedAt: null,
+});
+/** Search and milestones as an MCP caller sees them, over the same thread mocks. */
+const scopedServices = Layer.build(
+  scopedMilestoneHub.pipe(
+    Layer.provideMerge(scopedThreads),
+    Layer.provide(threadMocks),
+    Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+    Layer.provide(
+      Layer.mock(ThreadSearch)({
+        searchThreads: () =>
+          Effect.succeed({
+            matches: [
+              searchHit(companyThread, "title"),
+              searchHit(personalThread, "title"),
+              searchHit(peerThread, "title"),
+              searchHit(companyThread, "user"),
+            ],
+          }),
+        search: ({ limit }) =>
+          Effect.succeed({
+            // Out-of-reach hits first: they must not use up the caller's limit.
+            matches: [companyThread, companyThread, peerThread, personalThread]
+              .map(searchMatch)
+              .slice(0, limit),
+          }),
+      }),
+    ),
+    Layer.provide(MilestoneHub.layer),
+  ),
+);
+
+it.effect("lets a peer link discover only its own link's threads, at any access", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    const context = yield* scopedServices;
+    const threads = Context.get(context, ThreadManagementService);
+    const search = Context.get(context, ThreadSearch);
+    const discovered = (scope: McpInvocationScope) =>
+      Effect.gen(function* () {
+        const titled = yield* search.searchThreads({ query: "work", projectId: scratch });
+        const messages = yield* search.search({ query: "work", limit: 1 });
+        const listed = yield* threads.listProjectThreads({ includeSubagents: false });
+        return {
+          search: titled.matches.map((match) => match.threadId),
+          messages: messages.matches.map((match) => match.threadId),
+          listed: listed.map((thread) => thread.id),
+        };
+      }).pipe(Effect.provideService(McpInvocationContext, scope));
+    const own = { search: [peerThread], messages: [peerThread], listed: [peerThread] };
+    expect(yield* discovered(peer("full-access"))).toEqual(own);
+    expect(yield* discovered(peer("approval-required"))).toEqual(own);
+    // A Full access link still reaches a thread it names, as before.
+    expect(yield* reach(peer("full-access"))).toEqual({ ...all, company: false });
+    expect(yield* reach(peer("approval-required"))).toEqual(none);
+    // Local callers keep their workspace; a granted orchestrator and the CLI reach every one.
+    expect((yield* discovered(orchestratorCaller)).search).toEqual([personalThread, peerThread]);
+    expect((yield* discovered(cli)).search).toEqual([
+      companyThread,
+      personalThread,
+      peerThread,
+      companyThread,
+    ]);
+    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    expect((yield* discovered(orchestratorCaller)).listed).toEqual([
+      personalThread,
+      companyThread,
+      orchestrator,
+      peerThread,
+    ]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+const settled = (threadId: ThreadId, parentThreadId: ThreadId | null = null): MilestoneEvent => ({
+  id: MilestoneId.make(`settled:${threadId}:${parentThreadId}`),
+  type: "thread.run_settled",
+  occurredAt: "2026-12-01T00:00:00.000Z",
+  projectId: scratch,
+  threadId,
+  parentThreadId,
+  actor: { type: "agent" },
+  isSubagentChild: parentThreadId !== null,
+  runId: RunId.make(`run:${threadId}`),
+  outcome: "completed",
+});
+const workflowEnded: MilestoneEvent = {
+  id: MilestoneId.make("workflow"),
+  type: "workflow.run_ended",
+  occurredAt: "2026-12-01T00:00:00.000Z",
+  projectId: null,
+  threadId: null,
+  parentThreadId: null,
+  actor: { type: "system" },
+  isSubagentChild: false,
+  workflowRunId: "run",
+  workflow: "review",
+  runTitle: "Review",
+  parentWorkflowRunId: null,
+  outcome: "completed",
+  detail: null,
+};
+const milestones = [
+  settled(companyThread),
+  settled(personalThread),
+  settled(peerThread),
+  // A visible thread under a parent the caller cannot see still names that parent.
+  settled(peerThread, companyThread),
+  workflowEnded,
+];
+
+it.effect("shows outside clients milestones only for threads they may discover", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const hub = Context.get(yield* scopedServices, MilestoneHub.MilestoneHub);
+    const following = (scope: McpInvocationScope) =>
+      hub
+        .follow({ cursor: null, filter: { includeSubagentChildren: true } })
+        .pipe(Effect.provideService(McpInvocationContext, scope));
+    // Streams are read after their request ends, as a webhook's are.
+    const peerStream = yield* following(peer("full-access"));
+    const localStream = yield* following(orchestratorCaller);
+    const { cursor } = yield* hub.read({ cursor: null, limit: 10 });
+    yield* Effect.forEach(milestones, hub.publish, { discard: true });
+    const polled = (scope?: McpInvocationScope) => {
+      const read = hub.read({ cursor, limit: 10, filter: { includeSubagentChildren: true } });
+      return (scope ? read.pipe(Effect.provideService(McpInvocationContext, scope)) : read).pipe(
+        Effect.map((page) => page.events.map(({ event }) => event.id)),
+      );
+    };
+    const shown = (stream: typeof peerStream) =>
+      Stream.runCollect(Stream.take(stream.items, milestones.length)).pipe(
+        Effect.map((items) =>
+          [...items].flatMap((item) => (item._tag === "Milestone" ? [item.event.id] : [])),
+        ),
+      );
+    const [company, personal, peerWork, peerChild, workflow] = milestones.map((m) => m.id);
+    expect(yield* polled(peer("full-access"))).toEqual([peerWork]);
+    expect(yield* polled(peer("approval-required"))).toEqual([peerWork]);
+    expect(yield* shown(peerStream)).toEqual([peerWork]);
+    expect(yield* polled(orchestratorCaller)).toEqual([personal, peerWork, workflow]);
+    expect(yield* shown(localStream)).toEqual([personal, peerWork, workflow]);
+    expect(yield* polled(cli)).toEqual([company, personal, peerWork, peerChild, workflow]);
+    expect(yield* polled()).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
