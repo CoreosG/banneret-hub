@@ -1,3 +1,4 @@
+import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
@@ -821,6 +822,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       (workspace) => workspace.id === id && workspace.deleted !== true,
     );
     const workspace: BanneretWorkspace = {
+      ...(existing && withWorkspaceClaims(existing, new Map(), now)),
       id,
       name: existing?.name ?? displayName,
       kind: "enterprise",
@@ -844,7 +846,20 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     yield* beforeWrite("workspace");
     yield* withWorkspaces(
       Workspaces.put({
-        workspaces: [{ ...existing, projectKeys: [], deleted: true, updatedAt: now }],
+        workspaces: [
+          {
+            ...withWorkspaceClaims(
+              existing,
+              new Map(
+                Object.keys(existing.projectClaims ?? {})
+                  .concat(existing.projectKeys)
+                  .map((key) => [key, true]),
+              ),
+              now,
+            ),
+            deleted: true,
+          },
+        ],
       }),
     );
   });

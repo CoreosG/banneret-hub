@@ -18,14 +18,10 @@ const describeNotification = (
   const workspaces = resolveWorkspaces(local, ...Object.values(byEnvironment));
   const project = readProject({ environmentId: thread.environmentId, projectId: thread.projectId });
   const ready = Object.hasOwn(byEnvironment, thread.environmentId);
-  const knownOwner = thread.source?.scratchWorkspaceId;
   if (
     project &&
-    (ready ||
-      (knownOwner != null && workspaces.some((workspace) => workspace.id === knownOwner))) &&
-    (!isWorkspaceScratch(project) ||
-      knownOwner !== undefined ||
-      Object.hasOwn(owners, thread.environmentId)) &&
+    ready &&
+    (!isWorkspaceScratch(project) || Object.hasOwn(owners, thread.environmentId)) &&
     workspaceIdForThread(thread, project, workspaces, owners) ===
       effectiveWorkspaceId(activeId, workspaces)
   )

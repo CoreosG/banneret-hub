@@ -1,9 +1,10 @@
 import { useScratchOwners } from "./scratchOwnership";
-import { isWorkspaceScratch, workspaceIdForThread } from "./workspaces.logic";
+import { workspaceIdForThread } from "./workspaces.logic";
 // Banneret Hub: what the thread menu adds to T3's: Move to…, and the orchestrator roles. The sidebar,
 // the chat header and the command palette all build their menu from here, so each shows the same
 // items. An orchestrator is designated per person in each workspace, Personal included.
 import {
+  AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   type ContextMenuItem,
@@ -34,7 +35,7 @@ import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchest
 import { moveGroups } from "./threadMove.logic";
 import { moveSubmenu, type MoveMenuEntry } from "./threadMoveMenu";
 import { askQuestion, planThreadMove, startThreadMove } from "./threadMoveStore";
-import { resolveWorkspaces, workspaceIdForProject } from "./workspaces.logic";
+import { isWorkspaceScratch, resolveWorkspaces, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspacesStore } from "./workspacesStore";
 
 type MenuId = `banneret-${string}`;
@@ -166,6 +167,7 @@ export function banneretThreadMenu(
     workspaces,
     useScratchOwners.getState().byEnvironment,
   );
+  if (sourceWorkspace === undefined) return null;
   const groups = !readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")
     ? []
     : moveGroups({
@@ -189,12 +191,10 @@ export function banneretThreadMenu(
     const sourceIsScratch = isWorkspaceScratch(project);
     const addDestination = (target: Project | null) => {
       const projectTarget = target && isWorkspaceScratch(target) ? null : target;
+      const destinationWorkspace = projectTarget ? workspaceOf(projectTarget) : sourceWorkspace;
       if (
-        !readFeature(
-          group.environmentId,
-          projectTarget ? workspaceOf(projectTarget) : sourceWorkspace,
-          "threadTransfer",
-        )
+        destinationWorkspace === undefined ||
+        !readFeature(group.environmentId, destinationWorkspace, "threadTransfer")
       )
         return;
       const projectId = projectTarget?.id ?? null;
@@ -220,15 +220,46 @@ export function banneretThreadMenu(
         ...(reason ? { reason } : {}),
       });
     };
-    addDestination(group.scratch ?? null);
+    // A thread in an earlier scratch root can still move into the home.
+    if (
+      !sameMachine ||
+      !sourceIsScratch ||
+      workspaces.length === 0 ||
+      group.scratch?.id !== project.id
+    )
+      addDestination(group.scratch ?? null);
     for (const workspace of group.workspaces) {
+      const id =
+        `banneret-move-workspace:${group.environmentId}:${workspace.id ?? "personal"}` as const;
+      const here = sameMachine && workspace.id === sourceWorkspace;
+      const reason = !sameMachine
+        ? "Different machine"
+        : (sourceWorkspace !== null || workspace.id !== null) &&
+            !readEnvironmentScope(ref.environmentId, AuthEnvironmentMaintainScope)
+          ? "Workspace access required"
+          : undefined;
+      const enabled = readFeature(group.environmentId, workspace.id, "threadTransfer");
+      if (enabled && !here && !reason) {
+        actions.set(id, () =>
+          startThreadMove(ref, {
+            projectId: null,
+            label: workspace.name,
+            destinationWorkspace: {
+              environmentId: group.environmentId,
+              workspaceId: workspace.id ?? "personal",
+            },
+          }),
+        );
+      }
       places.push({
-        id: `banneret-move-workspace:${group.environmentId}:${workspace.id ?? ""}`,
+        id,
         label: workspace.name,
         machine: group.name,
-        header: true,
         workspaceHeader: true,
-        disabled: true,
+        ...(!enabled ? { header: true } : {}),
+        disabled: here || !enabled || reason !== undefined,
+        ...(here && sourceIsScratch ? { checked: true } : {}),
+        ...(reason ? { reason } : {}),
       });
       workspace.projects.forEach(addDestination);
     }

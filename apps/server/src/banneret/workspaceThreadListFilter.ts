@@ -1,13 +1,11 @@
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-  scratchThreadWorkspaceId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import * as Option from "effect/Option";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import type { ProjectService } from "../project/ProjectService.ts";
-import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { ownersByKey } from "./relay/Facts.ts";
+import { resolveThreadWorkspace } from "./plugins/workspace.ts";
 import { readScratchOwners } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
@@ -16,6 +14,7 @@ type ThreadProject = { readonly id: ThreadId; readonly projectId: ProjectId };
 export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
   const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
   const folders = yield* ManagedProjectFolders;
+  const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
   return Effect.fn("Banneret.filterWorkspaceThreadList")(function* <T extends ThreadProject>(
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
@@ -26,7 +25,11 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
     if (caller === null) return [];
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
     if (workspaces.length === 0) return threads;
-    const scratchOwners = yield* readScratchOwners.pipe(Effect.provideContext(state));
+    // Unknown ownership hides every No project thread, and gives a No project caller nothing.
+    const scratchOwners = yield* readScratchOwners.pipe(
+      Effect.provideContext(state),
+      Effect.option,
+    );
     const projectOwners = ownersByKey(workspaces);
     const byId = new Map((yield* projects.listShells()).map((project) => [project.id, project]));
     const memberships = yield* Effect.forEach(
@@ -34,22 +37,33 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
       (id) =>
         Effect.gen(function* () {
           const project = byId.get(id);
-          const scratch =
-            project?.legacyScratch || (yield* folders.isScratchProject(id));
-          return [
-            id,
-            { scratch, owner: project ? ownerOf(projectOwners, project, environmentId) : null },
-          ] as const;
+          const scratch = project?.legacyScratch || (yield* folders.isScratchProject(id));
+          const resolved =
+            project && !scratch && enrichment
+              ? {
+                  ...project,
+                  repositoryIdentity: yield* enrichment.readRepositoryIdentity(
+                    project.workspaceRoot,
+                  ),
+                }
+              : project;
+          return [id, { scratch, project: resolved }] as const;
         }),
     );
     const membership = new Map(memberships);
     const workspaceOf = (thread: ThreadProject) => {
       const project = membership.get(thread.projectId);
-      return project?.scratch
-        ? scratchThreadWorkspaceId(scratchOwners, thread.id, workspaces)
-        : !project || project.owner === null
-          ? undefined
-          : (project.owner?.id ?? null);
+      if (project?.scratch && Option.isNone(scratchOwners)) return undefined;
+      const owner = resolveThreadWorkspace(
+        thread.id,
+        project?.project,
+        Boolean(project?.scratch),
+        workspaces,
+        projectOwners,
+        Option.getOrElse(scratchOwners, () => ({})),
+        environmentId,
+      );
+      return owner === null ? undefined : (owner?.id ?? null);
     };
     const callerWorkspace = caller ? workspaceOf(caller) : null;
     return callerWorkspace === undefined

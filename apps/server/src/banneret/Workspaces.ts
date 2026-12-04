@@ -3,10 +3,14 @@
 import {
   BANNERET_WORKSPACES_WS_METHODS,
   BanneretWorkspaceList,
+  type BanneretWorkspace,
   mergeBanneretWorkspaces,
+  withWorkspaceClaims,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -67,6 +71,45 @@ export const put = Effect.fn("BanneretWorkspaces.put")(function* (input: Bannere
     }),
   );
 });
+
+/** Reserve the folder before publishing its project shell. A failed create releases the claim. */
+export const withProjectFolderClaim = <A, E, R>(
+  workspaceId: string,
+  projectKey: string,
+  validate: (workspaces: readonly BanneretWorkspace[]) => Effect.Effect<void, E, R>,
+  create: Effect.Effect<A, E, R>,
+  projectMissing: Effect.Effect<boolean, never, R>,
+) =>
+  fileLock.withPermits(1)(
+    Effect.gen(function* () {
+      const file = yield* workspacesFilePath;
+      const workspaces = yield* readFile(file);
+      yield* validate(workspaces);
+      const workspace = workspaces.find((entry) => entry.id === workspaceId && !entry.deleted);
+      if (!workspace || workspace.projectKeys.includes(projectKey)) return yield* create;
+      const previous = DateTime.make(workspace.updatedAt);
+      const now = yield* DateTime.now;
+      const updatedAt = DateTime.formatIso(
+        Option.isSome(previous) && DateTime.isLessThanOrEqualTo(now, previous.value)
+          ? DateTime.add(previous.value, { milliseconds: 1 })
+          : now,
+      );
+      const next = workspaces.map((entry) =>
+        entry === workspace
+          ? withWorkspaceClaims(entry, new Map([[projectKey, false]]), updatedAt)
+          : entry,
+      );
+      return yield* writeFile(file, next).pipe(
+        Effect.andThen(create),
+        Effect.onError(() =>
+          Effect.flatMap(projectMissing, (missing) =>
+            missing ? writeFile(file, workspaces) : Effect.void,
+          ),
+        ),
+        Effect.uninterruptible,
+      );
+    }),
+  );
 
 export const rpcHandlers = {
   [BANNERET_WORKSPACES_WS_METHODS.list]: () => list(),

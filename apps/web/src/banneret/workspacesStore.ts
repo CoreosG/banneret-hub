@@ -128,7 +128,7 @@ export function useWorkspaces(): BanneretWorkspace[] {
   return resolveWorkspaces(local, ...Object.values(byEnvironment));
 }
 
-/** Whether the workspaces of this environment are known (answered, or known not to). */
+/** Whether this environment has answered with its workspaces; a failed or timed-out read does not count. */
 export function useWorkspacesLoaded(environmentId: EnvironmentId | null): boolean {
   return useWorkspacesStore((state) =>
     environmentId === null ? false : Object.hasOwn(state.byEnvironment, environmentId),
@@ -147,12 +147,8 @@ function storeEnvironmentCopy(
 /** Reads one environment's copy, then sends it whatever it is missing. */
 export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId) {
   const listed = await workspacesRpc.list(environmentId);
-  if (listed === null) {
-    if (!Object.hasOwn(useWorkspacesStore.getState().byEnvironment, environmentId)) {
-      storeEnvironmentCopy(environmentId, []);
-    }
-    return;
-  }
+  // No answer keeps the last copy, or none: its threads wait rather than fall into Personal.
+  if (listed === null) return;
   storeEnvironmentCopy(environmentId, listed.workspaces);
   const merged = mergeBanneretWorkspaces(...allCopies(useWorkspacesStore.getState()));
   const stale = staleOnEnvironment(merged, listed.workspaces);

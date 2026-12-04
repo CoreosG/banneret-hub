@@ -7,6 +7,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   hasProviderIntegration,
+  workspaceOwnersByKey,
   type BanneretWorkspace,
   ManagedPolicyDocument,
   type OrchestrationProjectShell,
@@ -142,19 +143,10 @@ export class BanneretFacts extends Context.Service<
   }
 >()("t3/banneret/relay/Facts/BanneretFacts") {}
 
-const newestFirst = (a: BanneretWorkspace, b: BanneretWorkspace) =>
-  a.updatedAt === b.updatedAt ? a.id.localeCompare(b.id) : a.updatedAt > b.updatedAt ? -1 : 1;
+export const ownersByKey = workspaceOwnersByKey;
 
-/** Each project key's workspace: the newest live workspace that claims it, as the web's `resolveWorkspaces`. */
-export const ownersByKey = (workspaces: ReadonlyArray<BanneretWorkspace>) => {
-  const owner = new Map<string, BanneretWorkspace>();
-  for (const workspace of workspaces
-    .filter((candidate) => candidate.deleted !== true)
-    .toSorted(newestFirst)) {
-    for (const key of workspace.projectKeys) if (!owner.has(key)) owner.set(key, workspace);
-  }
-  return owner;
-};
+export const projectPathKey = (environmentId: string, root: string) =>
+  `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
 /** The one workspace a project belongs to, undefined when unclaimed, null when its keys name different workspaces. */
 export const ownerOf = (
@@ -164,7 +156,7 @@ export const ownerOf = (
 ) => {
   const identity = project.repositoryIdentity ?? null;
   const keys = [
-    `path:${environmentId}:${normalizeProjectPathForComparison(project.workspaceRoot)}`,
+    projectPathKey(environmentId, project.workspaceRoot),
     ...(identity === null ? [] : [`repo:${repositoryGroupingKeyOf(identity)}`]),
   ];
   const owners = new Set(keys.flatMap((key) => owner.get(key) ?? []));

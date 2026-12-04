@@ -23,6 +23,7 @@ const thread = (id: string, projectId: string, title = id) => ({
   archivedAt: null,
   settledAt: null,
   settledOverride: null,
+  source: { scratchWorkspaceId: null },
 });
 const project = (id: string, title: string, root: string, extra = {}) => ({
   environmentId: env,
@@ -132,9 +133,26 @@ describe("the thread menu's Banneret items", () => {
     },
   );
 
-  it("checks and disables No project for a thread already there", () => {
+  it("lists workspace destinations even when they have no projects on the machine", () => {
+    useWorkspacesStore.setState((state) => ({
+      local: [
+        ...state.local,
+        {
+          id: "studio",
+          name: "Studio",
+          kind: "solo",
+          projectKeys: [],
+          updatedAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+    }));
     const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
-    expect(find(moveTo.children!, "No project")).toMatchObject({ disabled: true, checked: true });
+    expect(find(moveTo.children!, "Studio")).toMatchObject({ disabled: false });
+  });
+
+  it("checks and disables the current No project workspace", () => {
+    const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
+    expect(find(moveTo.children!, "Personal")).toMatchObject({ disabled: true, checked: true });
   });
 
   it("moves a thread from an earlier scratch root the server flags into the No project home", async () => {

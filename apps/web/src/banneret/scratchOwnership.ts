@@ -23,10 +23,19 @@ export const useScratchOwners = create<{
   byEnvironment: Readonly<Record<string, ScratchOwners>>;
 }>(() => ({ byEnvironment: {} }));
 
-export const subscribeScratchOwners = (environmentId: EnvironmentId) =>
-  appAtomRegistry.subscribe(
+export function subscribeScratchOwners(environmentId: EnvironmentId) {
+  const forget = () =>
+    useScratchOwners.setState((state) => {
+      if (!Object.hasOwn(state.byEnvironment, environmentId)) return state;
+      const byEnvironment = { ...state.byEnvironment };
+      delete byEnvironment[environmentId];
+      return { byEnvironment };
+    });
+  const unsubscribe = appAtomRegistry.subscribe(
     changes({ environmentId, input: {} }),
     (result) => {
+      // A lost stream drops the snapshot so its threads wait again; a first load keeps the last one.
+      if (AsyncResult.isFailure(result)) return forget();
       if (!AsyncResult.isSuccess(result)) return;
       useScratchOwners.setState((state) => ({
         byEnvironment: { ...state.byEnvironment, [environmentId]: result.value },
@@ -34,6 +43,11 @@ export const subscribeScratchOwners = (environmentId: EnvironmentId) =>
     },
     { immediate: true },
   );
+  return () => {
+    unsubscribe();
+    forget();
+  };
+}
 
 function activeWorkspaceId() {
   const { local, byEnvironment, activeId } = useWorkspacesStore.getState();

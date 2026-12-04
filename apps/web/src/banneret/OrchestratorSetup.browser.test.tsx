@@ -221,6 +221,8 @@ function someThreads() {
     archivedAt: null,
     settledAt: null,
     settledOverride: null,
+    // Personal, so the thread waits for no workspace list from its machine.
+    source: { scratchWorkspaceId: null },
   });
   vi.mocked(readThreadShells).mockReturnValue([
     shell("a", "Plan the weekly menu"),

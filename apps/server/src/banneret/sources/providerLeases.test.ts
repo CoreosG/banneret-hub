@@ -38,6 +38,7 @@ import { BanneretAgentRelays } from "../agents/AgentRelays.ts";
 import * as AgentHandlers from "../agents/handlers.ts";
 import { AgentToolkit } from "../agents/tools.ts";
 import { rpcHandlers, LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
+import { requireNoThreadLease } from "../lease/ThreadLeaseOwnership.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { pluginSource, setLevel, toolkitSource } from "../plugins/levels.ts";
 import { readIntents } from "./handoffIntents.ts";
@@ -1050,6 +1051,30 @@ describe("linking a thread to the task its agent claimed", () => {
     ),
   );
 
+  it.live("drops the thread's hold when a claimed answer reads back as someone else's", () =>
+    run(
+      "provider-claim-read-conflict",
+      Effect.gen(function* () {
+        const { company, threadId } = yield* setUp("provider-claim-read-conflict");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
+        const owner = yield* ProviderLeases.externalTasks(ORIGIN);
+        if (!owner || "off" in owner) return yield* Effect.die("Expected a company task source.");
+        company.state.afterClaim = () => {
+          company.state.cards[0]!.lease = {
+            holder: { id: "second-member", login: "second-member" },
+            state: "active",
+          };
+        };
+        expect(
+          yield* ProviderLeases.callTaskWrite(ORIGIN, owner.source, threadId, "tasks_claim", {
+            taskId: "T1",
+          }),
+        ).toEqual({ status: "conflict" });
+        yield* requireNoThreadLease(threadId);
+      }),
+    ),
+  );
+
   it.live("follows the source's own claim and release answers, and nothing else", () =>
     run(
       "provider-link",
@@ -1066,7 +1091,7 @@ describe("linking a thread to the task its agent claimed", () => {
           displayKey: "PLAT-7",
           title: "Linked by the person",
         };
-        const { company, t, links } = yield* setUp("provider-link", [mine]);
+        const { company, t, links, threadId } = yield* setUp("provider-link", [mine]);
         // A source that calls its claim a read still goes through approval.
         company.state.readOnlyClaim = true;
         const keys = () => links.map((link) => link.key);
@@ -1113,12 +1138,21 @@ describe("linking a thread to the task its agent claimed", () => {
         yield* release("T2");
         expect(keys()).toEqual(["PLAT-7"]);
 
+        // Releases and a lost claim left nothing that would hold the thread in its workspace.
+        yield* requireNoThreadLease(threadId);
         // A reference a thread cannot keep is said in the tool's own answer.
         company.state.cards[1]!.task.ref.url = "jira:PLAT-2";
         expect(yield* call("tasks_claim", { taskId: "T2" })).toContain(
           "Banneret Hub did not link this chat to the Example gateway task",
         );
         expect(keys()).toEqual(["PLAT-7"]);
+        // Without the link the claim still holds the thread: a workspace move waits for release.
+        expect(yield* Effect.flip(requireNoThreadLease(threadId))).toHaveProperty(
+          "message",
+          "Release the task first",
+        );
+        yield* release("T2");
+        yield* requireNoThreadLease(threadId);
       }),
       "named",
     ),

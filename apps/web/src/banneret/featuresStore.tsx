@@ -194,7 +194,7 @@ export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: stri
   );
   const workspaces = useWorkspaces();
   return project && !isWorkspaceScratch(project)
-    ? workspaceIdForProject(project, workspaces)
+    ? (workspaceIdForProject(project, workspaces) ?? null)
     : fallback;
 }
 
@@ -239,7 +239,8 @@ function closeUnavailablePanels(id: EnvironmentId) {
         ? readProject({ environmentId: id, projectId: thread.projectId })
         : null;
       const workspace = project ? workspaceIdForProject(project, workspaces) : active;
-      if (!readFeature(id, workspace, "portsPanel")) panels.closeSurface(ref, surface.id);
+      if (workspace === undefined || !readFeature(id, workspace, "portsPanel"))
+        panels.closeSurface(ref, surface.id);
     }
   }
 }
