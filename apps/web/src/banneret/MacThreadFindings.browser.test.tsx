@@ -589,7 +589,7 @@ async function sendNewNoProjectDraft({
       await act(() => setActiveWorkspace("company"));
     }
     await act(() => openCommandPalette({ open: "new-thread-in" }));
-    await page.getByRole("option", { name: /^No project(?! [·(])(?:$| )/ }).click();
+    await page.getByRole("option", { name: /^No project · Render scenarios(?:$| )/ }).click();
     await vi.waitFor(() => expect(router.state.location.pathname).toMatch(/^\/draft\//));
     await expect.element(question()).toBeVisible();
     if (company) {
@@ -1643,7 +1643,7 @@ it.each([
   const projectId =
     target === "No project" ? scratch : target === "No project (project)" ? prior : other;
   const fromSidebar = entry === "sidebar button" || entry === "project menu";
-  // The sidebar names a No project folder after its machine.
+  // The sidebar and the New thread picker name No project after its machine.
   const folder = target === "No project" ? "No project · Render scenarios" : target;
   const thread = {
     ...threadWithHistory("Prior tab", 1),
@@ -1721,7 +1721,7 @@ it.each([
       await act(() => openCommandPalette({ query: `New thread in ${target}` }));
       await page
         .getByRole("option", {
-          name: new RegExp(`^New thread in ${target}(?! [·(])(?:$| )`),
+          name: new RegExp(`^New thread in ${folder}(?! [·(])(?:$| )`),
         })
         .click();
       break;
@@ -1732,7 +1732,7 @@ it.each([
           name:
             target === "No project (project)"
               ? /No project \(project\)/
-              : new RegExp(`^${target}(?! [·(])(?:$| )`),
+              : new RegExp(`^${folder}(?! [·(])(?:$| )`),
         })
         .click();
       break;
