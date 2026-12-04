@@ -5,15 +5,25 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { CallApproval, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthEnvironmentMaintainScope,
+  type CallApproval,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { ArrowLeftRightIcon, KeyRoundIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toastManager } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject, useQuietThreadShell } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
+import { useConnectedEnvironmentIds } from "../state/environments";
+import { useEnvironmentsWithScope } from "../state/session";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspaces } from "./workspacesStore";
 import { workspaceRelayFeed } from "./composerAccess";
@@ -56,7 +66,12 @@ function usePlace(environmentId: EnvironmentId, projectId: ProjectId | null) {
   };
 }
 
-function MoveDetails(props: { environmentId: EnvironmentId; call: CallApproval; move: MoveArgs }) {
+function MoveDetails(props: {
+  environmentId: EnvironmentId;
+  call: CallApproval;
+  move: MoveArgs;
+  title: ReactNode;
+}) {
   const moved = (props.move.threadId ?? props.call.threadId) as ThreadId;
   const shell = useQuietThreadShell({ environmentId: props.environmentId, threadId: moved });
   const from = usePlace(props.environmentId, shell?.projectId ?? null);
@@ -66,7 +81,10 @@ function MoveDetails(props: { environmentId: EnvironmentId; call: CallApproval; 
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
       <dt className="text-muted-foreground">Asked by</dt>
-      <dd>{`This thread's agent · ${props.call.threadTitle}`}</dd>
+      <dd>
+        {"This thread's agent · "}
+        {props.title}
+      </dd>
       <dt className="text-muted-foreground">Action</dt>
       <dd>
         {props.move.action === "move" ? "Move" : "Copy"}{" "}
@@ -119,11 +137,14 @@ export function CallApprovalCard({
   call,
   decide,
   environmentId,
+  inNeeds = false,
 }: {
   call: CallApproval;
   decide: (choice: Choice, reason: string) => Promise<CallApproval>;
   /** Lets a thread move show its workspaces and projects by name. */
   environmentId?: EnvironmentId;
+  /** Needs you: the title opens the thread, Deny takes a reason, and Always stays on the thread. */
+  inNeeds?: boolean;
 }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -131,6 +152,18 @@ export function CallApprovalCard({
   const [problem, setProblem] = useState("");
   const shown = call.state === "pending" ? (answer ?? call) : call;
   const move = environmentId ? moveArgs(call) : null;
+  const title =
+    inNeeds && environmentId ? (
+      <Link
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams({ environmentId, threadId: call.threadId as ThreadId })}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        {call.threadTitle}
+      </Link>
+    ) : (
+      call.threadTitle
+    );
   async function choose(choice: Choice) {
     setBusy(true);
     setProblem("");
@@ -163,12 +196,12 @@ export function CallApprovalCard({
         <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>
       </header>
       {move && environmentId ? (
-        <MoveDetails environmentId={environmentId} call={call} move={move} />
+        <MoveDetails environmentId={environmentId} call={call} move={move} title={title} />
       ) : (
         <>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3">
             <dt>Thread</dt>
-            <dd>{call.threadTitle}</dd>
+            <dd>{title}</dd>
             <dt>Source</dt>
             <dd>
               {call.source === "banneret" ? "Banneret tools" : call.source.replace(/^plugin:/, "")}
@@ -201,7 +234,7 @@ export function CallApprovalCard({
                 : "Only a turn started by its owner can save an always-allow rule."}
             </p>
           )}
-          {!move && (
+          {(!move || inNeeds) && (
             <label className="text-xs text-muted-foreground">
               Reason for the agent (optional)
               <input
@@ -215,7 +248,7 @@ export function CallApprovalCard({
             <Button size="sm" disabled={busy} onClick={() => void choose("once")}>
               Approve once
             </Button>
-            {call.allowAlways && (
+            {call.allowAlways && !inNeeds && (
               <Button
                 size="sm"
                 variant="outline"
@@ -271,6 +304,7 @@ export function useCallApprovalCards(
         key={call.id}
         call={call}
         environmentId={environmentId}
+        inNeeds={!threadId}
         decide={async (choice, reason) => {
           const reply = await runAtomCommand(appAtomRegistry, decision, {
             environmentId,
@@ -292,9 +326,39 @@ export function useCallApprovalCards(
   }));
   return cards;
 }
+/** Machines this client may decide held calls on: the same scope `plugins.approvals` requires. */
+function useDecidingMachines() {
+  const connected = useConnectedEnvironmentIds();
+  const allowed = useEnvironmentsWithScope(
+    connected.map((environmentId) => ({ environmentId })),
+    AuthEnvironmentMaintainScope,
+  );
+  return connected.filter((environmentId) => allowed.has(environmentId));
+}
+
+const heldCallsByMachine = environmentAtomList("web-held-calls", (environmentId) =>
+  callApprovalsFeed({ environmentId, input: {} }),
+);
+
+/** Calls held for a person on every machine this client can decide on, for the sidebar. */
+export function useHeldCallCount() {
+  return useAtomValue(heldCallsByMachine(environmentIdsKey(useDecidingMachines())), (results) =>
+    results.reduce(
+      (count, result) =>
+        count +
+        (result._tag === "Success"
+          ? result.value.filter((call) => call.state === "pending").length
+          : 0),
+      0,
+    ),
+  );
+}
+
+/** Needs you: each held call once, from every machine, until it is decided, cancelled or expires. */
 export function LocalCallApprovals() {
-  const environmentId = usePrimaryEnvironmentId();
-  return environmentId ? <LocalApprovalList environmentId={environmentId} /> : null;
+  return useDecidingMachines().map((environmentId) => (
+    <LocalApprovalList key={environmentId} environmentId={environmentId} />
+  ));
 }
 
 function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
