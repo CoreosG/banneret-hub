@@ -10,6 +10,7 @@ import * as BanneretFeatures from "./Features.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { isPersonSession } from "./personSession.ts";
+import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -46,6 +47,7 @@ export const handlers = Effect.fnUntraced(function* (
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),
+    ...(yield* crossWorkspaceRpcHandlers(isPersonSession(session, serverAuth))),
   };
 });
 

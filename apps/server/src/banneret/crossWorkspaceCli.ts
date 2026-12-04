@@ -1,6 +1,7 @@
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. A person runs these on this machine;
-// no MCP tool grants or revokes, so an agent cannot widen its own reach.
-import { type AuthSessionId, ThreadId } from "@t3tools/contracts";
+// no MCP tool grants or revokes, so an agent cannot widen its own reach. `--from` names a linked
+// environment, for a thread there that calls this machine through its link.
+import { type AuthSessionId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -11,7 +12,7 @@ import * as Runtime from "effect/Runtime";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
-import { Argument, Command, GlobalFlag } from "effect/cli";
+import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import { SessionStore } from "../auth/SessionStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
@@ -54,6 +55,10 @@ class CrossWorkspaceError extends Schema.TaggedError<CrossWorkspaceError>()("Cro
 
 const isCrossWorkspaceError = Schema.is(CrossWorkspaceError);
 const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
+const fromFlag = Flag.String("from").pipe(
+  Flag.withDescription("The linked environment the thread is on. Leave out for a thread here."),
+  Flag.optional,
+);
 
 const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
   function* <A>(
@@ -91,9 +96,23 @@ const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new CrossWorkspaceError({ detail: `'${value}' is not a thread id.` })),
   );
+const decodeEnvironmentIdValue = Schema.decodeUnknownEffect(EnvironmentId);
+const decodeFrom = (from: Option.Option<string>) =>
+  Option.match(from, {
+    onNone: () => Effect.undefined,
+    onSome: (value) =>
+      decodeEnvironmentIdValue(value.trim()).pipe(
+        Effect.mapError(
+          () => new CrossWorkspaceError({ detail: `'${value}' is not an environment id.` }),
+        ),
+      ),
+  });
+const named = (threadId: ThreadId, from: EnvironmentId | undefined) =>
+  from === undefined ? threadId : `${threadId} on ${from}`;
 
 const grantCommand = Command.make("grant", {
   ...projectLocationFlags,
+  from: fromFlag,
   thread: threadArgument,
 }).pipe(
   Command.withDescription(
@@ -103,8 +122,13 @@ const grantCommand = Command.make("grant", {
     withGrants(flags, (grants) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
-        yield* grants.grant(threadId);
-        yield* Console.log(`${threadId} can now reach threads in every workspace here.`);
+        const from = yield* decodeFrom(flags.from);
+        yield* grants.grant(threadId, from);
+        yield* Console.log(
+          from === undefined
+            ? `${threadId} can now reach threads in every workspace here.`
+            : `${named(threadId, from)} can reach threads by id in every workspace here. This release only logs the check.`,
+        );
       }),
     ),
   ),
@@ -112,6 +136,7 @@ const grantCommand = Command.make("grant", {
 
 const revokeCommand = Command.make("revoke", {
   ...projectLocationFlags,
+  from: fromFlag,
   thread: threadArgument,
 }).pipe(
   Command.withDescription("Return a thread to its own workspace."),
@@ -119,8 +144,9 @@ const revokeCommand = Command.make("revoke", {
     withGrants(flags, (grants) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
-        yield* grants.revoke(threadId);
-        yield* Console.log(`${threadId} now reaches only its own workspace.`);
+        const from = yield* decodeFrom(flags.from);
+        yield* grants.revoke(threadId, from);
+        yield* Console.log(`${named(threadId, from)} now reaches only its own workspace.`);
       }),
     ),
   ),
@@ -130,13 +156,23 @@ const listCommand = Command.make("list", projectLocationFlags).pipe(
   Command.withDescription("List the threads that reach every workspace here."),
   Command.withHandler((flags) =>
     withGrants(flags, (grants) =>
-      grants.list.pipe(
-        Effect.flatMap((ids) =>
-          ids.length === 0
-            ? Console.log("No thread reaches other workspaces.")
-            : Effect.forEach(ids, (id) => Console.log(id), { discard: true }),
-        ),
-      ),
+      Effect.gen(function* () {
+        const local = yield* grants.list;
+        const peers = yield* grants.listPeers;
+        if (local.length + peers.length === 0)
+          return yield* Console.log("No thread reaches other workspaces.");
+        yield* Effect.forEach(local, (id) => Console.log(id), { discard: true });
+        yield* Effect.forEach(
+          peers,
+          (peer) =>
+            Console.log(
+              [`${peer.threadId} from ${peer.environmentId}`, peer.title]
+                .filter((part) => part !== null)
+                .join("  "),
+            ),
+          { discard: true },
+        );
+      }),
     ),
   ),
 );
@@ -145,7 +181,7 @@ const listCommand = Command.make("list", projectLocationFlags).pipe(
 export const crossWorkspaceCommand = Command.make("cross-workspace").pipe(
   Command.unlisted,
   Command.withDescription(
-    "Let a chosen orchestrator thread reach threads in every workspace on this machine. Off by default.",
+    "Let a chosen orchestrator thread, here or on a linked environment, reach threads in every workspace on this machine. Off by default.",
   ),
   Command.withSubcommands([grantCommand, revokeCommand, listCommand]),
 );

@@ -1,5 +1,5 @@
 // Banneret Hub: in Settings, Environments, says when the desktop app uses a server it did not
-// start.
+// start. Also the page's entry for the cross-workspace grants list.
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { usePrimaryEnvironment } from "../state/environments";
@@ -32,3 +32,5 @@ export function BackgroundServiceRow() {
     />
   );
 }
+
+export { CrossWorkspaceAccess as PeerGrants } from "./CrossWorkspaceAccess";

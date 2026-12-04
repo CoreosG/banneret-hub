@@ -1,4 +1,6 @@
 import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -12,6 +14,7 @@ import { BANNERET_WORKSPACES_WS_METHODS } from "./banneretWorkspaces.ts";
 import { BANNERET_RELAY_RPC_SCOPES } from "./banneretRelay.ts";
 
 import { setupSyncMethod } from "./banneretSetupSync.ts";
+import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 
 export const banneretRpcScopes = {
   [setupSyncMethod]: AuthSettingsWriteScope,
@@ -41,4 +44,7 @@ export const banneretRpcScopes = {
   "server.banneretThreadMovePlan": AuthOrchestrationReadScope,
   "server.banneretThreadMove": AuthOrchestrationOperateScope,
   "server.banneretThreadCopy": AuthOrchestrationOperateScope,
+  // Who may reach threads here is access, as approving a client is.
+  [CROSS_WORKSPACE_WS_METHODS.list]: AuthAccessReadScope,
+  [CROSS_WORKSPACE_WS_METHODS.revoke]: AuthAccessWriteScope,
 } as const;

@@ -2,6 +2,10 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  CLIENT_GUARDED_RPC_SCOPES,
+  CROSS_WORKSPACE_WS_METHODS,
   CommandId,
   EnvironmentId,
   type MilestoneEvent,
@@ -22,6 +26,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -58,6 +63,7 @@ import {
 } from "./agentWorkspaceThreads.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
+import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "./scopedTasksAndWorkflows.ts";
@@ -360,6 +366,138 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
       peerThread,
     ]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+const laptop = EnvironmentId.make("laptop");
+const remoteOrchestrator = ThreadId.make("remote-orchestrator");
+const peerFrom = (environment: EnvironmentId, access: "full-access" | "approval-required") =>
+  caller({
+    client: {
+      ...peer(access).client!,
+      senderThread: { environmentId: environment, threadId: remoteOrchestrator, title: "Plan" },
+    },
+  });
+/** The audit lines a caller's reach writes, as `message op targetThread`. */
+const audited = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const lines: Array<string> = [];
+    const result = yield* effect.pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              const [text, fields] = message as [string, Record<string, unknown> | undefined];
+              if (!text.includes("cross-workspace access")) return;
+              expect(fields).toMatchObject({
+                callerEnvironment: expect.any(String),
+                callerThread: remoteOrchestrator,
+              });
+              lines.push(
+                `${text} ${fields?.op} ${fields?.targetThread} ${fields?.targetWorkspace}`,
+              );
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    );
+    return { result, lines };
+  });
+
+it.effect("logs what the coming peer grant rule would decide, and changes no access", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    const grants = yield* crossWorkspaceGrants;
+    const wouldDeny = ["read", "send", "wait"].map(
+      (op) => `Would deny cross-workspace access ${op} company company`,
+    );
+    const before = yield* audited(reach(peerFrom(laptop, "full-access")));
+    expect(before.result).toEqual({ ...all, company: false });
+    expect(before.lines).toEqual(wouldDeny);
+    // A grant names the environment as well as the thread, and a local grant is no peer grant.
+    yield* grants.grant(remoteOrchestrator, EnvironmentId.make("desktop"));
+    yield* grants.grant(remoteOrchestrator);
+    expect((yield* audited(reach(peerFrom(laptop, "full-access")))).lines).toEqual(wouldDeny);
+    yield* grants.grant(remoteOrchestrator, laptop);
+    const granted = yield* audited(reach(peerFrom(laptop, "full-access")));
+    expect(granted.result).toEqual(before.result);
+    expect(granted.lines).toEqual(
+      ["read", "send", "wait"].map((op) => `Granted cross-workspace access ${op} company company`),
+    );
+    expect((yield* grants.listPeers).find((row) => row.environmentId === laptop)?.title).toBe(
+      "Plan",
+    );
+    // Below Full access, and on the link's own threads, today's rule already decides: no line.
+    const limited = yield* audited(reach(peerFrom(laptop, "approval-required")));
+    expect(limited).toEqual({ result: none, lines: [] });
+    const [threads] = yield* makeAgentWorkspaceThreads(
+      Context.get(yield* Layer.build(threadMocks), ThreadManagementService),
+      Context.get(yield* Layer.build(threadMocks), OrchestratorV2),
+      { listShells: () => Effect.succeed([]) },
+    );
+    const own = yield* audited(
+      threads
+        .getThreadShell(peerThread)
+        .pipe(Effect.provideService(McpInvocationContext, peerFrom(laptop, "full-access"))),
+    );
+    expect(own.result?.id).toBe(peerThread);
+    expect(own.lines).toEqual([]);
+    yield* grants.revoke(remoteOrchestrator, laptop);
+    expect((yield* audited(reach(peerFrom(laptop, "full-access")))).lines).toEqual(wouldDeny);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("lists and revokes linked threads' grants for Settings, which cannot grant", () =>
+  Effect.gen(function* () {
+    const grants = yield* crossWorkspaceGrants;
+    yield* grants.ready;
+    yield* grants.grant(remoteOrchestrator, laptop);
+    yield* grants.grant(orchestrator);
+    // A session the CLI issued, which an agent with a shell could hold, never revokes.
+    const agentSession = yield* crossWorkspaceRpcHandlers(Effect.succeed(false));
+    const refused = yield* Effect.flip(
+      agentSession[CROSS_WORKSPACE_WS_METHODS.revoke]({
+        environmentId: laptop,
+        threadId: remoteOrchestrator,
+      }),
+    );
+    expect(refused.message).toMatch(/Only a person/);
+    expect((yield* grants.listPeers).length).toBe(1);
+    const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+    expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([
+      { environmentId: laptop, environmentLabel: null, threadId: remoteOrchestrator, title: null },
+    ]);
+    yield* handlers[CROSS_WORKSPACE_WS_METHODS.revoke]({
+      environmentId: laptop,
+      threadId: remoteOrchestrator,
+    });
+    expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([]);
+    expect(yield* grants.list).toEqual([orchestrator]);
+    // Settings has no grant call, and revoking also needs access rights.
+    expect(Object.keys(handlers).toSorted()).toEqual(
+      Object.values(CROSS_WORKSPACE_WS_METHODS).toSorted(),
+    );
+    expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.list]).toBe(AuthAccessReadScope);
+    expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.revoke]).toBe(AuthAccessWriteScope);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("gives agents no MCP tool that grants", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const roots = ["../mcp", "./agents"].map((dir) => path.join(import.meta.dirname, dir));
+    let scanned = 0;
+    for (const root of roots) {
+      for (const file of yield* fs.readDirectory(root, { recursive: true })) {
+        if (!file.endsWith(".ts") || file.includes(".test.")) continue;
+        scanned += 1;
+        const source = yield* fs.readFileString(path.join(root, file));
+        expect(source, file).not.toMatch(/crossWorkspace(\.ts|Cli|Grants)/);
+      }
+    }
+    expect(scanned).toBeGreaterThan(20);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const settled = (threadId: ThreadId, parentThreadId: ThreadId | null = null): MilestoneEvent => ({
@@ -680,6 +818,19 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
     yield* run("list");
     expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
     expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
+    // A linked environment's thread is granted by environment and thread, beside local grants.
+    yield* run("grant", "--from", "laptop", "remote-orchestrator");
+    const listed = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    expect((yield* TestConsole.logLines).slice(listed)).toEqual([
+      ...others,
+      "remote-orchestrator from laptop",
+    ]);
+    yield* run("revoke", "--from", "laptop", "remote-orchestrator");
+    const revoked = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    expect((yield* TestConsole.logLines).slice(revoked)).toEqual(others);
+    expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe("CrossWorkspaceError");
   }).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
     Effect.scoped,

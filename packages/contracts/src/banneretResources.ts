@@ -3,6 +3,7 @@ import * as S from "effect/Schema";
 import { poolSizeName, poolSlots, poolSwitches } from "./banneretPoolFounder.ts";
 
 export * from "./banneretWorktrees.ts";
+export * from "./banneretCrossWorkspace.ts";
 
 const nullableNumber = S.NullOr(S.Number);
 const meter = S.Struct({ used: S.Number, limit: nullableNumber, warn: S.Boolean });
