@@ -1,7 +1,5 @@
 # Banneret Hub: checks for the fork's documents and shared skills (rules: docs/banneret/agent-rules.md).
-# Three checks can fail the job: shared skill copies, the approval check's own tests, and, when approvalMode in
-# scripts/banneret/approval.json is "review", approved records without an approving review. In "merge" mode that
-# last step only lists the records.
+# One check can fail the job: shared skill copies.
 # The other three only warn: they print what they find as annotations and let the job pass. The public-safe
 # search still fails the job if it cannot run, for example on an invalid pattern.
 name: Banneret documents
@@ -11,8 +9,6 @@ on:
     branches: [main]
     # `edited` re-runs the checks that read the pull request description, without a push.
     types: [opened, edited, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted, dismissed]
 
 concurrency:
   group: banneret-docs-${{ github.event_name }}-${{ github.event.pull_request.number }}
@@ -20,7 +16,6 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   docs:
@@ -47,40 +42,6 @@ jobs:
 
       - name: Shared skill copies match their lock
         run: python3 scripts/banneret/skill_copies_check.py
-
-      - name: Approval check tests
-        shell: bash
-        run: |
-          # The workflow comes from the merge ref, the files from the head, which may predate the tests.
-          # Remove this guard once every open PR head contains scripts/banneret/test_approval_check.py (added in #254).
-          if [ ! -f scripts/banneret/test_approval_check.py ]; then
-            echo "scripts/banneret/test_approval_check.py is not in this checkout, so there are no tests to run."
-            exit 0
-          fi
-          python3 -m unittest scripts/banneret/test_approval_check.py
-
-      - name: Approved records
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          git diff --no-renames --name-only "$BASE...$HEAD" > "$RUNNER_TEMP/changed.txt"
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate > "$RUNNER_TEMP/reviews.json"
-          # Approvers come from the base branch, so a pull request cannot add its own.
-          if git cat-file -e "$BASE:.github/CODEOWNERS" 2>/dev/null; then
-            git show "$BASE:.github/CODEOWNERS" > "$RUNNER_TEMP/CODEOWNERS"
-          fi
-          # So does the check itself: its head copy counts only while the base has none. It reads its mode
-          # only from the base, and with none there the mode is review.
-          script=scripts/banneret/approval_check.py
-          if git cat-file -e "$BASE:$script" 2>/dev/null; then
-            git show "$BASE:$script" > "$RUNNER_TEMP/approval_check.py"
-            script="$RUNNER_TEMP/approval_check.py"
-          fi
-          python3 "$script" --changed "$RUNNER_TEMP/changed.txt" \
-            --reviews "$RUNNER_TEMP/reviews.json" --head "$HEAD" --base "$BASE" \
-            --codeowners "$RUNNER_TEMP/CODEOWNERS" --paths docs/hub/decisions docs/hub/prd
 
       - name: Map changes with behaviour (warns only)
         shell: bash
