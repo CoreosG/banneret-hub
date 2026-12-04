@@ -182,8 +182,13 @@ const mapping = ({ project }: ProjectItem, action: "take" | "release") => {
   return project.statusOptions.find((option) => option.id === id)?.optionId;
 };
 
-export type LeaseObservation = TaskLeaseStatus & { readonly leaseGeneration?: string };
+export type LeaseObservation = TaskLeaseStatus & {
+  readonly leaseGeneration?: string;
+  readonly sandboxAgent?: string;
+};
 type CheckLease = (ref: TaskLeaseRef) => Effect.Effect<LeaseObservation, TaskLeaseError>;
+/** Sandbox admission for a Take generation this machine did not admit itself. */
+export type AdmitTake = (status: LeaseObservation) => Effect.Effect<unknown, TaskLeaseError>;
 
 export function selectionForTask(boards: BanneretBoards | null | undefined, taskId: string) {
   for (const { id, board } of boards?.boards ?? []) {
@@ -315,10 +320,13 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
   ref: TaskLeaseRef,
   store: ProjectStatusStore,
   check: CheckLease,
+  admitTake: AdmitTake,
   initial: LeaseObservation,
   retry?: StoredStatus,
 ) {
   let reconcile = retry?.reconcile === true;
+  // The caller admitted the first generation; a Take that lands meanwhile is admitted before its write.
+  let admitted = true;
   const pendingFor = (change: PendingProjectStatus["change"], message: string): StoredStatus => ({
     taskId: context.card.task.id,
     projectBoard: context.selection,
@@ -338,11 +346,16 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
     }
     const pending = pendingFor(change, "Could not update the project status.");
     yield* save(pending);
+    if (!admitted && change.action === "take") {
+      if ((yield* Effect.result(admitTake(status)))._tag === "Failure") return pending;
+      admitted = true;
+    }
     const before = yield* check(ref).pipe(Effect.result);
     if (before._tag === "Failure" || before.success.availability !== "available") return pending;
     if (!sameGeneration(before.success, status)) {
       if (retry && attempt === 0) return yield* notCurrent();
       status = before.success;
+      admitted = false;
       continue;
     }
     // A write can land just before the read fails or the machine stops.
@@ -361,6 +374,7 @@ const syncStatus = Effect.fn("ProjectBoardLease.syncStatus")(function* (
     }
     reconcile = true;
     status = after.success;
+    admitted = false;
   }
   const change = currentChange(context, status);
   if (!change) {
@@ -379,6 +393,7 @@ export const afterLease = Effect.fn("ProjectBoardLease.afterLease")(function* (
   action: "take" | "release",
   store: ProjectStatusStore,
   check: CheckLease,
+  admitTake: AdmitTake,
 ) {
   if (result.outcome !== (action === "take" ? "taken" : "released")) return result;
   const current = generation(result.status);
@@ -390,7 +405,7 @@ export const afterLease = Effect.fn("ProjectBoardLease.afterLease")(function* (
     yield* clear(store, context);
     return result;
   }
-  const pending = yield* syncStatus(context, ref, store, check, result.status);
+  const pending = yield* syncStatus(context, ref, store, check, admitTake, result.status);
   return pending
     ? {
         ...result,
@@ -406,6 +421,7 @@ export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* 
   ref: TaskLeaseRef,
   store: ProjectStatusStore,
   check: CheckLease,
+  admitTake: AdmitTake,
 ): Effect.fn.Return<TaskLeaseResult, TaskLeaseError> {
   const pending = (yield* store.list(context.relayOrigin, context.member)).find((row) =>
     scopedPending(context, row),
@@ -414,7 +430,7 @@ export const retryStatus = Effect.fn("ProjectBoardLease.retryStatus")(function* 
   const status = yield* check(ref);
   if (status.busy || !sameChange(pendingChange(context, pending, status), input.change))
     return yield* notCurrent();
-  const failed = yield* syncStatus(context, ref, store, check, status, pending);
+  const failed = yield* syncStatus(context, ref, store, check, admitTake, status, pending);
   if (failed) return yield* new TaskLeaseError({ reason: "failed", detail: failed.message });
   return { outcome: input.change.action === "take" ? "taken" : "released", status };
 });

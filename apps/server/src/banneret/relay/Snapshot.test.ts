@@ -703,6 +703,95 @@ describe("BanneretRelayFeed board from the snapshot", () => {
       ),
   );
 
+  it.live("admits a Take that lands during a release-status retry before writing its status", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const login = (yield* join(fake, relay)).me!.login;
+        const tracker = newTracker({ viewer: login });
+        yield* control(fake, "/board/seed", {
+          boards: [
+            { id: "delivery", mode: "status", project: projectBoard.project, viewers: [login] },
+          ],
+          tasks: [
+            {
+              id: "issue",
+              repository: "example-org/example-app",
+              projectItem: { id: "item_issue", status: "ready" },
+            },
+          ],
+        });
+        let mode: "fail" | "block" = "fail";
+        const writing = yield* Deferred.make<void>();
+        const unblock = yield* Deferred.make<void>();
+        const options: string[] = [];
+        const projects: TrackerProjects = {
+          convert: () => Effect.die("existing issue"),
+          status: ({ option }) =>
+            Effect.gen(function* () {
+              if (option === "option_ready" && mode === "fail")
+                return yield* new TaskLeaseError({ reason: "failed", detail: "No access." });
+              if (option === "option_ready") {
+                yield* Deferred.succeed(writing, undefined);
+                yield* Deferred.await(unblock);
+              }
+              options.push(option);
+            }),
+        };
+        const command = {
+          relayOrigin: relay.origin,
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "example-org/example-app",
+          key: "1",
+          projectBoard: { boardId: "delivery", itemId: "item_issue" },
+        };
+        yield* Effect.gen(function* () {
+          const local = yield* leases(tracker, enrolledAs(login));
+          expect((yield* local.take(command, true)).outcome).toBe("taken");
+          const released = yield* local.release({
+            ...command,
+            reason: "done",
+            freeToContinue: true,
+          });
+          const change = released.projectStatusProblem!.change;
+          expect(change.action).toBe("release");
+          options.length = 0;
+
+          // Sandboxes are now required; the release retry itself needs no admission.
+          mode = "block";
+          const service = yield* leases(tracker, enrolledAs(login), 0, SANDBOX_REQUIRED);
+          const retrying = yield* Effect.forkChild(
+            Effect.result(service.take({ ...command, retryProjectStatus: change })),
+          );
+          yield* Deferred.await(writing);
+          // An ordinary claim from another machine, with no booking, lands mid-write.
+          const otherMachine = yield* leases(tracker, enrolledAs(login));
+          const { projectBoard: _project, ...remote } = command;
+          expect((yield* otherMachine.take(remote, true)).outcome).toBe("taken");
+          yield* Deferred.succeed(unblock, undefined);
+          const retried = yield* Fiber.join(retrying);
+
+          expect(retried._tag).toBe("Failure");
+          expect(options).toEqual(["option_ready"]);
+          expect((yield* service.check(command)).pendingProjectStatus?.change.action).toBe("take");
+        }).pipe(
+          Effect.provideService(Trackers, () => ({
+            tracker: "github",
+            name: "GitHub",
+            issues: undefined,
+            pullRequests: null,
+            commentEdits: undefined,
+            headRef: undefined,
+            projects,
+          })),
+        );
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+        onFreshHub({ threads: [], reads: 0 }),
+      ),
+    ),
+  );
+
   it.live("an environment that has not joined reads no snapshot, nor anything else", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {

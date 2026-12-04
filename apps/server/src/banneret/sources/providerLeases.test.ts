@@ -807,6 +807,30 @@ describe("take and release against a company's tracker", () => {
     ),
   );
 
+  it.live("refuses a project card selection before any call, so it cannot claim another task", () =>
+    run(
+      "provider-card",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-card");
+        const calls = company.state.calls.length;
+        // Card B is selected while the task ID names task A (r1), which the source does show.
+        const cardB = { projectBoard: { boardId: "delivery", itemId: "item_b" } };
+        const take = rpcHandlers[TASK_LEASE_WS_METHODS.take]({ ...input("r1"), ...cardB });
+        const release = rpcHandlers[TASK_LEASE_WS_METHODS.release]({
+          ...releaseOf("r1"),
+          ...cardB,
+        });
+        for (const write of [take, release])
+          expect(yield* Effect.flip(write)).toMatchObject({
+            reason: "refused",
+            detail: expect.stringContaining("Project board cards are not taken or released here"),
+          });
+        expect(company.state.calls).toHaveLength(calls);
+        expect(company.writes()).toEqual([]);
+      }),
+    ),
+  );
+
   it.live("says why take and release are off, naming the source", () =>
     run(
       "provider-off",

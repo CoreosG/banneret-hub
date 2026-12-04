@@ -269,6 +269,11 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       | undefined;
   },
 ) {
+  // The selected card is never read on this path, so a selection could name a different task.
+  if ("board" in target && target.board.projectBoard)
+    return yield* refused(
+      `Project board cards are not taken or released here: ${source.title} owns tasks.`,
+    );
   yield* checkSourceFeatures(relayOrigin);
   yield* requireWrite(threadId, source);
   const enrolment = yield* BanneretEnrolment;
@@ -501,10 +506,8 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   owner: ExternalTasks,
   threadId?: ThreadId,
 ) {
-  if (input.retryProjectStatus || input.projectBoard?.draftRepository)
-    return yield* unavailable(
-      "This task owner does not support project draft conversion or status retry.",
-    );
+  if (input.retryProjectStatus)
+    return yield* unavailable("This task owner does not support project status retry.");
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
   if (input.handoffTaskId !== undefined && input.handoffTaskId !== input.taskId)

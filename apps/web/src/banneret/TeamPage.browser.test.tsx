@@ -595,7 +595,7 @@ describe("Team page", () => {
     await expect.element(page.getByText("Storage quota", { exact: true })).toBeVisible();
   });
 
-  it("shows owner seat warnings on the Pool card until a direct reading arrives", async () => {
+  it("shows the person's seat warnings on the Pool card until a direct reading arrives", async () => {
     using stack = new DisposableStack();
     vi.mocked(useConnectedEnvironmentIds).mockReturnValue([]);
     vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({

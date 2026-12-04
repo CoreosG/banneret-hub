@@ -1103,6 +1103,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             ref,
             store,
             check,
+            (status) => admit(admitted, sandboxId, status.sandboxAgent),
           );
         }),
         true,
@@ -1125,7 +1126,15 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         );
         const answer =
           context && store
-            ? yield* ProjectBoardLease.afterLease(context, ref, result, "take", store, check)
+            ? yield* ProjectBoardLease.afterLease(
+                context,
+                ref,
+                result,
+                "take",
+                store,
+                check,
+                (status) => admit(admitted, sandboxId, status.sandboxAgent),
+              )
             : result;
         return {
           ...answer,
@@ -1148,15 +1157,23 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         ? yield* ProjectBoardLease.readProjectItem(input.relayOrigin, selection)
         : undefined;
     const ref = context ? yield* ProjectBoardLease.resolveIssue(context, input, "release") : input;
+    const admitTake: ProjectBoardLease.AdmitTake = (status) =>
+      admit(ref, undefined, status.sandboxAgent);
     return yield* orderLeaseWrites(
       ref,
       Effect.gen(function* () {
         const result = yield* run(ref);
         if (!context) return result;
-        if (result.outcome === "released")
-          return yield* ProjectBoardLease.afterLease(context, ref, result, "release", store, check);
-        if (result.outcome === "taken")
-          return yield* ProjectBoardLease.afterLease(context, ref, result, "take", store, check);
+        if (result.outcome === "released" || result.outcome === "taken")
+          return yield* ProjectBoardLease.afterLease(
+            context,
+            ref,
+            result,
+            result.outcome === "taken" ? "take" : "release",
+            store,
+            check,
+            admitTake,
+          );
         return result;
       }),
       context !== undefined,

@@ -55,7 +55,7 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
 
   let id = proof.bookingId;
   if (id === undefined && proof.claimAgent?.startsWith("sandbox-")) {
-    // Finish has a stored claim marker, while the signed owner view supplies actual booking IDs.
+    // Finish has a stored claim marker, while the signed pool view supplies actual booking IDs.
     const pool = yield* relay.signedGet("/relay/v1/pool").pipe(
       Effect.flatMap((reply) => decodePoolResources(reply.body)),
       Effect.mapError(missingBooking),
@@ -63,7 +63,7 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
     id = pool.bookings.find((booking) => bookingAgent(booking.id) === proof.claimAgent)?.id;
   }
   if (id === undefined) return yield* missingBooking();
-  const owner = yield* relay.status;
+  const before = yield* relay.status;
   const booking = yield* relay.sandbox({ kind: "read", id }).pipe(Effect.mapError(missingBooking));
   const signedTask = yield* relay
     .signedGet(`/relay/v1/tasks/${encodeURIComponent(task.taskId)}`)
@@ -73,10 +73,10 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
     );
   const now = yield* relay.status;
   if (
-    !owner.me ||
+    !before.me ||
     !now.me ||
-    owner.me.id !== now.me.id ||
-    owner.state !== "configured" ||
+    before.me.id !== now.me.id ||
+    before.state !== "configured" ||
     now.state !== "configured" ||
     signedTask?.id !== task.taskId ||
     signedTask.ref.tracker !== task.tracker ||
@@ -87,7 +87,7 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
     booking.taskId !== task.taskId ||
     booking.state !== "running" ||
     !booking.machineId ||
-    booking.machineId !== owner.machineId ||
+    booking.machineId !== before.machineId ||
     booking.machineId !== now.machineId ||
     (proof.claimAgent !== undefined && proof.claimAgent !== bookingAgent(id))
   )
