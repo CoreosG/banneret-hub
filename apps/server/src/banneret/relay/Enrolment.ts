@@ -2,7 +2,7 @@ import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { ProviderLogCleanup } from "../safety/providerLogFiles.ts";
-import type { ApprovalDecisionInput } from "@t3tools/contracts";
+import type { ApprovalDecisionInput, PersonaCommand } from "@t3tools/contracts";
 import type { SecretScanner } from "../safety/secretScan.ts";
 import { makeSecretPolicy } from "./SecretPolicy.ts";
 import {
@@ -517,6 +517,10 @@ export interface RelayEnrolment {
     decision: ApprovalDecisionInput,
   ) => Effect.Effect<RelayReply, RelayCallError>;
   readonly signedMemoryCopy: (call: MemoryCopyCall) => Effect.Effect<RelayReply, RelayCallError>;
+  readonly signedPersona: (
+    personaId: string,
+    command: PersonaCommand,
+  ) => Effect.Effect<RelayReply, RelayCallError>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -2258,6 +2262,16 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           `/relay/v1/approval-requests/${encodeURIComponent(id)}/decide`,
           undefined,
           decision,
+        ),
+      ),
+    signedPersona: (personaId, command) =>
+      Effect.flatMap(configuredNow, (from) =>
+        signedCall(
+          from,
+          "POST",
+          `/relay/v1/personas/${encodeURIComponent(personaId)}`,
+          undefined,
+          command,
         ),
       ),
     signedMemoryCopy: Effect.fn("BanneretEnrolment.signedMemoryCopy")(function* (

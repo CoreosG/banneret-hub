@@ -6,11 +6,14 @@ import {
   approvalRequestFeatures,
   type ApprovalRequestAction,
   type ApprovalRequestResult,
+  type PersonaHubAction,
+  type PersonaHubResult,
   banneretNeedSourceFeatures,
   banneretNeedVisible,
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { makePersonaDesk } from "./Personas.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -159,6 +162,7 @@ interface RelayFeedInstance {
   readonly approvalRequests: (
     action: ApprovalRequestAction,
   ) => Effect.Effect<ApprovalRequestResult>;
+  readonly personas: (action: PersonaHubAction) => Effect.Effect<PersonaHubResult>;
   readonly events: Stream.Stream<BanneretFeedState>;
   /** The capabilities `mcpTools`, as last read; null until capabilities have been read. */
   readonly mcpTools: Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -202,6 +206,10 @@ interface FeedService {
     relayOrigin: string,
     action: ApprovalRequestAction,
   ) => Effect.Effect<ApprovalRequestResult>;
+  readonly personas: (
+    relayOrigin: string,
+    action: PersonaHubAction,
+  ) => Effect.Effect<PersonaHubResult>;
   readonly events: (relayOrigin: string) => Stream.Stream<BanneretFeedState>;
   /** Server only, for the agent toolkit; null for a relay not joined or whose capabilities are unread. */
   readonly mcpTools: (relayOrigin: string) => Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -259,6 +267,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       room: () => Effect.succeed(null),
       agents: () => Effect.succeed(null),
       approvalRequests: () => Effect.succeed({ kind: "off" }),
+      personas: () => Effect.succeed({ kind: "off" }),
       chat: () => Effect.succeed(chatUnavailable),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
@@ -782,6 +791,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let sectionsStamp: CapabilitiesStamp | undefined;
   // Never reset, so a client can tell any two states apart.
   let approvalRequestsOffered = false;
+  const personaDesk = makePersonaDesk({
+    get: (path) => enrolment.signedGet(path),
+    post: (personaId, command) => enrolment.signedPersona(personaId, command),
+  });
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
   let boardChannels: Record<string, string | null> = {};
@@ -847,6 +860,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     ...(elsewhere && { elsewhere }),
     ...(workflow?.releaseReasons && { releaseReasons: workflow.releaseReasons }),
     ...optional("pool", workflow === null ? savedPool : workflow.pool),
+    ...optional("personas", personaDesk.feature() ?? undefined),
     needsCount,
     ...(sections.includes("chat")
       ? {
@@ -1125,6 +1139,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             revision += 1;
           }
           approvalRequestsOffered = offersApprovals;
+          personaDesk.capabilities(reply.body);
           // A hand-off moves a Banneret lease, so there is none when Banneret does not own tasks.
           chatFlags = (sectionFlags(advertised, "chat") ?? []).filter(
             (flag) => !(flag === "handoffs" && elsewhere?.tasks),
@@ -1908,6 +1923,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         chatSeq = 0;
         chatFlags = [];
         approvalRequestsOffered = false;
+        yield* personaDesk.reset;
         chatPinSuggestions = undefined;
         joined = next;
         lastEventId = undefined;
@@ -1974,6 +1990,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* noticeCapabilities;
         yield* changed;
       }),
+    ),
+    layerScope,
+  );
+  // Persona duty heartbeats, on a timer only (Personas.ts).
+  yield* Effect.forkIn(
+    Effect.forever(
+      Effect.suspend(() => Effect.sleep(Duration.millis(personaDesk.interval()))).pipe(
+        Effect.andThen(personaDesk.heartbeat),
+      ),
     ),
     layerScope,
   );
@@ -2104,6 +2129,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           action,
         );
       }),
+    personas: (action) =>
+      Effect.suspend(() => (joined === null ? Effect.succeed({ kind: "off" } as const) : personaDesk.run(action))),
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>
@@ -2241,6 +2268,10 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.approvalRequests(action) : Effect.succeed({ kind: "off" } as const),
       ),
+    personas: (origin, action) =>
+      Effect.flatMap(feedFor(origin), (feed) =>
+        feed ? feed.personas(action) : Effect.succeed({ kind: "off" } as const),
+      ),
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
     feedPage: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.feedPage(cursor)),
@@ -2301,6 +2332,10 @@ export const rpcHandlers = {
     Effect.flatMap(BanneretRelayFeed, (feed) =>
       feed.approvalRequests(input.relayOrigin, input.action),
     ),
+  [BANNERET_RELAY_FEED_WS_METHODS.personas]: (input: {
+    relayOrigin: string;
+    action: PersonaHubAction;
+  }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.personas(input.relayOrigin, input.action)),
   [BANNERET_RELAY_FEED_WS_METHODS.today]: (input: {
     readonly relayOrigin: string;
     readonly since?: string | undefined;

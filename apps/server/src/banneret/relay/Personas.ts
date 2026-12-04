@@ -1,0 +1,438 @@
+// Banneret Hub: company personas for one joined relay. The screens send a narrow action; this
+// module builds the signed relay commands, keeps this machine's duty sessions and sends their
+// heartbeats. It imports nothing server-only, so browser tests run it against the fake relay.
+//
+// Duty session on this machine, per persona:
+//
+// | State   | Event                                              | Next                         |
+// | ------- | -------------------------------------------------- | ---------------------------- |
+// | none    | assume: start (duty) + assume succeed              | holding                      |
+// | none    | assume refused                                     | none (the session is ended)  |
+// | holding | heartbeat answered                                 | holding                      |
+// | holding | heartbeat refused as out of date                   | holding; the relay shows it stale |
+// | holding | reload: read the approved bundle, heartbeat on it  | holding on the approved hash |
+// | holding | release, or the relay no longer names this holder  | none                         |
+// | holding | heartbeat refused for any other reason             | none                         |
+// | any     | leave, another machine id, personas withdrawn      | none                         |
+//
+// Sessions live in memory: after a restart the relay lets the duty time out. Heartbeats run on a
+// timer only; nothing about what the person does in the Hub is reported.
+import {
+  PERSONA_PERMISSIONS,
+  PersonaCatalog,
+  PersonaResult,
+  type PersonaCommand,
+  type PersonaFeature,
+  type PersonaHubAction,
+  type PersonaHubItem,
+  type PersonaHubModel,
+  type PersonaHubNote,
+  type PersonaHubRequest,
+  PersonaHubResult,
+  type PersonaPermission,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+/** The two signed calls the desk makes; the enrolment supplies them. */
+export interface PersonaRelay {
+  readonly get: (path: string) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
+  readonly post: (
+    personaId: string,
+    command: PersonaCommand,
+  ) => Effect.Effect<{ readonly body: unknown }, PersonaCallError>;
+}
+export interface PersonaCallError {
+  readonly status: number;
+  readonly code: string;
+}
+
+type Result = Extract<PersonaResult, { op: string }>;
+type Op<K extends Result["op"]> = Extract<Result, { op: K }>;
+type Proof = Extract<PersonaCommand, { op: "heartbeat" }>["proof"];
+interface Session {
+  readonly proof: Proof;
+  readonly operatorId: string;
+  note: PersonaHubNote | undefined;
+}
+
+const decodeResult = Schema.decodeUnknownOption(PersonaResult);
+const decodeCatalog = Schema.decodeUnknownOption(PersonaCatalog);
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+/**
+ * The `personas` capability, or null. Only version 1 with a positive whole timeout turns it on;
+ * the permissions are the caller's known `persona.*` grants.
+ */
+export function readPersonaCapability(
+  body: unknown,
+): { readonly feature: PersonaFeature; readonly meId: string | undefined } | null {
+  const fields = record(body);
+  const personas = record(fields?.personas);
+  const timeout = personas?.dutyTimeoutSeconds;
+  if (
+    personas?.version !== 1 ||
+    typeof timeout !== "number" ||
+    !Number.isSafeInteger(timeout) ||
+    timeout <= 0
+  )
+    return null;
+  const me = record(fields?.me);
+  const granted = Array.isArray(me?.permissions) ? me.permissions : [];
+  const permissions = PERSONA_PERMISSIONS.filter((name) =>
+    granted.includes(`persona.${name}`),
+  ) satisfies PersonaPermission[];
+  return {
+    feature: { dutyTimeoutSeconds: timeout, permissions },
+    meId: typeof me?.id === "string" ? me.id : undefined,
+  };
+}
+
+/** Heartbeats go out three times per hold timeout, and never more than once a second. */
+export const heartbeatMillis = (feature: PersonaFeature) =>
+  Math.max(1000, Math.floor((feature.dutyTimeoutSeconds * 1000) / 3));
+
+/** The refusals a screen explains; every other answer fails closed as unavailable. */
+export function refusal(error: PersonaCallError): PersonaHubResult {
+  if (error.code === "persona_duty_held") return { kind: "held" };
+  if (error.code === "persona_bundle_outdated") return { kind: "outdated" };
+  if (error.code === "persona_model_not_allowed") return { kind: "modelNotAllowed" };
+  if (error.code === "persona_decision_closed") return { kind: "closed" };
+  if (error.code === "persona_grant_condition_failed") return { kind: "conditionFailed" };
+  if (error.status === 403 && error.code === "forbidden") return { kind: "forbidden" };
+  return { kind: "unavailable" };
+}
+
+const person = ({ id, login }: { id: string; login: string }) => ({ id, login });
+const request = (row: Op<"request">["request"]): PersonaHubRequest => ({
+  id: row.id,
+  kind: row.kind,
+  requestType: row.requestType,
+  text: row.text,
+  ...(row.repository && { repository: row.repository }),
+  requester: person(row.requester),
+  createdAt: row.createdAt,
+  state: row.state,
+});
+
+/** A relay refusal, carried so one action can stop at the first refused call. */
+class Refused extends Schema.TaggedError<Refused>()("Refused", { result: PersonaHubResult }) {}
+const refused = (result: PersonaHubResult) => new Refused({ result });
+
+export function makePersonaDesk(relay: PersonaRelay) {
+  let feature: PersonaFeature | null = null;
+  let meId: string | undefined;
+  // Moves on every reset, so a call that started before one stores nothing after it.
+  let generation = 0;
+  const sessions = new Map<string, Session>();
+  const lock = Semaphore.makeUnsafe(1);
+
+  const send = <K extends Result["op"]>(personaId: string, command: PersonaCommand, op: K) =>
+    relay.post(personaId, command).pipe(
+      Effect.mapError((error) => refused(refusal(error))),
+      Effect.flatMap(({ body }) => {
+        const decoded = decodeResult(body);
+        return Option.isSome(decoded) && decoded.value.op === op
+          ? Effect.succeed(decoded.value as Op<K>)
+          : Effect.fail(refused({ kind: "unavailable" }));
+      }),
+    );
+  const proofOf = (personaId: string) => {
+    const session = sessions.get(personaId);
+    return session
+      ? Effect.succeed(session)
+      : Effect.fail(refused({ kind: "notHolding" }));
+  };
+  const catalog = relay.get("/relay/v1/personas").pipe(
+    Effect.mapError((error) => refused(refusal(error))),
+    Effect.flatMap(({ body }) =>
+      Option.match(decodeCatalog(body), {
+        onNone: () => Effect.fail(refused({ kind: "unavailable" })),
+        onSome: (value) => Effect.succeed(value.items),
+      }),
+    ),
+  );
+  type Entry = Effect.Success<typeof catalog>[number];
+
+  /** The catalog entry as this machine sees it; drops a session the relay no longer holds. */
+  const view = (entry: Entry): PersonaHubItem => {
+    const session = sessions.get(entry.id);
+    const duty = entry.duty;
+    if (session && duty?.operator.id !== session.operatorId) sessions.delete(entry.id);
+    const mine = sessions.get(entry.id);
+    const base = { id: entry.id, name: entry.name, ready: entry.approvedHash !== null };
+    if (!duty) return { ...base, duty: { kind: "unheld" } };
+    return {
+      ...base,
+      duty: {
+        kind: mine ? "you" : duty.operator.id === meId ? "elsewhere" : "other",
+        holder: person(duty.operator),
+        expiresAt: duty.expiresAt,
+        stale: duty.stale,
+        ...(duty.usagePercent !== undefined && { usagePercent: duty.usagePercent }),
+      },
+      ...(mine?.note && { note: mine.note }),
+      ...(mine && { model: mine.proof.model }),
+    };
+  };
+  const entryOf = (personaId: string) =>
+    Effect.flatMap(catalog, (items) => {
+      const entry = items.find(({ id }) => id === personaId);
+      return entry ? Effect.succeed(entry) : Effect.fail(refused({ kind: "unavailable" }));
+    });
+  const persona = (personaId: string) =>
+    Effect.map(entryOf(personaId), (entry): PersonaHubResult => ({
+      kind: "persona",
+      item: view(entry),
+    }));
+
+  const assume = Effect.fn("BanneretPersonas.assume")(function* (
+    personaId: string,
+    model: PersonaHubModel,
+  ) {
+    const started = generation;
+    const entry = yield* entryOf(personaId);
+    if (entry.approvedHash === null) return yield* refused({ kind: "outdated" });
+    const start = yield* send(
+      personaId,
+      { op: "start", mode: "duty", bundleHash: entry.approvedHash, model },
+      "session",
+    );
+    const proof = {
+      sessionId: start.session.sessionId,
+      bundleHash: start.session.bundleHash,
+      model: start.session.model,
+    };
+    const held = yield* send(personaId, { op: "assume", proof }, "duty").pipe(
+      Effect.tapError(() =>
+        // An unused duty session is ended at once instead of lingering on the relay.
+        Effect.ignore(send(personaId, { op: "release", proof }, "duty")),
+      ),
+    );
+    if (held.duty?.operator.id !== start.session.operator.id)
+      return yield* refused({ kind: "held" });
+    const state = yield* send(personaId, { op: "session_state", proof }, "session");
+    if (started !== generation) return yield* refused({ kind: "unavailable" });
+    sessions.set(personaId, {
+      proof,
+      operatorId: start.session.operator.id,
+      note: state.note,
+    });
+    return yield* persona(personaId);
+  });
+
+  const reload = Effect.fn("BanneretPersonas.reload")(function* (personaId: string) {
+    const session = yield* proofOf(personaId);
+    const entry = yield* entryOf(personaId);
+    if (entry.approvedHash === null) return yield* refused({ kind: "unavailable" });
+    yield* send(personaId, { op: "read_bundle", bundleHash: entry.approvedHash }, "bundle_content");
+    const proof = { ...session.proof, bundleHash: entry.approvedHash };
+    yield* send(personaId, { op: "heartbeat", proof, exhausted: false }, "duty");
+    if (sessions.get(personaId) === session) sessions.set(personaId, { ...session, proof });
+    return yield* persona(personaId);
+  });
+
+  const writeNote = Effect.fn("BanneretPersonas.writeNote")(function* (
+    personaId: string,
+    note: PersonaHubNote,
+    release: boolean,
+  ) {
+    const session = yield* proofOf(personaId);
+    const reply = release
+      ? yield* send(personaId, { op: "release", proof: session.proof, note }, "duty")
+      : yield* send(
+          personaId,
+          { op: "heartbeat", proof: session.proof, note, exhausted: false },
+          "duty",
+        );
+    if (release || reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
+    else session.note = note;
+    return yield* persona(personaId);
+  });
+
+  const models = Effect.fn("BanneretPersonas.models")(function* (personaId: string) {
+    const reply = yield* Effect.result(send(personaId, { op: "settings" }, "settings"));
+    if (reply._tag === "Failure") {
+      if (reply.failure.result.kind === "forbidden") return { kind: "models", models: null } as const;
+      return yield* reply.failure;
+    }
+    const { models, minimumTier = 1 } = reply.success.config;
+    return {
+      kind: "models",
+      // An empty list allows any model, so the screen offers this machine's own.
+      models: models.length === 0 ? null : models.slice(minimumTier - 1),
+    } as const;
+  });
+
+  const approvals = Effect.gen(function* () {
+    if (!feature?.permissions.includes("approve")) return { kind: "approvals", items: [] } as const;
+    const items = yield* catalog;
+    const lists = yield* Effect.forEach(items, (entry) =>
+      send(entry.id, { op: "approvals" }, "approvals").pipe(
+        Effect.map((reply) => ({
+          personaId: entry.id,
+          personaName: entry.name,
+          requests: reply.requests.map(request),
+          grants: reply.grants.map((grant) => ({
+            id: grant.id,
+            permission: grant.permission,
+            requestId: grant.requestId,
+            operator: person(grant.operator),
+            requester: person(grant.requester),
+            expiresAt: grant.expiresAt,
+            scope:
+              grant.scope.kind === "environment"
+                ? { kind: "environment" as const, environmentId: grant.scope.environmentId }
+                : {
+                    kind: "pull_request" as const,
+                    repository: grant.scope.repository,
+                    number: grant.scope.number,
+                    head: grant.scope.head,
+                  },
+            conditions: grant.conditions.map((condition) =>
+              condition.kind === "requester_role" ? `requester_role:${condition.role}` : condition.kind,
+            ),
+          })),
+        })),
+      ),
+    );
+    return {
+      kind: "approvals",
+      items: lists.filter((list) => list.requests.length > 0 || list.grants.length > 0),
+    } as const;
+  });
+
+  const act = (action: PersonaHubAction): Effect.Effect<PersonaHubResult, Refused> => {
+    switch (action.kind) {
+      case "catalog":
+        return Effect.map(catalog, (items) => ({ kind: "catalog", items: items.map(view) }));
+      case "models":
+        return models(action.personaId);
+      case "assume":
+        return lock.withPermits(1)(assume(action.personaId, action.model));
+      case "reload":
+        return lock.withPermits(1)(reload(action.personaId));
+      case "note":
+      case "release":
+        return lock.withPermits(1)(
+          writeNote(action.personaId, action.note, action.kind === "release"),
+        );
+      case "queue":
+        return Effect.flatMap(proofOf(action.personaId), ({ proof }) =>
+          send(action.personaId, { op: "queue", proof }, "queue"),
+        ).pipe(Effect.map((reply) => ({ kind: "queue", items: reply.items.map(request) })));
+      case "judge":
+        return Effect.flatMap(proofOf(action.personaId), ({ proof }) =>
+          send(
+            action.personaId,
+            {
+              op: "judge",
+              proof,
+              requestId: action.requestId,
+              decision: action.decision,
+              reason: action.reason,
+            },
+            "request",
+          ),
+        ).pipe(Effect.as({ kind: "decided" }));
+      case "reports":
+        return send(action.personaId, { op: "reports" }, "reports").pipe(
+          Effect.map((reply) => ({
+            kind: "reports",
+            items: reply.items.toReversed().map((report) => ({
+              id: report.id,
+              text: report.text,
+              at: report.at,
+              operator: person(report.operator),
+              requester: person(report.requester),
+            })),
+          })),
+        );
+      case "approvals":
+        return approvals;
+      case "decideRequest":
+        return send(
+          action.personaId,
+          {
+            op: "decide_request",
+            requestId: action.requestId,
+            decision: action.decision,
+            reason: action.reason,
+          },
+          "request",
+        ).pipe(Effect.as({ kind: "decided" }));
+      case "decideGrant":
+        return send(
+          action.personaId,
+          {
+            op: "decide_grant",
+            grantId: action.grantId,
+            decision: action.decision,
+            reason: action.reason,
+          },
+          "grant",
+        ).pipe(Effect.as({ kind: "decided" }));
+    }
+  };
+
+  /** One heartbeat for each duty this machine holds. */
+  const heartbeat = lock.withPermits(1)(
+    Effect.suspend(() =>
+      Effect.forEach(
+      [...sessions],
+      ([personaId, session]) =>
+        send(personaId, { op: "heartbeat", proof: session.proof, exhausted: false }, "duty").pipe(
+          Effect.tap((reply) =>
+            Effect.sync(() => {
+              if (reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
+            }),
+          ),
+          Effect.catch(({ result }) =>
+            Effect.sync(() => {
+              // An out-of-date bundle keeps the session so the holder can load the approved one;
+              // a relay that cannot be reached keeps it for the next beat.
+              if (result.kind !== "outdated" && result.kind !== "unavailable")
+                sessions.delete(personaId);
+            }),
+          ),
+        ),
+      { discard: true },
+    ),
+    ),
+  );
+
+  const reset = () => {
+    generation += 1;
+    sessions.clear();
+  };
+
+  return {
+    /** Off until the relay advertises personas; refusals come back as results, never failures. */
+    run: (action: PersonaHubAction): Effect.Effect<PersonaHubResult> =>
+      feature === null
+        ? Effect.succeed({ kind: "off" })
+        : act(action).pipe(Effect.catch((refused) => Effect.succeed(refused.result))),
+    /** Reads the capabilities document; withdrawing personas ends this machine's sessions. */
+    capabilities: (body: unknown) => {
+      const read = readPersonaCapability(body);
+      if (read === null && feature !== null) reset();
+      feature = read?.feature ?? null;
+      meId = read?.meId;
+    },
+    feature: () => feature,
+    heartbeat,
+    /** Waits one heartbeat interval; while personas are off it waits a minute. */
+    interval: () => (feature === null ? 60_000 : heartbeatMillis(feature)),
+    reset: Effect.sync(() => {
+      reset();
+      feature = null;
+      meId = undefined;
+    }),
+  };
+}
+export type PersonaDesk = ReturnType<typeof makePersonaDesk>;
