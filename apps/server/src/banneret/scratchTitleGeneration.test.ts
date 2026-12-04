@@ -20,6 +20,8 @@ import {
 const FIRST_MESSAGE = "UITEST X1: reply with OK only.";
 // How ManagedProjectFolders names the folder for that first message.
 const FOLDER = "2026-12-04-uitest-x1-reply-with-ok-only-eaa5139f";
+const basename = (folder: string) => folder.split(/[\\/]/).at(-1) ?? "";
+const parentName = (folder: string) => basename(folder.slice(0, folder.lastIndexOf("/")));
 const slugParts = /\d{4}-\d{2}-\d{2}|uitest|reply-with|eaa5139f/i;
 
 const world = (reply: (cwd: string) => string = () => "OK Reply") =>
@@ -106,11 +108,9 @@ it.layer(testLayer)("No project thread titles", (it) => {
 it.layer(testLayer)("Generated titles", (it) => {
   it.effect("lose the run folder a CLI echoed", () =>
     Effect.gen(function* () {
-      const w = yield* world((cwd) => `${w.path.basename(cwd)} UITEST X1 Reply`);
+      const w = yield* world((cwd) => `${basename(cwd)} UITEST X1 Reply`);
       const echoPath = yield* world((cwd) => `${cwd} UITEST X1 Reply`);
-      const parent = yield* world(
-        (cwd) => `${w.path.basename(w.path.dirname(cwd))} UITEST X1 Reply`,
-      );
+      const parent = yield* world((cwd) => `${parentName(cwd)} UITEST X1 Reply`);
       for (const run of [w, echoPath, parent]) {
         const { title } = yield* run.generate(run.path.join(run.root, FOLDER));
         expect(title).toBe("UITEST X1 Reply");
@@ -128,7 +128,7 @@ it.layer(testLayer)("Generated titles", (it) => {
 
   it.effect("fall back to no title when nothing else is left", () =>
     Effect.gen(function* () {
-      const w = yield* world((cwd) => `t3code-title-dRiOAZ ${w.path.basename(cwd)} eaa5139f`);
+      const w = yield* world((cwd) => `t3code-title-dRiOAZ ${basename(cwd)} eaa5139f`);
       const { title } = yield* w.generate(w.path.join(w.root, FOLDER));
       expect(title).toBe("New thread");
     }).pipe(Effect.scoped),

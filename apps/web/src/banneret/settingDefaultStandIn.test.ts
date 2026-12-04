@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import { settingInheritanceLayers } from "../components/settings/SettingInheritance";
-import { isSetOnEnvironment } from "./settingDefaultStandIn";
+import { withDefaultStandIn } from "./settingDefaultStandIn";
 
 const key = "textGenerationModelSelection";
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -20,7 +20,8 @@ const codexOff = {
 const claude = (model: string) => ({ instanceId: ProviderInstanceId.make("claudeAgent"), model });
 
 /** Where the text generation model's value comes from, as the row's label and its popover say. */
-const source = (settings: ServerSettings) => {
+const source = (raw: ServerSettings) => {
+  const settings = withDefaultStandIn(raw);
   const layers = settingInheritanceLayers(
     {
       environmentId: EnvironmentId.make("laptop"),
@@ -31,7 +32,8 @@ const source = (settings: ServerSettings) => {
     settings,
     key,
   );
-  return [isSetOnEnvironment(settings, key), layers.find((layer) => layer.effective)?.key] as const;
+  const environmentSet = layers.find((layer) => layer.key === "environment")?.set;
+  return [environmentSet, layers.find((layer) => layer.effective)?.key] as const;
 };
 
 describe("text generation model source", () => {
