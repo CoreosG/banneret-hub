@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
+  type ThreadMoveInput,
   type ThreadMovePlan,
   type ThreadMoveResult,
 } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { moveQuestion } from "./threadMove.logic";
+import { loadEnvironmentWorkspaces } from "./workspacesStore";
 
 const planCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:thread-move-plan",
@@ -82,10 +84,11 @@ export async function planThreadMove(
   environmentId: EnvironmentId,
   threadId: ScopedThreadRef["threadId"],
   projectId: ProjectId | null,
+  destinationWorkspace?: ThreadMoveInput["destinationWorkspace"],
 ): Promise<ThreadMovePlan | null> {
   const result = await runAtomCommand(appAtomRegistry, planCommand, {
     environmentId,
-    input: { threadId, projectId },
+    input: { threadId, projectId, ...(destinationWorkspace ? { destinationWorkspace } : {}) },
   });
   if (result._tag === "Success") return result.value;
   failure("Could not move the thread", result.cause);
@@ -95,9 +98,15 @@ export async function planThreadMove(
 /** Asks, then moves the thread or copies it. A thread that cannot move is told why. */
 export async function startThreadMove(
   ref: ScopedThreadRef,
-  target: { readonly projectId: ProjectId | null; readonly label: string },
+  target: Pick<ThreadMoveInput, "projectId" | "destinationWorkspace"> & { readonly label: string },
 ) {
-  const plan = await planThreadMove(ref.environmentId, ref.threadId, target.projectId);
+  const { projectId, destinationWorkspace } = target;
+  const plan = await planThreadMove(
+    ref.environmentId,
+    ref.threadId,
+    projectId,
+    destinationWorkspace,
+  );
   if (!plan) return;
   if (plan.mode === "refused") {
     toastManager.add({
@@ -108,7 +117,12 @@ export async function startThreadMove(
     return;
   }
   const title = readThreadShell(ref)?.title ?? "this thread";
-  const question = moveQuestion({ threadTitle: title, targetLabel: target.label, plan });
+  const question = moveQuestion({
+    threadTitle: title,
+    targetLabel: target.label,
+    plan,
+    keepFolder: destinationWorkspace !== undefined,
+  });
   const copying = plan.mode === "copy";
   askQuestion({
     title: question.title,
@@ -123,7 +137,11 @@ export async function startThreadMove(
             copying ? copyCommand : moveCommand,
             {
               environmentId: ref.environmentId,
-              input: { threadId: ref.threadId, projectId: target.projectId },
+              input: {
+                threadId: ref.threadId,
+                projectId,
+                ...(destinationWorkspace ? { destinationWorkspace } : {}),
+              },
             },
           );
           if (result._tag === "Failure")
@@ -131,6 +149,7 @@ export async function startThreadMove(
               copying ? "Could not copy the thread" : "Could not move the thread",
               result.cause,
             );
+          if (destinationWorkspace) void loadEnvironmentWorkspaces(ref.environmentId);
           const copy: ThreadMoveResult = result.value;
           const opened = { environmentId: ref.environmentId, threadId: copy.threadId };
           toastManager.add({

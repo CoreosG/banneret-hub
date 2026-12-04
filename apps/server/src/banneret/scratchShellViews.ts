@@ -10,7 +10,11 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
     const owners = yield* Effect.context<Effect.Services<typeof readScratchOwners>>();
-    const read = readScratchOwners.pipe(Effect.provideContext(owners), Effect.orDie);
+    // Unknown ownership sends no hint: null would read as Personal.
+    const read = readScratchOwners.pipe(
+      Effect.provideContext(owners),
+      Effect.orElseSucceed(() => undefined),
+    );
     type ShellSnapshot = Effect.Success<ReturnType<typeof threads.getShellSnapshot>>;
     const annotateSnapshot = (snapshot: ShellSnapshot) =>
       read.pipe(
@@ -22,11 +26,8 @@ export const layer = Layer.effect(
       );
     const annotate = (
       thread: OrchestrationV2ThreadShell,
-      owners: Effect.Success<typeof readScratchOwners>,
-    ) =>
-      Object.hasOwn(owners, thread.id)
-        ? { ...thread, scratchWorkspaceId: owners[thread.id] }
-        : thread;
+      owners: Effect.Success<typeof readScratchOwners> | undefined,
+    ) => (owners ? { ...thread, scratchWorkspaceId: owners[thread.id] ?? null } : thread);
     return ThreadManagementService.of({
       ...threads,
       getThreadShell: Effect.fn("ScratchShellViews.getThreadShell")((id) =>

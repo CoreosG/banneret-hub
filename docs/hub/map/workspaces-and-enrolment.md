@@ -4,6 +4,12 @@
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 
+A workspace's project claims merge by claim key. Each claim records its own update time and removal marker.
+Editing workspace metadata or assigning a different folder preserves the times of untouched claims.
+The newest live claim wins a key, with workspace id breaking ties. A path and a repository that resolve to
+different owners make the project ambiguous for server-side membership checks.
+[packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
+
 ## What it is
 
 A **workspace** is a named scope over the projects a person already has. The sidebar, threads, drafts and the
@@ -99,7 +105,7 @@ Rules:
 - A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
   [workspacesStore.ts:33-47].
 - A project belongs to at most one workspace. Assigning projects removes them from every other workspace
-  [workspaces.logic.ts:135-157]. When two copies disagree, the newest workspace keeps the project
+  [workspaces.logic.ts:135-157]. When two claims for a key disagree, the newest claim keeps the project
   [workspaces.logic.ts:38-57].
 - Deleting a workspace leaves a tombstone; its projects go back to Personal [workspaces.logic.ts:159-162].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.

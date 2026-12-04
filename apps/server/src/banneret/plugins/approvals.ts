@@ -41,6 +41,7 @@ import {
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
+import { withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
 import { callTaskWrite } from "../sources/providerLeases.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
@@ -254,12 +255,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             ? contractName(row.name, plugin.company.prefix)
             : undefined;
           if (plugin.company && (taskTool === "tasks_claim" || taskTool === "tasks_release")) {
-            const answer = yield* callTaskWrite(
-              plugin.relayOrigin,
-              plugin.company,
-              thread,
-              taskTool,
-              args,
+            // The lease lock orders this claim against a workspace move of the same thread.
+            const answer = yield* withThreadLeaseLock(
+              callTaskWrite(plugin.relayOrigin, plugin.company, thread, taskTool, args),
             ).pipe(Effect.mapError((failure) => error(failure.detail)));
             const missed = yield* followClaim({
               threadId: thread,

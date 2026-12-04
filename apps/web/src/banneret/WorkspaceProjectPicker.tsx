@@ -71,7 +71,9 @@ export function workspaceWithProjects(input: {
     workspaces: input.workspaces,
     workspace: input.workspace,
     projectKeys: [...kept, ...picked],
-    claimedKeys: pickedGroups.flatMap(identityKeys),
+    claimedKeys: pickedGroups
+      .filter((group) => ownerOfGroup(group, input.workspaces) !== input.workspace.id)
+      .flatMap(identityKeys),
     now: input.now,
   });
 }
@@ -83,7 +85,7 @@ export function ownerOfGroup(
   return (
     group.memberProjects
       .map((member) => workspaceIdForProject(member, workspaces))
-      .find((owner) => owner !== null) ?? null
+      .find((owner) => owner != null) ?? null
   );
 }
 

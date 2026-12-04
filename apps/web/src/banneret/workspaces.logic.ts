@@ -3,7 +3,8 @@
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   mergeBanneretWorkspaces,
-  scratchThreadWorkspaceId,
+  withWorkspaceClaims,
+  workspaceOwnersByKey,
   type ScratchOwners,
   type ThreadId,
   repositoryGroupingKeyOf,
@@ -35,40 +36,33 @@ export function projectIdentityKeys(project: ProjectIdentity): string[] {
   return project.repositoryIdentity ? [workspaceProjectKey(project), path] : [path];
 }
 
-const newestFirst = (a: BanneretWorkspace, b: BanneretWorkspace) =>
-  a.updatedAt === b.updatedAt ? a.id.localeCompare(b.id) : a.updatedAt > b.updatedAt ? -1 : 1;
-
-/**
- * The live workspaces from every environment's copy plus this client's own writes. A project
- * claimed by two workspaces (environments that disagreed) stays with the newest one.
- */
 export function resolveWorkspaces(
   ...lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>
 ): BanneretWorkspace[] {
-  const live = mergeBanneretWorkspaces(...lists)
-    .filter((workspace) => !workspace.deleted)
-    .toSorted(newestFirst);
-  const claimed = new Set<string>();
-  const resolved = live.map((workspace) => {
-    const projectKeys = workspace.projectKeys.filter((key) => !claimed.has(key));
-    for (const key of projectKeys) claimed.add(key);
-    return projectKeys.length === workspace.projectKeys.length
-      ? workspace
-      : { ...workspace, projectKeys };
-  });
-  return resolved.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const live = mergeBanneretWorkspaces(...lists).filter((workspace) => !workspace.deleted);
+  const owners = workspaceOwnersByKey(live);
+  return live
+    .map((workspace) => {
+      const projectKeys = workspace.projectKeys.filter(
+        (key) => owners.get(key)?.id === workspace.id,
+      );
+      return projectKeys.length === workspace.projectKeys.length
+        ? workspace
+        : {
+            ...withWorkspaceClaims(workspace, new Map(), workspace.updatedAt),
+            projectKeys,
+          };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-/** The workspace a project belongs to; null is Personal. */
 export function workspaceIdForProject(
   project: ProjectIdentity,
   workspaces: ReadonlyArray<BanneretWorkspace>,
-): ActiveWorkspaceId {
-  const keys = projectIdentityKeys(project);
-  return (
-    workspaces.find((workspace) => keys.some((key) => workspace.projectKeys.includes(key)))?.id ??
-    PERSONAL_WORKSPACE_ID
-  );
+): ActiveWorkspaceId | undefined {
+  const owners = workspaceOwnersByKey(workspaces);
+  const matches = new Set(projectIdentityKeys(project).flatMap((key) => owners.get(key)?.id ?? []));
+  return matches.size > 1 ? undefined : ([...matches][0] ?? PERSONAL_WORKSPACE_ID);
 }
 
 /** An active id that no longer names a live workspace falls back to Personal. */
@@ -90,17 +84,26 @@ type ScratchProject = Pick<Project, "isScratch" | "legacyScratch">;
 export const isWorkspaceScratch = (project: ScratchProject) =>
   project.isScratch === true || project.legacyScratch === true;
 
+/**
+ * A scratch thread's workspace: the ownership map once it names the thread, else the shell's own hint.
+ * The server records a named owner before it creates the thread, so a shell can arrive first; its
+ * hint is null for Personal. Undefined is not known yet.
+ */
+const scratchOwnerOf = (thread: ScratchThread, owners: Readonly<Record<string, ScratchOwners>>) => {
+  const owner =
+    owners[thread.environmentId]?.[thread.id as ThreadId] ?? thread.source?.scratchWorkspaceId;
+  return owner === "personal" ? null : owner;
+};
+
 export function workspaceIdForThread(
   thread: ScratchThread,
   project: Project,
   workspaces: ReadonlyArray<BanneretWorkspace>,
   owners: Readonly<Record<string, ScratchOwners>>,
-): ActiveWorkspaceId {
-  return isWorkspaceScratch(project)
-    ? thread.source?.scratchWorkspaceId === undefined
-      ? scratchThreadWorkspaceId(owners[thread.environmentId] ?? {}, thread.id, workspaces)
-      : effectiveWorkspaceId(thread.source.scratchWorkspaceId, workspaces)
-    : workspaceIdForProject(project, workspaces);
+): ActiveWorkspaceId | undefined {
+  if (!isWorkspaceScratch(project)) return workspaceIdForProject(project, workspaces);
+  const owner = scratchOwnerOf(thread, owners);
+  return owner === undefined ? undefined : effectiveWorkspaceId(owner, workspaces);
 }
 
 /** Every workspace can start a thread at each machine's scratch project. */
@@ -129,33 +132,27 @@ export function filterThreadsForWorkspace<
   owners: Readonly<Record<string, ScratchOwners>> = {},
   loadedWorkspaces: EnvironmentWorkspaces = {},
 ): ReadonlyArray<TThread> {
-  const available = threads.filter((thread) => {
-    const owner =
-      thread.source?.scratchWorkspaceId ?? owners[thread.environmentId]?.[thread.id as ThreadId];
-    return (
-      owner === undefined ||
-      owner === null ||
-      Object.hasOwn(loadedWorkspaces, thread.environmentId) ||
-      workspaces.some((workspace) => workspace.id === owner)
-    );
-  });
-  if (workspaces.length === 0) return available.length === threads.length ? threads : available;
-  const active = effectiveWorkspaceId(activeId, workspaces);
   const byKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
-  return available.filter((thread) => {
+  const available = threads.filter((thread) => {
+    const owner = scratchOwnerOf(thread, owners);
+    if (owner === null || Object.hasOwn(loadedWorkspaces, thread.environmentId)) return true;
+    if (owner !== undefined) return workspaces.some((workspace) => workspace.id === owner);
+    // A No project thread of no known owner waits for its machine's workspaces.
     const project = byKey.get(`${thread.environmentId}:${thread.projectId}`);
-    if (!project) return true;
-    if (isWorkspaceScratch(project)) {
-      if (
-        thread.source?.scratchWorkspaceId === undefined &&
-        !Object.hasOwn(owners, thread.environmentId)
-      )
-        return false;
-    }
+    return project !== undefined && !isWorkspaceScratch(project);
+  });
+  // Without workspaces everything is Personal; a thread named for an unloaded one is held above.
+  if (workspaces.length === 0) return available.length === threads.length ? threads : available;
+  const active = effectiveWorkspaceId(activeId, workspaces);
+  const visible = available.filter((thread) => {
+    const project = byKey.get(`${thread.environmentId}:${thread.projectId}`);
+    if (!project) return false;
+    if (isWorkspaceScratch(project) && !Object.hasOwn(owners, thread.environmentId)) return false;
     return workspaceIdForThread(thread, project, workspaces, owners) === active;
   });
+  return visible.length === threads.length ? threads : visible;
 }
 
 /**
@@ -188,21 +185,41 @@ export function assignProjects(input: {
   readonly claimedKeys?: ReadonlyArray<string>;
   readonly now: string;
 }): BanneretWorkspace[] {
-  const keys = [...new Set(input.projectKeys)];
-  const claimed = new Set([...keys, ...(input.claimedKeys ?? [])]);
+  const keys = new Set(input.projectKeys);
+  const added = [...keys].filter((key) => !input.workspace.projectKeys.includes(key));
+  const claimed = new Set([...added, ...(input.claimedKeys ?? [])]);
   const others = input.workspaces.flatMap((other) => {
     if (other.id === input.workspace.id) return [];
-    const remaining = other.projectKeys.filter((key) => !claimed.has(key));
-    return remaining.length === other.projectKeys.length
-      ? []
-      : [{ ...other, projectKeys: remaining, updatedAt: input.now }];
+    const changes = new Map(
+      [...claimed]
+        .filter(
+          (key) => other.projectKeys.includes(key) || other.projectClaims?.[key]?.removed === false,
+        )
+        .map((key) => [key, true] as const),
+    );
+    return changes.size ? [withWorkspaceClaims(other, changes, input.now)] : [];
   });
-  return [{ ...input.workspace, projectKeys: keys, updatedAt: input.now }, ...others];
+  const changes = new Map<string, boolean>();
+  for (const key of input.workspace.projectKeys) if (!keys.has(key)) changes.set(key, true);
+  for (const key of added) changes.set(key, false);
+  return [withWorkspaceClaims(input.workspace, changes, input.now), ...others];
 }
 
 /** Deleting leaves a tombstone; its projects go back to Personal. */
 export function deleteWorkspace(workspace: BanneretWorkspace, now: string): BanneretWorkspace {
-  return { ...workspace, projectKeys: [], deleted: true, updatedAt: now };
+  return {
+    ...withWorkspaceClaims(
+      workspace,
+      new Map(
+        Object.keys(workspace.projectClaims ?? {})
+          .concat(workspace.projectKeys)
+          .map((key) => [key, true]),
+      ),
+      now,
+    ),
+    projectKeys: [],
+    deleted: true,
+  };
 }
 
 /** The workspace a routed thread would switch to after confirmation. */
@@ -221,10 +238,22 @@ export function staleOnEnvironment(
   merged: ReadonlyArray<BanneretWorkspace>,
   environmentCopy: ReadonlyArray<BanneretWorkspace>,
 ): BanneretWorkspace[] {
-  const held = new Map(environmentCopy.map((workspace) => [workspace.id, workspace.updatedAt]));
+  const held = new Map(environmentCopy.map((workspace) => [workspace.id, workspace]));
   return merged.filter((workspace) => {
-    const updatedAt = held.get(workspace.id);
-    return updatedAt === undefined || updatedAt < workspace.updatedAt;
+    const current = held.get(workspace.id);
+    if (!current || current.updatedAt < workspace.updatedAt) return true;
+    return Object.entries(workspace.projectClaims ?? {}).some(([key, claim]) => {
+      const known =
+        current.projectClaims?.[key] ??
+        (!current.projectClaims && current.projectKeys.includes(key)
+          ? { updatedAt: current.updatedAt, removed: false }
+          : undefined);
+      return (
+        !known ||
+        known.updatedAt < claim.updatedAt ||
+        (known.updatedAt === claim.updatedAt && claim.removed && !known.removed)
+      );
+    });
   });
 }
 

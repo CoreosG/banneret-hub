@@ -79,3 +79,26 @@ it("shows the server's reason when the move fails", async () => {
     }),
   );
 });
+
+it("uses the same explicit workspace on the plan and the move request", async () => {
+  const destinationWorkspace = { environmentId: ref.environmentId, workspaceId: "studio" };
+  answer({ mode: "move", endedRoles: [] });
+  await startThreadMove(ref, { projectId: null, destinationWorkspace, label: "Studio" });
+  const question = useQuestion.getState().question;
+  expect(question?.lines).toContain("It keeps its history and continues in the same folder.");
+  answer({ threadId: ref.threadId });
+  // No workspace reload data is needed for this fixture.
+  vi.mocked(runAtomCommand).mockResolvedValueOnce(AsyncResult.success({ workspaces: [] }) as never);
+  await question?.buttons[0]?.run();
+  expect(
+    vi
+      .mocked(runAtomCommand)
+      .mock.calls.slice(0, 2)
+      .map((call) => call[2]),
+  ).toEqual(
+    [0, 1].map(() => ({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId, projectId: null, destinationWorkspace },
+    })),
+  );
+});

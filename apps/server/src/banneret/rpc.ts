@@ -1,5 +1,5 @@
 export { makeScratchLaunch } from "./scratchCreation.ts";
-import { setupSyncMethod, type AuthSessionId, type SetupSyncInput } from "@t3tools/contracts";
+import { setupSyncMethod, type SetupSyncInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -21,7 +21,7 @@ import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
 export const handlers = Effect.fnUntraced(function* (
-  currentSessionId: AuthSessionId,
+  session: EnvironmentAuth.AuthenticatedSession,
   serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) {
   return {
@@ -39,10 +39,10 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
-    ...ThreadMove.rpcHandlers,
+    ...ThreadMove.rpcHandlers(session),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
-    ...LeaseService.sessionHandlers(currentSessionId, serverAuth),
+    ...LeaseService.sessionHandlers(session, serverAuth),
   };
 });
 

@@ -10,10 +10,14 @@ import type { Project } from "../types";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 
 function groupByWorkspace(projects: readonly Project[], workspaces: readonly BanneretWorkspace[]) {
-  const groups = new Map<string | null, Project[]>();
+  const groups = new Map<string | null, Project[]>([
+    [null, []],
+    ...workspaces.map((workspace): [string, Project[]] => [workspace.id, []]),
+  ]);
   for (const project of projects) {
     if (isWorkspaceScratch(project)) continue;
     const id = workspaceIdForProject(project, workspaces);
+    if (id === undefined) continue;
     const group = groups.get(id);
     if (group) group.push(project);
     else groups.set(id, [project]);
@@ -79,6 +83,7 @@ export function moveQuestion(input: {
   readonly threadTitle: string;
   readonly targetLabel: string;
   readonly plan: Pick<ThreadMovePlan, "mode" | "endedRoles">;
+  readonly keepFolder?: boolean;
 }) {
   if (input.plan.mode === "copy")
     return {
@@ -92,7 +97,9 @@ export function moveQuestion(input: {
   return {
     title: `Move "${input.threadTitle}" to ${input.targetLabel}?`,
     lines: [
-      "It keeps its history. Its next turn continues from a summary of the conversation, in the new folder.",
+      input.keepFolder
+        ? "It keeps its history and continues in the same folder."
+        : "It keeps its history. Its next turn continues from a summary of the conversation, in the new folder.",
       ...endedRoleLines(input.plan.endedRoles),
     ],
     confirm: "Move",

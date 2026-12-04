@@ -52,24 +52,32 @@ export function presentMoveSubmenu(
   const elements = [...inner.children];
   for (const [index, item] of destinations.entries()) {
     const element = elements[index]!;
-    if (item.header) {
+    if (item.workspaceHeader) {
       const group = document.createElement("div");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", item.label);
-      if (item.workspaceHeader) {
-        group.className = "ps-2";
+      group.className = "ps-2";
+      const machine = groups.at(-1)!;
+      machine.sections.push({
+        element: group,
+        ...(item.header ? { header: element } : {}),
+        rows: [],
+      });
+      machine.element.append(group);
+      if (item.header) {
         group.append(element);
-        const machine = groups.at(-1)!;
-        machine.sections.push({ element: group, header: element, rows: [] });
-        machine.element.append(group);
-      } else {
-        group.className = "border-b border-border last:border-b-0";
-        element.className = "px-2 py-1.5 text-xs font-semibold";
-        const scratch = document.createElement("div");
-        group.append(element, scratch);
-        groups.push({ element: group, sections: [{ element: scratch, rows: [] }] });
-        inner.append(group);
+        continue;
       }
+    } else if (item.header) {
+      const group = document.createElement("div");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", item.label);
+      group.className = "border-b border-border last:border-b-0";
+      element.className = "px-2 py-1.5 text-xs font-semibold";
+      const scratch = document.createElement("div");
+      group.append(element, scratch);
+      groups.push({ element: group, sections: [{ element: scratch, rows: [] }] });
+      inner.append(group);
       continue;
     }
 
@@ -78,6 +86,7 @@ export function presentMoveSubmenu(
     const path = item.detail;
     if (path) button.lastElementChild!.remove();
     const label = button.lastElementChild!;
+    if (item.workspaceHeader) label.classList.add("font-semibold");
     if (path || item.reason) {
       button.setAttribute("aria-description", [path, item.reason].filter(Boolean).join(". "));
     }
@@ -97,7 +106,10 @@ export function presentMoveSubmenu(
     const section = groups.at(-1)!.sections.at(-1)!;
     section.rows.push({
       button,
-      text: [item.label, path, shortPath, item.machine].filter(Boolean).join(" ").toLowerCase(),
+      text: [item.label, path, shortPath, item.machine, section.element.getAttribute("aria-label")]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
     });
     section.element.append(button);
     rowCount++;

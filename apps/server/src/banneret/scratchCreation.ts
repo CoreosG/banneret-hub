@@ -79,10 +79,7 @@ export const makeScratchCommandOwnership = Effect.fn("Banneret.makeScratchComman
           )
             return yield* operation.pipe(withScratchWorkspace(null));
           if (!sourceId) return yield* operation.pipe(withScratchWorkspace(null));
-          const owner = yield* readScratchWorkspaceId(sourceId).pipe(
-            Effect.provideContext(state),
-            Effect.orElseSucceed(() => null),
-          );
+          const owner = yield* readScratchWorkspaceId(sourceId).pipe(Effect.provideContext(state));
           return yield* operation.pipe(withScratchWorkspace(owner ?? "personal"));
         });
       };
@@ -123,7 +120,7 @@ export const authorizeScratchLaunch =
           return yield* refused();
       }
       if (input.threadId !== undefined) {
-        const owners = yield* readScratchOwners;
+        const owners = yield* readScratchOwners.pipe(Effect.mapError(refused));
         const assigned = Object.hasOwn(owners, input.threadId) ? owners[input.threadId] : undefined;
         const existing = yield* threads
           .getThreadShell(input.threadId)

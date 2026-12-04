@@ -1,3 +1,4 @@
+import { trackThreadTake, withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
 import { answerInboxAsks } from "../chat/Deliveries.ts";
@@ -53,7 +54,13 @@ import * as McpToolAccess from "../../mcp/McpToolAccess.ts";
 import * as ThreadIssueService from "../../orchestration-v2/ThreadIssueService.ts";
 import { updateTaskLink } from "../sources/taskLink.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { checkTask, LeaseService, releaseTask, takeTask } from "../lease/LeaseService.ts";
+import {
+  checkTask,
+  LeaseService,
+  releaseTask,
+  takeTask,
+  withdrawTask,
+} from "../lease/LeaseService.ts";
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { SANDBOX_CLAIM_REQUIRED } from "../relay/WorkflowDocument.ts";
@@ -189,6 +196,7 @@ const make = Effect.gen(function* () {
         | ReturnType<typeof checkTask>
         | ReturnType<typeof takeTask>
         | ReturnType<typeof releaseTask>
+        | ReturnType<typeof withdrawTask>
       >
     >();
   const callerThreadId = Effect.flatMap(callerThread, (thread) =>
@@ -1088,82 +1096,80 @@ const make = Effect.gen(function* () {
       }),
     ),
     banneret_lease_take: McpToolAccess.actsAsCaller(({ taskId, sandboxId, retryProjectStatus }) =>
-      Effect.gen(function* () {
-        const { thread, relay } = yield* requireRelay;
-        const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
-        if (retryProjectStatus) {
-          const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
-            Effect.provideContext(threadContext),
-          );
-          const pending = status.pendingProjectStatus;
-          if (!pending)
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "There is no current project status update to retry for this task.",
-            });
-          return yield* takeTask(
-            {
-              ...ref,
-              relayOrigin,
-              projectBoard: pending.projectBoard,
-              retryProjectStatus: pending.change,
-            },
-            thread.threadId,
-            false,
-            sandboxId,
-          ).pipe(Effect.provideContext(threadContext));
-        }
-        if (sourceTask && sandboxId !== undefined)
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: "Sandbox claims are unavailable for this task.",
-          });
-        if (
-          !sourceTask &&
-          !sandboxId &&
-          (yield* hasHandoff(relay.relayOrigin, relay.me.login, taskId).pipe(
-            Effect.provideContext(watchContext),
-            Effect.mapError(poolFailure),
-          ))
-        ) {
-          const { workflow } = yield* readSandboxPolicy(yield* enrolment.relay(relayOrigin));
-          return yield* new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message: workflow.pool
-              ? SANDBOX_CLAIM_REQUIRED
-              : "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
-          });
-        }
-        const result = yield* takeTask(
-          {
-            ...ref,
-            relayOrigin,
-            agent: yield* agentFor(thread),
-          },
-          thread.threadId,
-          false,
-          sandboxId,
-        ).pipe(
-          Effect.provideContext(threadContext),
-          Effect.mapError((error) =>
-            sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
-              ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
-              : error,
-          ),
-        );
-        if (result.outcome === "taken") {
-          if (sourceTask)
-            yield* updateTaskLink(
+      withThreadLeaseLock(
+        Effect.gen(function* () {
+          const { thread, relay } = yield* requireRelay;
+          const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
+          if (retryProjectStatus) {
+            const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
+              Effect.provideContext(threadContext),
+            );
+            const pending = status.pendingProjectStatus;
+            if (!pending)
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "There is no current project status update to retry for this task.",
+              });
+            return yield* takeTask(
+              {
+                ...ref,
+                relayOrigin,
+                projectBoard: pending.projectBoard,
+                retryProjectStatus: pending.change,
+              },
               thread.threadId,
-              { task: sourceTask },
-              "claimed",
-              threadIssues,
-              threads,
-            ).pipe(Effect.ignoreCause);
-          else yield* linkThread(thread.threadId, { ...ref, projectId: relay.projectId });
-        }
-        return result;
-      }),
+              false,
+              sandboxId,
+            ).pipe(Effect.provideContext(threadContext));
+          }
+          if (sourceTask && sandboxId !== undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Sandbox claims are unavailable for this task.",
+            });
+          if (
+            !sourceTask &&
+            !sandboxId &&
+            (yield* hasHandoff(relay.relayOrigin, relay.me.login, taskId).pipe(
+              Effect.provideContext(watchContext),
+              Effect.mapError(poolFailure),
+            ))
+          ) {
+            const { workflow } = yield* readSandboxPolicy(yield* enrolment.relay(relayOrigin));
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: workflow.pool
+                ? SANDBOX_CLAIM_REQUIRED
+                : "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
+            });
+          }
+          const input = { ...ref, relayOrigin, agent: yield* agentFor(thread) };
+          const result = yield* trackThreadTake(
+            input,
+            thread.threadId,
+            takeTask(input, thread.threadId, false, sandboxId),
+          ).pipe(
+            Effect.provideContext(threadContext),
+            Effect.mapError((error) =>
+              sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
+                ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
+                : reason(error),
+            ),
+          );
+          if (result.outcome === "taken") {
+            if (sourceTask)
+              yield* updateTaskLink(
+                thread.threadId,
+                { task: sourceTask },
+                "claimed",
+                threadIssues,
+                threads,
+              ).pipe(Effect.ignoreCause);
+            else yield* linkThread(thread.threadId, { ...ref, projectId: relay.projectId });
+          }
+          return result;
+        }),
+      ),
     ),
     banneret_lease_release: McpToolAccess.actsAsCaller(
       ({ taskId, sandboxId, reason, reasonText, note, freeToContinue, followUps }) =>
@@ -1214,7 +1220,9 @@ const make = Effect.gen(function* () {
     banneret_lease_withdraw: McpToolAccess.actsAsCaller(({ taskId }) =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
-        return yield* leases.withdraw(yield* leaseRef(relay, taskId));
+        return yield* withdrawTask(yield* leaseRef(relay, taskId)).pipe(
+          Effect.provideContext(threadContext),
+        );
       }),
     ),
   } satisfies McpToolAccess.Handlers<typeof AgentToolkit.tools>;

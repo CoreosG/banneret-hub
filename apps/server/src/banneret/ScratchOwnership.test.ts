@@ -58,24 +58,71 @@ const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "scratch-owner
   ),
 );
 
-it.effect("archives unreadable scratch ownership and starts fresh on the next write", () =>
+const writeOwnersFile = (contents: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = path.dirname(yield* workspacesFilePath);
-    const file = path.join(dir, "scratch-owners.json");
     yield* fs.makeDirectory(dir, { recursive: true });
-    yield* fs.writeFileString(file, "{broken");
-    expect(yield* readScratchOwners).toEqual({});
-    const corrupt = (yield* fs.readDirectory(dir)).find((name) =>
-      name.startsWith("scratch-owners.json.corrupt-"),
-    );
-    expect(corrupt).toBeDefined();
-    expect(yield* fs.readFileString(path.join(dir, corrupt!))).toBe("{broken");
-    expect(yield* fs.exists(file)).toBe(false);
-    yield* recordScratchOwner(companyThread, company.id);
-    expect(JSON.parse(yield* fs.readFileString(file))).toEqual({ [companyThread]: company.id });
+    yield* fs.writeFileString(path.join(dir, "scratch-owners.json"), contents);
+    return path.join(dir, "scratch-owners.json");
+  });
+
+it.effect("keeps scratch ownership unknown until its unreadable file is repaired", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* writeOwnersFile("{broken");
+    yield* Effect.flip(readScratchOwners);
+    yield* Effect.flip(recordScratchOwner(companyThread, company.id));
+    expect(yield* fs.readFileString(file)).toBe("{broken");
+    yield* writeOwnersFile(JSON.stringify({ [companyThread]: company.id }));
+    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("hides No project threads from a Personal agent while ownership cannot be read", () =>
+  Effect.gen(function* () {
+    yield* writeOwnersFile("{broken");
+    yield* put({ workspaces: [company] });
+    const personalApp = ProjectId.make("personal-app");
+    const caller = ThreadId.make("caller");
+    const sibling = ThreadId.make("sibling");
+    const shells = new Map([
+      [caller, { ...liveThreadShell(caller), projectId: personalApp }],
+      [sibling, { ...liveThreadShell(sibling), projectId: personalApp }],
+      [companyThread, { ...liveThreadShell(companyThread), projectId: scratch }],
+    ]);
+    const readShell: ThreadManagementService["Service"]["getThreadShell"] = (id) =>
+      Effect.succeed(shells.get(id) ?? null);
+    const mocks = yield* Layer.build(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService)({ getThreadShell: readShell }),
+        Layer.mock(OrchestratorV2)({ getThreadShell: readShell }),
+      ),
+    );
+    const [, engine] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      Context.get(mocks, OrchestratorV2),
+      {
+        listShells: () =>
+          Effect.succeed([
+            { id: personalApp, workspaceRoot: "/me/app", repositoryIdentity: null } as never,
+          ]),
+      },
+    );
+    const agent: McpInvocationContext["Service"] = {
+      environmentId,
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 0,
+      requestNamespace: "test",
+      thread: { threadId: caller } as NonNullable<McpInvocationContext["Service"]["thread"]>,
+      client: undefined,
+    };
+    yield* Effect.gen(function* () {
+      expect(yield* engine.getThreadShell(companyThread)).toBeNull();
+      expect(yield* engine.getThreadShell(sibling)).toMatchObject({ id: sibling });
+    }).pipe(Effect.provideService(McpInvocationContext, agent));
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 it.effect("partitions the input to agent counting and pagination by the caller's workspace", () =>

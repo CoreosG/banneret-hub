@@ -38,6 +38,7 @@ import {
 import { Features, featureEnabled } from "./Features.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
 import { setLevel, toolkitSource } from "./plugins/levels.ts";
+import type { MoveSession } from "./workspaceThreadMove.ts";
 import { moveLocked } from "./ThreadMove.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
@@ -246,6 +247,7 @@ export const threadDesignation = (
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
   asker: "person" | "agent" = "person",
+  session?: MoveSession,
 ) {
   const { relayOrigin } = input;
   if (!(yield* featureEnabled("orchestrators", relayOrigin)))
@@ -329,7 +331,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       }
     }
     if (!(yield* valid(id, input.projectId)))
-      yield* moveLocked({ threadId: id, projectId: null }, scope.key);
+      yield* moveLocked({ threadId: id, projectId: null }, scope.key, session);
     ({ currentProjects, main } = yield* read());
   }
   if (input.action === "set") {
@@ -394,9 +396,13 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   return saved;
 });
 
-export const selection = (input: OrchestratorSelection, asker: "person" | "agent" = "person") =>
+export const selection = (
+  input: OrchestratorSelection,
+  asker: "person" | "agent" = "person",
+  session?: MoveSession,
+) =>
   designationLock
-    .withPermits(1)(select(input, asker))
+    .withPermits(1)(select(input, asker, session))
     .pipe(
       Effect.mapError((error) =>
         isNoModel(error) || (isTaskLeaseError(error) && error.reason === "feature_unavailable")
