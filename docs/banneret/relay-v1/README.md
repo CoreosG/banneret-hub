@@ -1371,6 +1371,10 @@ configuration and ships no rules of its own.
 - Plugin tools never run on Auto: `auto` on a plugin tool is read as Ask. Sensitive tools always ask unless
   locked `off`.
 
+`featureLocks.workspaceRelayAllow` is deprecated: send `toolPolicy.relay` instead. While a relay still sends
+`workspaceRelayAllow` with `enabled` false, the Hub locks the Relay row to Ask first, whatever `toolPolicy`
+says.
+
 The map travels with `featureLocks` and follows the same rules for support, freshness, pinning and the last
 valid policy. A malformed map makes the whole policy unreadable, and the Hub then asks for every call in that
 workspace. Changing the map changes `capabilitiesVersion` and the `ETag`, and sends `capabilities.changed`.

@@ -111,9 +111,9 @@ Before holding, the Hub checks that the turn is still active and that the source
 refuses the call with `<tool> is off for this thread. Ask the person to change it in Banneret settings.`, and
 **Auto** runs it without a card when the turn qualifies.
 
-A thread move is never held. It runs with its own checks: the caller is not a linked or shared thread, the
-destination is in the agent's own workspace, the lease and scratch ownership rules, and a self-move waits for the
-turn's end (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
+A thread move is never held. It runs with its own checks: neither the caller nor the moved thread is a linked,
+link-delegated or shared thread, the destination is in the agent's own workspace, the lease and scratch ownership
+rules, and a self-move waits for the turn's end and does not run if the thread moved meanwhile (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
 pending approval:** a move in a turn that answers another agent's question is refused, `A thread cannot be moved
 while answering another agent's question.`, because that turn is not the person's and such a move used to be held. A write inside a **review thread** started by a review ask is refused outright:
 `This review is read only. Its owner can post findings from the result card.` [plugins/approvals.ts:310-313].
@@ -132,7 +132,8 @@ project, the owning workspace, its relay origin and the plugin endpoint [plugins
 - An **Always allow** rule is keyed by thread, source, tool and destination, not by agent across threads
   [plugins/approvalStore.ts:48, 89-95, 133-140]. A matching call starts in `running` with the rule's author as
   actor. A saved rule applies only to a call that could itself offer Always allow: non-sensitive, in a turn the
-  person started. In any other turn the call waits for a click [plugins/approvals.ts:317-322, 339].
+  person started, and only where Auto could apply: never over a company lock, an unreadable company policy or a
+  tool the settings do not list. Otherwise the call waits for a click [plugins/approvals.ts].
 
 **When Always allow is offered.** Only when the tool is not sensitive and the turn was started by the person's
 own message: created by the user, not sent by another thread, not a linked or delegated thread
@@ -158,13 +159,18 @@ A person-level loosening of the exact-call approval, one value per tool, within 
   Ask and Off only. Sensitive tools show **Always ask** and offer no choice. Read-only tools are not listed and
   never ask.
 - **Auto** runs the call without a card. The call is stored as running with no actor, like a call an Always
-  allow rule runs, and the Hub still re-checks the turn, the tool level and the destination before it runs.
+  allow rule runs, and the Hub still re-checks the turn, the tool level, the row and the destination before it
+  runs. A held call whose row is Off by then is refused, even after a person approved it.
+- **Unknown tools.** A call to a tool the settings do not list asks (or stays Off under a company lock); it
+  never follows the Relay row.
 - **Always asks, whatever the value:** sensitive tools; calls whose arguments held a masked secret; review
-  threads; and turns started by another person or by an agent acting for another person (answers to another
-  person's agent, relay messages from other people, messages from linked machines).
+  threads; delegated and subagent threads; and turns started by another person or by an agent acting for
+  another person (answers to another person's agent, relay messages from other people, messages from linked
+  machines).
 - **Applies to** every other turn of that thread, including turns started by a message from another of the
-  person's own threads on this machine, when that thread's own last turn was started by the person (up to
-  three threads back).
+  person's own threads on this machine, when the turn that sent it was started by the person (up to three
+  threads back). The Hub records the sending turn when an agent's MCP call sends the message, in memory; when
+  it does not know the sending turn (after a restart, or a message no agent call sent), the call asks.
 
 **How a value is decided** (`resolveSetting`, used by the approval hold and by every screen). The first rule
 that applies wins:
@@ -181,14 +187,16 @@ that applies wins:
   The person can still set a value in the thread.
 - A sensitive tool is Ask at every layer, unless the company locks it Off.
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
-  (`Company settings unavailable`). In Personal there is no company layer.
+  (`Company settings unavailable`). The workspace is found from the project's repository identity, read
+  directly as a workspace transfer reads it. In Personal there is no company layer.
 - **Company rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities: a map from tool id,
   or `relay`, to `{value, locked}`. The relay ships no rules; a company sets them. A locked row shows a lock,
   a disabled control and the tooltip `Ask a workspace admin to change it.`
 - **Tool sources.** Each source of the thread is a group in the Tools section with an on/off switch; off is the
   tool level `none`.
 - **Who sets it.** People, through the popover or Settings (RPC `server.banneretSettingsSet`, which needs the
-  maintain scope). No agent tool sets it.
+  maintain scope and a person's session: sessions the CLI issues and MCP clients are refused). No agent tool
+  sets it.
 - **Always allow** stays, for passing one tool while its row is on Ask.
 
 Storage: `banneret-settings.json` beside the workspaces file (personal defaults and per-thread values), written
@@ -208,8 +216,8 @@ plugins/approvals.ts; web banneret/BanneretSettings.tsx]
 - Mobile has no chip yet. Its threads follow the values saved on the machine.
 - Guest-shared threads always ask: a guest's message reaches the thread as the host's own.
 
-**Known limitation.** For a message from another of the person's threads, the Hub checks that thread's
-latest turn, not the turn that sent the message, because a message does not record its sending turn.
+- The sending turn is kept in memory rather than on the message, so a restart makes such turns ask.
+- A relay's deprecated `featureLocks.workspaceRelayAllow` off locks the Relay row to Ask first.
 
 **Who decides.** Any client of the machine's server that can call `plugins.decide`. The actor recorded is the
 deciding client's session label, or `Local owner` [apps/server/src/banneret/lease/LeaseService.ts:1059-1066].

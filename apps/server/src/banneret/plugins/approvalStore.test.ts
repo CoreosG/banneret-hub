@@ -46,7 +46,7 @@ test("pending survives restart and a destructive call cannot create or use an al
   const store = approvalStore(db);
   const first = store.hold(call);
   store.decide(first.id, "always", "Ana", "");
-  expect(store.hold({ ...call, args: "{}" }).state).toBe("running");
+  expect(store.hold({ ...call, args: "{}" }, "{}", false, true).state).toBe("running");
   const sensitive = store.hold({ ...call, sensitive: true, allowAlways: false });
   db.close();
   using reopened = new NodeSqlite.DatabaseSync(file);
@@ -125,7 +125,7 @@ test("a call an always rule ran has no actor and no card; decided and waiting ca
   const first = store.hold(call);
   store.decide(first.id, "always", "Desk", "");
   store.finish(first.id, "failed");
-  const ruled = store.hold({ ...call, args: '{"text":"later"}' });
+  const ruled = store.hold({ ...call, args: '{"text":"later"}' }, '{"text":"later"}', false, true);
   expect(ruled).toMatchObject({ state: "running", actor: "" });
   store.finish(ruled.id, "failed", "Refused by the server.");
   const waiting = store.hold({ ...call, name: "other" });
@@ -220,6 +220,17 @@ test("a Deny covers one call: the same call in a later turn is held again", () =
   expect(store.list().map((row) => row.id)).toEqual([later.id]);
 });
 
+test("an always rule runs a call only where the hold says a rule may", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  store.decide(store.hold(call).id, "always", "Ana", "");
+  // A company lock, an unreadable policy, or a turn someone else started: the card shows again.
+  const locked = store.hold({ ...call, args: '{"text":"locked"}' }, '{"text":"locked"}');
+  expect(locked).toMatchObject({ state: "pending", authorized: "" });
+  const ruled = store.hold({ ...call, args: '{"text":"own"}' }, '{"text":"own"}', false, true);
+  expect(ruled).toMatchObject({ state: "running", authorized: "rule" });
+});
+
 test("records what let a call run, and in which order", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
@@ -230,7 +241,7 @@ test("records what let a call run, and in which order", () => {
   store.decide(held.id, "always", "Ana", "");
   expect(store.get(held.id)).toMatchObject({ authorized: "person", actor: "Ana" });
   expect(store.get(held.id).decided).toBeGreaterThan(allowed.decided);
-  const ruled = store.hold({ ...call, args: '{"text":"ruled"}' }, undefined, true);
+  const ruled = store.hold({ ...call, args: '{"text":"ruled"}' }, undefined, true, true);
   expect(ruled).toMatchObject({ state: "running", authorized: "rule" });
   expect(ruled.decided).toBeGreaterThan(store.get(held.id).decided);
 });

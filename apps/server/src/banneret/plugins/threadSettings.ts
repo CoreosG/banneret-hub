@@ -12,8 +12,10 @@ import {
   type SettingGroup,
   type SettingKind,
   type SettingRow,
+  type SettingSource,
   ThreadId,
   ToolSettingValue,
+  isDelegatedAppThread,
   relaySettingId,
   resolveSetting,
   settingChoices,
@@ -27,11 +29,13 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import {
   ThreadManagementService,
   type ThreadManagementServiceShape,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
+import { dispatchingTurn } from "../dispatchingTurns.ts";
 import { Features } from "../Features.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
@@ -142,17 +146,23 @@ const environment = Effect.serviceOption(ServerEnvironmentIdentity).pipe(
 
 /**
  * The company layer of a thread. `policy` null fails closed: an unknown workspace or an unreadable
- * policy makes every row Ask. Personal has no company layer.
+ * policy makes every row Ask. Personal has no company layer. The workspace claim reads the project's
+ * repository identity itself, as a workspace transfer does, so a cold identity cache never hides a
+ * company's claim.
  */
 const companyOf = Effect.fn("ThreadSettings.company")(function* (
   threadId: ThreadId,
   projectId: ProjectId | undefined,
 ) {
   const env = yield* environment;
-  if (env === null || projectId === undefined) return { policy: null };
-  const found = yield* threadWorkspace(threadId, projectId, env).pipe(
-    Effect.orElseSucceed(() => null),
-  );
+  const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
+  if (env === null || projectId === undefined || !enrichment) return { policy: null };
+  const found = yield* threadWorkspace(
+    threadId,
+    projectId,
+    env,
+    enrichment.readRepositoryIdentity,
+  ).pipe(Effect.orElseSucceed(() => null));
   if (found === null) return { policy: null };
   const owner = found.owner;
   if (owner === undefined || owner.kind !== "enterprise") return { policy: undefined };
@@ -286,7 +296,15 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
   } satisfies BanneretSettingsState;
 });
 
-/** The resolved value of one call's row, for the approval hold. */
+const unknownTool: { readonly value: ToolSettingValue; readonly source: SettingSource } = {
+  value: "ask",
+  source: "unavailable",
+};
+
+/**
+ * One call's resolved row, for the approval hold. A tool the settings do not list has no row a person
+ * could see, so it asks (or stays off under a company lock) rather than follow the Relay row.
+ */
 export const callSetting = Effect.fn("ThreadSettings.callSetting")(
   function* (
     threads: Threads,
@@ -296,20 +314,30 @@ export const callSetting = Effect.fn("ThreadSettings.callSetting")(
     sensitive: boolean,
   ) {
     const context = yield* contextFor(threads, { threadId });
-    if (source !== toolkitSource) return rowFor(context, name, "plugin", sensitive).value;
-    const relay = rowFor(context, relaySettingId, "relay", false).value;
-    return rowFor(context, name, "tool", sensitive, relay).value;
+    const builtin = source === toolkitSource;
+    const known = builtin ? builtinTools.has(name) : pluginTools.get(source)?.has(name) === true;
+    const row = builtin
+      ? rowFor(
+          context,
+          name,
+          "tool",
+          sensitive,
+          rowFor(context, relaySettingId, "relay", false).value,
+        )
+      : rowFor(context, name, "plugin", sensitive);
+    return known || row.value === "off"
+      ? { value: row.value, source: row.source as SettingSource }
+      : unknownTool;
   },
-  Effect.orElseSucceed(() => "ask" as const),
+  Effect.orElseSucceed(() => unknownTool),
 );
 
 const MAX_SENDER_HOPS = 3;
 
 /**
- * Whether the person started this thread's active turn: their own message, or a message from one of
- * their local agent threads whose own latest turn they started. Answer turns, review threads, relay
- * deliveries from other people, messages from linked environments and guest-shared threads are
- * someone else's.
+ * Whether the person started this thread's active turn: their own message, or one their local agent
+ * thread sent during a turn they started (the recorded sending turn, never a later one). Answer,
+ * review, delegated, subagent, linked and guest-shared turns are someone else's.
  */
 export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(function* (
   threads: Threads,
@@ -318,13 +346,12 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
   turn?: RunId,
 ) {
   let current = threadId;
+  let runId: RunId | null | undefined = turn;
   for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
     if (current.startsWith("review-")) return false;
     const shell = yield* threads.getThreadShell(current);
-    if (!shell || shell.linkOrigin) return false;
-    // A sender thread may have finished the turn that sent the message.
-    const runId =
-      hops === 0 ? (turn ?? shell.activeRunId) : (shell.activeRunId ?? shell.latestRunId);
+    if (!shell || shell.linkOrigin || isDelegatedAppThread(shell)) return false;
+    if (hops === 0) runId ??= shell.activeRunId;
     if (!runId) return false;
     const records = yield* threads.getThreadRecords(current, ["runs"], { runIds: [runId] });
     // A guest's message reaches the thread as the host's own, so a shared thread never counts.
@@ -335,6 +362,7 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
     if (!message || message.linkedSender) return false;
     if (message.senderThreadId === undefined) return message.createdBy === "user";
     if (message.senderThreadId === current) return false;
+    runId = dispatchingTurn(current, messageId);
     current = message.senderThreadId;
   }
   return false;
@@ -361,7 +389,8 @@ const unavailable = () =>
 
 const groupPrefix = "group:";
 
-export const rpcHandlers = {
+/** `personSession`: whether the calling session is a person's; only a person changes these settings. */
+export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
   [BANNERET_SETTINGS_WS_METHODS.watch]: ({ target }: { readonly target: Target }) =>
     changes.pipe(
       Stream.mapEffect(() => stateFor(target)),
@@ -378,6 +407,10 @@ export const rpcHandlers = {
       readonly id: string;
       readonly value: ToolSettingValue | null;
     }) {
+      if (!(yield* personSession))
+        return yield* new BanneretSettingsError({
+          message: "Only a person can change Banneret settings, from the Hub on their device.",
+        });
       if (id.startsWith(groupPrefix)) {
         if (target === null || (value !== null && value !== "off")) return yield* unavailable();
         const source = id.slice(groupPrefix.length);
@@ -413,4 +446,4 @@ export const rpcHandlers = {
     },
     Effect.mapError((error) => (isSettingsError(error) ? error : unavailable())),
   ),
-};
+});

@@ -52,6 +52,7 @@ import { callTaskWrite } from "../sources/providerLeases.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
+const ruleBlockedBy = new Set(["lock", "unavailable", "sensitive"]);
 const error = (message: string) => new McpSchema.InvalidParams({ message });
 const resultError = (text: string) =>
   new McpSchema.CallToolResult({ isError: true, content: [{ type: "text", text }] });
@@ -233,6 +234,15 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               return yield* error("The original turn has ended.");
             if ((yield* levelFor(thread, row.source)) !== "read_write")
               return yield* error("This source no longer has write access.");
+            // The person or their company may have turned the row Off since the call was held.
+            const setting = yield* callSetting(
+              threads,
+              thread,
+              row.source,
+              row.name,
+              row.sensitive,
+            );
+            if (setting.value === "off") return yield* error(offMessage(row.name));
           });
           if ((yield* destination(thread, ctx.transport?.endpoint)).key !== row.destination)
             return yield* error("The tool source changed.");
@@ -379,7 +389,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             if ((yield* levelFor(thread, source)) !== "read_write")
               return yield* error("Write access is required.");
             const setting = yield* callSetting(threads, thread, source, name, sensitive);
-            if (setting === "off") return resultError(offMessage(name));
+            if (setting.value === "off") return resultError(offMessage(name));
             const records = yield* threads.getThreadRecords(thread, ["runs"], {
               runIds: [shell.activeRunId],
             });
@@ -417,11 +427,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               original.context,
             );
             if ("refusal" in safe) return resultError(safe.refusal);
-            // Auto runs the call without a card, only in a turn the person started.
-            const allowed =
-              setting === "auto" &&
+            // Auto and an always rule run a call without a card, only in a turn the person started.
+            const eligible =
               !safe.masked &&
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
+            // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
+            const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
             const row = store.hold(
               {
                 threadId: thread,
@@ -440,7 +451,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                   !safe.masked && !sensitive && own && !(messageId && answeringAsk(messageId)),
               },
               original.args,
-              allowed,
+              eligible && setting.value === "auto",
+              ruleEligible,
             );
             if (row.state === "refused") return resultError(row.reason);
 

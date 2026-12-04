@@ -26,7 +26,9 @@ import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
+import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
 import { Features, type FeatureService } from "../Features.ts";
 import * as Workspaces from "../Workspaces.ts";
 import {
@@ -41,6 +43,8 @@ const ORIGIN = "https://relay.example.test";
 const company = ProjectId.make("company-app");
 const personal = ProjectId.make("personal-app");
 const unclaimed = ProjectId.make("unclaimed-app");
+/** A company project the workspace claims by its repository, which only the enrichment reads. */
+const byRepository = ProjectId.make("repo-app");
 
 interface Turn {
   readonly createdBy?: "user" | "agent" | "system";
@@ -58,6 +62,7 @@ const projects = new Map([
   [company, project(company, "/work/company")],
   [personal, project(personal, "/work/solo")],
   [unclaimed, project(unclaimed, "/elsewhere")],
+  [byRepository, project(byRepository, "/work/clone")],
 ]);
 
 function world(
@@ -147,6 +152,14 @@ const layer = (threads: Parameters<typeof world>[0], dir: string) =>
     Layer.mock(ProjectService)({
       getShell: (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
     }),
+    Layer.mock(ProjectEnrichmentService)({
+      readRepositoryIdentity: (root) =>
+        Effect.succeed(
+          root === "/work/clone"
+            ? ({ canonicalKey: "github.com/acme/app", locator: { remoteUrl: "" } } as never)
+            : null,
+        ),
+    }),
     Layer.succeed(ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make(ENVIRONMENT)),
     }),
@@ -162,7 +175,7 @@ const workspaces = Workspaces.put({
       id: "ent-company",
       name: "Company",
       kind: "enterprise",
-      projectKeys: [`path:${ENVIRONMENT}:/work/company`],
+      projectKeys: [`path:${ENVIRONMENT}:/work/company`, "repo:github.com/acme/app"],
       updatedAt: "2100-01-01T00:00:00.000Z",
       relay: { origin: ORIGIN, displayName: "Example Company" },
     },
@@ -182,10 +195,11 @@ registerBuiltinTool("banneret_skill_delete", true);
 
 const target = (threadId: string | null, projectId?: ProjectId) =>
   threadId === null ? null : { threadId: ThreadId.make(threadId), ...(projectId && { projectId }) };
+const person = rpcHandlers(Effect.succeed(true));
 const set = (threadId: string | null, id: string, value: ToolSettingValue | null) =>
-  rpcHandlers[BANNERET_SETTINGS_WS_METHODS.set]({ target: target(threadId), id, value });
+  person[BANNERET_SETTINGS_WS_METHODS.set]({ target: target(threadId), id, value });
 const state = (threadId: string | null, projectId?: ProjectId) =>
-  rpcHandlers[BANNERET_SETTINGS_WS_METHODS.watch]({ target: target(threadId, projectId) }).pipe(
+  person[BANNERET_SETTINGS_WS_METHODS.watch]({ target: target(threadId, projectId) }).pipe(
     Stream.runHead,
     Effect.map(Option.getOrThrow),
   );
@@ -202,7 +216,8 @@ const row = (threadId: string | null, id: string, projectId?: ProjectId) =>
 const decided = (threadId: string, name = "banneret_chat_post", sensitive = false) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
-    return yield* callSetting(threads, ThreadId.make(threadId), "banneret", name, sensitive);
+    return (yield* callSetting(threads, ThreadId.make(threadId), "banneret", name, sensitive))
+      .value;
   });
 
 const run = <A, E>(
@@ -400,6 +415,11 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService;
       const started = (thread: string) => personStartedTurn(threads, ThreadId.make(thread));
+      rememberDispatchingTurn(
+        ThreadId.make("worker"),
+        MessageId.make("message-worker"),
+        RunId.make("run-lead"),
+      );
       expect(yield* started("mine")).toBe(true);
       expect(yield* started("worker")).toBe(true);
       // An answer to another person's agent.
@@ -438,5 +458,100 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       f3: { turn: { createdBy: "agent", senderThreadId: "f4" } },
       f4: { turn: {} },
     },
+  ),
+);
+
+it.effect("Auto follows a sender only through the turn that sent the message", () =>
+  run(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService;
+      const started = (thread: string) => personStartedTurn(threads, ThreadId.make(thread));
+      // The sender's current turn is the person's, but nothing says it sent the message.
+      expect(yield* started("unrecorded")).toBe(false);
+      // The message was sent during an earlier turn of the sender, not its current one.
+      rememberDispatchingTurn(
+        ThreadId.make("earlier"),
+        MessageId.make("message-earlier"),
+        RunId.make("run-agent-turn"),
+      );
+      expect(yield* started("earlier")).toBe(false);
+    }),
+    {
+      unrecorded: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
+      earlier: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
+      lead: { turn: {} },
+    },
+  ),
+);
+
+it.effect("Auto never applies in delegated or subagent threads, even on the person's message", () =>
+  run(
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService;
+      expect(yield* personStartedTurn(threads, ThreadId.make("delegated"))).toBe(false);
+      expect(yield* personStartedTurn(threads, ThreadId.make("subagent"))).toBe(false);
+    }),
+    {
+      delegated: {
+        turn: {},
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("other"),
+          threadId: ThreadId.make("far"),
+          title: "Far",
+        },
+      },
+      subagent: {
+        turn: {},
+        lineage: {
+          rootThreadId: ThreadId.make("mine"),
+          parentThreadId: ThreadId.make("mine"),
+          relationshipToParent: "subagent",
+        },
+      },
+    },
+  ),
+);
+
+it.effect("a company claims a project by its repository even before the identity is cached", () =>
+  run(
+    Effect.gen(function* () {
+      expect(yield* row("repo", "relay")).toEqual({ value: "ask", source: "lock" });
+      expect((yield* state("repo")).company).toBe("Company");
+    }),
+    { repo: { projectId: byRepository, turn: {} } },
+    { tools: { relay: { value: "ask", locked: true } } },
+  ),
+);
+
+it.effect("a tool the settings do not list asks, whatever the Relay row says", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set("mine", "relay", "auto");
+      expect(yield* decided("mine")).toBe("auto");
+      expect(yield* decided("mine", "banneret_never_listed")).toBe("ask");
+      const threads = yield* ThreadManagementService;
+      expect(
+        yield* callSetting(threads, ThreadId.make("mine"), "plugin:unknown", "write_it", false),
+      ).toEqual({ value: "ask", source: "unavailable" });
+    }),
+    { mine: { turn: {} } },
+  ),
+);
+
+it.effect("only a person's session changes Banneret settings", () =>
+  run(
+    Effect.gen(function* () {
+      const agent = rpcHandlers(Effect.succeed(false));
+      const refused = yield* agent[BANNERET_SETTINGS_WS_METHODS.set]({
+        target: target("mine"),
+        id: "relay",
+        value: "auto",
+      }).pipe(Effect.flip);
+      expect(refused).toMatchObject({
+        message: "Only a person can change Banneret settings, from the Hub on their device.",
+      });
+      expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
+    }),
+    { mine: { turn: {} } },
   ),
 );

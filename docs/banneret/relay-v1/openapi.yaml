@@ -8638,8 +8638,18 @@ components:
         label: { description: "Plain words a client shows for the reason.", type: string, minLength: 1, maxLength: 80 }
         freeToContinueDefault: { description: "Whether a release with this reason offers `free to continue` switched on.", type: boolean }
     FeatureLocks:
-      description: Locks keyed by stable workspace feature IDs. Clients ignore keys they do not recognise.
+      description: |
+        Locks keyed by stable workspace feature IDs. Clients ignore keys they do not recognise.
+        `workspaceRelayAllow` is deprecated in favour of `ToolPolicy.relay`; while it is sent with `enabled`
+        false, the Hub locks the Relay row to Ask first.
       type: object
+      properties:
+        workspaceRelayAllow:
+          deprecated: true
+          type: object
+          required: [enabled]
+          properties:
+            enabled: {type: boolean}
       additionalProperties:
         type: object
         required: [enabled]

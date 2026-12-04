@@ -168,8 +168,12 @@ export function approvalStore(
         .all()
         .map(unpack);
     },
-    /** `allowed`: the call's row is on Auto, so it runs like one an always rule matches. */
-    hold(input: HeldCall, exactArgs = input.args, allowed = false) {
+    /**
+     * `allowed`: the call's row is on Auto, so it runs like one an always rule matches.
+     * `ruleEligible`: an always rule may run it; false in a turn someone else started, or when the
+     * company locks the row or its policy is unreadable.
+     */
+    hold(input: HeldCall, exactArgs = input.args, allowed = false, ruleEligible = false) {
       const call = maskRow(input);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
@@ -187,6 +191,7 @@ export function approvalStore(
       // A call an always rule runs has no actor: nobody decided it, so it gets no approval card.
       const rule =
         allowAlways &&
+        ruleEligible &&
         db
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);

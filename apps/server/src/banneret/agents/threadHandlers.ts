@@ -33,10 +33,15 @@ export const reason = (error: unknown) =>
         message: error instanceof Error ? error.message : String(error),
       });
 
+/** A linked, delegated-by-link or guest-shared thread is someone else's, not this machine's person's. */
+const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (id: ThreadId) {
+  const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(id, []);
+  return !!(thread.linkOrigin || thread.delegatedFrom || thread.guestShare);
+});
+
 /** A linked or shared thread acts for someone else's session, not for this machine's person. */
 const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (caller: ThreadId) {
-  const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(caller, []);
-  if (thread.linkOrigin || thread.guestShare)
+  if (yield* someoneElses(caller))
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "A linked or shared thread cannot move threads or set orchestrators.",
@@ -76,6 +81,8 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
     readonly projectId: ThreadMoveInput["projectId"];
     readonly threadId?: ThreadId | undefined;
   },
+  /** False when the move kept for the turn's end runs: the turn has ended, so it moves now. */
+  keepForTurnEnd = true,
 ) {
   yield* assertOwnCaller(caller);
   const move = { threadId: input.threadId ?? caller, projectId: input.projectId };
@@ -85,6 +92,12 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
     new OrchestratorMcpFailure({ code: "thread_not_found", message: "The thread was not found." });
   if (!thread) return yield* notFound();
   if (move.threadId !== caller) {
+    // Only threads this machine's person started: never one another person's link started here.
+    if (yield* someoneElses(move.threadId))
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "This thread was started through someone else's link, so an agent cannot move it.",
+      });
     const filter = yield* makeWorkspaceThreadListFilter;
     const projects = yield* ProjectService;
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
@@ -104,6 +117,7 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
   if (input.action === "plan") return yield* ThreadMove.plan(move);
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (
+    keepForTurnEnd &&
     input.action === "move" &&
     move.threadId === caller &&
     thread.activeRunId &&

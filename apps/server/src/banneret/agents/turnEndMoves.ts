@@ -1,7 +1,7 @@
 // Banneret Hub: a thread that moves itself moves when the calling turn ends (docs/hub/map/safety.md).
-// One kept move per thread, and a later one replaces it. Kept moves are saved, so a move whose turn
-// ended while the Hub was down runs at the next start. The move runs through the same tool handler, so
-// it checks its own rules again.
+// One saved move per thread, a later one replacing it; it runs at the next start if the turn ended
+// while the Hub was down, re-checks its rules through the tool handler, and is dropped once something
+// else has moved the thread.
 import { RunId, type ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +14,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { levelFor, toolkitSource } from "../plugins/levels.ts";
 
 export type TurnEndRun = (
@@ -37,7 +38,12 @@ export class TurnEndMoves extends Context.Service<
 
 const Kept = Schema.Record(
   Schema.String,
-  Schema.Struct({ turn: Schema.String, args: Schema.Record(Schema.String, Schema.Unknown) }),
+  Schema.Struct({
+    turn: Schema.String,
+    args: Schema.Record(Schema.String, Schema.Unknown),
+    /** Where the thread was when the move was kept: its project and, for No project, its workspace. */
+    from: Schema.Struct({ projectId: Schema.String, workspace: Schema.NullOr(Schema.String) }),
+  }),
 );
 type Kept = typeof Kept.Type;
 const File = Schema.fromJsonString(Kept);
@@ -53,6 +59,7 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagementService;
     const file = path.join(path.dirname(yield* workspacesFilePath), "turn-end-moves.json");
     const lock = Semaphore.makeUnsafe(1);
+    const layerScope = yield* Effect.scope;
     const runner = yield* Deferred.make<TurnEndRun>();
     const read = Effect.gen(function* () {
       if (!(yield* fs.exists(file))) return {} as Kept;
@@ -75,10 +82,26 @@ export const layer = Layer.effect(
           return move;
         }),
       );
+    const services =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof readScratchWorkspaceId> | ReturnType<typeof levelFor>>
+      >();
+    const where = Effect.fn("TurnEndMoves.where")(function* (thread: ThreadId) {
+      const shell = yield* threads.getThreadShell(thread);
+      if (!shell) return undefined;
+      return {
+        projectId: shell.projectId as string,
+        workspace:
+          (yield* readScratchWorkspaceId(thread).pipe(Effect.provideContext(services))) ?? null,
+      };
+    });
     const run = Effect.fn("TurnEndMoves.run")(
       function* (thread: string, turn: string) {
         const move = yield* take(thread, turn);
         if (!move) return;
+        const now = yield* where(thread as ThreadId);
+        if (now?.projectId !== move.from.projectId || now.workspace !== move.from.workspace)
+          return yield* Effect.logWarning("A kept move did not run: the thread moved since");
         // The agent's tool call passed the tool-level check; the person may have switched it off since.
         if ((yield* levelFor(thread as ThreadId, toolkitSource)) !== "read_write")
           return yield* Effect.logWarning("A kept move did not run: Banneret tools are off");
@@ -109,11 +132,16 @@ export const layer = Layer.effect(
       if (yield* turnEnded(thread, move.turn)) yield* Effect.forkScoped(run(thread, move.turn));
     return TurnEndMoves.of({
       keep: Effect.fn("TurnEndMoves.keep")(function* (thread, turn, args) {
+        const from = yield* where(thread).pipe(Effect.orDie);
+        if (!from) return;
         yield* lock
           .withPermits(1)(
-            Effect.flatMap(read, (kept) => write({ ...kept, [thread]: { turn, args } })),
+            Effect.flatMap(read, (kept) => write({ ...kept, [thread]: { turn, args, from } })),
           )
           .pipe(Effect.orDie);
+        // The turn may have ended before the move was saved, and then no event will run it.
+        if (yield* turnEnded(thread, turn))
+          yield* Effect.forkIn(run(thread, turn).pipe(Effect.provideContext(services)), layerScope);
       }),
       register: Effect.fn("TurnEndMoves.register")(function* (handler) {
         yield* Deferred.succeed(runner, handler);

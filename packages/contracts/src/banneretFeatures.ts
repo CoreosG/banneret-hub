@@ -75,6 +75,21 @@ const lockSupport = Schema.decodeUnknownOption(
   }),
 );
 const decodeLocks = Schema.decodeUnknownOption(LockAdvertisement);
+/**
+ * Deprecated: `featureLocks.workspaceRelayAllow`, the lock older relays used for the Relay row. Off
+ * still means Ask first, locked, so a relay that has not moved to `toolPolicy` loosens nothing.
+ */
+const decodeLegacyRelayAllow = Schema.decodeUnknownOption(
+  Schema.Struct({
+    workflow: Schema.Struct({
+      featureLocks: Schema.Struct({ workspaceRelayAllow: FeatureLock }),
+    }),
+  }),
+);
+const legacyRelayLocked = (body: unknown) => {
+  const legacy = decodeLegacyRelayAllow(body);
+  return legacy._tag === "Some" && !legacy.value.workflow.featureLocks.workspaceRelayAllow.enabled;
+};
 
 /** Undefined means unsupported. Null means advertised policy with no readable snapshot. */
 export function readBanneretFeaturePolicy(
@@ -95,10 +110,10 @@ export function readBanneretFeaturePolicy(
     )
       return null;
   }
-  return {
-    ...workflow.featureLocks,
-    ...(workflow.toolPolicy !== undefined && { tools: workflow.toolPolicy }),
-  };
+  const tools: CompanyToolPolicy | undefined = legacyRelayLocked(body)
+    ? { ...workflow.toolPolicy, relay: { value: "ask", locked: true } }
+    : workflow.toolPolicy;
+  return { ...workflow.featureLocks, ...(tools !== undefined && { tools }) };
 }
 
 export function banneretFeatureValue(

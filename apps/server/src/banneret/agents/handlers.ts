@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (Option.isSome(turnEnd))
     yield* turnEnd.value.register((caller, args) =>
-      moveHandler(caller, args as Parameters<typeof moveHandler>[1]).pipe(
+      moveHandler(caller, args as Parameters<typeof moveHandler>[1], false).pipe(
         Effect.mapError(reason),
         Effect.provideContext(threadContext),
       ),

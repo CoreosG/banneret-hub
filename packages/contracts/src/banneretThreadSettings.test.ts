@@ -153,4 +153,29 @@ describe("readBanneretFeaturePolicy", () => {
       readBanneretFeaturePolicy(body({ featureLocks: {}, toolPolicy: { x: { value: "yes" } } }), 0),
     ).toBeNull();
   });
+  it("reads the deprecated workspaceRelayAllow off as a Relay row locked to Ask first", () => {
+    const policy = readBanneretFeaturePolicy(
+      body({
+        featureLocks: { workspaceRelayAllow: { enabled: false } },
+        toolPolicy: { relay: { value: "auto", locked: false }, x: { value: "off", locked: true } },
+      }),
+      0,
+    );
+    expect(policy?.tools).toEqual({
+      relay: { value: "ask", locked: true },
+      x: { value: "off", locked: true },
+    });
+    expect(
+      readBanneretFeaturePolicy(
+        body({ featureLocks: { workspaceRelayAllow: { enabled: false } } }),
+        0,
+      )?.tools,
+    ).toEqual({ relay: { value: "ask", locked: true } });
+    expect(
+      readBanneretFeaturePolicy(
+        body({ featureLocks: { workspaceRelayAllow: { enabled: true } } }),
+        0,
+      )?.tools,
+    ).toBeUndefined();
+  });
 });

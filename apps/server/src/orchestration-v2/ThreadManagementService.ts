@@ -1,4 +1,5 @@
 import { makeScratchCommandOwnership } from "../banneret/scratchCreation.ts";
+import { recordDispatchingTurn } from "../banneret/dispatchingTurns.ts";
 import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -851,6 +852,11 @@ const make = Effect.gen(function* () {
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
+      Effect.andThen(
+        recordDispatchingTurn(command, (id) =>
+          Effect.map(orchestrator.getThreadShell(id), (shell) => shell?.activeRunId),
+        ),
+      ),
       Effect.andThen(orchestrator.dispatch(command)),
       ownScratchCommand(command),
     );
