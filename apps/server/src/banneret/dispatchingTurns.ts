@@ -35,12 +35,15 @@ const sent = (command: OrchestrationV2ServerCommand) =>
 /** Records the calling turn of an agent's send, before the command runs. */
 export const recordDispatchingTurn = Effect.fn("Banneret.recordDispatchingTurn")(function* <E>(
   command: OrchestrationV2ServerCommand,
-  activeRun: (threadId: ThreadId) => Effect.Effect<RunId | null | undefined, E>,
+  getThreadShell: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly activeRunId: RunId | null } | null | undefined, E>,
 ) {
   const message = sent(command);
   if (!message) return;
   const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
   if (scope?.thread?.threadId !== message.sender) return;
-  const run = yield* activeRun(message.sender).pipe(Effect.orElseSucceed(() => undefined));
+  const run = (yield* getThreadShell(message.sender).pipe(Effect.orElseSucceed(() => undefined)))
+    ?.activeRunId;
   if (run) rememberDispatchingTurn(message.threadId, message.messageId, run);
 });

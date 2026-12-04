@@ -14,7 +14,7 @@ const send = (threadId: string, messageId: string, sender: string) =>
   }) as unknown as OrchestrationV2ServerCommand;
 const calledFrom = (threadId: string) =>
   ({ thread: { threadId: ThreadId.make(threadId) } }) as unknown as McpInvocationScope;
-const active = () => Effect.succeed(RunId.make("lead-turn"));
+const active = () => Effect.succeed({ activeRunId: RunId.make("lead-turn") });
 
 it.effect("records the sending turn only for the sender's own MCP call", () =>
   Effect.gen(function* () {
