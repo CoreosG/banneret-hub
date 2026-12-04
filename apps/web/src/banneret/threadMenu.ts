@@ -221,7 +221,12 @@ export function banneretThreadMenu(
       });
     };
     // A thread in an earlier scratch root can still move into the home.
-    if (!sameMachine || !sourceIsScratch || workspaces.length === 0 || group.scratch?.id !== project.id)
+    if (
+      !sameMachine ||
+      !sourceIsScratch ||
+      workspaces.length === 0 ||
+      group.scratch?.id !== project.id
+    )
       addDestination(group.scratch ?? null);
     for (const workspace of group.workspaces) {
       const id =

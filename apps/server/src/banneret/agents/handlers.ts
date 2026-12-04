@@ -42,6 +42,7 @@ import {
   OrchestratorMcpFailure,
   IssueTrackerKind,
   offeredReleaseReasons,
+  TaskLeaseError,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -1153,7 +1154,9 @@ const make = Effect.gen(function* () {
             Effect.mapError((error) =>
               sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
                 ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
-                : reason(error),
+                : Schema.is(TaskLeaseError)(error)
+                  ? error
+                  : reason(error),
             ),
           );
           if (result.outcome === "taken") {

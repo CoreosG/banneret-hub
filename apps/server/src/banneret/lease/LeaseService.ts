@@ -602,6 +602,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       claimAgent,
     });
   });
+  // After the claim is written a refusal leaves it standing, so it must not read as "did not happen".
+  const admitClaimed = (ref: TaskLeaseRef, sandboxId?: string, claimAgent?: string) =>
+    admit(ref, sandboxId, claimAgent).pipe(
+      Effect.mapError((error) => new TaskLeaseError({ reason: "failed", detail: error.detail })),
+    );
 
   /** Complete a take the viewer holds: assignee, `claimed`, and no pause label on open pull requests. */
   const settleTake = Effect.fn("LeaseService.settleTake")(function* (
@@ -611,7 +616,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     sandboxId?: string,
     admitted: TaskLeaseRef = ref,
   ) {
-    yield* admit(admitted, sandboxId, claimAgent);
+    yield* admitClaimed(admitted, sandboxId, claimAgent);
     const assigned = yield* attempt(assignHolder(ref, viewer));
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
@@ -1134,7 +1139,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 "take",
                 store,
                 check,
-                (status) => admit(admitted, sandboxId, status.sandboxAgent),
+                (status) => admitClaimed(admitted, sandboxId, status.sandboxAgent),
               )
             : result;
         return {

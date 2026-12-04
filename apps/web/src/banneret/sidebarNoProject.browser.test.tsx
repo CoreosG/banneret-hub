@@ -135,14 +135,16 @@ async function folderNames(
   );
   vi.mocked(useProjects).mockReturnValue([...projects, ...empty] as Project[]);
   vi.mocked(useQuietThreadShells).mockReturnValue(
-    projects.map((project) =>
-      makeThreadFixture({
+    projects.map((project) => {
+      const thread = makeThreadFixture({
         environmentId: project.environmentId,
         id: ThreadId.make(`thread-${project.id}`),
         projectId: project.id,
         title: `Work in ${project.id}`,
-      }),
-    ),
+      });
+      // Personal, so the threads need no workspace list from their machines.
+      return { ...thread, source: { ...thread.source, scratchWorkspaceId: null } };
+    }),
   );
   const screen = await render(
     <SidebarProvider>

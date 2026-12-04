@@ -81,9 +81,8 @@ describe("CommandPalette open intents", () => {
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");
-    setup({
-      threads: [makeThreadFixture({ environmentId, id: threadId, title: "Drag this thread" })],
-    });
+    const thread = makeThreadFixture({ environmentId, id: threadId, title: "Drag this thread" });
+    setup({ threads: [{ ...thread, source: { ...thread.source, scratchWorkspaceId: null } }] });
     const onDrop = vi.fn();
     await using screen = await render(
       <CommandPalette>
