@@ -11,7 +11,7 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { DEVICE_DATA_HOME } from "./deviceHome.ts";
-import { isLegacyDataDirectory, scratchRootKey } from "./legacyScratch.ts";
+import { isLegacyDataDirectory, legacyDataFolder, scratchRootKey } from "./legacyScratch.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
 
@@ -36,7 +36,7 @@ export const makeLegacyScratchClassifier = Effect.gen(function* () {
     : scratchRootKey(path.join(baseDir, "scratch"), platform);
   const roots = new Set<string>();
   for (const account of new Set([home, yield* realPath(home)]))
-    for (const data of [".t3", DEVICE_DATA_HOME]) {
+    for (const data of [legacyDataFolder, DEVICE_DATA_HOME]) {
       const folder = path.join(account, data);
       // Resolve the data folder, so recognition still works when scratch itself is missing.
       for (const root of new Set([folder, yield* realPath(folder)])) {

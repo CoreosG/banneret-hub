@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 const legacyDataFolder = ".t3";
+export { legacyDataFolder };
 
 export const makeLegacyScratchPaths = Effect.fn("Banneret.legacyScratchPaths")(function* () {
   const fs = yield* FileSystem.FileSystem;
