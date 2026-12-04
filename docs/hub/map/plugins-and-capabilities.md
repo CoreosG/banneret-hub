@@ -66,6 +66,11 @@ Rules for assigning owners and filtering tools
 
 - A relay that publishes no `owners` changes nothing: the Hub offers everything built-in [docs/banneret/relay-v1/README.md:1975; packages/contracts/src/banneretCapabilityOwners.ts:100-103].
 - An `external` owner must name a source whose `provides` includes the capability [docs/banneret/relay-v1/README.md:1979-1980; relay internal/hub/contract/relay-v1/sources.go:84-88].
+- The reference relay omits plugin sources from outside collaborators’ capabilities.
+  It reports externally owned capabilities as `off` for those callers and omits their tools, including the
+  provider lease tools. Admission determines visibility. This is an agent decision to keep company source
+  addresses and tool shapes within the organization.
+  [relay internal/hub/enrolment/machines.go, relay internal/hub/enrolment/agent_tools.go]
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
 - The reference relay filters `mcpTools` by capability owner [relay internal/hub/enrolment/agent_tools.go:40-96].
@@ -225,6 +230,12 @@ afterward (900 seconds by default). It persists the last result for the source's
 The fake relay publishes the configured check or `unchecked`.
 [relay internal/hub/source/check/check.go:91-189; relay internal/hub/config/config.go:352;
 packages/banneret-relay-fake/src/fake.ts]
+
+The reference relay connects directly to HTTPS sources and refuses loopback and link-local addresses at each
+connection attempt, after name resolution. A refused destination gives `down`. The relay reads a reader token
+only if its file grants neither group nor world read access. An unreadable or shared token file gives
+`auth_failed` before the relay sends a request.
+[relay internal/hub/source/check/transport.go, relay internal/hub/source/check/check.go]
 
 The Hub keeps the state, the check time and, for `shape_missing`, which capabilities lack required tools. A
 check it cannot read (an unknown state) is left out; the source stays usable
