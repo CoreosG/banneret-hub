@@ -693,22 +693,18 @@ describe("approval requests and chat secret discovery", () => {
       sections: { kind: string; flags: string[] }[];
     };
     const chat = capabilities.sections.find(({ kind }) => kind === "chat")!;
-    const secretPatternVersion = (readExample("chat-secret-patterns.json") as { version: string })
-      .version;
-    expect(
-      spec.check("Capabilities", {
-        ...capabilities,
-        chat: { ...capabilities.chat, secretPatternVersion },
-      }),
-    ).not.toBeNull();
+    const patterns = readExample("chat-secret-patterns.json") as { version: string };
+    const secretPatternVersion = patterns.version;
+    const secretPatternDigest =
+      "sha256:" + NodeCrypto.createHash("sha256").update(JSON.stringify(patterns)).digest("hex");
+    const withChat = (fields: Record<string, unknown>) =>
+      spec.check("Capabilities", { ...capabilities, chat: { ...capabilities.chat, ...fields } });
+    expect(withChat({ secretPatternVersion, secretPatternDigest })).not.toBeNull();
     chat.flags.push("secret_scan");
     expect(spec.check("Capabilities", capabilities)).not.toBeNull();
-    expect(
-      spec.check("Capabilities", {
-        ...capabilities,
-        chat: { ...capabilities.chat, secretPatternVersion },
-      }),
-    ).toBeNull();
+    expect(withChat({ secretPatternVersion })).not.toBeNull();
+    expect(withChat({ secretPatternDigest })).not.toBeNull();
+    expect(withChat({ secretPatternVersion, secretPatternDigest })).toBeNull();
   });
 
   it("rejects content details on a secret refusal and evidence links in approval Needs", () => {
