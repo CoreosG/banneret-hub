@@ -1,4 +1,5 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
+import { trackConfirmationAbort } from "./banneret/confirmationAbort";
 
 export type ConfirmDialogState =
   | { readonly status: "idle" }
@@ -61,6 +62,12 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
   };
 }
 
+function cancelConfirmation(pending: PendingConfirmation): void {
+  if (activeConfirmation === pending) return respondToConfirmDialog(false);
+  queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
+  pending.resolve(false);
+}
+
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
@@ -75,20 +82,9 @@ export function requestConfirmDialog(
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
-      resolve: (confirmed) => {
-        signal?.removeEventListener("abort", abort);
-        resolve(confirmed);
-      },
+      resolve,
     } satisfies PendingConfirmation;
-    const abort = () => {
-      if (activeConfirmation === pending) {
-        respondToConfirmDialog(false);
-        return;
-      }
-      queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
-      pending.resolve(false);
-    };
-    signal?.addEventListener("abort", abort, { once: true });
+    trackConfirmationAbort(signal, pending, () => cancelConfirmation(pending));
     if (activeConfirmation || state.status === "closing") {
       queuedConfirmations.push(pending);
       return;

@@ -1,8 +1,4 @@
 import {
-  scratchWorkspaceForMcpLaunch,
-  withScratchWorkspace,
-} from "../../../banneret/scratchCreation.ts";
-import {
   CommandId,
   MessageId,
   type ModelSelection,
@@ -24,7 +20,7 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import { prepareMcpThreadLaunch } from "../../../banneret/mcpProjectLaunch.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -473,11 +469,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
-        const scratchWorkspace = yield* scratchWorkspaceForMcpLaunch(
-          caller,
-          scope.environmentId,
-          projectId,
-        ).pipe(Effect.mapError(unavailable));
+        const ThreadMessageIntake = yield* prepareMcpThreadLaunch(caller, scope, projectId);
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
@@ -510,7 +502,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? {}
             : { workflowRun: input.workflowRun }),
         }).pipe(
-          withScratchWorkspace(scratchWorkspace),
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {
               return new OrchestratorMcpFailure({

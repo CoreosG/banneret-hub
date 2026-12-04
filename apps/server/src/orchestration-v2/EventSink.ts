@@ -1,5 +1,4 @@
-import { ProviderLogCleanup } from "../banneret/safety/providerLogFiles.ts";
-import { makeToolActivityRedactor } from "../banneret/safety/toolActivitySecrets.ts";
+import { eventSinkPrivacy } from "../banneret/safety/eventSinkPrivacy.ts";
 import {
   CommandId,
   type OrchestrationV2Run,
@@ -292,8 +291,7 @@ const layerBase: Layer.Layer<
     const eventStore = yield* EventStore.EventStoreV2;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
-    const redactToolActivity = yield* makeToolActivityRedactor;
-    const providerLogs = yield* ProviderLogCleanup;
+    const privacy = yield* eventSinkPrivacy;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveEventsByType = new Map<
@@ -303,7 +301,7 @@ const layerBase: Layer.Layer<
     const publishLiveEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* providerLogs.onCommitted(events);
+        yield* privacy.onCommitted(events);
         yield* PubSub.publishAll(liveEvents, events);
         for (const [type, pubsub] of liveEventsByType) {
           yield* PubSub.publishAll(
@@ -413,7 +411,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return redactToolActivity.normalizeEvents(
+      return privacy.normalizeEvents(
         events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"

@@ -8,7 +8,7 @@ export { replayContextEntries } from "./promptHook.ts";
 type CodexClient = Pick<CodexAppServerClient["Service"], "request" | "raw">;
 type Config = Record<string, string | number | boolean>;
 
-export type CodexResumeParams = Record<string, unknown> & {
+type CodexResumeParams = Record<string, unknown> & {
   memoryThread?: ThreadId | null;
   threadId?: string;
 };

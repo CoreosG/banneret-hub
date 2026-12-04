@@ -307,7 +307,6 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
-    default:
-      return rightPanelContent(surface, threadRef, props.environmentId, visible);
   }
+  return rightPanelContent(surface, threadRef, props.environmentId, visible);
 }
