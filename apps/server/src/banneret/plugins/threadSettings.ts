@@ -29,7 +29,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import {
   ThreadManagementService,
   type ThreadManagementServiceShape,
@@ -40,6 +39,7 @@ import { Features } from "../Features.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
 import { pluginsForThread } from "./session.ts";
+import { strictRepositoryIdentity } from "./strictIdentity.ts";
 import { threadWorkspace } from "./workspace.ts";
 
 const Values = Schema.Record(Schema.String, ToolSettingValue);
@@ -145,24 +145,18 @@ const environment = Effect.serviceOption(ServerEnvironmentIdentity).pipe(
 );
 
 /**
- * The company layer of a thread. `policy` null fails closed: an unknown workspace or an unreadable
- * policy makes every row Ask. Personal has no company layer. The workspace claim reads the project's
- * repository identity itself, as a workspace transfer does, so a cold identity cache never hides a
- * company's claim.
+ * The company layer of a thread. `policy` null fails closed: an unknown workspace, an unreadable
+ * repository identity or an unreadable policy makes every row Ask. Personal has no company layer.
  */
 const companyOf = Effect.fn("ThreadSettings.company")(function* (
   threadId: ThreadId,
   projectId: ProjectId | undefined,
 ) {
   const env = yield* environment;
-  const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
-  if (env === null || projectId === undefined || !enrichment) return { policy: null };
-  const found = yield* threadWorkspace(
-    threadId,
-    projectId,
-    env,
-    enrichment.readRepositoryIdentity,
-  ).pipe(Effect.orElseSucceed(() => null));
+  if (env === null || projectId === undefined) return { policy: null };
+  const found = yield* threadWorkspace(threadId, projectId, env, strictRepositoryIdentity).pipe(
+    Effect.orElseSucceed(() => null),
+  );
   if (found === null) return { policy: null };
   const owner = found.owner;
   if (owner === undefined || owner.kind !== "enterprise") return { policy: undefined };

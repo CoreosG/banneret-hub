@@ -26,6 +26,7 @@ import * as ServerConfig from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProcessRunner, type ProcessRunOutput } from "../../processRunner.ts";
 import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
@@ -45,6 +46,8 @@ const personal = ProjectId.make("personal-app");
 const unclaimed = ProjectId.make("unclaimed-app");
 /** A company project the workspace claims by its repository, which only the enrichment reads. */
 const byRepository = ProjectId.make("repo-app");
+/** A clone of that repository whose identity cannot be read: git fails or times out. */
+const unreadable = ProjectId.make("unreadable-app");
 
 interface Turn {
   readonly createdBy?: "user" | "agent" | "system";
@@ -63,6 +66,7 @@ const projects = new Map([
   [personal, project(personal, "/work/solo")],
   [unclaimed, project(unclaimed, "/elsewhere")],
   [byRepository, project(byRepository, "/work/clone")],
+  [unreadable, project(unreadable, "/work/broken")],
 ]);
 
 function world(
@@ -151,6 +155,16 @@ const layer = (threads: Parameters<typeof world>[0], dir: string) =>
     world(threads),
     Layer.mock(ProjectService)({
       getShell: (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
+    }),
+    // `git remote`: no remote anywhere, except a timeout in the unreadable clone.
+    Layer.mock(ProcessRunner)({
+      run: (input) =>
+        Effect.succeed({
+          stdout: "",
+          stderr: "",
+          code: input.args[1] === "/work/broken" ? null : 0,
+          timedOut: input.args[1] === "/work/broken",
+        } as ProcessRunOutput),
     }),
     Layer.mock(ProjectEnrichmentService)({
       readRepositoryIdentity: (root) =>
@@ -553,5 +567,19 @@ it.effect("only a person's session changes Banneret settings", () =>
       expect(yield* row("mine", "relay")).toEqual({ value: "ask", source: "builtin" });
     }),
     { mine: { turn: {} } },
+  ),
+);
+
+it.effect("an unreadable repository identity asks, even over a personal Auto", () =>
+  run(
+    Effect.gen(function* () {
+      yield* set(null, "relay", "auto");
+      expect(yield* decided("mine")).toBe("auto");
+      // The shared read gives null for a failure, as for no remote; the company may claim this clone.
+      expect(yield* row("broken", "relay")).toEqual({ value: "ask", source: "unavailable" });
+      expect(yield* decided("broken")).toBe("ask");
+    }),
+    { mine: { turn: {} }, broken: { projectId: unreadable, turn: {} } },
+    { tools: {} },
   ),
 );
