@@ -91,8 +91,8 @@ Do not fix them inside a research task. The `kb-update` skill says how they get 
 
 Read the map and decisions first; an approved decision is already there in approved wording. If it is not, it is
 not approved yet. While the company has a single approver, merging after CI passes is the approval. Review-based
-approval applies once there are other contributors. `approvalMode` in `scripts/banneret/approval.json` switches
-between the two. Never report that something was decided from a hand-off or a memory note alone.
+approval applies once there are other contributors. Review gating, if a company wants it, belongs in its own
+repository or GitHub branch protection. Never report that something was decided from a hand-off or a memory note alone.
 
 ## Check before you finish
 

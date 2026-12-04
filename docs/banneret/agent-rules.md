@@ -29,8 +29,7 @@ this page or a skill differs.
   archived.
 - While the company has a single approver, merging after CI passes is the approval. Review-based approval applies
   once there are other contributors.
-- `approvalMode` in `scripts/banneret/approval.json` switches between the two. `merge` is the first. `review` is the
-  second: an approving review on the current head, from someone `.github/CODEOWNERS` lists.
+- Review gating, if a company wants it, belongs in its own repository or GitHub branch protection.
 - No raw messages from anyone in the documents.
 - No tasks, plans or status in the documents. Those are issues.
 
