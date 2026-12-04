@@ -82,7 +82,11 @@ describe("persona desk against the fake relay", () => {
         );
         expect(held).toMatchObject({
           kind: "persona",
-          item: { duty: { kind: "you", holder: { login: "ada" }, stale: false }, note: empty, model },
+          item: {
+            duty: { kind: "you", holder: { login: "ada" }, stale: false },
+            note: empty,
+            model,
+          },
         });
         expect(
           yield* Effect.promise(() => kim.run({ kind: "assume", personaId: release, model })),
@@ -96,9 +100,7 @@ describe("persona desk against the fake relay", () => {
           clock.now += 40_000;
           yield* ada.desk.heartbeat;
         }
-        yield* Effect.promise(() =>
-          ada.run({ kind: "note", personaId: release, note }),
-        );
+        yield* Effect.promise(() => ada.run({ kind: "note", personaId: release, note }));
         expect(yield* Effect.promise(() => ada.run({ kind: "catalog" }))).toMatchObject({
           items: [{ duty: { kind: "you" }, note }, {}],
         });
@@ -152,15 +154,15 @@ describe("persona desk against the fake relay", () => {
         expect(yield* Effect.promise(() => ada.run({ kind: "catalog" }))).toMatchObject({
           items: [{ duty: { kind: "you", stale: true } }, {}],
         });
-        expect(
-          yield* Effect.promise(() => ada.run({ kind: "queue", personaId: release })),
-        ).toEqual({ kind: "outdated" });
+        expect(yield* Effect.promise(() => ada.run({ kind: "queue", personaId: release }))).toEqual(
+          { kind: "outdated" },
+        );
         expect(
           yield* Effect.promise(() => ada.run({ kind: "reload", personaId: release })),
         ).toMatchObject({ item: { duty: { kind: "you", stale: false } } });
-        expect(
-          yield* Effect.promise(() => ada.run({ kind: "queue", personaId: release })),
-        ).toEqual({ kind: "queue", items: [] });
+        expect(yield* Effect.promise(() => ada.run({ kind: "queue", personaId: release }))).toEqual(
+          { kind: "queue", items: [] },
+        );
       }),
     ),
   );
@@ -196,12 +198,12 @@ describe("persona desk against the fake relay", () => {
           requestId: asked.id,
           reason: "Approved in the Hub.",
         } as const;
-        expect(
-          yield* Effect.promise(() => ada.run({ ...decide, decision: "accept" })),
-        ).toEqual({ kind: "decided" });
-        expect(
-          yield* Effect.promise(() => kim.run({ ...decide, decision: "refuse" })),
-        ).toEqual({ kind: "closed" });
+        expect(yield* Effect.promise(() => ada.run({ ...decide, decision: "accept" }))).toEqual({
+          kind: "decided",
+        });
+        expect(yield* Effect.promise(() => kim.run({ ...decide, decision: "refuse" }))).toEqual({
+          kind: "closed",
+        });
         expect(yield* Effect.promise(() => kim.run({ kind: "approvals" }))).toEqual({
           kind: "approvals",
           items: [],

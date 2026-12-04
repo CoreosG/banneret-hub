@@ -2130,7 +2130,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         );
       }),
     personas: (action) =>
-      Effect.suspend(() => (joined === null ? Effect.succeed({ kind: "off" } as const) : personaDesk.run(action))),
+      Effect.suspend(() =>
+        joined === null ? Effect.succeed({ kind: "off" } as const) : personaDesk.run(action),
+      ),
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>

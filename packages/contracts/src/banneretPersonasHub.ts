@@ -137,7 +137,10 @@ export const PersonaHubResult = Schema.Union([
   /** The relay does not advertise personas, or this machine has not joined it. */
   Schema.Struct({ kind: Schema.Literal("off") }),
   Schema.Struct({ kind: Schema.Literal("catalog"), items: Schema.Array(PersonaHubItem) }),
-  Schema.Struct({ kind: Schema.Literal("models"), models: Schema.NullOr(Schema.Array(PersonaHubModel)) }),
+  Schema.Struct({
+    kind: Schema.Literal("models"),
+    models: Schema.NullOr(Schema.Array(PersonaHubModel)),
+  }),
   Schema.Struct({ kind: Schema.Literal("persona"), item: PersonaHubItem }),
   Schema.Struct({ kind: Schema.Literal("queue"), items: Schema.Array(PersonaHubRequest) }),
   Schema.Struct({ kind: Schema.Literal("reports"), items: Schema.Array(PersonaHubReport) }),
