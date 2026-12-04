@@ -88,6 +88,17 @@ export function scanRelayBody(scanner: SecretScanner, bytes: Uint8Array) {
   if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
 }
 
+export type CapabilitiesProof =
+  | { readonly mode: "unpinned" }
+  | {
+      readonly mode: "pinned";
+      readonly trust: CapabilitiesTrust;
+      readonly previous: CapabilitiesStamp | undefined;
+    };
+
+export const isCapabilitiesTarget = (target: string) =>
+  target.split("?", 1)[0] === CAPABILITIES_PATH;
+
 export interface RelayReply {
   readonly status: number;
   readonly etag: string | undefined;
@@ -118,8 +129,11 @@ export interface RelayRequest {
   readonly body?: unknown;
   readonly checkBody?: (body: Uint8Array) => RelayCallError | undefined;
   readonly signer?: RelaySigner;
-  readonly capabilitiesTrust?: CapabilitiesTrust;
-  readonly previousCapabilities?: CapabilitiesStamp;
+  /**
+   * Required on a device-signed capabilities read. Unpinned enrolments rely on HTTPS, as before relays
+   * signed; pinned ones verify every 200 and 304 against the pinned key and last accepted stamp.
+   */
+  readonly capabilities?: CapabilitiesProof;
   readonly relayLogin?: string;
   readonly ifNoneMatch?: string;
   /** Snapshot files may be larger than other answers. */
@@ -288,12 +302,13 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
   if (
     (success || response.status === 304) &&
     request.signer?.kind === "device" &&
-    request.target.split("?", 1)[0] === CAPABILITIES_PATH
+    isCapabilitiesTarget(request.target) &&
+    request.capabilities?.mode !== "unpinned"
   ) {
-    if (!request.capabilitiesTrust) return yield* invalidCapabilities();
+    if (!request.capabilities) return yield* invalidCapabilities();
     capabilitiesStamp = verifyCapabilitiesResponse({
-      trust: request.capabilitiesTrust,
-      previous: request.previousCapabilities,
+      trust: request.capabilities.trust,
+      previous: request.capabilities.previous,
       origin: request.origin,
       device: request.signer.machineId,
       requestSignature: headers["X-Banneret-Signature"]!,

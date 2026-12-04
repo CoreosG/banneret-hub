@@ -7,6 +7,7 @@ import {
   CAPABILITIES_EXPIRES,
   CAPABILITIES_PATH,
   CAPABILITIES_REVISION,
+  CAPABILITIES_SIGNATURE,
   CAPABILITIES_TTL_SECONDS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -36,6 +37,8 @@ export interface Forwarder {
   intercept: ((request: Recorded) => Interception | Promise<Interception> | undefined) | undefined;
   rewrite: ((request: Recorded, body: string) => string) | undefined;
   rewriteSignedCapabilities: ((body: string) => string) | undefined;
+  /** Answers as a relay from before signing: no pin in approved polls, no capability proofs. */
+  unsigned: boolean;
   /** After the relay has answered: true loses the answer (the client's connection is cut). */
   drop: ((request: Recorded, body: string) => boolean) | undefined;
   readonly close: () => Promise<void>;
@@ -87,6 +90,7 @@ const startForwarder = async (fake: FakeRelay): Promise<Forwarder> => {
     intercept: undefined,
     rewrite: undefined,
     rewriteSignedCapabilities: undefined,
+    unsigned: false,
     drop: undefined,
     close: async () => undefined,
     reopen: async () => undefined,
@@ -140,16 +144,38 @@ const startForwarder = async (fake: FakeRelay): Promise<Forwarder> => {
               response.destroy();
               return;
             }
+            const headers = { ...reply.headers };
+            const path = recorded.url.split("?", 1)[0];
+            if (forwarder.unsigned && path === CAPABILITIES_PATH) {
+              for (const name of [
+                CAPABILITIES_REVISION,
+                CAPABILITIES_EXPIRES,
+                CAPABILITIES_SIGNATURE,
+              ])
+                delete headers[name.toLowerCase()];
+            }
+            const unsigned =
+              forwarder.unsigned &&
+              reply.statusCode === 200 &&
+              (path === "/relay/v1/enroll/poll" || path === CAPABILITIES_PATH)
+                ? JSON.stringify(
+                    ((body) => {
+                      delete body.memberId;
+                      delete body.capabilitiesPublicKey;
+                      if (body.me) delete body.me.machineId;
+                      return body;
+                    })(JSON.parse(text)),
+                  )
+                : text;
             const rewritten =
               reply.statusCode === 200 &&
               recorded.url === CAPABILITIES_PATH &&
               recorded.headers.authorization &&
               forwarder.rewriteSignedCapabilities
-                ? forwarder.rewriteSignedCapabilities(text)
-                : text;
+                ? forwarder.rewriteSignedCapabilities(unsigned)
+                : unsigned;
             const edited = forwarder.rewrite?.(recorded, rewritten) ?? rewritten;
-            const headers = { ...reply.headers };
-            if (rewritten !== text) {
+            if (rewritten !== unsigned) {
               const signed = signedCapability(fake, recorded, rewritten, {
                 memberId: JSON.parse(text).me.id,
                 etag: String(headers.etag),

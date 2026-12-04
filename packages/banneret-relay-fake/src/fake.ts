@@ -1117,6 +1117,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     version: "sha256:" + sha256Hex(Buffer.from(JSON.stringify(patterns))),
     patterns,
   };
+  // The exact bytes `GET /chat/secret-patterns` sends (sendJson), so signed capabilities bind them.
+  const secretPatternDigest =
+    "sha256:" + sha256Hex(Buffer.from(JSON.stringify(secretPatterns), "utf8"));
   if (
     spec.check("ChatSecretPatterns", secretPatterns) ||
     new Set(patterns.map(({ id }) => id)).size !== patterns.length
@@ -4638,6 +4641,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   }),
                   ...(secretScan?.publishPatterns && {
                     secretPatternVersion: secretPatterns.version,
+                    secretPatternDigest,
                   }),
                   ...(reviewPolicy && { reviewPolicy }),
                   ...(limits && {

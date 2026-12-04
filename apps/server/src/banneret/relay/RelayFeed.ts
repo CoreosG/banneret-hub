@@ -76,6 +76,7 @@ import * as Stream from "effect/Stream";
 
 import { makeHandoffs } from "../chat/Handoffs.ts";
 import {
+  NO_WORKFLOW,
   NO_WORKFLOW_DOCUMENTS,
   readWorkflow,
   WorkflowDocuments,
@@ -762,8 +763,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
-  // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
-  // read again the shipped reasons apply and a release adds no pause label.
+  // Read with the capabilities and shared with the lease code. Only the pool rule is saved (with the
+  // enrolment); until capabilities are read again the shipped reasons apply and a release adds no
+  // pause label.
   let workflow: WorkflowDocument | null = null;
   const setWorkflow = (next: WorkflowDocument | null) => {
     workflow = next;
@@ -1090,13 +1092,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.flatMap((reply) =>
         Effect.gen(function* () {
           const latest = yield* enrolment.capabilitiesVersion;
+          // A reply without a stamp comes only from an unpinned enrolment (HTTPS alone).
           const stamp = reply.capabilitiesStamp;
           if (
             !stillJoined(key) ||
             read !== workflowRead ||
             (latest !== undefined && reply.etag !== `"${latest}"`) ||
-            !stamp ||
-            stamp.revision < (sectionsStamp?.revision ?? 0)
+            (stamp && stamp.revision < (sectionsStamp?.revision ?? 0))
           )
             return;
           elsewhere = elsewhereOwners(reply.body);
@@ -1179,7 +1181,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ...optional("leaseClocks", clocks),
             ...(workflow.leaseTakeover && { leaseTakeover: true }),
           };
-          sectionsStamp = stamp;
+          // Unpinned replies carry no revision; 0 never outranks a verified one.
+          sectionsStamp =
+            stamp ?? (reply.etag === undefined ? undefined : { revision: 0, etag: reply.etag });
           mcpTools = mcpToolsOf(reply.body);
           // A tracker Banneret does not own keeps its own claims, so Banneret's leases are off. With a
           // company source, Take and Release call its claim tools (sources/providerLeases.ts).
@@ -1916,7 +1920,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         mcpTools = [];
         elsewhere = null;
         ownership = null;
-        setWorkflow(null);
+        // The pool rule saved with the last accepted capabilities holds until they are read again.
+        setWorkflow(
+          (yield* enrolment.sandboxesRequired ?? Effect.succeed(false))
+            ? { ...NO_WORKFLOW, pool: { sandboxes: { required: "on" } } }
+            : null,
+        );
         needsCount = null;
         today = null;
         needsFirst = null;

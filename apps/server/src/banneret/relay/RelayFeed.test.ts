@@ -11,6 +11,7 @@ import {
   type BanneretFeedTodayRead,
   EnvironmentId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -62,31 +63,33 @@ const feedLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
+const makeBaseDir = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
+}).pipe(Effect.provide(NodeServices.layer));
+
+/** One Hub over `baseDir`; providing it again over the same directory is a restart. */
+const onHub =
+  (baseDir: string, disabled: BanneretFeature | null = null) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      effect,
+      feedLayer(baseDir).pipe(
+        Layer.provide(
+          Layer.succeed(Features, {
+            set: () => Effect.void,
+            watch: Stream.make({ choices: [] }),
+            changes: Stream.never,
+            enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
+          }),
+        ),
+      ),
+    );
+
 const onFreshHub = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   disabled: BanneretFeature | null = null,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
-  }).pipe(
-    Effect.provide(NodeServices.layer),
-    Effect.flatMap((baseDir) =>
-      Effect.provide(
-        effect,
-        feedLayer(baseDir).pipe(
-          Layer.provide(
-            Layer.succeed(Features, {
-              set: () => Effect.void,
-              watch: Stream.make({ choices: [] }),
-              changes: Stream.never,
-              enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
+) => Effect.flatMap(makeBaseDir, (baseDir) => onHub(baseDir, disabled)(effect));
 
 /** The fake behind the shared recording forwarder, with a movable event-log clock. */
 const withFakeClock = <A, E, R>(
@@ -218,6 +221,43 @@ describe("BanneretRelayFeed", () => {
           expect(state).not.toHaveProperty("value.pool");
         }),
       ),
+    ),
+  );
+
+  it.live("keeps a verified pool requirement through a restart whose first refresh fails", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeBaseDir;
+        relay.rewriteSignedCapabilities = (body) =>
+          JSON.stringify({ ...JSON.parse(body), pool: { sandboxes: { required: "on" } } });
+        yield* Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* join(fake, relay);
+          yield* client.next((event) => event.pool !== undefined, "verified pool rule");
+        }).pipe(onHub(baseDir));
+
+        const refused = yield* Deferred.make<void>();
+        relay.intercept = (request) => {
+          if (request.url !== CAPABILITIES_PATH || !request.headers.authorization) return;
+          Deferred.doneUnsafe(refused, Effect.void);
+          return {
+            status: 503,
+            body: JSON.stringify({
+              error: { code: "unavailable", message: "No.", retryable: true },
+            }),
+          };
+        };
+        yield* Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* client.next((event) => event.joined, "joined after restart");
+          yield* Deferred.await(refused);
+          const state = yield* (yield* feed).events.pipe(Stream.runHead);
+          expect(state).toMatchObject({
+            _tag: "Some",
+            value: { pool: { sandboxes: { required: "on" } } },
+          });
+        }).pipe(onHub(baseDir));
+      }),
     ),
   );
 

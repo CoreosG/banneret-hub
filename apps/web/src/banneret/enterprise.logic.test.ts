@@ -77,6 +77,8 @@ describe("wizardStep", () => {
     [{ state: "configured", health: "unreachable" }, "connected"],
     [{ state: "configured", health: "refused" }, "address"],
     [{ state: "configured", health: "unknown_machine" }, "address"],
+    [{ state: "configured", health: "invalid_capabilities" }, "address"],
+    [{ state: "approved", health: "invalid_capabilities" }, "address"],
     [{ state: "revoked" }, "revoked"],
   ] as const)("maps %j to %s", (view, step) => {
     expect(wizardStep(view === null ? null : at(view))).toBe(step);
@@ -247,7 +249,11 @@ describe("enrolmentLine", () => {
       "error",
       "The relay does not allow this machine. Relay account: ada-example.",
     ],
-    [{ health: "invalid_capabilities" }, "error", "Could not verify the relay’s settings"],
+    [
+      { health: "invalid_capabilities" },
+      "error",
+      "Could not verify the relay’s settings. Join again to get a replacement approval",
+    ],
     [{ health: "invalid_reply" }, "error", "The relay's answers do not match this version"],
     [{}, "muted", "Checking the connection…"],
     [{ state: "approved", health: "unreachable" }, "warn", "Cannot reach relay.example.com"],
@@ -294,6 +300,8 @@ describe("helpers", () => {
     expect(canJoinAgain(joined({ health: "refused" }))).toBe(true);
     expect(canJoinAgain(joined({ health: "unknown_machine" }))).toBe(true);
     expect(canJoinAgain(joined({ health: "forbidden" }))).toBe(false);
+    expect(canJoinAgain(joined({ health: "invalid_capabilities" }))).toBe(true);
+    expect(canJoinAgain(joined({ state: "approved", health: "invalid_capabilities" }))).toBe(true);
     expect(canJoinAgain(joined({ state: "approved", health: "refused" }))).toBe(false);
     expect(canJoinAgain(null)).toBe(false);
   });
@@ -304,6 +312,9 @@ describe("helpers", () => {
     );
     expect(joinAgainNotice(joined({ health: "refused" }))).toBe(
       "The relay refused this machine. Join again to replace it. Relay account: ada-example.",
+    );
+    expect(joinAgainNotice(joined({ health: "invalid_capabilities" }))).toContain(
+      "Join again to get a replacement approval",
     );
   });
 
@@ -316,7 +327,7 @@ describe("helpers", () => {
     ["refused", "The relay refused this machine, so it cannot confirm that it left."],
     ["forbidden", "The relay does not allow this machine to remove itself."],
     ["clock_wrong", "This machine's clock is wrong, so the relay would reject its calls."],
-    ["invalid_capabilities", "Could not verify the relay’s settings."],
+    ["invalid_capabilities", "Could not verify the relay’s settings, so this machine keeps"],
     ["invalid_reply", "The relay's answers do not match this version of Banneret Hub."],
   ] as const)("explains forgetting while %s", (health, opening) => {
     const notice = forgetNotice(joined({ health }));

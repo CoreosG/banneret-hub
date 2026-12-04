@@ -1234,10 +1234,33 @@ thread when the environment is its own, and otherwise says which machine holds i
 
 The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesPublicKey`, the standard
 padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
-The Hub pins both alongside the device ID before reading policy. The relay holds the private key separately
-from device credentials and keeps it across restarts. A token reissue must repeat the pin and member ID.
-To rotate, provision a new key and have affected devices leave and enrol again through the normal approval flow. A
-capabilities reply cannot replace the pin. The loopback fake uses HTTP for testing.
+The relay holds the private key separately from device credentials and keeps it across restarts. A token
+reissue repeats the key and member ID; while setup has not finished, the latest approved poll's pair
+replaces an earlier one. The loopback fake uses HTTP for testing.
+
+**Rollout.** Signing is turned on per enrolment, in this order:
+
+1. **Unsigned relays keep working.** An approved poll with neither `memberId` nor `capabilitiesPublicKey`
+   enrols the machine *unpinned*, and joins saved before signing load as unpinned. An unpinned
+   enrolment reads capabilities over HTTPS from its enrolled origin with redirects refused, exactly as
+   before. An approved poll with only one of the two fields, or a malformed key, ends the join with
+   `invalid_capabilities`.
+2. **Pinned from the first verified answer.** A keyed approval is only an offer until setup reads
+   capabilities. The Hub saves the key, member ID, first accepted revision and ETag, and the policy they
+   carried in one write, when the first signed answer verifies. From then on every enrolled 200 and 304
+   must verify. A capabilities answer can never add, change or remove a pin, so an unpinned enrolment
+   becomes pinned only through a new approval. While the first answer fails verification, the Hub stays in
+   setup and offers Join again and Forget.
+3. **Key rotation or loss is a replacement approval.** Provision the new key, then have each affected
+   machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
+   while the replacement is approved and set up. That covers feature locks, the pool rule and the
+   automatic-work hold of a join in repair. The new pin replaces it only when its first answer verifies.
+
+**Unsigned refusals on a pinned enrolment.** HTTP errors are not signed. So a 401 `token_revoked` sent to
+a pinned enrolment never deletes the machine key or token. The Hub shows the machine as refused, keeps
+its last verified policy, and keeps checking; the next successful call clears the state. A person
+confirms a real revocation by forgetting the machine or joining again. Unpinned enrolments still move to
+revoked on `token_revoked`.
 
 Every enrolled 200 and 304 supplies a strong `ETag` and these headers:
 
@@ -1274,8 +1297,8 @@ revision, or a different ETag at the same revision. It persists the last accepte
 enrolment. A signed 304 must match both the accepted revision and the ETag sent with the request. It leaves
 the accepted policy in force.
 
-A missing or invalid proof keeps the last accepted policy and shows a verification failure. Initial setup
-does not configure the workspace until it has a verified document. On a refresh failure, consumers with no
+For a pinned enrolment, a missing or invalid proof keeps the last accepted policy and shows a verification
+failure. A keyed initial setup does not configure the workspace until it has a verified document. On a refresh failure, consumers with no
 verified policy available withhold the relay-provided configuration. Response expiry limits acceptance of
 new reads, including 304s. It does not discard the last accepted policy.
 
@@ -1308,10 +1331,11 @@ Clients ignore unknown feature IDs. A relay that has never advertised support su
 An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
 a missing or false flag after support is known, or a malformed policy leaves the last valid policy
 in force for that enrolment and member. A capabilities response may include an RFC 3339 UTC
-`expiresAt`. The Hub rejects the whole response at or after this timestamp, even if its signature is still fresh. If the relay advertises support without a
+`expiresAt`. A pinned enrolment rejects the whole response at or after this timestamp, even if its signature is still fresh; an
+unpinned one only stops an expired response from setting or clearing locks. If the relay advertises support without a
 valid policy for the current member, the Hub suspends workspace features until it reads one.
 
-The Hub refuses redirects, bypasses the HTTP cache, and [verifies each enrolled response](#authenticating-the-enrolled-response) before applying locks.
+The Hub refuses redirects, bypasses the HTTP cache, and, once pinned, [verifies each enrolled response](#authenticating-the-enrolled-response) before applying locks.
 
 A lock set to on takes precedence over the member's choice. Scope, access checks, prerequisites and separate
 opt-ins still apply. A lock set to off stops new use of the feature. Safety controls and limits still apply
@@ -1516,8 +1540,11 @@ receipts. A match returns HTTP 400 with
 the matched content out of storage, logs and events. Send edited content as a fresh signed request.
 
 When signed chat capabilities advertise `secret_scan`, `chat.secretPatternVersion` identifies the effective
-list. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
-version. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
+list and `chat.secretPatternDigest` binds it: `sha256:` plus the lowercase hex SHA-256 of the exact body bytes
+that `GET /relay/v1/chat/secret-patterns` returns for that version. The relay serves byte-identical output
+for a version. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
+version. A pinned Hub refuses a published list without a digest. It installs a fetched document only when its
+bytes match. On a mismatch it keeps the list it had installed, and with none installed it refuses chat writes. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
 empty. Clients treat the version as opaque and fetch the list again when it changes. Public capabilities omit
 the version. An enrolled caller gets HTTP 404 when discovery is off.
 

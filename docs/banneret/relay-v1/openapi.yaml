@@ -6346,6 +6346,11 @@ components:
             severities: { type: array, items: { type: string, minLength: 1 } }
             maxRounds: { type: integer, minimum: 1 }
         secretPatternVersion: { $ref: '#/components/schemas/SecretPatternVersion' }
+        secretPatternDigest:
+          description: >-
+            `sha256:` plus the lowercase hex SHA-256 of the exact `GET /chat/secret-patterns` response body
+            bytes for this version. Signed with the capabilities response, so a Hub installs only that document.
+          allOf: [{ $ref: '#/components/schemas/SecretPatternVersion' }]
         pinSuggestions:
           description: >-
             The channels, by name, a Hub suggests pinning to a person who has no pins. Optional: when absent a Hub
@@ -6790,10 +6795,11 @@ components:
           then:
             required: [chat]
             properties:
-              chat: { required: [secretPatternVersion] }
+              chat: { required: [secretPatternVersion, secretPatternDigest] }
           else:
             properties:
-              chat: { not: { required: [secretPatternVersion] } }
+              chat:
+                not: { anyOf: [{ required: [secretPatternVersion] }, { required: [secretPatternDigest] }] }
         - if: { required: [sections], properties: { sections: { contains: { properties: { kind: { const: team } } } } } }
           then: { required: [team] }
           else: { not: { required: [team] } }

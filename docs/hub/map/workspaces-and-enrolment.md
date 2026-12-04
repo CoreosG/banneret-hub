@@ -178,9 +178,12 @@ A pairing is stored in the relay database (`relay_pairings`). Its state is persi
    until a signed call with a token succeeds; each fresh token replaces the last [store/relay.go:462-488;
    enrolment/enrol.go:193-205]. The relay stores only the SHA-256 digest of a token [enrolment/enrol.go:54-61;
    signed.go:75-78].
-8. The Hub stores the token, pins the relay's capabilities verification key and the approved member ID
-   from the same poll, then reads `GET /relay/v1/capabilities`. It writes the Enterprise workspace and
-   moves to `configured` only after verifying the response and its member and device binding.
+8. The Hub stores the token and the capabilities key and member ID the same poll offers, then reads
+   `GET /relay/v1/capabilities`. It writes the Enterprise workspace and moves to `configured` once the answer
+   is accepted. With a key, it must verify and match the member and device; the pin is saved only then,
+   together with that answer's revision and policy. A poll without a key enrols unpinned (HTTPS only).
+   Joining again replaces a join whose answers stopped verifying, keeping its locks and pool rule until
+   the replacement is set up.
    [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 9. While `configured`, the Hub sends `POST /facts` every 30 s and refetches capabilities when
    `capabilitiesVersion` changes [Enrolment.ts:1175-1210, 322-325].

@@ -198,8 +198,11 @@ member ID from the enrolment poll. It verifies the complete enrolled response ag
 using policy. The proof binds the HTTPS origin, device, member, request, status, ETag, revision, expiry,
 and exact response bytes. The Hub refuses redirects, rejects older revisions using a persisted mark,
 and requires a proof on conditional 304 responses. A verification failure retains accepted policy and
-shows “Could not verify the relay’s settings.” With no accepted policy, the Hub withholds relay-provided
-configuration. A key change requires enrolment again.
+shows “Could not verify the relay’s settings” with Join again for a replacement approval. With no accepted
+policy, the Hub withholds relay-provided configuration. A relay that offers no key enrols machines unpinned,
+and joins saved before signing stay unpinned: they keep HTTPS-only capabilities until a new approval pins
+them. An unsigned `token_revoked` never deletes a pinned machine's credentials; a person confirms by
+forgetting it or joining again. Signed capabilities also bind the secret-pattern document by digest.
 [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 [Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
 

@@ -33,7 +33,7 @@ export function wizardStep(view: BanneretEnrolmentView | null): WizardStep {
     case "awaiting_approval":
       return "awaiting";
     case "approved":
-      return "finishing";
+      return canJoinAgain(view) ? "address" : "finishing";
     case "configured":
       return canJoinAgain(view) ? "address" : "connected";
     case "revoked":
@@ -104,6 +104,8 @@ const unknownMachineText = (displayName: string | undefined) =>
 
 /** Why the wizard offers to join again, for a configured machine the relay refused. */
 export function joinAgainNotice(view: BanneretEnrolmentView): string {
+  if (view.health === "invalid_capabilities")
+    return "Could not verify the relay’s settings. Join again to get a replacement approval; this machine keeps the last settings it verified until then.";
   return view.health === "unknown_machine"
     ? unknownMachineText(view.displayName)
     : `The relay refused this machine. Join again to replace it. Relay account: ${view.me?.login ?? "Not available"}.`;
@@ -246,7 +248,10 @@ export function healthLine(view: BanneretEnrolmentView): EnrolmentLine {
         text: `The relay does not allow this machine. Relay account: ${view.me?.login ?? "Not available"}.`,
       };
     case "invalid_capabilities":
-      return { tone: "error", text: "Could not verify the relay’s settings" };
+      return {
+        tone: "error",
+        text: "Could not verify the relay’s settings. Join again to get a replacement approval",
+      };
     case "invalid_reply":
       return { tone: "error", text: "The relay's answers do not match this version" };
     default:
@@ -263,10 +268,17 @@ export function canForget(view: BanneretEnrolmentView | null): boolean {
   );
 }
 
-/** A machine the relay refused (401) may join again, replacing its key and token. */
+/**
+ * A machine the relay refused (401) may join again, replacing its key and token. Joining again is also
+ * the replacement approval for a relay whose settings no longer verify (a new relay key).
+ */
 export function canJoinAgain(view: BanneretEnrolmentView | null): boolean {
   return (
-    view?.state === "configured" && (view.health === "refused" || view.health === "unknown_machine")
+    (view?.state === "configured" &&
+      (view.health === "refused" ||
+        view.health === "unknown_machine" ||
+        view.health === "invalid_capabilities")) ||
+    (view?.state === "approved" && view.health === "invalid_capabilities")
   );
 }
 
@@ -285,7 +297,7 @@ export function forgetNotice(view: BanneretEnrolmentView | null): string | null 
     case "clock_wrong":
       return `This machine's clock is wrong, so the relay would reject its calls. Fix the clock and try again, or forget it. ${then}`;
     case "invalid_capabilities":
-      return `Could not verify the relay’s settings. ${then}`;
+      return `Could not verify the relay’s settings, so this machine keeps the last settings it verified. Join again to get a replacement approval; the kept settings stay until the new approval is verified. ${then}`;
     case "invalid_reply":
       return `The relay's answers do not match this version of Banneret Hub. ${then}`;
     default:

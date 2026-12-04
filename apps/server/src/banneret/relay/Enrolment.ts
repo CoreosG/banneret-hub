@@ -56,7 +56,10 @@ import {
 // | approved                     | any other 401                                      | approved, health `refused`; back off |
 // | configured                   | outside_check_pending (503)                        | keep state and data; retry, health in memory only |
 // | configured                   | successful signed call after pending                | healthy; clear pending |
-// | approved, configured         | 401 `token_revoked`                                | revoked                          |
+// | approved, unpinned configured | 401 `token_revoked`                                | revoked                          |
+// | pinned configured            | 401 `token_revoked` (unsigned)                     | keep state and secrets; health `refused` |
+// | approved with offered key    | first capabilities answer verifies                 | configured, pin + stamp + policy in one write |
+// | approved, configured         | answers stop verifying, then Join again            | requested, last policy held until set up |
 import * as PauseWorkspace from "../PauseWorkspace.ts";
 import * as NodeCrypto from "node:crypto";
 import { readTailscaleLogin } from "./tailscaleLogin.ts";
@@ -114,6 +117,8 @@ import * as Facts from "./Facts.ts";
 import { BanneretFacts, factsRequestBody } from "./Facts.ts";
 import { projectKeyFromRemote } from "./projectKey.ts";
 import {
+  type CapabilitiesProof,
+  isCapabilitiesTarget,
   isRelayApiCall,
   invalidCapabilities,
   notRelayApiError,
@@ -123,6 +128,7 @@ import {
   relayFetch,
 } from "./RelayClient.ts";
 import { type BoardTaskEntry, taskIdForLinks } from "./Snapshot.ts";
+import { readWorkflow } from "./WorkflowDocument.ts";
 import {
   type MachineKey,
   RelayCounter,
@@ -162,6 +168,17 @@ const CachedMe = Schema.Union([RelayMe, Schema.Struct({ login: Schema.String })]
 );
 
 const Repair = { repairPending: Schema.optional(Schema.Literal(true)) };
+/** `pool.sandboxes.required: on` from the last accepted capabilities, so a restart keeps it. */
+const SandboxesRequired = { sandboxesRequired: Schema.optional(Schema.Literal(true)) };
+/** A replacement approval keeps the last verified locks and pool rule until the new join is set up. */
+const Held = {
+  held: Schema.optional(
+    Schema.Struct({
+      featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+      ...SandboxesRequired,
+    }),
+  ),
+};
 
 const Persisted = Schema.Union([
   Schema.Struct({
@@ -176,6 +193,7 @@ const Persisted = Schema.Union([
     state: Schema.Literals(["requested", "awaiting_approval"]),
     ...Pending,
     ...Repair,
+    ...Held,
   }),
   Schema.Struct({
     state: Schema.Literal("approved"),
@@ -185,10 +203,12 @@ const Persisted = Schema.Union([
     /** Kept until the first signed call succeeds, to poll for a re-issued token. */
     pairingId: Schema.String,
     machineId: Schema.String,
-    capabilitiesTrust: CapabilitiesTrust,
+    /** The key the approval offered; it becomes the pin only with the first verified answer. */
+    capabilitiesTrust: Schema.optional(CapabilitiesTrust),
     label: Schema.String,
     kind: BanneretMachineKind,
     startedAt: Schema.String,
+    ...Held,
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
   }),
   Schema.Struct({
@@ -197,8 +217,9 @@ const Persisted = Schema.Union([
     relayOrigin: Schema.String,
     displayName: Schema.String,
     machineId: Schema.String,
-    capabilitiesTrust: CapabilitiesTrust,
-    capabilitiesStamp: CapabilitiesStamp,
+    /** Absent: unpinned, HTTPS only. Only a keyed approval sets it, never a capabilities answer. */
+    pin: Schema.optional(Schema.Struct({ trust: CapabilitiesTrust, stamp: CapabilitiesStamp })),
+    ...SandboxesRequired,
     label: Schema.String,
     kind: BanneretMachineKind,
     community: Schema.optional(Schema.Boolean),
@@ -267,7 +288,7 @@ const decodeMemoryCopyCapability = Schema.decodeUnknownOption(
 const EnrolledCapabilities = Schema.Struct({
   ...RelayPauseCapability.fields,
   expiresAt: Schema.optional(Schema.String),
-  me: Schema.Struct({ ...RelayMe.fields, machineId: Schema.String }),
+  me: Schema.Struct({ ...RelayMe.fields, machineId: Schema.optional(Schema.String) }),
   team: Schema.optional(Schema.Struct({ preset: Schema.Literals(["company", "community"]) })),
 });
 const MachinesReply = Schema.Struct({
@@ -301,22 +322,37 @@ const FactsReply = Schema.Struct({
 });
 
 const decodeCapabilitiesTrust = Schema.decodeUnknownOption(CapabilitiesTrust);
+/** Neither key nor member: a relay that does not sign yet (unpinned). Both, well formed: the key to pin. */
+const offeredTrust = (reply: typeof PollReply.Type): Option.Option<CapabilitiesTrust | undefined> =>
+  reply.memberId === undefined && reply.capabilitiesPublicKey === undefined
+    ? Option.some(undefined)
+    : decodeCapabilitiesTrust(reply);
 const decodeEnrolledCapabilities = Schema.decodeUnknownOption(EnrolledCapabilities);
 const decodeFactsReply = Schema.decodeUnknownOption(FactsReply);
 const decodePublicCapabilities = Schema.decodeUnknownEffect(PublicCapabilities);
 
+const badReply = (reply: RelayReply) =>
+  new RelayCallError({
+    status: reply.status,
+    code: "bad_response",
+    message: "The relay's answer did not match relay v1.",
+    retryable: true,
+  });
 const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
-  Schema.decodeUnknownEffect(schema)(reply.body).pipe(
-    Effect.mapError(
-      () =>
-        new RelayCallError({
-          status: reply.status,
-          code: "bad_response",
-          message: "The relay's answer did not match relay v1.",
-          retryable: true,
-        }),
-    ),
-  );
+  Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
+
+/** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
+const proofOf = (from: Enrolled): CapabilitiesProof => {
+  const trust = from.state === "configured" ? from.pin?.trust : from.capabilitiesTrust;
+  return trust === undefined
+    ? { mode: "unpinned" }
+    : {
+        mode: "pinned",
+        trust,
+        previous: from.state === "configured" ? from.pin?.stamp : undefined,
+      };
+};
+const isPinned = (from: Persisted) => from.state === "configured" && from.pin !== undefined;
 
 /** `ent-` + the first 16 hex of sha256(origin): one Enterprise workspace per relay, on every environment. */
 const enterpriseWorkspaceId = (origin: string) => `ent-${relayHash(origin)}`;
@@ -459,6 +495,8 @@ export interface RelayEnrolment {
   readonly snapshotEtag: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the last heartbeat's `capabilitiesVersion`, the hint to reread capabilities. */
   readonly capabilitiesVersion: Effect.Effect<string | undefined>;
+  /** RelayFeed seam: the saved pool rule, kept across restarts and replacement approvals. */
+  readonly sandboxesRequired?: Effect.Effect<boolean>;
   /** RelayFeed seam: the board's tasks, so a heartbeat can name a thread's linked task. */
   readonly installFeatureChoices?: (enabled: FeatureService["enabled"]) => Effect.Effect<void>;
   readonly setBoardTasks: (tasks: ReadonlyArray<BoardTaskEntry>) => Effect.Effect<void>;
@@ -951,13 +989,24 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
   });
 
-  const verifyCapabilitiesIdentity = Effect.fn("BanneretEnrolment.verifyCapabilitiesIdentity")(
+  /** Undefined only for an unpinned answer that does not decode, which suspends policy as before. */
+  const readEnrolledCapabilities = Effect.fn("BanneretEnrolment.readEnrolledCapabilities")(
     function* (from: Enrolled, reply: RelayReply) {
       const decoded = decodeEnrolledCapabilities(reply.body);
+      const proof = proofOf(from);
+      if (proof.mode === "unpinned") {
+        if (Option.isNone(decoded)) return undefined;
+        const {
+          me: { machineId: _, ...me },
+          expiresAt: _expiresAt,
+          ...policy
+        } = decoded.value;
+        return { me, ...policy, stamp: undefined };
+      }
       if (
         !reply.capabilitiesStamp ||
         Option.isNone(decoded) ||
-        decoded.value.me.id !== from.capabilitiesTrust.memberId ||
+        decoded.value.me.id !== proof.trust.memberId ||
         decoded.value.me.machineId !== from.machineId
       ) {
         return yield* invalidCapabilities();
@@ -1049,10 +1098,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
                     : undefined),
               }),
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
-          ...(target === CAPABILITIES_PATH && {
-            capabilitiesTrust: from.capabilitiesTrust,
-            ...(from.state === "configured" && { previousCapabilities: from.capabilitiesStamp }),
-          }),
+          ...(isCapabilitiesTarget(target) && { capabilities: proofOf(from) }),
           signer: {
             kind: "device",
             key: credentials.key,
@@ -1073,15 +1119,19 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     yield* saveCounterMark;
     if (Result.isSuccess(outcome)) {
       // While approved, finishSetup decides: an answer without `me` is not healthy.
-      if (from.state === "configured" && target !== CAPABILITIES_PATH) yield* updateHealth(null);
+      if (from.state === "configured" && !isCapabilitiesTarget(target)) yield* updateHealth(null);
       return outcome.success;
     }
     const error = outcome.failure;
     if (error.code === SECRET_PATTERNS_UNAVAILABLE) return yield* error;
-    if (error.code === "token_revoked") {
+    if (error.code === "token_revoked" && !isPinned(from)) {
       yield* whileStill(from, toRevoked(from, error.details));
+    } else if (error.code === "token_revoked") {
+      // Pinned: an unsigned refusal never deletes credentials. The person confirms by forgetting
+      // this machine or joining again; until then it shows `refused` and keeps its last policy.
+      yield* whileStill(from, updateHealth(error));
     } else if (
-      target !== CAPABILITIES_PATH &&
+      !isCapabilitiesTarget(target) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
@@ -1150,7 +1200,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           yield* whileStill(from, toNone("token_lost"));
           return 0;
         }
-        const trust = decodeCapabilitiesTrust(reply);
+        const trust = offeredTrust(reply);
         if (Option.isNone(trust)) {
           yield* whileStill(from, toNone("invalid_capabilities", invalidCapabilities().message));
           return 0;
@@ -1161,7 +1211,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             yield* setSecret(TOKEN_SECRET, Buffer.from(token, "utf8"));
             yield* persist({
               state: "approved",
-              capabilitiesTrust: trust.value,
+              ...(trust.value && { capabilitiesTrust: trust.value }),
+              ...(from.held && { held: from.held }),
               relayOrigin: from.relayOrigin,
               displayName: from.displayName,
               pairingId: from.pairingId,
@@ -1232,16 +1283,25 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           yield* updateHealth(refusal);
           return nextBackoff();
         }
-        const trust = decodeCapabilitiesTrust(reply);
-        if (
-          Option.isNone(trust) ||
-          trust.value.memberId !== from.capabilitiesTrust.memberId ||
-          trust.value.capabilitiesPublicKey !== from.capabilitiesTrust.capabilitiesPublicKey
-        ) {
+        const trust = offeredTrust(reply);
+        if (Option.isNone(trust)) {
           yield* whileStill(from, updateHealth(invalidCapabilities()));
           return nextBackoff();
         }
-        yield* whileStill(from, setSecret(TOKEN_SECRET, Buffer.from(token, "utf8")));
+        // Nothing is pinned while approved, so the latest approval's offer replaces the earlier one.
+        yield* whileStill(
+          from,
+          Effect.gen(function* () {
+            yield* setSecret(TOKEN_SECRET, Buffer.from(token, "utf8"));
+            if (
+              current.state !== "approved" ||
+              Equal.equals(current.capabilitiesTrust, trust.value)
+            )
+              return;
+            const { capabilitiesTrust: _, ...rest } = current;
+            yield* persist({ ...rest, ...(trust.value && { capabilitiesTrust: trust.value }) });
+          }),
+        );
         return nextBackoff();
       }
       case "refused":
@@ -1261,10 +1321,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const finishSetup = Effect.fn("BanneretEnrolment.finishSetup")(function* (from: Approved) {
     const outcome = yield* Effect.gen(function* () {
       const capabilities = yield* signedCall(from, "GET", CAPABILITIES_PATH);
-      const { me, team, pauseResource, stamp } = yield* verifyCapabilitiesIdentity(
-        from,
-        capabilities,
-      );
+      const read = yield* readEnrolledCapabilities(from, capabilities);
+      if (read === undefined) return yield* badReply(capabilities);
+      const { me, team, pauseResource, stamp } = read;
       const replacedLabel = yield* findReplaced(from, me.id);
       if (from.repairPending) {
         yield* readRelayPause(
@@ -1300,11 +1359,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
         const featurePolicy = readBanneretFeaturePolicy(capabilities.body, yield* nowMs());
+        // The pin, its first verified stamp and the policy it carried are saved in one write.
         yield* persist(
           {
             state: "configured",
-            capabilitiesTrust: from.capabilitiesTrust,
-            capabilitiesStamp: stamp,
+            ...(from.capabilitiesTrust &&
+              stamp && { pin: { trust: from.capabilitiesTrust, stamp } }),
+            ...(readWorkflow(capabilities.body).pool && { sandboxesRequired: true }),
             relayOrigin: from.relayOrigin,
             displayName: from.displayName,
             machineId: from.machineId,
@@ -1325,7 +1386,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         etag = featurePolicy === null ? undefined : capabilities.etag;
         if (!chatPolicy.advertise(from.machineId, me.id, capabilities.body, yield* nowMs()))
           etag = undefined;
-        secretPolicy.advertise(from.machineId, capabilities.body);
+        secretPolicy.advertise(from.machineId, capabilities.body, stamp !== undefined);
         yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
         health = "healthy";
@@ -1350,8 +1411,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     reply: RelayReply,
     secretRevision: number,
   ) {
-    const decoded =
-      reply.status === 304 ? undefined : yield* verifyCapabilitiesIdentity(from, reply);
+    const read = reply.status === 304 ? undefined : yield* readEnrolledCapabilities(from, reply);
     const lastOkAt = yield* nowIso;
     const applied = yield* whileStill(
       from,
@@ -1361,15 +1421,23 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         const healthChanged = health !== "healthy";
         health = "healthy";
         unreachableSince = undefined;
-        if (!decoded) {
+        if (healthChanged) yield* notify;
+        if (reply.status === 304) {
           current = { ...current, lastOkAt };
-          if (healthChanged) yield* notify;
           return true;
         }
         const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
         const { featurePolicy: previous, me: previousMe, ...state } = current;
-        const { me, team, pauseResource, stamp } = decoded;
+        if (read === undefined) {
+          // Unpinned only: an answer that does not decode suspends advertised policy, as before.
+          etag = undefined;
+          if (advertised !== undefined && previous === undefined)
+            yield* persist({ ...current, featurePolicy: null }).pipe(Effect.uninterruptible);
+          return true;
+        }
+        const { me, team, pauseResource, stamp } = read;
         const community = team?.preset === "community";
+        const sandboxesRequired = readWorkflow(reply.body).pool !== undefined;
         // Once advertised, only an explicit, fresh policy can change the locks.
         const usable = advertised !== null && (advertised !== undefined || previous === undefined);
         const featurePolicy = usable
@@ -1378,14 +1446,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             ? (previous ?? null)
             : null;
         if (
-          stamp.revision !== state.capabilitiesStamp.revision ||
+          stamp?.revision !== state.pin?.stamp.revision ||
           !Equal.equals(featurePolicy, previous) ||
           community !== Boolean(state.community) ||
+          sandboxesRequired !== Boolean(state.sandboxesRequired) ||
           !Equal.equals(me, previousMe)
         ) {
+          const { sandboxesRequired: _, ...rest } = state;
           yield* persist({
-            ...state,
-            capabilitiesStamp: stamp,
+            ...rest,
+            ...(state.pin && stamp && { pin: { trust: state.pin.trust, stamp } }),
+            ...(sandboxesRequired && { sandboxesRequired: true }),
             me,
             community,
             lastOkAt,
@@ -1399,15 +1470,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         const chatUsable =
           currentVersion && chatPolicy.advertise(from.machineId, me.id, reply.body, yield* nowMs());
         etag = usable && chatUsable ? reply.etag : undefined;
-        if (!secretPolicy.pending(from.machineId) || reply.etag === `"${capabilitiesVersion}"`)
-          secretPolicy.advertise(from.machineId, reply.body);
+        if (currentVersion) secretPolicy.advertise(from.machineId, reply.body, isPinned(current));
         yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
-        if (healthChanged) yield* notify;
         return true;
       }),
     );
-    if (!Option.getOrElse(applied, () => false)) return yield* invalidCapabilities();
+    // Not applied (the join or the secret policy changed meanwhile): the next read decides.
+    return Option.getOrElse(applied, () => false);
   });
 
   // One capabilities read at a time, so a response from before a config change cannot restore old locks.
@@ -1479,7 +1549,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
     if (Result.isFailure(outcome)) {
       const error = outcome.failure;
-      if (error.code === "token_revoked") return 0;
+      if (error.code === "token_revoked" && !isPinned(from)) return 0;
       if (error.code === SECRET_PATTERNS_UNAVAILABLE && secretPolicy.pending(from.machineId)) {
         yield* readCapabilities(from).pipe(Effect.ignore);
         return options.healthIntervalMs;
@@ -1499,10 +1569,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         const version = reply?.capabilitiesVersion;
         const versionDiffers = version !== undefined && `"${version}"` !== etag;
         const lastVersion =
-          capabilitiesVersion === undefined
-            ? current.capabilitiesStamp.etag
-            : `"${capabilitiesVersion}"`;
-        const versionChanged = version !== undefined && `"${version}"` !== lastVersion;
+          capabilitiesVersion === undefined ? current.pin?.stamp.etag : `"${capabilitiesVersion}"`;
+        const versionChanged =
+          version !== undefined &&
+          (lastVersion === undefined ? versionDiffers : `"${version}"` !== lastVersion);
         if (versionChanged) {
           secretPolicy.invalidate(from.machineId);
           etag = undefined;
@@ -1587,6 +1657,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           confirmCode: state.confirmCode,
           browserUrl: state.browserUrl,
           expiresAt: state.expiresAt,
+          ...(state.held?.featurePolicy !== undefined && {
+            featurePolicy: state.held.featurePolicy,
+          }),
         };
       case "approved":
         return {
@@ -1597,6 +1670,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           pairingId: state.pairingId,
           machineId: state.machineId,
           label: state.label,
+          ...(state.held?.featurePolicy !== undefined && {
+            featurePolicy: state.held.featurePolicy,
+          }),
           ...(health === undefined ? {} : { health }),
           ...(unreachableSince === undefined ? {} : { unreachableSince }),
         };
@@ -1645,10 +1721,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     return yield* locked(
       Effect.gen(function* () {
         const before = current;
+        // Joining again is also the replacement approval for a relay whose answers stopped verifying.
         const joinAgain =
           before.state === "none" ||
           before.state === "revoked" ||
-          (before.state === "configured" && (health === "refused" || health === "unknown_machine"));
+          (before.state === "configured" &&
+            (health === "refused" ||
+              health === "unknown_machine" ||
+              health === "invalid_capabilities")) ||
+          (before.state === "approved" && health === "invalid_capabilities");
         if (!joinAgain) {
           return yield* fail("This machine is already joining or has joined this company.");
         }
@@ -1685,7 +1766,19 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         if (urlCarries(started.browserUrl, started.confirmCode)) {
           return yield* fail("The relay put the code in its sign-in link, so joining stopped.");
         }
-        const replacing = before.state === "configured";
+        const replacing = isEnrolled(before);
+        // The last verified locks and pool rule stay in force until the replacement is set up.
+        const held =
+          before.state === "configured"
+            ? {
+                ...(before.featurePolicy !== undefined && {
+                  featurePolicy: "id" in before.me ? before.featurePolicy : null,
+                }),
+                ...(before.sandboxesRequired && { sandboxesRequired: true as const }),
+              }
+            : before.state === "approved"
+              ? before.held
+              : undefined;
         // A relay that answered for the first time gets its state file before any secret exists,
         // so start-up always finds a state to match the secrets against.
         if (!onDisk) {
@@ -1708,8 +1801,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             label,
             kind: input.kind,
             startedAt: yield* nowIso,
+            ...(held && Object.keys(held).length > 0 && { held }),
           },
-          replacing || recovering(),
+          before.state === "configured" || recovering(),
         );
         health = undefined;
         unreachableSince = undefined;
@@ -2166,6 +2260,12 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
+    sandboxesRequired: Effect.sync(() =>
+      current.state === "configured"
+        ? current.sandboxesRequired === true
+        : (isPending(current) || current.state === "approved") &&
+          current.held?.sandboxesRequired === true,
+    ),
     installFeatureChoices: (enabled) =>
       Effect.sync(() => {
         allows = enabled;

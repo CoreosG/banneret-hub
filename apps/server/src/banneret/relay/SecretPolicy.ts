@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - node:crypto hashes the fetched pattern document.
+import * as NodeCrypto from "node:crypto";
+
 import {
   CHAT_SECRET_SCAN_FLAG,
   ChatSecretPatterns,
@@ -28,20 +31,36 @@ const advertisement = Schema.decodeUnknownOption(
       ),
     ),
     chat: Schema.optionalKey(
-      Schema.Struct({ secretPatternVersion: Schema.optionalKey(Schema.Unknown) }),
+      Schema.Struct({
+        secretPatternVersion: Schema.optionalKey(Schema.Unknown),
+        secretPatternDigest: Schema.optionalKey(Schema.Unknown),
+      }),
     ),
   }),
 );
 
 type Policy =
   | { machineId: string; kind: "built-in" }
-  | { machineId: string; kind: "pending" }
+  | { machineId: string; kind: "pending"; previous?: SecretScanner }
   | { machineId: string; kind: "unavailable" }
-  | { machineId: string; kind: "published"; version: string; scanner?: SecretScanner };
+  | {
+      machineId: string;
+      kind: "published";
+      version: string;
+      /** `sha256:` + hex of the exact pattern response bytes, bound into the capabilities answer. */
+      digest: string | undefined;
+      scanner?: SecretScanner;
+      /** The scanner in force before this version; used if the new document fails its digest. */
+      previous?: SecretScanner;
+    };
+
+const sha256 = (bytes: Uint8Array) =>
+  "sha256:" + NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
 // In memory per enrolment. A valid capability read selects built-ins or a published version.
-// A matching reply loads that version. A failed read leaves it pending. A new machine/version
-// drops the previous list. A restart waits for discovery again.
+// A matching reply loads that version. A failed read leaves it pending. A new version keeps the
+// previous list only for a document that fails its signed digest; a new machine drops it. A restart
+// waits for discovery again.
 export function makeSecretPolicy() {
   let policy: Policy | undefined;
   let revision = 0;
@@ -53,6 +72,15 @@ export function makeSecretPolicy() {
     },
   });
   const reads = Semaphore.makeUnsafe(1);
+  // The published list last installed for this machine, carried across version changes.
+  const previousScanner = (machineId: string) =>
+    policy?.machineId !== machineId
+      ? undefined
+      : policy.kind === "published"
+        ? (policy.scanner ?? policy.previous)
+        : policy.kind === "pending"
+          ? policy.previous
+          : undefined;
   return {
     revision: () => revision,
     currentScanner: () =>
@@ -62,7 +90,8 @@ export function makeSecretPolicy() {
           ? policy.scanner
           : undefined,
     pending: (machineId: string) => policy?.machineId === machineId && policy.kind === "pending",
-    advertise(machineId: string, body: unknown) {
+    /** `pinned`: the answer was signed, so a published list must carry its digest. */
+    advertise(machineId: string, body: unknown, pinned = false) {
       const invalidAdvertisement = () => {
         if (policy?.machineId !== machineId || policy.kind !== "pending")
           policy = { machineId, kind: "unavailable" };
@@ -76,18 +105,30 @@ export function makeSecretPolicy() {
         return;
       }
       const advertised = version(caps.value.chat?.secretPatternVersion);
-      if (Option.isNone(advertised)) return invalidAdvertisement();
+      const digest = version(caps.value.chat?.secretPatternDigest);
+      if (Option.isNone(advertised) || (pinned && Option.isNone(digest)))
+        return invalidAdvertisement();
+      const next = Option.getOrUndefined(digest);
       if (
         policy?.machineId !== machineId ||
         policy.kind !== "published" ||
-        policy.version !== advertised.value
+        policy.version !== advertised.value ||
+        policy.digest !== next
       ) {
-        policy = { machineId, kind: "published", version: advertised.value };
+        const previous = previousScanner(machineId);
+        policy = {
+          machineId,
+          kind: "published",
+          version: advertised.value,
+          digest: next,
+          ...(previous && { previous }),
+        };
       }
     },
     invalidate(machineId: string) {
       revision++;
-      policy = { machineId, kind: "pending" };
+      const previous = previousScanner(machineId);
+      policy = { machineId, kind: "pending", ...(previous && { previous }) };
     },
     clear() {
       revision++;
@@ -113,11 +154,14 @@ export function makeSecretPolicy() {
             if (selected.scanner) return snapshot(selected, selected.scanner);
             const reply = yield* fetchPatterns;
             const document = decode(reply.body);
-            if (
-              selected !== policy ||
-              Option.isNone(document) ||
-              document.value.version !== selected.version
-            )
+            if (selected !== policy) return yield* unavailable();
+            // A document that does not match the signed digest is never installed: the last list
+            // stays in force, and a first install fails closed.
+            if (selected.digest !== undefined && sha256(reply.bytes) !== selected.digest)
+              return selected.previous
+                ? snapshot(selected, selected.previous)
+                : yield* unavailable();
+            if (Option.isNone(document) || document.value.version !== selected.version)
               return yield* unavailable();
             const scanner = yield* Effect.try({
               try: () => compileSecretPatterns(document.value.patterns),
