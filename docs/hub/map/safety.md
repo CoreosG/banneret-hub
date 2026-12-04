@@ -208,7 +208,8 @@ Any failure returns an error result to the agent; nothing retries.
 | `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
 | `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
 | `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
-| `pending` | 24 hours pass                                                                   | `expired`; `This call approval expired.`                           | final                                                                             |
+| `pending` | 24 hours pass                                                                   | `expired`; `This approval expired after 24 hours; ask again.`      | final                                                                             |
+| `expired` | Dismiss                                                                         | `expired`, hidden from its thread and **Needs you**                | final                                                                             |
 | `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
 | `running` | The process stops                                                               | `unknown` (set when the store opens)                               | final; the card says `The call may or may not have run.` The Hub never re-runs it |
 
@@ -217,11 +218,14 @@ A secret match that blocks the call leaves no approval row. A call that can run 
 its original data only in the live request. It can be approved once and expires when the request is lost, including
 on process restart. See [Secret scans](safety-limits.md#secret-scans).
 
-One timer follows the oldest pending row [plugins/approvals.ts:401-421].
+One timer follows the oldest pending row [plugins/approvals.ts:401-421]. Each card carries `expiresAt` on the
+machine's clock. A waiting card says how long is left, as in `Expires in 23 h`. Once that time passes it reads
+`Expired, ask again`, with only **Dismiss**.
 
 **Where cards appear:** the composer's **Review** banner holds calls awaiting a decision. A call
 that has received a decision appears in its calling turn once that turn is loaded. The **Needs you**
-page also lists approvals from the primary machine [apps/web/src/banneret/ThreadCards.tsx;
+page also lists approvals from the primary machine. A call that expired after 24 hours stays there until
+someone dismisses it or its thread starts another turn [apps/web/src/banneret/ThreadCards.tsx;
 apps/web/src/banneret/timelineCards.ts; apps/web/src/banneret/NeedsPage.tsx].
 
 ### Answer turns: read-only by default

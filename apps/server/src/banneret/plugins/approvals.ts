@@ -27,7 +27,7 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
-import { approvalStore, type Approval, type Choice } from "./approvalStore.ts";
+import { approvalStore, expiredByAgeMessage, type Approval, type Choice } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import { allowsWithoutCard, coveredCall } from "./workspaceRelay.ts";
@@ -325,12 +325,21 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         yield* wake(row.id, result);
         return result;
       });
+      const expired = (row: Approval) =>
+        resultError(
+          row.reason === expiredByAgeMessage ? row.reason : "The original turn has ended.",
+        );
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending" && !(yield* current(row))) store.expire(row.id);
         const actual = store.get(row.id);
-        if (actual.state === "expired")
-          yield* wake(row.id, resultError("This call approval expired."));
+        if (actual.state === "expired") yield* wake(row.id, expired(actual));
         return actual;
+      });
+      // Needs you keeps a call that expired by age until its thread starts another turn.
+      const stillWaiting = Effect.fn(function* (row: Approval) {
+        if (row.state === "pending") return true;
+        const shell = yield* threads.getThreadShell(ThreadId.make(row.threadId));
+        return !!shell && shell.latestRunId === row.turn && !shell.archivedAt && !shell.deletedAt;
       });
       const machine: Machine = {
         answering: (thread) =>
@@ -435,7 +444,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             const rows = yield* Effect.forEach(store.list(thread), (row) =>
               row.state === "pending" ? expire(row) : Effect.succeed(row),
             );
-            return thread ? rows : rows.filter((r) => r.state === "pending");
+            if (thread) return rows;
+            return yield* Effect.filter(
+              rows.filter((r) => r.state === "pending" || r.reason === expiredByAgeMessage),
+              stillWaiting,
+            );
           },
           Effect.mapError((e) => error(e.message)),
         ),
@@ -483,14 +496,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           Stream.fromEffect(
             Effect.gen(function* () {
               for (const id of waiting.keys()) {
-                if (store.get(id).state === "expired")
-                  yield* wake(id, resultError("This call approval expired."));
+                const row = store.get(id);
+                if (row.state === "expired") yield* wake(id, expired(row));
               }
-              const first = store.list()[0];
+              const first = store.pending()[0];
               if (!first) return yield* Effect.never;
-              yield* Effect.sleep(
-                Math.max(0, first.created + 86400000 - (yield* Clock.currentTimeMillis)),
-              );
+              yield* Effect.sleep(Math.max(0, first.expiresAt - (yield* Clock.currentTimeMillis)));
               yield* changed;
             }),
           ),

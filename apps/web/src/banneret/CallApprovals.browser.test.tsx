@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { render } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
 import { CallApprovalCard } from "./CallApprovals";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
@@ -19,6 +19,7 @@ it("shows the stored arguments, omits always for a restricted call, and returns 
     name: "tasks_release",
     args: '{"taskId":"T398"}',
     allowAlways: false,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
     state: "pending" as const,
     actor: "",
     reason: "",
@@ -47,6 +48,7 @@ it("says a decision was saved only when someone made one", async () => {
     name: "banneret_thread_move",
     args: '{"action":"move","projectId":null}',
     allowAlways: true,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
     state: "failed" as const,
     actor: "",
     reason: "",
@@ -74,6 +76,7 @@ it("denies without a reason, with a neutral Deny beside Approve once", async () 
     name: "banneret_chat_post",
     args: '{"text":"hi"}',
     allowAlways: false,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
     state: "pending" as const,
     actor: "",
     reason: "",
@@ -97,6 +100,7 @@ it("shows a held thread move in plain words, without its arguments", async () =>
     name: "banneret_thread_move",
     args: '{"action":"move","projectId":null}',
     allowAlways: true,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
     state: "pending" as const,
     actor: "",
     reason: "",
@@ -112,4 +116,40 @@ it("shows a held thread move in plain words, without its arguments", async () =>
   await expect
     .element(page.getByText(/Approving runs only this move; the next one asks again\./))
     .toBeVisible();
+});
+
+it("counts down to the machine's expiry, then shows the call as expired with only Dismiss", async () => {
+  const held = Date.parse("2026-12-04T09:00:00.000Z");
+  const call = {
+    id: "lapsing",
+    threadTitle: "Builder",
+    turn: "run",
+    sensitive: false,
+    threadId: "thread",
+    source: "banneret",
+    name: "banneret_chat_post",
+    args: '{"text":"hi"}',
+    allowAlways: true,
+    expiresAt: held + 24 * 3_600_000,
+    state: "pending" as const,
+    actor: "",
+    reason: "",
+  };
+  const decide = vi.fn().mockResolvedValue({ ...call, state: "expired" });
+  // The countdown and the expiry read the clock on their first render.
+  using _timers = fakeTimers({ now: held + 30_000 });
+  await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
+  await expect.element(page.getByText("Expires in 23 h")).toBeVisible();
+
+  vi.advanceTimersByTime(23 * 3_600_000 + 47 * 60_000);
+  await expect.element(page.getByText("Expires in 12 min")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
+
+  vi.advanceTimersByTime(13 * 60_000);
+  await expect.element(page.getByRole("status")).toHaveTextContent("Expired, ask again");
+  await expect.element(page.getByText(/Expires in/)).not.toBeInTheDocument();
+  for (const name of ["Approve once", "Always allow this tool for this thread", "Deny"])
+    await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  expect(decide).toHaveBeenCalledWith("dismiss", "");
 });

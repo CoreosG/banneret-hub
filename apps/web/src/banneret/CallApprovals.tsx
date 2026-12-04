@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -18,6 +19,8 @@ import { useState, type ReactNode } from "react";
 import { toastManager } from "../components/ui/toast";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { useDeadlinePassed } from "../hooks/useDeadline";
+import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProject, useQuietThreadShell } from "../state/entities";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
@@ -27,6 +30,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { useWorkspaces } from "./workspacesStore";
 import { workspaceRelayFeed } from "./composerAccess";
+import { useNowMs } from "./ui/RelativeTime";
 
 export const callApprovalsFeed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "Local call approvals",
@@ -36,7 +40,7 @@ const decision = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "Decide exact call",
   tag: "plugins.decide",
 });
-type Choice = "once" | "always" | "refuse";
+type Choice = "once" | "always" | "refuse" | "dismiss";
 
 interface MoveArgs {
   readonly action: "move" | "copy";
@@ -123,6 +127,22 @@ function MoveNote(props: { environmentId: EnvironmentId; call: CallApproval; act
   );
 }
 
+/** "23 h", "12 min", "under a minute": what is left before a held call expires. */
+function expiresInLabel(leftMs: number): string {
+  if (leftMs >= 3_600_000) return `${Math.floor(leftMs / 3_600_000)} h`;
+  if (leftMs >= 60_000) return `${Math.floor(leftMs / 60_000)} min`;
+  return "under a minute";
+}
+
+/** The machine stamps `expiresAt` on its own clock, so the countdown reads that clock too. */
+function useExpiry(call: CallApproval, environmentId: EnvironmentId | undefined) {
+  const offset = environmentId ? toServerClock(environmentId, 0) : 0;
+  const passed = useDeadlinePassed(call.state === "pending" ? call.expiresAt - offset : null);
+  // The tick is floored to the minute, so count from its end: the label never promises extra time.
+  const left = call.expiresAt - offset - (useNowMs() + 60_000);
+  return { expired: call.state === "expired" || passed, left: expiresInLabel(left) };
+}
+
 const stateLabel: Record<CallApproval["state"], string> = {
   pending: "Waiting for you",
   running: "Running",
@@ -151,6 +171,7 @@ export function CallApprovalCard({
   const [answer, setAnswer] = useState<CallApproval>();
   const [problem, setProblem] = useState("");
   const shown = call.state === "pending" ? (answer ?? call) : call;
+  const expiry = useExpiry(shown, environmentId);
   const move = environmentId ? moveArgs(call) : null;
   const title =
     inNeeds && environmentId ? (
@@ -178,13 +199,20 @@ export function CallApprovalCard({
     <section
       aria-label="Exact call approval"
       data-banneret-call-approval
-      className="my-2 grid gap-2 rounded-lg border border-warning/40 bg-card p-3 text-sm"
+      className={cn(
+        "my-2 grid gap-2 rounded-lg border bg-card p-3 text-sm",
+        expiry.expired ? "border-border text-muted-foreground" : "border-warning/40",
+      )}
     >
       <header className="flex items-center gap-2">
         {move ? (
-          <ArrowLeftRightIcon className="size-4 text-warning" />
+          <ArrowLeftRightIcon
+            className={cn("size-4", expiry.expired ? "text-muted-foreground" : "text-warning")}
+          />
         ) : (
-          <KeyRoundIcon className="size-4 text-warning" />
+          <KeyRoundIcon
+            className={cn("size-4", expiry.expired ? "text-muted-foreground" : "text-warning")}
+          />
         )}
         <strong>
           {move
@@ -193,7 +221,11 @@ export function CallApprovalCard({
               : "Copy this thread to another project?"
             : "Approve this exact call?"}
         </strong>
-        <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>
+        {!expiry.expired && (
+          <span className="ml-auto text-xs">
+            {shown.state === "pending" ? `Expires in ${expiry.left}` : stateLabel[shown.state]}
+          </span>
+        )}
       </header>
       {move && environmentId ? (
         <MoveDetails environmentId={environmentId} call={call} move={move} title={title} />
@@ -217,7 +249,19 @@ export function CallApprovalCard({
           </pre>
         </>
       )}
-      {shown.state === "pending" ? (
+      {expiry.expired ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status">Expired, ask again</p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void choose("dismiss")}
+          >
+            Dismiss
+          </Button>
+        </div>
+      ) : shown.state === "pending" ? (
         <>
           {move && environmentId ? (
             <MoveNote environmentId={environmentId} call={call} action={move.action} />
@@ -272,11 +316,9 @@ export function CallApprovalCard({
         <p role="status">
           {shown.state === "unknown"
             ? "The call may or may not have run."
-            : shown.state === "expired"
-              ? "The approval expired."
-              : shown.state === "refused"
-                ? "Denied"
-                : shown.actor && "Decision saved"}
+            : shown.state === "refused"
+              ? "Denied"
+              : shown.actor && "Decision saved"}
           {shown.actor && " by " + shown.actor}
           {shown.reason && ". " + shown.reason}
         </p>
@@ -311,7 +353,7 @@ export function useCallApprovalCards(
             input: { id: call.id, choice, reason },
           });
           if (reply._tag !== "Success") throw new Error("Decision failed.");
-          if (!threadId)
+          if (!threadId && choice !== "dismiss")
             toastManager.add({
               type: "info",
               title: reply.value.actor
