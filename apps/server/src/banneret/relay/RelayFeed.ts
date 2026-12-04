@@ -13,7 +13,7 @@ import {
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
-import { makePersonaDesk } from "./Personas.ts";
+import { makePersonaDesk, runPersonaHeartbeats } from "./Personas.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -390,6 +390,7 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
       Number.isInteger(source.count) &&
       source.count > 0 && { count: source.count }),
     ...optional("handoffId", text(source?.handoffId, 64)),
+    ...optional("personaRequestId", text(source?.personaRequestId, 64)),
     ...(source?.step === "waiting_release" || source?.step === "waiting_take"
       ? { step: source.step }
       : {}),
@@ -1994,14 +1995,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     layerScope,
   );
   // Persona duty heartbeats, on a timer only (Personas.ts).
-  yield* Effect.forkIn(
-    Effect.forever(
-      Effect.suspend(() => Effect.sleep(Duration.millis(personaDesk.interval()))).pipe(
-        Effect.andThen(personaDesk.heartbeat),
-      ),
-    ),
-    layerScope,
-  );
+  yield* Effect.forkIn(runPersonaHeartbeats(personaDesk), layerScope);
 
   const events = Stream.callback<BanneretFeedState>(
     (mailbox) =>

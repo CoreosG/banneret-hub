@@ -1,12 +1,21 @@
 // @effect-diagnostics globalDate:off - the fake relay's duty clock is a plain number.
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   PERSONA_ID,
   startPersonaCompany,
 } from "../../../../../scripts/banneret/personas-browser.mjs";
-import { heartbeatMillis, readPersonaCapability, refusal } from "./Personas.ts";
+import {
+  heartbeatMillis,
+  makePersonaDesk,
+  readPersonaCapability,
+  refusal,
+  runPersonaHeartbeats,
+  type PersonaCallError,
+} from "./Personas.ts";
 
 const model = { provider: "codex", id: "release-model" };
 const note = { goal: "Ship the notes.", done: "Checked links.", next: "Confirm the date." };
@@ -230,5 +239,155 @@ describe("persona desk against the fake relay", () => {
         ).toEqual({ kind: "models", models: null });
       }),
     ),
+  );
+});
+
+/**
+ * A relay that only counts time: duty is held until `expires`, and a heartbeat after that is a lapse.
+ * `slowStart` makes one persona's session start take that many seconds, as a slow relay would.
+ */
+const timedRelay = (
+  timeoutSeconds: number,
+  slowStart: Record<string, number> = {},
+  releaseError?: PersonaCallError,
+) => {
+  const hash = "a".repeat(64);
+  const operator = { id: "p1", login: "ada" };
+  const expires = new Map<string, number>();
+  const lapses: string[] = [];
+  const beats: string[] = [];
+  const holder = (id: string) => ({
+    operator,
+    expiresAt: new Date(expires.get(id) ?? 0).toISOString(),
+    stale: false,
+  });
+  const session = (id: string) => ({
+    op: "session",
+    session: { sessionId: "s-" + id, bundleHash: hash, model, mode: "duty", operator },
+    bundle: { instructions: "Review.", skills: [], tools: [], settings: {} },
+    memory: [],
+  });
+  const fail = (status: number, code: string): PersonaCallError => ({ status, code });
+  const relay = {
+    get: () =>
+      Effect.sync(() => ({
+        body: {
+          items: ["alpha", "beta"].map((id) => ({
+            id,
+            name: id,
+            approvedHash: hash,
+            identity: { provider: "codex", id: "release-model" },
+            duty: expires.has(id) ? holder(id) : null,
+          })),
+        },
+      })),
+    post: (id: string, command: { op: string }) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        switch (command.op) {
+          case "start":
+            if (slowStart[id]) yield* Effect.sleep(`${slowStart[id]} seconds`);
+            return { body: session(id) };
+          case "session_state":
+            return { body: session(id) };
+          case "assume":
+            expires.set(id, (yield* Clock.currentTimeMillis) + timeoutSeconds * 1000);
+            return { body: { op: "duty", duty: holder(id) } };
+          case "heartbeat": {
+            beats.push(`${id}@${Math.round(now / 1000)}`);
+            if ((expires.get(id) ?? 0) < now) {
+              lapses.push(id);
+              expires.delete(id);
+              return yield* Effect.fail(fail(409, "persona_duty_held"));
+            }
+            expires.set(id, now + timeoutSeconds * 1000);
+            return { body: { op: "duty", duty: holder(id) } };
+          }
+          case "release":
+            if (releaseError) return yield* Effect.fail(releaseError);
+            expires.delete(id);
+            return { body: { op: "duty", duty: null } };
+          default:
+            return yield* Effect.fail(fail(500, "unexpected_" + command.op));
+        }
+      }),
+  };
+  return { relay, lapses, beats, held: (id: string) => expires.has(id) };
+};
+const advertise = (timeoutSeconds: number) => ({
+  personas: { version: 1, dutyTimeoutSeconds: timeoutSeconds },
+  me: { id: "p1", permissions: ["persona.assume", "persona.use"] },
+});
+
+describe("the real heartbeat loop", () => {
+  it.effect(
+    "renews a new hold in time although personas were off and the timer slept a minute",
+    () =>
+      Effect.gen(function* () {
+        const fake = timedRelay(30);
+        const desk = makePersonaDesk(fake.relay);
+        yield* Effect.forkScoped(runPersonaHeartbeats(desk));
+        // Personas off: the loop is asleep on its one-minute wait.
+        yield* TestClock.adjust("5 seconds");
+        desk.capabilities(advertise(30));
+        expect(yield* desk.run({ kind: "assume", personaId: "alpha", model })).toMatchObject({
+          kind: "persona",
+          item: { duty: { kind: "you" } },
+        });
+        for (let second = 0; second < 150; second++) yield* TestClock.adjust("1 second");
+        expect(fake.lapses).toEqual([]);
+        expect(fake.held("alpha")).toBe(true);
+        // About three beats per timeout: one right after the assume, then every ten seconds.
+        const times = fake.beats.map((beat) => Number(beat.split("@")[1]));
+        expect(times[0]).toBe(5);
+        expect(Math.max(...times.slice(1).map((time, i) => time - times[i]!))).toBeLessThanOrEqual(
+          10,
+        );
+      }),
+  );
+
+  it.effect("keeps renewing one persona while another persona's assume is slow", () =>
+    Effect.gen(function* () {
+      const fake = timedRelay(30, { beta: 45 });
+      const desk = makePersonaDesk(fake.relay);
+      desk.capabilities(advertise(30));
+      yield* Effect.forkScoped(runPersonaHeartbeats(desk));
+      yield* desk.run({ kind: "assume", personaId: "alpha", model });
+      yield* Effect.forkScoped(desk.run({ kind: "assume", personaId: "beta", model }));
+      for (let second = 0; second < 80; second++) yield* TestClock.adjust("1 second");
+      expect(fake.lapses).toEqual([]);
+      expect(fake.held("alpha")).toBe(true);
+      expect(fake.held("beta")).toBe(true);
+    }),
+  );
+
+  it.effect("stops renewing once a refused release says the duty is not held, not before", () =>
+    Effect.gen(function* () {
+      const gone = timedRelay(30, {}, { status: 403, code: "forbidden" });
+      const desk = makePersonaDesk(gone.relay);
+      desk.capabilities(advertise(30));
+      yield* Effect.forkScoped(runPersonaHeartbeats(desk));
+      yield* desk.run({ kind: "assume", personaId: "alpha", model });
+      const done = { goal: "", done: "", next: "" };
+      expect(yield* desk.run({ kind: "release", personaId: "alpha", note: done })).toEqual({
+        kind: "forbidden",
+      });
+      const before = gone.beats.length;
+      for (let second = 0; second < 60; second++) yield* TestClock.adjust("1 second");
+      expect(gone.beats.length).toBe(before);
+
+      // A relay that cannot be reached keeps the duty so the release can be tried again.
+      const down = timedRelay(30, {}, { status: 0, code: "network" });
+      const other = makePersonaDesk(down.relay);
+      other.capabilities(advertise(30));
+      yield* Effect.forkScoped(runPersonaHeartbeats(other));
+      yield* other.run({ kind: "assume", personaId: "alpha", model });
+      expect(yield* other.run({ kind: "release", personaId: "alpha", note: done })).toEqual({
+        kind: "unavailable",
+      });
+      const kept = down.beats.length;
+      for (let second = 0; second < 30; second++) yield* TestClock.adjust("1 second");
+      expect(down.beats.length).toBeGreaterThan(kept);
+    }),
   );
 });

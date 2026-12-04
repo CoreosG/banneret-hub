@@ -422,6 +422,7 @@ function Queue(props: {
   const { result, problem, reload } = useList(props.target, props.item, "queue");
   const rows = result?.kind === "queue" ? result.items : null;
   const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const shown = props.preview ? rows?.slice(0, 3) : rows;
   if (shown?.length === 0 && !problem)
     return (
@@ -437,7 +438,9 @@ function Queue(props: {
       icon={InboxIcon}
       {...(rows && rows.length > 0 && { count: rows.length })}
     >
-      {problem && <p className="px-2.5 py-2 text-destructive-foreground text-sm">{problem}</p>}
+      {(refusal ?? problem) && (
+        <p className="px-2.5 py-2 text-destructive-foreground text-sm">{refusal ?? problem}</p>
+      )}
       {shown === null || shown === undefined ? (
         <p className="px-2.5 py-2 text-muted-foreground text-xs">Loading…</p>
       ) : shown.length === 0 ? null : (
@@ -463,7 +466,8 @@ function Queue(props: {
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
-                      await runPersonaAction(props.target, {
+                      setRefusal(null);
+                      const result = await runPersonaAction(props.target, {
                         kind: "judge",
                         personaId: props.item.id,
                         requestId: request.id,
@@ -471,6 +475,8 @@ function Queue(props: {
                         reason: "Accepted.",
                       });
                       setBusy(false);
+                      // A refusal (someone decided first, duty lost) is shown; the list reloads either way.
+                      setRefusal(result.kind === "decided" ? null : refusalMessage(result));
                       reload();
                     }}
                   >

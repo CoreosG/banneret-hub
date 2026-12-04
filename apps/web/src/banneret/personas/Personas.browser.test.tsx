@@ -246,7 +246,8 @@ it("lists a persona approval once in Needs you, and the first decision wins", as
     value: {
       items: [
         {
-          id: asked.id,
+          id: "persona-need-" + asked.id.slice(0, 32),
+          personaRequestId: asked.id,
           kind: "review_question",
           title: "A request needs your decision",
           createdAt: asked.createdAt,

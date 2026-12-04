@@ -509,6 +509,7 @@ interface NeedsItem {
   readonly owner?: PersonView;
   readonly askId?: string;
   readonly handoffId?: string;
+  readonly personaRequestId?: string;
   readonly step?: Handoff["step"];
   readonly goal?: string;
   readonly ask?: ChatAsk;
@@ -1423,7 +1424,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     });
   const personaNeeds = (person: Person): NeedsItem[] =>
     (personas?.approvals(person.id) ?? []).map(({ id, createdAt }, seq) => ({
-      id,
+      id: "persona-need-" + id.slice(0, 32),
+      personaRequestId: id,
       seq,
       kind: "review_question",
       title: "A request needs your decision",

@@ -18,8 +18,10 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Duration from "effect/Duration";
 
 /** The two signed calls the desk makes; the enrolment supplies them. */
 export interface PersonaRelay {
@@ -115,7 +117,18 @@ export function makePersonaDesk(relay: PersonaRelay) {
   // Moves on every reset, so a call that started before one stores nothing after it.
   let generation = 0;
   const sessions = new Map<string, Session>();
-  const lock = Semaphore.makeUnsafe(1);
+  // One lock per persona: a slow assume of one persona never holds up another persona's renewal.
+  const locks = new Map<string, Semaphore.Semaphore>();
+  const lockFor = (personaId: string) => {
+    const known = locks.get(personaId);
+    if (known) return known;
+    const made = Semaphore.makeUnsafe(1);
+    locks.set(personaId, made);
+    return made;
+  };
+  // Wakes the heartbeat loop: a new hold, a reloaded bundle or a changed interval renews at once.
+  const wake = Effect.runSync(Queue.sliding<void>(1));
+  const wakeLoop = () => void Queue.offerUnsafe(wake, undefined);
 
   const send = <K extends Result["op"]>(personaId: string, command: PersonaCommand, op: K) =>
     relay.post(personaId, command).pipe(
@@ -206,6 +219,8 @@ export function makePersonaDesk(relay: PersonaRelay) {
       operatorId: start.session.operator.id,
       note: state.note,
     });
+    // The first renewal goes out now, not after whatever the timer was sleeping on.
+    wakeLoop();
     return yield* persona(personaId);
   });
 
@@ -217,6 +232,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
     const proof = { ...session.proof, bundleHash: entry.approvedHash };
     yield* send(personaId, { op: "heartbeat", proof, exhausted: false }, "duty");
     if (sessions.get(personaId) === session) sessions.set(personaId, { ...session, proof });
+    wakeLoop();
     return yield* persona(personaId);
   });
 
@@ -227,7 +243,16 @@ export function makePersonaDesk(relay: PersonaRelay) {
   ) {
     const session = yield* proofOf(personaId);
     const reply = release
-      ? yield* send(personaId, { op: "release", proof: session.proof, note }, "duty")
+      ? yield* send(personaId, { op: "release", proof: session.proof, note }, "duty").pipe(
+          // Once the relay says the duty is released or not ours, renewing it would only fail;
+          // a relay that cannot be reached keeps the session so the release can be tried again.
+          Effect.tapError(({ result }) =>
+            Effect.sync(() => {
+              if (result.kind !== "unavailable" && sessions.get(personaId) === session)
+                sessions.delete(personaId);
+            }),
+          ),
+        )
       : yield* send(
           personaId,
           { op: "heartbeat", proof: session.proof, note, exhausted: false },
@@ -300,12 +325,12 @@ export function makePersonaDesk(relay: PersonaRelay) {
       case "models":
         return models(action.personaId);
       case "assume":
-        return lock.withPermits(1)(assume(action.personaId, action.model));
+        return lockFor(action.personaId).withPermits(1)(assume(action.personaId, action.model));
       case "reload":
-        return lock.withPermits(1)(reload(action.personaId));
+        return lockFor(action.personaId).withPermits(1)(reload(action.personaId));
       case "note":
       case "release":
-        return lock.withPermits(1)(
+        return lockFor(action.personaId).withPermits(1)(
           writeNote(action.personaId, action.note, action.kind === "release"),
         );
       case "queue":
@@ -366,29 +391,39 @@ export function makePersonaDesk(relay: PersonaRelay) {
     }
   };
 
-  /** One heartbeat for each duty this machine holds. */
-  const heartbeat = lock.withPermits(1)(
-    Effect.suspend(() =>
-      Effect.forEach(
-        [...sessions],
-        ([personaId, session]) =>
-          send(personaId, { op: "heartbeat", proof: session.proof, exhausted: false }, "duty").pipe(
-            Effect.tap((reply) =>
-              Effect.sync(() => {
-                if (reply.duty?.operator.id !== session.operatorId) sessions.delete(personaId);
-              }),
-            ),
-            Effect.catch(({ result }) =>
-              Effect.sync(() => {
-                // An out-of-date bundle keeps the session so the holder can load the approved one;
-                // a relay that cannot be reached keeps it for the next beat.
-                if (result.kind !== "outdated" && result.kind !== "unavailable")
-                  sessions.delete(personaId);
-              }),
-            ),
+  /** One heartbeat for each duty this machine holds, each under its own persona's lock. */
+  const heartbeat = Effect.suspend(() =>
+    Effect.forEach(
+      [...sessions],
+      ([personaId, session]) =>
+        lockFor(personaId).withPermits(1)(
+          Effect.suspend(() =>
+            // A note, release or reload that ran while this waited already settled the session.
+            sessions.get(personaId) !== session
+              ? Effect.void
+              : send(
+                  personaId,
+                  { op: "heartbeat", proof: session.proof, exhausted: false },
+                  "duty",
+                ).pipe(
+                  Effect.tap((reply) =>
+                    Effect.sync(() => {
+                      if (reply.duty?.operator.id !== session.operatorId)
+                        sessions.delete(personaId);
+                    }),
+                  ),
+                  Effect.catch(({ result }) =>
+                    Effect.sync(() => {
+                      // An out-of-date bundle keeps the session so the holder can load the approved
+                      // one; a relay that cannot be reached keeps it for the next beat.
+                      if (result.kind !== "outdated" && result.kind !== "unavailable")
+                        sessions.delete(personaId);
+                    }),
+                  ),
+                ),
           ),
-        { discard: true },
-      ),
+        ),
+      { discard: true, concurrency: "unbounded" },
     ),
   );
 
@@ -407,13 +442,17 @@ export function makePersonaDesk(relay: PersonaRelay) {
     capabilities: (body: unknown) => {
       const read = readPersonaCapability(body);
       if (read === null && feature !== null) reset();
+      const changed = feature?.dutyTimeoutSeconds !== read?.feature.dutyTimeoutSeconds;
       feature = read?.feature ?? null;
       meId = read?.meId;
+      if (changed) wakeLoop();
     },
     feature: () => feature,
     heartbeat,
     /** Waits one heartbeat interval; while personas are off it waits a minute. */
     interval: () => (feature === null ? 60_000 : heartbeatMillis(feature)),
+    /** Resolves when something asks for a beat now (a new hold, a reload, a changed interval). */
+    woken: Queue.take(wake),
     reset: Effect.sync(() => {
       reset();
       feature = null;
@@ -422,3 +461,16 @@ export function makePersonaDesk(relay: PersonaRelay) {
   };
 }
 export type PersonaDesk = ReturnType<typeof makePersonaDesk>;
+
+/**
+ * The heartbeat loop: waits one interval, or less when the desk asks for a beat now, then beats.
+ * The interval is read again each round, so turning personas on or changing the hold timeout takes
+ * effect at once instead of after the old, longer sleep.
+ */
+export const runPersonaHeartbeats = (desk: PersonaDesk) =>
+  Effect.forever(
+    Effect.raceFirst(
+      Effect.suspend(() => Effect.sleep(Duration.millis(desk.interval()))),
+      desk.woken,
+    ).pipe(Effect.andThen(desk.heartbeat)),
+  );

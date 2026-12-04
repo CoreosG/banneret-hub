@@ -117,8 +117,9 @@ export function NeedsPage() {
       </FeedFrame>
     );
   }
-  const matches = (item: { kind: string; id: string }) =>
-    !personaApprovals.ids.has(item.id) && (filter === "All" || groups[filter].includes(item.kind));
+  const matches = (item: { kind: string; personaRequestId?: string | undefined }) =>
+    !(item.personaRequestId !== undefined && personaApprovals.ids.has(item.personaRequestId)) &&
+    (filter === "All" || groups[filter].includes(item.kind));
   const items = feed.needs?.filter(matches) ?? null;
   const receipts =
     items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
