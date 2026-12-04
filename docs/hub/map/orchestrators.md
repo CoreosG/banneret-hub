@@ -362,6 +362,12 @@ through MCP, not by a person in the app. A person's menu has no such limit. Agen
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
+For a peer link explicitly paired with Full access, a direct thread ID resolves in the target thread's workspace,
+including Personal and company No project threads. The pairing grants access on the receiving machine without
+establishing a common user identity across machines. Links paired below Full access can only resolve threads from
+their own link session, subject to the same workspace filter. Linked sessions without a local thread get no workspace
+thread listing [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
+
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 
 ### Header controls
