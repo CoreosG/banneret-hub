@@ -30,6 +30,7 @@ import {
   type ThreadManagementSendInput,
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -82,6 +83,8 @@ it.effect(
     } as OrchestrationProjectShell;
     const infra = Layer.mergeAll(
       enrolledAs(ME),
+      // A move out of No project reads the threads before it clears the old folder.
+      Layer.mock(OrchestratorV2)({}),
       leaseTrackerLayer(tracker),
       Layer.succeed(CommentEdits.CommentEdits, commentEdits(tracker)),
       Layer.mock(ServerEnvironment)({
@@ -240,6 +243,7 @@ function modelWorld(options: {
   const project = { id: repo, workspaceRoot: "/repo" } as OrchestrationProjectShell;
   const layer = Layer.mergeAll(
     enrolledAs(ME),
+    Layer.mock(OrchestratorV2)({}),
     Layer.mock(ServerEnvironment)({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
     }),

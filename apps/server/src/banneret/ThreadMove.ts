@@ -1,6 +1,6 @@
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
-import { threadFolderMark } from "./scratchFolderCleanup.ts";
+import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
 import { clearScratchOwner, moveScratchOwner, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
@@ -403,13 +403,13 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   const access = yield* authorizeWorkspaceTransfer(thread, input, session, workspaceId);
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");
-  if (
-    target.scratch &&
-    !(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId))
-  ) {
+  const fromScratch = yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId);
+  if (target.scratch && !fromScratch) {
     yield* moveScratchOwner(thread.id, access.target?.id ?? "personal");
   }
   yield* relocate(thread, target, yield* progressOf(thread, target));
+  // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
+  if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
   const scopes = yield* loadScopes();
   const projects = yield* (yield* ProjectService).listShells();
   const shell = projects.find((project) => project.id === target.projectId);

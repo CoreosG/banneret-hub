@@ -106,10 +106,10 @@ const removeEmptied = Effect.fn("Banneret.removeEmptiedScratchFolder")(function*
 });
 
 /**
- * After a thread is deleted (the event carries the thread as it was): remove its own No project
- * folder when only Hub files are in it and no other thread or project uses it.
+ * After a thread is deleted or leaves No project, given the folder it worked in until then: remove
+ * its own No project folder when only Hub files are in it and no other thread or project uses it.
  */
-export const cleanUpDeletedThreadFolder = Effect.fn("Banneret.cleanUpDeletedThreadFolder")(
+export const cleanUpThreadScratchFolder = Effect.fn("Banneret.cleanUpThreadScratchFolder")(
   function* (thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath">) {
     const path = yield* Path.Path;
     const root = yield* scratchRoot;
@@ -121,7 +121,7 @@ export const cleanUpDeletedThreadFolder = Effect.fn("Banneret.cleanUpDeletedThre
     const entries = yield* hubOwnedEntries(folder);
     if (entries !== null) yield* removeEmptied(folder, entries);
   },
-  warnOnFailure("Could not clean up a deleted thread's No project folder"),
+  warnOnFailure("Could not clean up a thread's old No project folder"),
 );
 
 /** Why the start sweep kept a folder in the scratch root. */

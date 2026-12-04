@@ -46,7 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { cleanUpDeletedThreadFolder } from "./scratchFolderCleanup.ts";
+import { cleanUpThreadScratchFolder } from "./scratchFolderCleanup.ts";
 import { move } from "./ThreadMove.ts";
 
 const layerPlatform = Layer.mergeAll(
@@ -299,7 +299,7 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
           assert.equal(deleted?.type, "thread.deleted");
           if (deleted?.type !== "thread.deleted") return;
           assert.equal(deleted.payload.worktreePath, worktreePath);
-          yield* cleanUpDeletedThreadFolder(deleted.payload).pipe(
+          yield* cleanUpThreadScratchFolder(deleted.payload).pipe(
             Effect.provide(
               Layer.mergeAll(
                 Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -329,5 +329,60 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
         yield* deleteAndClean(alone, own);
         assert.isFalse(yield* fs.exists(own));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("a thread that leaves No project takes its empty folder along, never its files", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scratch-move-runtime-" });
+      const scratchAt = Layer.mergeAll(
+        layerAround,
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: (id) => Effect.succeed(id === SCRATCH),
+          scratchRoot: Effect.succeedSome(root),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            Effect.succeed(
+              Option.fromNullishOr(projects.find((project) => project.id === id)) as never,
+            ),
+          getShell: (id) =>
+            Effect.succeed(
+              Option.fromNullishOr(projects.find((project) => project.id === id)) as never,
+            ),
+          listShells: () => Effect.succeed(projects as never),
+          getByWorkspaceRoot: () => Effect.succeedNone,
+        }),
+      );
+      const leave = Effect.fn(function* (name: string, keep?: string) {
+        const threadId = ThreadId.make(`leave-runtime-${name}`);
+        const folder = `${root}/2026-01-01-notes-${normalized(threadId).slice(-8)}`;
+        yield* fs.makeDirectory(keep === undefined ? folder : `${folder}/${keep}`, {
+          recursive: true,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`leave-runtime-create:${threadId}`),
+          threadId,
+          projectId: SCRATCH,
+          title: "Scratch notes",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: folder,
+        });
+        yield* move({ threadId, projectId: APP }).pipe(Effect.provide(scratchAt));
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.projectId, APP);
+        return yield* fs.exists(folder);
+      });
+      assert.isFalse(yield* leave("empty"));
+      // Installed packages let the thread move, but they are the person's, so the folder stays.
+      assert.isTrue(yield* leave("packages", "node_modules"));
+    }).pipe(Effect.scoped),
   );
 });

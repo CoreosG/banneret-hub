@@ -19,7 +19,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import { cleanUpDeletedThreadFolder, sweepOrphanedScratchFolders } from "./scratchFolderCleanup.ts";
+import { cleanUpThreadScratchFolder, sweepOrphanedScratchFolders } from "./scratchFolderCleanup.ts";
 
 const scratch = ProjectId.make("scratch");
 const DELETED_AT = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
@@ -79,7 +79,7 @@ const world = Effect.gen(function* () {
   const exists = (target: string) => fs.exists(target);
   // The deleted event carries the thread as it was, folder included.
   const deleted = (name: string) =>
-    cleanUpDeletedThreadFolder(threads.get(name)!).pipe(Effect.provide(services));
+    cleanUpThreadScratchFolder(threads.get(name)!).pipe(Effect.provide(services));
   const sweep = sweepOrphanedScratchFolders.pipe(Effect.provide(services));
   const make = Effect.fn(function* (name: string, modified = OLD) {
     yield* fs.makeDirectory(folder(name));
