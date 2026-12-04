@@ -19,7 +19,7 @@ import { ProjectService } from "../project/ProjectService.ts";
  */
 const hubOwnedFile = /^\.t3-setup-[A-Za-z0-9]{8}\.nu$/;
 /** How a No project folder is named: `<date>-<words>-<id part>` (ManagedProjectFolders). */
-const scratchFolderName = /^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/;
+export const scratchFolderName = /^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/;
 /** A folder younger than this may be claimed by a launch that has not recorded its thread yet. */
 const sweepGraceMs = 60 * 60 * 1000;
 
@@ -102,7 +102,7 @@ const removeEmptied = Effect.fn("Banneret.removeEmptiedScratchFolder")(function*
     try: () => NodeFSP.rmdir(folder),
     catch: (cause) => new ScratchFolderKept({ folder, cause }),
   });
-  yield* Effect.logInfo(`Removed the No project folder ${folder}`);
+  yield* Effect.logInfo("Removed the No project folder", { folder, files: entries.length });
 });
 
 /**
@@ -124,29 +124,66 @@ export const cleanUpDeletedThreadFolder = Effect.fn("Banneret.cleanUpDeletedThre
   warnOnFailure("Could not clean up a deleted thread's No project folder"),
 );
 
-/** Once at start: remove empty No project folders that no thread works in, left by older deletes. */
+/** Why the start sweep kept a folder in the scratch root. */
+type SweepKept =
+  | "not-a-scratch-folder"
+  | "too-young"
+  | "not-empty"
+  | "unreadable"
+  | "in-use"
+  | "remove-failed";
+
+/**
+ * Once at start: remove empty No project folders that no thread works in, left by older deletes.
+ * Each removal logs its folder and file count (always 0 here), and a summary counts what stayed.
+ */
 export const sweepOrphanedScratchFolders = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* scratchRoot;
   if (root === undefined || !(yield* fs.exists(root))) return;
   const now = yield* Clock.currentTimeMillis;
+  const kept: Partial<Record<SweepKept, number>> = {};
+  const keep = (reason: SweepKept) => {
+    kept[reason] = (kept[reason] ?? 0) + 1;
+  };
   const empty: string[] = [];
   for (const name of yield* fs.readDirectory(root)) {
     const folder = path.resolve(root, name);
-    const old = yield* Effect.gen(function* () {
-      if (!(yield* isScratchFolder(folder, root))) return false;
+    const verdict = yield* Effect.gen(function* () {
+      if (!(yield* isScratchFolder(folder, root))) return "not-a-scratch-folder" as const;
       const modified = Option.getOrUndefined((yield* fs.stat(folder)).mtime);
-      if (modified === undefined || now - modified.getTime() < sweepGraceMs) return false;
-      return (yield* fs.readDirectory(folder)).length === 0;
-    }).pipe(Effect.orElseSucceed(() => false));
-    if (old) empty.push(folder);
+      if (modified === undefined) return "unreadable" as const;
+      if (now - modified.getTime() < sweepGraceMs) return "too-young" as const;
+      return (yield* fs.readDirectory(folder)).length === 0 ? null : ("not-empty" as const);
+    }).pipe(Effect.orElseSucceed(() => "unreadable" as const));
+    if (verdict === null) empty.push(folder);
+    else keep(verdict);
   }
-  if (empty.length === 0) return;
-  const used = yield* inUse(empty);
-  for (const folder of empty)
-    if (!used.has(folder))
-      yield* removeEmptied(folder, []).pipe(
-        warnOnFailure(`Could not remove the No project folder ${folder}`),
-      );
+  const used = empty.length === 0 ? new Set<string>() : yield* inUse(empty);
+  let removed = 0;
+  for (const folder of empty) {
+    if (used.has(folder)) {
+      keep("in-use");
+      continue;
+    }
+    const done = yield* removeEmptied(folder, []).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause)
+          ? Effect.interrupt
+          : Effect.logWarning(`Could not remove the No project folder ${folder}`, cause).pipe(
+              Effect.as(false),
+            ),
+      ),
+    );
+    if (done) removed++;
+    else keep("remove-failed");
+  }
+  yield* Effect.logInfo("Swept No project folders", {
+    root,
+    removed,
+    kept: Object.values(kept).reduce((sum, count) => sum + count, 0),
+    keptBy: kept,
+  });
 }).pipe(warnOnFailure("Could not sweep No project folders"));
