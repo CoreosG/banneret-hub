@@ -153,3 +153,74 @@ it("counts down to the machine's expiry, then shows the call as expired with onl
   await page.getByRole("button", { name: "Dismiss" }).click();
   expect(decide).toHaveBeenCalledWith("dismiss", "");
 });
+
+it("shows a move kept for the turn's end, lets the person cancel it, and shows why one failed", async () => {
+  const call = {
+    id: "own-move",
+    threadTitle: "Builder",
+    turn: "run",
+    sensitive: false,
+    threadId: "thread",
+    source: "banneret",
+    name: "banneret_thread_move",
+    args: '{"action":"move","projectId":null}',
+    allowAlways: false,
+    expiresAt: 0,
+    state: "scheduled" as const,
+    actor: "Desk",
+    reason: "Will move when this turn ends.",
+  };
+  const decide = vi.fn().mockResolvedValue({
+    ...call,
+    state: "refused",
+    reason: "Cancelled before the turn ended.",
+  });
+  {
+    await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
+    await expect.element(page.getByText("Waiting for the turn to end")).toBeVisible();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("Decision saved by Desk. Will move when this turn ends.");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    expect(decide).toHaveBeenCalledWith("refuse", "");
+  }
+  await using _view = await render(
+    <CallApprovalCard
+      call={{ ...call, state: "failed", reason: "Finish or stop the current turn first." }}
+      decide={decide}
+    />,
+  );
+  await expect.element(page.getByText("Failed", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent("Decision saved by Desk. Finish or stop the current turn first.");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+});
+
+it("shows why a move Workspace & relay let run did not run, with nobody named", async () => {
+  const reason =
+    "Workspace & relay changed to Ask first, so this move did not run. Ask for it again to approve it.";
+  await using _view = await render(
+    <CallApprovalCard
+      call={{
+        id: "allowed-move",
+        threadTitle: "Builder",
+        turn: "run",
+        sensitive: false,
+        threadId: "thread",
+        source: "banneret",
+        name: "banneret_thread_move",
+        args: '{"action":"move","projectId":null}',
+        allowAlways: false,
+        expiresAt: 0,
+        state: "failed",
+        actor: "",
+        reason,
+      }}
+      decide={vi.fn()}
+    />,
+  );
+  await expect.element(page.getByText("Failed", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("status")).toHaveTextContent(reason);
+  expect(page.getByRole("status").element().textContent).toBe(reason);
+});

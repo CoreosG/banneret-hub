@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  type RunId,
   ThreadId,
   type WorkspaceRelayState,
 } from "@t3tools/contracts";
@@ -147,6 +148,8 @@ const MAX_SENDER_HOPS = 3;
 export const personStartedTurn = Effect.fn("WorkspaceRelay.personStartedTurn")(function* (
   threads: Threads,
   threadId: ThreadId,
+  /** The thread's turn to check, when it is not the active one. */
+  turn?: RunId,
 ) {
   let current = threadId;
   for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
@@ -154,7 +157,8 @@ export const personStartedTurn = Effect.fn("WorkspaceRelay.personStartedTurn")(f
     const shell = yield* threads.getThreadShell(current);
     if (!shell || shell.linkOrigin) return false;
     // A sender thread may have finished the turn that sent the message.
-    const runId = hops === 0 ? shell.activeRunId : (shell.activeRunId ?? shell.latestRunId);
+    const runId =
+      hops === 0 ? (turn ?? shell.activeRunId) : (shell.activeRunId ?? shell.latestRunId);
     if (!runId) return false;
     const records = yield* threads.getThreadRecords(current, ["runs"], { runIds: [runId] });
     // A guest's message reaches the thread as the host's own, so a shared thread never counts.
@@ -174,15 +178,20 @@ export const personStartedTurn = Effect.fn("WorkspaceRelay.personStartedTurn")(f
 export const coveredCall = (source: string, sensitive: boolean, masked: boolean) =>
   source === toolkitSource && !sensitive && !masked;
 
+/** Why a call Allow let run did not run at its turn's end. */
+export const allowWithdrawn =
+  "Workspace & relay changed to Ask first, so this move did not run. Ask for it again to approve it.";
+
 /**
- * The Workspace & relay check at the approval hold: true runs a non-sensitive Hub write without a
- * card. Every unknown answers false, so the call waits for a person.
+ * The Workspace & relay check at the approval hold, and again when a call it let run waits for its
+ * turn's end (`turn`): true runs a non-sensitive Hub write without a card. Every unknown answers
+ * false, so the call waits for a person.
  */
 export const allowsWithoutCard = Effect.fn("WorkspaceRelay.allowsWithoutCard")(
-  function* (threads: Threads, threadId: ThreadId, name: string, args: unknown) {
+  function* (threads: Threads, threadId: ThreadId, name: string, args: unknown, turn?: RunId) {
     const state = yield* stateFor(threads, { threadId });
     if (state.value !== "allow") return false;
-    if (!(yield* personStartedTurn(threads, threadId))) return false;
+    if (!(yield* personStartedTurn(threads, threadId, turn))) return false;
     if (name !== "banneret_thread_move") return true;
     // A move needs Allow in every workspace it touches.
     const input = args as { projectId?: unknown; threadId?: unknown } | null;

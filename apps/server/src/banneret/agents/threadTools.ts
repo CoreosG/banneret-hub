@@ -23,6 +23,21 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
 ];
 
+/**
+ * The held call the approval machine runs now. `runAtTurnEnd` lets the tool finish the call when the
+ * calling turn ends instead; it is absent once that turn has ended.
+ */
+export const ApprovedCall = Context.Reference<
+  | { readonly runAtTurnEnd?: (note: string) => Effect.Effect<void, OrchestratorMcpFailure> }
+  | undefined
+>("banneret/ApprovedCall", { defaultValue: () => undefined });
+
+export const movesAtTurnEnd = "Will move when this turn ends.";
+const ThreadMoveLater = Schema.Struct({
+  threadId: ThreadId,
+  status: Schema.Literal(movesAtTurnEnd),
+});
+
 export const ThreadMoveTool = Tool.make("banneret_thread_move", {
   description:
     "Move a thread to another project, or copy it there. The target must be a project of your own workspace, or No project. `plan` says which, and which orchestrator roles a move ends. `move` keeps the thread and its history. A thread with a worktree or files of its own is copied, not moved: `copy` starts a new thread from its conversation and leaves the original. `projectId` null is No project. Omit `threadId` for this thread.",
@@ -31,7 +46,8 @@ export const ThreadMoveTool = Tool.make("banneret_thread_move", {
     projectId: Schema.NullOr(ProjectId),
     threadId: Schema.optional(ThreadId),
   }),
-  success: Schema.Union([ThreadMovePlan, ThreadMoveResult]),
+  // The waiting result comes first: encoding as the plain result would drop its status.
+  success: Schema.Union([ThreadMoveLater, ThreadMovePlan, ThreadMoveResult]),
   failure,
   failureMode: "return",
   dependencies,

@@ -14,6 +14,7 @@ import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { answerPolicy } from "../chat/turnPolicy.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { approvalMachine } from "../plugins/approvals.ts";
+import { movesAtTurnEnd } from "./threadTools.ts";
 import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { setLevel, toolkitSource } from "../plugins/levels.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -78,6 +79,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -158,6 +160,7 @@ const project = (id: string, root: string) =>
     id: ProjectId.make(id),
     workspaceRoot: root,
     repositoryIdentity: null,
+    deletedAt: null,
   }) as unknown as OrchestrationProjectShell;
 
 const PROJECTS = new Map([
@@ -261,9 +264,71 @@ const turnStartedBy = (createdBy: "user" | "agent", creationSource: "web" | "ser
   );
 };
 
+/**
+ * `thread-solo` in a turn the person started, whose run ends when the test says so. Moves change
+ * its project; `another` is a second run that keeps the thread busy after the first ends;
+ * `unreadable` fails every record read, and `readFailed` completes on the first that fails.
+ */
+const ownTurn = (events: PubSub.PubSub<never>) => {
+  const turn = {
+    ended: false,
+    another: false,
+    unreadable: false,
+    projectId: ProjectId.make("project-solo"),
+  };
+  const readFailed = Deferred.makeUnsafe<void>();
+  const shell = (id: ThreadId) => ({
+    ...liveThreadShell(id),
+    activeRunId: turn.ended ? null : RunId.make("active"),
+    projectId: id === "thread-solo" ? turn.projectId : ProjectId.make(THREAD_PROJECTS.get(id)!),
+  });
+  const reads = {
+    getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
+    getThreadRecords: (id: ThreadId) =>
+      turn.unreadable
+        ? Deferred.succeed(readFailed, undefined).pipe(
+            Effect.andThen(Effect.fail("The database is busy.")),
+          )
+        : Effect.succeed({
+            ...idleThreadProjection(shell(id)),
+            runs: [
+              {
+                id: RunId.make("active"),
+                status: turn.ended ? "completed" : "running",
+                userMessageId: MessageId.make("turn-message"),
+              },
+              ...(turn.another ? [{ id: RunId.make("next"), status: "running" }] : []),
+            ],
+            runtimeRequests: [],
+          }),
+    getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
+      Effect.succeed(new Map(ids.map((id) => [id, { createdBy: "user", creationSource: "web" }]))),
+    streamDomainEvents: Stream.fromPubSub(events),
+    dispatch: (command: { type: string; projectId?: ProjectId }) =>
+      Effect.sync(() => {
+        if (command.type === "thread.project.adopt-folder") turn.projectId = command.projectId!;
+        return { sequence: 1 };
+      }),
+  } as never;
+  return {
+    turn,
+    readFailed: Deferred.await(readFailed),
+    layer: Layer.merge(
+      Layer.mock(Orchestrator.OrchestratorV2)(reads),
+      Layer.mock(ThreadManagementService.ThreadManagementService)(reads),
+    ),
+    end: PubSub.publish(events, {
+      type: "run.updated",
+      threadId: ThreadId.make("thread-solo"),
+      payload: { id: RunId.make("active"), status: "completed" },
+    } as never),
+  };
+};
+
 /** The checkouts the hand-off tool may verify a pushed branch in. */
 const checkouts: Array<OrchestrationProjectShell> = [];
 const projectsLayer = Layer.mock(ProjectService.ProjectService)({
+  getById: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId)) as never),
   getShell: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId))),
   listShells: () => Effect.succeed(checkouts),
 });
@@ -297,6 +362,9 @@ const localLayer = (
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: (id) => Effect.succeed(id === "scratch"),
+      ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("scratch") }),
+      scratchRoot: Effect.succeedSome("/scratch"),
+      folderForThread: ({ threadId }) => Effect.succeedSome(`/scratch/${threadId}`),
     }),
     threadServices ?? threadsLayer(beforeThreadShell),
     threadIssuesLayer,
@@ -307,7 +375,10 @@ const localLayer = (
         })
       : projectsLayer,
     providersLayer,
-    Layer.mock(ScheduledTaskService)({}),
+    Layer.mock(ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks: [] } as never),
+      moveThreadTasks: () => Effect.void,
+    }),
     Layer.mock(ThreadLaunchService)({}),
     ServerSettings.layerTest(),
     Layer.mock(ServerEnvironment)({
@@ -661,9 +732,11 @@ describe("agent toolkit listing", () => {
     readonly clock?: Clock.Clock;
     readonly threadServices?: Parameters<typeof localLayer>[2];
     readonly projectShells?: ReadonlyArray<OrchestrationProjectShell>;
+    /** The machine's folder, kept across a restart. */
+    readonly baseDir?: string;
   }) =>
     Effect.gen(function* () {
-      const baseDir = yield* tempDir;
+      const baseDir = options.baseDir ?? (yield* tempDir);
       const local = localLayer(
         baseDir,
         options.beforeThreadShell,
@@ -941,6 +1014,262 @@ describe("agent toolkit listing", () => {
         expect(
           (yield* approvals.list("scratch-solo")).map(({ state, actor }) => ({ state, actor })),
         ).toEqual([{ state: "refused", actor: "Desk" }]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  /** Asks to move `thread-solo` into No project and approves it; the call returns while its turn runs. */
+  const approveOwnMove = Effect.gen(function* () {
+    const solo = yield* (yield* mcpSessions)("solo");
+    const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+    const call = yield* solo
+      .call("banneret_thread_move", { action: "move", projectId: null })
+      .pipe(Effect.forkScoped);
+    const rows = yield* approvals.updates.pipe(
+      Stream.mapEffect(() => approvals.list()),
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runHead,
+      Effect.timeout("2 seconds"),
+    );
+    yield* approvals.decide(Option.getOrThrow(rows)[0]!.id, "once", "Desk", "");
+    expect((yield* Fiber.join(call)).result).toMatchObject({
+      structuredContent: { threadId: "thread-solo", status: movesAtTurnEnd },
+    });
+    expect(yield* approvals.list("thread-solo")).toMatchObject([
+      { state: "scheduled", actor: "Desk", reason: movesAtTurnEnd },
+    ]);
+    return approvals;
+  });
+  const settled = (approvals: Effect.Success<ReturnType<typeof approvalMachine>>) =>
+    approvals.updates.pipe(
+      Stream.mapEffect(() => approvals.list("thread-solo")),
+      Stream.filter((rows) => rows.some((row) => row.state === "ran" || row.state === "failed")),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.timeout("5 seconds"),
+    );
+
+  it.live("an approved move of the agent's own thread runs when its turn ends", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        yield* serveAgents({ threadServices: own.layer });
+        const approvals = yield* approveOwnMove;
+        expect(own.turn.projectId).toBe("project-solo");
+        own.turn.ended = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([{ state: "ran", actor: "Desk" }]);
+        expect(own.turn.projectId).toBe("scratch");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  /** Workspace & relay on Allow lets `thread-solo` move itself into No project without a card. */
+  const allowOwnMove = Effect.fn(function* (
+    setWorkspaceRelay: Effect.Success<ReturnType<typeof serveAgents>>["setWorkspaceRelay"],
+  ) {
+    yield* setWorkspaceRelay("thread-solo", "allow");
+    const solo = yield* (yield* mcpSessions)("solo");
+    const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+    const call = yield* solo
+      .call("banneret_thread_move", { action: "move", projectId: null })
+      .pipe(Effect.timeout("5 seconds"));
+    expect(call.result).toMatchObject({
+      structuredContent: { threadId: "thread-solo", status: movesAtTurnEnd },
+    });
+    expect(yield* approvals.list()).toEqual([]);
+    expect(yield* approvals.list("thread-solo")).toMatchObject([
+      { state: "scheduled", actor: "", reason: movesAtTurnEnd },
+    ]);
+    return approvals;
+  });
+
+  it.live("a move Allow kept does not run once the thread is back on Ask first", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        const { setWorkspaceRelay } = yield* serveAgents({ threadServices: own.layer });
+        const approvals = yield* allowOwnMove(setWorkspaceRelay);
+        yield* setWorkspaceRelay("thread-solo", "ask");
+        own.turn.ended = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([
+          {
+            state: "failed",
+            actor: "",
+            reason:
+              "Workspace & relay changed to Ask first, so this move did not run. Ask for it again to approve it.",
+          },
+        ]);
+        expect(own.turn.projectId).toBe("project-solo");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("a move Allow kept does not run once Allow is locked off", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        const { setWorkspaceRelay, setFeature } = yield* serveAgents({ threadServices: own.layer });
+        const approvals = yield* allowOwnMove(setWorkspaceRelay);
+        yield* setFeature({
+          workspaceId: "solo-personal",
+          feature: "workspaceRelayAllow",
+          enabled: false,
+        });
+        own.turn.ended = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([
+          { state: "failed", reason: expect.stringMatching(/^Workspace & relay changed/) },
+        ]);
+        expect(own.turn.projectId).toBe("project-solo");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("a move Allow kept runs when its turn ends while Allow still covers it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        const { setWorkspaceRelay } = yield* serveAgents({ threadServices: own.layer });
+        const approvals = yield* allowOwnMove(setWorkspaceRelay);
+        own.turn.ended = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([{ state: "ran", actor: "" }]);
+        expect(own.turn.projectId).toBe("scratch");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("a kept move whose turn cannot be read stays kept until the turn ends", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        const baseDir = yield* tempDir;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* serveAgents({ threadServices: own.layer, baseDir });
+            yield* approveOwnMove;
+          }),
+        );
+        // At the next start the run cannot be read, so nothing says the turn ended.
+        own.turn.unreadable = true;
+        yield* serveAgents({ threadServices: own.layer, baseDir });
+        yield* own.readFailed.pipe(Effect.timeout("5 seconds"));
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        expect(yield* approvals.list("thread-solo")).toMatchObject([{ state: "scheduled" }]);
+        own.turn.unreadable = false;
+        own.turn.ended = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([{ state: "ran", actor: "Desk" }]);
+        expect(own.turn.projectId).toBe("scratch");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("an own move that cannot run when its turn ends shows why on its card", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        yield* serveAgents({ threadServices: own.layer });
+        const approvals = yield* approveOwnMove;
+        // A queued message started the next run the moment this one ended.
+        own.turn.ended = true;
+        own.turn.another = true;
+        yield* own.end;
+        expect(yield* settled(approvals)).toMatchObject([
+          { state: "failed", reason: "Finish or stop the current turn first." },
+        ]);
+        expect(own.turn.projectId).toBe("project-solo");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("an own move approved before a restart runs once the turn has ended", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const own = ownTurn(yield* PubSub.unbounded<never>());
+        const baseDir = yield* tempDir;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* serveAgents({ threadServices: own.layer, baseDir });
+            yield* approveOwnMove;
+          }),
+        );
+        // The Hub was down when the turn ended, so no event reports it.
+        own.turn.ended = true;
+        yield* serveAgents({ threadServices: own.layer, baseDir });
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const rows = yield* approvals.list("thread-solo");
+        expect(
+          rows.some((row) => row.state === "ran") ? rows : yield* settled(approvals),
+        ).toMatchObject([{ state: "ran" }]);
+        expect(own.turn.projectId).toBe("scratch");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("a Deny covers one call: the same move in a later turn asks again", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let turn = "active";
+        const shell = (id: ThreadId) => ({
+          ...liveThreadShell(id),
+          activeRunId: RunId.make(turn),
+          projectId: ProjectId.make(THREAD_PROJECTS.get(id) ?? "scratch"),
+        });
+        const reads = {
+          getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
+          getThreadRecords: (id: ThreadId) =>
+            Effect.succeed({
+              ...idleThreadProjection(shell(id)),
+              runs: [{ id: RunId.make(turn), userMessageId: MessageId.make("turn-message") }],
+            }),
+          getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
+            Effect.succeed(
+              new Map(ids.map((id) => [id, { createdBy: "user", creationSource: "web" }])),
+            ),
+        } as never;
+        yield* serveAgents({
+          threadServices: Layer.merge(
+            Layer.mock(Orchestrator.OrchestratorV2)(reads),
+            Layer.mock(ThreadManagementService.ThreadManagementService)(reads),
+          ),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const ask = Effect.gen(function* () {
+          const call = yield* personal
+            .call("banneret_thread_move", { action: "move", projectId: null })
+            .pipe(Effect.forkScoped);
+          const rows = yield* approvals.updates.pipe(
+            Stream.mapEffect(() => approvals.list()),
+            Stream.filter((rows) => rows.length > 0),
+            Stream.runHead,
+            Effect.timeout("2 seconds"),
+          );
+          return { call, row: Option.getOrThrow(rows)[0]! };
+        });
+        const first = yield* ask;
+        yield* approvals.decide(first.row.id, "refuse", "Desk", "Not now.");
+        yield* Fiber.join(first.call);
+        // The same turn asking again gets the same answer without a new card.
+        const again = yield* personal.call("banneret_thread_move", {
+          action: "move",
+          projectId: null,
+        });
+        expect(again.result).toMatchObject({
+          isError: true,
+          content: [{ type: "text", text: "Not now." }],
+        });
+        expect(yield* approvals.list()).toEqual([]);
+        // A later turn gets a new card and a new Needs you entry.
+        turn = "next";
+        const later = yield* ask;
+        expect(later.row).toMatchObject({ state: "pending", turn: "next" });
+        expect(later.row.id).not.toBe(first.row.id);
+        yield* approvals.decide(later.row.id, "refuse", "Desk", "");
+        yield* Fiber.join(later.call);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

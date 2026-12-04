@@ -17,6 +17,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { ApprovedCall, movesAtTurnEnd } from "./threadTools.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
 
 const invalid = (message: string) =>
@@ -99,6 +100,18 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
     }
   }
   if (input.action === "plan") return yield* ThreadMove.plan(move);
+  const approved = yield* ApprovedCall;
+  if (
+    input.action === "move" &&
+    move.threadId === caller &&
+    thread.activeRunId &&
+    approved?.runAtTurnEnd &&
+    (yield* ThreadMove.plan(move, undefined, undefined, thread.activeRunId)).mode === "move"
+  ) {
+    // The calling turn is this thread's unfinished work, so the move waits for it to end.
+    yield* approved.runAtTurnEnd(movesAtTurnEnd);
+    return { threadId: move.threadId, status: movesAtTurnEnd } as const;
+  }
   if (input.action === "move") return yield* ThreadMove.move(move);
   return yield* ThreadMove.copy(move, "agent");
 });

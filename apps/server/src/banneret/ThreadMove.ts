@@ -230,6 +230,8 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
   input: ThreadMoveInput,
   session?: MoveSession,
   scratchWorkspace?: string,
+  /** The calling turn, planned as if it had ended: a move of its own thread waits for it. */
+  ownRunId?: string,
 ) {
   const thread = yield* readThread(input.threadId);
   if (input.destinationWorkspace) {
@@ -264,7 +266,12 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
   const records = yield* (yield* ThreadManagementService)
     .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
     .pipe(Effect.mapError(failed("Could not read the thread.")));
-  if (threadHasUnfinishedWork(records))
+  if (
+    threadHasUnfinishedWork({
+      runs: records.runs.filter((run) => run.id !== ownRunId),
+      runtimeRequests: records.runtimeRequests,
+    })
+  )
     return {
       mode: "refused",
       reason: "Finish or stop the current turn first.",
