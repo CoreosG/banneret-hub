@@ -1,7 +1,7 @@
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../state/session";
 // Banneret Hub: the company rows above the thread list (Today, Needs you with its count, the Board,
-// the Map, the Feed and the Team), shown only for an Enterprise workspace this machine has joined, and only for sections the
+// the Map, the Feed, the Team and Personas), shown only for an Enterprise workspace this machine has joined, and only for sections the
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
 import { useFeature } from "./featuresStore";
 import { ChannelRows } from "./chat/ChannelRows";
@@ -15,6 +15,7 @@ import { PersonalRows } from "./PersonalRows";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ActivityIcon,
+  BotIcon,
   ServerIcon,
   InboxIcon,
   MapIcon,
@@ -33,6 +34,7 @@ import {
 import { restoredSearch } from "./filterMemory";
 import { needsCountLabel, offersSection } from "./relayFeed.logic";
 import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
+import { personaAbilities } from "./personas/personas.logic";
 
 import { OutsideWorkspace } from "./OutsideWorkspace";
 import { OwnedElsewhere } from "./OwnedElsewhere";
@@ -85,9 +87,19 @@ function CompanyRows() {
   const showMap = offersSection(feed, "map");
   const showFeed = offersSection(feed, "feed");
   const showTeam = offersSection(feed, "team");
+  const showPersonas = personaAbilities(feed.personas) !== null;
 
   const go = (
-    to: "/today" | "/needs" | "/board" | "/map" | "/feed" | "/team" | "/pool" | "/offer-machine",
+    to:
+      | "/today"
+      | "/needs"
+      | "/board"
+      | "/map"
+      | "/feed"
+      | "/team"
+      | "/personas"
+      | "/pool"
+      | "/offer-machine",
   ) => {
     if (isMobile) setOpenMobile(false);
     void navigate({
@@ -189,6 +201,17 @@ function CompanyRows() {
               <SidebarMenuButton isActive={pathname === "/team"} onClick={() => go("/team")}>
                 <UsersIcon />
                 <span>Team</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ) : null}
+          {showPersonas ? (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                isActive={pathname === "/personas"}
+                onClick={() => go("/personas")}
+              >
+                <BotIcon />
+                <span>Personas</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           ) : null}

@@ -8,7 +8,9 @@ Approved PRD · 2026-12-01. Partly built.
 
 - The [signed persona contract](../../banneret/relay-v1/README.md#personas) is optional and disabled by default.
 - The legacy Needs kinds have neutral names and activity facts omit persona identity.
-- The Hub offers no company persona execution loop or screens.
+- The Hub shows the catalog, holds a persona's duty for a permitted person with its hand-off note, and lists
+  persona approvals in Needs you ([map](../map/orchestrators.md#company-personas)). It runs no persona
+  execution loop and has no personal sessions or company settings screen.
 
 ## Requirements
 

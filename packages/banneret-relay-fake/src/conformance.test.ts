@@ -11814,7 +11814,7 @@ describe("company persona contract", () => {
         const requestId = pending.request.id;
         expect((await call(second, "GET", "/relay/v1/needs")).body).toMatchObject({
           items: expect.arrayContaining([
-            expect.objectContaining({ id: requestId, kind: "review_question" }),
+            expect.objectContaining({ personaRequestId: requestId, kind: "review_question" }),
           ]),
         });
         const decide = {

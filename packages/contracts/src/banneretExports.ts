@@ -11,3 +11,4 @@ export * from "./banneretProviderIntegration.ts";
 export * from "./banneretSetupSync.ts";
 export * from "./banneretChatPolicy.ts";
 export * from "./banneretPersonas.ts";
+export * from "./banneretPersonasHub.ts";

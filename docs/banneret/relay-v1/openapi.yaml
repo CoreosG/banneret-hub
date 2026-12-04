@@ -8184,6 +8184,11 @@ components:
           $ref: '#/components/schemas/Id'
         handoffId:
           $ref: '#/components/schemas/Id'
+        personaRequestId:
+          description: |
+            On the `review_question` item for a persona request that waits for approval, the persona request
+            it asks about. The item's own `id` is not that request's id.
+          allOf: [{ $ref: '#/components/schemas/Id' }]
         goal:
           description: |
             On `handoff_offer` and `handoff_stalled`, the start of the hand-off note's goal. Text for the
