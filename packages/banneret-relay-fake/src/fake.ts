@@ -31,7 +31,7 @@ import {
   readLeaseTakeoverAttestation,
   type LeaseComment,
   type LeaseFoldResult,
-} from "@t3tools/contracts/leaseProtocol";
+} from "@t3tools/contracts";
 
 import {
   CAPABILITIES_EXPIRES,

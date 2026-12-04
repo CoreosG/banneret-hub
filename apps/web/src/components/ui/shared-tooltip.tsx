@@ -251,9 +251,9 @@ export interface SharedTooltipTriggerProps {
  */
 export function useSharedTooltip(
   content: SharedTooltipContent,
-  requested = true,
+  enabled = true,
 ): SharedTooltipTriggerProps | null {
-  const enabled = requested && use(ControlledOpenContext) !== false;
+  enabled = enabled && use(ControlledOpenContext) !== false;
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
   const anchorRef = useRef<HTMLElement | null>(null);
