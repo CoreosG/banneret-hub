@@ -2195,6 +2195,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     canSeeApproval(viewer, record) && has(viewer, approvalTypes.get(record.type)!.permission);
 
   const settleApprovals = () => {
+    if (personas) {
+      for (const task of boardTasks) {
+        const host = boards.find(({ id }) => id === task.board)?.project?.host ?? "github.com";
+        const repository = (
+          host +
+          "/" +
+          (task.repository ?? "example-org/example-app")
+        ).toLowerCase();
+        for (const { number, headSha } of task.prs) {
+          if (headSha) personas.observeHead(repository, number, headSha.toLowerCase());
+        }
+      }
+    }
     for (const [id, record] of approvalRecords) {
       if (record.staleAt || record.decision?.outcome === "declined" || boardPartial) continue;
       const task = approvalTask(record);
@@ -4367,6 +4380,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       // Keep the author label for participants reading archived DM history.
       if ([...channels.values()].some((c) => c.dmKey && c.members.has(id)))
         retiredHandles.set(id, h.view);
+      personas?.endAgentSession(id);
       handles.delete(id);
     }
     settleRequests();
@@ -4828,7 +4842,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const result = personas.run(match[1]!, personRef(caller.person), caller.machine.id, command);
       notifyApprovalChanges(before);
       refreshAllHeads();
-      return sendJson(response, 200, "PersonaResult", result);
+      return sendJson(
+        response,
+        200,
+        "PersonaResult",
+        result,
+        result.op === "agent_session" ? { "cache-control": "no-store" } : {},
+      );
     }
     if (method === "POST" && route === "/leases/takeover") {
       requireFeatures("tasksAndLeases", "providerIntegrations", "leaseTakeover");
@@ -5828,6 +5848,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "DELETE" && id && !action) {
           const handle = owned(id);
           retiredHandles.set(id, handle.view);
+          personas?.endAgentSession(id);
           handles.delete(id);
           for (const channel of channels.values())
             if (channel.members.delete(id) && channel.dmKey) channel.archived = true;

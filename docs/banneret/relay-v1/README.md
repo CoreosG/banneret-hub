@@ -1117,7 +1117,8 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | `report`, `reports` | Acting session for a write. `persona.reports` for a read. | `report`, `reports` |
 | `audit` | `persona.manage` | `audit` |
 | `propose_memory`, `memory_proposals`, `decide_memory` | Acting session to propose. `persona.manage` to review. | `memory`, `memory_proposals`, `memory` |
-| `propose_grant`, `use_grant` | Duty holder proposes on an accepted request. The requesting agent uses an approved grant within its scope. | `grant`, `recorded` |
+| `start_agent_session` | The signed owner device of a registered agent handle starts that agent's current session. | `agent_session` |
+| `propose_grant`, `use_grant` | Duty holder proposes on an accepted request. The authenticated recipient session uses an approved grant within its scope. | `grant`, `recorded` |
 
 ### Bundle, session and action admission
 
@@ -1127,6 +1128,8 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
   pair. Every session command repeats both in `proof` and passes the current permission check. A mismatched hash
   returns `409 persona_bundle_outdated`. A disallowed model returns `403 persona_model_not_allowed`. Models are
   ordered from tier 1 upwards. An empty list allows any model. A session must restart to change its model.
+  A successful acting call with the approved hash updates the stored session hash, so a holder's duty stops
+  appearing stale. Session results include the hand-off note only when the exact session currently holds duty.
 - Repository names are canonical lowercase `host/owner/name` identities. The relay checks both the persona's
   explicit list and the operator's current repository access. An empty scope allows no repository access.
   Repository tools must identify their target and the relay verifies the actual target before acting. A
@@ -1152,7 +1155,8 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | Stale | Holder loads and reports the approved hash | Held, if the model and permission still pass. |
 | Any | Relay restarts | Retain duty state, expiry, queue and note. |
 
-The default hold timeout is 60 seconds. Usage percentage is absent from duty views unless the company enables it.
+The default hold timeout is 60 seconds. When `showUsage` is enabled, heartbeat and catalog duty views may
+include the holder's reported integer `usagePercent` from 0 to 100. Otherwise both views omit it.
 A queue read by the holder admits eligible buffered requests in arrival order. The requester-role policy can require
 approval, leave a request for the persona to judge, or accept automatically. An empty policy requires human approval.
 Approval appears in Needs you as a neutral review question. A pending decision is atomic and first wins. A second
@@ -1165,14 +1169,26 @@ its proposer in their personal sessions only. Notes never replace approved instr
 
 ### Scoped grants
 
-A proposal names one accepted request, recipient agent and permission, one target environment or one pull request
-and head, an expiry and conditions. The persona must be able to delegate the permission and its operator must hold
-it. A human with `persona.approve` accepts or refuses the proposal. At issue and use, the relay checks that authority
-and independently verifies configured conditions using current source facts. It checks the requester role, passing
-checks, clear review verdict and branch currency when configured. Missing facts fail closed. For pull-request
-grants it always checks the pinned head, even with no conditions. A new push voids the grant. Grant use authenticates
-the requesting agent, binds the operation and exact scope, and records it in the audit. An expired or unmet grant
-returns `409 persona_grant_condition_failed`.
+A persona's `delegatePermissions` maps each grantable permission to the company's required conditions.
+An absent permission cannot be delegated. A proposal names one accepted request, recipient agent handle and
+session, permission, scope and expiry. The scope is one environment or one pull request and its current head.
+The proposal may add conditions. The relay checks the union even when the proposal's conditions list is empty.
+It checks at proposal, at approval and on each use. An issued grant retains its issue-time conditions and also
+applies the current company conditions. The persona operator must still hold the permission.
+
+The owning device starts a session for a registered agent with a signed `start_agent_session` call. The reply
+returns a public `sessionId` and a private, unguessable `secret` once, with `Cache-Control: no-store`. The
+connection passes the secret only to that agent session, keeps it out of logs and public grant representations,
+and stores a verifier on the relay. Starting a new session for the handle or removing the handle invalidates the
+old credential. `use_grant` requires the assigned session's `agentProof` in addition to the signed enrolled device.
+The relay checks the session, handle, requester, device, permission and exact scope together.
+
+Only a person with `persona.approve` who can read the underlying request and its repositories sees or can decide
+a grant. The relay rechecks visibility at the decision. Conditions may require the requester's role, passing
+checks, a clear review verdict or a current branch. Missing facts fail closed. For pull-request grants the relay
+records the issued head and checks it even with no conditions. Any trusted observation of a changed head,
+including ordinary PR sync, permanently voids proposed and active grants pinned to the prior head. Returning
+to that head leaves them void. A void, expired or unmet grant returns `409 persona_grant_condition_failed`.
 
 ## Checked
 

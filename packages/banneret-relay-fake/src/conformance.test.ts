@@ -11428,7 +11428,7 @@ describe("company persona contract", () => {
     requestPolicies: [],
     bufferWhileHeld: false,
     showUsage: false,
-    delegatePermissions: ["board.signOff"],
+    delegatePermissions: { "board.signOff": [] },
   };
   const bundle = {
     instructions: "Review release notes.",
@@ -11604,6 +11604,9 @@ describe("company persona contract", () => {
             })
           ).status,
         ).toBe(200);
+        const recipient = await ok(requester, { op: "start_agent_session", agentId });
+        if (recipient.op !== "agent_session") throw new Error("expected an agent session");
+        const { agentProof } = recipient;
         const scope = {
           kind: "pull_request",
           repository: config.repositories[0]!,
@@ -11617,6 +11620,7 @@ describe("company persona contract", () => {
           grant: {
             permission,
             agentId,
+            agentSessionId: agentProof.sessionId,
             requestId,
             scope,
             expiresAt: rfc3339(now + 600_000),
@@ -11631,7 +11635,7 @@ describe("company persona contract", () => {
           decision: "accept",
           reason: "Checks passed",
         });
-        const useGrant = { op: "use_grant", grantId, agentId, permission, scope } as const;
+        const useGrant = { op: "use_grant", grantId, agentProof, permission, scope } as const;
         expect((await ok(requester, useGrant)).op).toBe("recorded");
         expectError(await invoke(second, useGrant), 403, "forbidden");
         head = "b".repeat(40);
@@ -11685,6 +11689,290 @@ describe("company persona contract", () => {
           memory: [],
         });
         expect(await ok(second, { op: "reports" })).toEqual({ op: "reports", items: [] });
+      });
+    },
+  );
+  async function withPersona(
+    run: (fixture: Awaited<ReturnType<typeof setupPersona>>) => Promise<void>,
+    options: { companyConditions?: boolean; usage?: boolean } = {},
+  ) {
+    const change = { head: "a".repeat(40), checksPassed: true, reviewClear: true, upToDate: true };
+    await onOwnFake(
+      { personas: { clock: () => 1_800_000_000_000, change: () => change }, chat: true },
+      async () => {
+        await run(await setupPersona(options, change));
+      },
+    );
+  }
+
+  async function setupPersona(
+    options: { companyConditions?: boolean; usage?: boolean },
+    change: { head: string; checksPassed: boolean; reviewClear: boolean; upToDate: boolean },
+  ) {
+    const admin = await enrol();
+    const role = "persona_operator";
+    expect((await call(admin, "PUT", "/relay/v1/roles/" + role, permissionRole)).status).toBe(200);
+    const operator = await enrol({ role });
+    const requester = await enrol({ role: "staff" });
+    const invoke = (actor: Enrolled, command: unknown) =>
+      call(actor, "POST", root + "/release-guide", command);
+    const ok = async (actor: Enrolled, command: unknown) => {
+      const reply = await invoke(actor, command);
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expectSchema("PersonaResult", reply.body);
+      return reply.body as PersonaResult;
+    };
+    const catalog = async () => {
+      const reply = await call(operator, "GET", root);
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expectSchema("PersonaCatalog", reply.body);
+      return reply.body;
+    };
+    const settings = {
+      ...config,
+      showUsage: options.usage ?? false,
+      delegatePermissions: options.companyConditions
+        ? { "board.signOff": [{ kind: "checks_passed" }] }
+        : config.delegatePermissions,
+    };
+    await ok(operator, { op: "configure", config: settings });
+    const upload = async (instructions: string) => {
+      const result = await ok(operator, { op: "put_bundle", bundle: { ...bundle, instructions } });
+      if (result.op !== "bundle") throw new Error("expected a bundle");
+      await ok(operator, { op: "approve_bundle", bundleHash: result.bundleHash });
+      return result.bundleHash;
+    };
+    const bundleHash = await upload(bundle.instructions);
+    const start = { op: "start", mode: "duty", model: config.models[0]!, bundleHash } as const;
+    const session = await ok(operator, start);
+    if (session.op !== "session") throw new Error("expected a session");
+    const proof = { sessionId: session.session.sessionId, model: start.model, bundleHash };
+    await ok(operator, { op: "assume", proof });
+
+    const repository = config.repositories[0]!;
+    const agentId = "h_grantee";
+    const registerHandle = async (handle: string) => {
+      const reply = await call(requester, "PUT", "/relay/v1/chat/handles/" + handle, {
+        name: handle === agentId ? "grantee" : "other-agent",
+        provider: "codex",
+        threadRef: handle,
+        machineId: requester.machineId,
+      });
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    };
+    const startAgent = async (agentId: string) => {
+      const result = await ok(requester, { op: "start_agent_session", agentId });
+      if (result.op !== "agent_session") throw new Error("expected an agent session");
+      return result.agentProof;
+    };
+    await registerHandle(agentId);
+    const agentProof = await startAgent(agentId);
+    const request = await ok(requester, {
+      op: "request",
+      request: { kind: "request", requestType: "review", text: "Review the notes", repository },
+    });
+    if (request.op !== "request") throw new Error("expected a request");
+    const requestId = request.request.id;
+    await ok(operator, { op: "decide_request", requestId, decision: "accept", reason: "In scope" });
+    const scope = { kind: "pull_request", repository, number: 12, head: change.head } as const;
+    const permission = "board.signOff";
+    const propose = {
+      op: "propose_grant",
+      proof,
+      grant: {
+        agentId,
+        agentSessionId: agentProof.sessionId,
+        permission,
+        scope,
+        requestId,
+        conditions: [],
+        expiresAt: rfc3339(1_800_000_600_000),
+      },
+    } as const;
+    const proposeGrant = async () => {
+      const proposed = await ok(operator, propose);
+      if (proposed.op !== "grant") throw new Error("expected a grant");
+      const grantId = proposed.grant.id;
+      const decide = {
+        op: "decide_grant",
+        grantId,
+        decision: "accept",
+        reason: "In scope",
+      } as const;
+      const use = { op: "use_grant", grantId, agentProof, permission, scope } as const;
+      return { decide, use, grant: proposed.grant };
+    };
+    return {
+      role,
+      operator,
+      requester,
+      invoke,
+      ok,
+      catalog,
+      settings,
+      upload,
+      start,
+      proof,
+      propose,
+      proposeGrant,
+      registerHandle,
+      startAgent,
+      change,
+    };
+  }
+
+  it.skipIf(external)(
+    "requires company conditions on issue and use with an empty proposal",
+    async () => {
+      await withPersona(
+        async (f) => {
+          f.change.checksPassed = false;
+          expectError(await f.invoke(f.operator, f.propose), 409, "persona_grant_condition_failed");
+          f.change.checksPassed = true;
+          const { decide, use, grant } = await f.proposeGrant();
+          expect(grant.conditions).toEqual([{ kind: "checks_passed" }]);
+          f.change.checksPassed = false;
+          expectError(await f.invoke(f.operator, decide), 409, "persona_grant_condition_failed");
+          f.change.checksPassed = true;
+          await f.ok(f.operator, decide);
+          f.change.checksPassed = false;
+          expectError(await f.invoke(f.requester, use), 409, "persona_grant_condition_failed");
+          f.change.checksPassed = true;
+          const extra = await f.ok(f.operator, {
+            ...f.propose,
+            grant: { ...f.propose.grant, conditions: [{ kind: "review_clear" }] },
+          });
+          expect(extra).toMatchObject({
+            grant: { conditions: [{ kind: "checks_passed" }, { kind: "review_clear" }] },
+          });
+          await f.ok(f.operator, {
+            op: "configure",
+            config: {
+              ...f.settings,
+              delegatePermissions: {
+                "board.signOff": [{ kind: "checks_passed" }, { kind: "review_clear" }],
+              },
+            },
+          });
+          f.change.reviewClear = false;
+          expectError(await f.invoke(f.requester, use), 409, "persona_grant_condition_failed");
+        },
+        { companyConditions: true },
+      );
+    },
+  );
+
+  it.skipIf(external)(
+    "requires an agent session proof in addition to the signed device",
+    async () => {
+      await withPersona(async (f) => {
+        const { decide, use } = await f.proposeGrant();
+        await f.ok(f.operator, decide);
+        const { agentProof, ...deviceOnly } = use;
+        expectError(await f.invoke(f.requester, deviceOnly), 400, "malformed");
+        const otherId = "h_other";
+        await f.registerHandle(otherId);
+        const otherProof = await f.startAgent(otherId);
+        expectError(
+          await f.invoke(f.requester, { ...use, agentProof: otherProof }),
+          403,
+          "forbidden",
+        );
+        expectError(
+          await f.invoke(f.requester, {
+            ...use,
+            agentProof: {
+              sessionId: agentProof.sessionId,
+              secret: otherProof.secret,
+            },
+          }),
+          403,
+          "forbidden",
+        );
+        expect((await f.ok(f.requester, use)).op).toBe("recorded");
+        await f.startAgent(f.propose.grant.agentId);
+        expectError(await f.invoke(f.requester, use), 403, "forbidden");
+      });
+    },
+  );
+
+  it.skipIf(external)("voids a grant on PR sync even if its head returns before use", async () => {
+    await withPersona(async (f) => {
+      const { decide, use } = await f.proposeGrant();
+      await f.ok(f.operator, decide);
+      for (const head of ["b".repeat(40), f.change.head]) {
+        await client.control("/board/seed", {
+          tasks: [
+            {
+              id: "release",
+              repository: "example-org/example-app",
+              prs: [{ number: 12, headSha: head }],
+            },
+          ],
+        });
+      }
+      expectError(await f.invoke(f.requester, use), 409, "persona_grant_condition_failed");
+    });
+  });
+
+  it.skipIf(external)(
+    "limits grant approvals and decisions to readers of the request",
+    async () => {
+      await withPersona(async (f) => {
+        const limited = await enrol({ role: f.role, repoKeys: ["sha256:" + "0".repeat(64)] });
+        const { decide, grant } = await f.proposeGrant();
+        expect(await f.ok(limited, { op: "approvals" })).toMatchObject({ grants: [] });
+        expectError(await f.invoke(limited, decide), 404, "not_found");
+        expect(await f.ok(f.operator, { op: "approvals" })).toMatchObject({
+          grants: [{ id: grant.id }],
+        });
+        await f.ok(f.operator, decide);
+      });
+    },
+  );
+
+  it.skipIf(external)("exposes usage in heartbeat and catalog only while enabled", async () => {
+    await withPersona(
+      async (f) => {
+        const heartbeat = { op: "heartbeat", proof: f.proof, exhausted: false, usagePercent: 37 };
+        expect(await f.ok(f.operator, heartbeat)).toMatchObject({ duty: { usagePercent: 37 } });
+        expect(await f.catalog()).toMatchObject({ items: [{ duty: { usagePercent: 37 } }] });
+        await f.ok(f.operator, { op: "configure", config: { ...f.settings, showUsage: false } });
+        expect(await f.ok(f.operator, heartbeat)).not.toHaveProperty("duty.usagePercent");
+        expect(await f.catalog()).not.toHaveProperty("items.0.duty.usagePercent");
+      },
+      { usage: true },
+    );
+  });
+
+  it.skipIf(external)(
+    "only returns a hand-off note to the current session holding duty",
+    async () => {
+      await withPersona(async (f) => {
+        const note = { goal: "Review the notes", done: "Checked wording", next: "Verify links" };
+        await f.ok(f.operator, { op: "heartbeat", proof: f.proof, note, exhausted: false });
+        const other = await enrol({ role: f.role });
+        expect(await f.ok(other, f.start)).not.toHaveProperty("note");
+        expect(await f.ok(f.operator, f.start)).not.toHaveProperty("note");
+        expect(await f.ok(f.operator, { op: "session_state", proof: f.proof })).toMatchObject({
+          note,
+        });
+      });
+    },
+  );
+
+  it.skipIf(external)(
+    "clears stale duty after a successful action with the approved bundle",
+    async () => {
+      await withPersona(async (f) => {
+        const bundleHash = await f.upload("Review the revised release notes.");
+        expect(await f.catalog()).toMatchObject({ items: [{ duty: { stale: true } }] });
+        await f.ok(f.operator, {
+          op: "act",
+          proof: { ...f.proof, bundleHash },
+          target: { kind: "tool", name: "review", repository: config.repositories[0]! },
+        });
+        expect(await f.catalog()).toMatchObject({ items: [{ duty: { stale: false } }] });
       });
     },
   );

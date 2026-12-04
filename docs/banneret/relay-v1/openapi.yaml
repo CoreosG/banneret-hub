@@ -7092,7 +7092,10 @@ components:
             additionalProperties: false
         bufferWhileHeld: {type: boolean}
         showUsage: {type: boolean}
-        delegatePermissions: {type: array, items: {type: string, minLength: 1}}
+        delegatePermissions:
+          type: object
+          propertyNames: {minLength: 1}
+          additionalProperties: {type: array, items: {$ref: '#/components/schemas/PersonaGrantCondition'}}
       required: [name, models, repositories, requestPolicies, bufferWhileHeld, showUsage, delegatePermissions]
       additionalProperties: false
     PersonaBundle:
@@ -7206,18 +7209,26 @@ components:
           role: {$ref: '#/components/schemas/Id'}
         required: [kind, role]
         additionalProperties: false
+    PersonaAgentProof:
+      type: object
+      properties:
+        sessionId: {$ref: '#/components/schemas/PersonaHash'}
+        secret: {$ref: '#/components/schemas/PersonaHash'}
+      required: [sessionId, secret]
+      additionalProperties: false
     PersonaGrantInput:
       type: object
       properties:
         permission: {type: string, minLength: 1}
         agentId: {$ref: '#/components/schemas/Id'}
+        agentSessionId: {$ref: '#/components/schemas/PersonaHash'}
         requestId: {$ref: '#/components/schemas/Id'}
         scope: {$ref: '#/components/schemas/PersonaGrantScope'}
         conditions:
           type: array
           items: {$ref: '#/components/schemas/PersonaGrantCondition'}
         expiresAt: {$ref: '#/components/schemas/Timestamp'}
-      required: [permission, agentId, requestId, scope, conditions, expiresAt]
+      required: [permission, agentId, agentSessionId, requestId, scope, conditions, expiresAt]
       additionalProperties: false
     PersonaCommand:
       anyOf:
@@ -7376,12 +7387,18 @@ components:
         additionalProperties: false
       - type: object
         properties:
-          grantId: {$ref: '#/components/schemas/Id'}
           agentId: {$ref: '#/components/schemas/Id'}
+          op: {type: string, enum: [start_agent_session]}
+        required: [agentId, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          grantId: {$ref: '#/components/schemas/Id'}
+          agentProof: {$ref: '#/components/schemas/PersonaAgentProof'}
           permission: {type: string, minLength: 1}
           scope: {$ref: '#/components/schemas/PersonaGrantScope'}
           op: {type: string, enum: [use_grant]}
-        required: [grantId, agentId, permission, scope, op]
+        required: [grantId, agentProof, permission, scope, op]
         additionalProperties: false
       - type: object
         properties: {op: {type: string, enum: [settings]}}
@@ -7393,6 +7410,7 @@ components:
         operator: {$ref: '#/components/schemas/PersonRef'}
         expiresAt: {$ref: '#/components/schemas/Timestamp'}
         stale: {type: boolean}
+        usagePercent: {type: integer, minimum: 0, maximum: 100}
       required: [operator, expiresAt, stale]
       additionalProperties: false
     PersonaCatalogEntry:
@@ -7490,6 +7508,7 @@ components:
       properties:
         permission: {type: string, minLength: 1}
         agentId: {$ref: '#/components/schemas/Id'}
+        agentSessionId: {$ref: '#/components/schemas/PersonaHash'}
         requestId: {$ref: '#/components/schemas/Id'}
         scope: {$ref: '#/components/schemas/PersonaGrantScope'}
         conditions:
@@ -7500,7 +7519,7 @@ components:
         operator: {$ref: '#/components/schemas/PersonRef'}
         requester: {$ref: '#/components/schemas/PersonRef'}
         state: {type: string, enum: [proposed, active, refused, void]}
-      required: [permission, agentId, requestId, scope, conditions, expiresAt, id, operator, requester, state]
+      required: [permission, agentId, agentSessionId, requestId, scope, conditions, expiresAt, id, operator, requester, state]
       additionalProperties: false
     PersonaResult:
       anyOf:
@@ -7536,7 +7555,7 @@ components:
           note: {$ref: '#/components/schemas/PersonaNote'}
           memory: {type: array, items: {$ref: '#/components/schemas/PersonaMemory'}}
           op: {type: string, enum: [session]}
-        required: [session, bundle, note, memory, op]
+        required: [session, bundle, memory, op]
         additionalProperties: false
       - type: object
         properties:
@@ -7600,6 +7619,12 @@ components:
           grant: {$ref: '#/components/schemas/PersonaGrant'}
           op: {type: string, enum: [grant]}
         required: [grant, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          agentProof: {$ref: '#/components/schemas/PersonaAgentProof'}
+          op: {type: string, enum: [agent_session]}
+        required: [agentProof, op]
         additionalProperties: false
       - type: object
         properties:

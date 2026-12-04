@@ -43,6 +43,11 @@ export const PersonaBundle = Schema.Struct({
   tools: Schema.Array(tool),
   settings: Schema.Record(Schema.String, Schema.Json),
 }).annotate({ identifier: "PersonaBundle" });
+const condition = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
+  Schema.Struct({ kind: Schema.Literal("requester_role"), role: id }),
+]).annotate({ identifier: "PersonaGrantCondition" });
+const usagePercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
 export const PersonaConfig = Schema.Struct({
   name: text,
   models: Schema.Array(model),
@@ -57,13 +62,14 @@ export const PersonaConfig = Schema.Struct({
   ),
   bufferWhileHeld: Schema.Boolean,
   showUsage: Schema.Boolean,
-  delegatePermissions: Schema.Array(text),
+  delegatePermissions: Schema.Record(text, Schema.Array(condition)),
 }).annotate({ identifier: "PersonaConfig" });
 const identity = Schema.Struct({ provider: text, id: text });
 const holder = Schema.Struct({
   operator: person,
   expiresAt: timestamp,
   stale: Schema.Boolean,
+  usagePercent: Schema.optionalKey(usagePercent),
 }).annotate({ identifier: "PersonaHolder" });
 const catalogEntry = Schema.Struct({
   id: slug,
@@ -113,13 +119,13 @@ const scope = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("environment"), environmentId }),
   Schema.Struct({ kind: Schema.Literal("pull_request"), ...pr.fields }),
 ]).annotate({ identifier: "PersonaGrantScope" });
-const condition = Schema.Union([
-  Schema.Struct({ kind: Schema.Literals(["checks_passed", "review_clear", "up_to_date"]) }),
-  Schema.Struct({ kind: Schema.Literal("requester_role"), role: id }),
-]).annotate({ identifier: "PersonaGrantCondition" });
+const agentProof = Schema.Struct({ sessionId: hash, secret: hash }).annotate({
+  identifier: "PersonaAgentProof",
+});
 const grantInput = Schema.Struct({
   permission: text,
   agentId: id,
+  agentSessionId: hash,
   requestId: id,
   scope,
   conditions: Schema.Array(condition),
@@ -163,9 +169,7 @@ export const PersonaCommand = Schema.Union([
   acting("heartbeat", {
     ...noteInput,
     exhausted: Schema.Boolean,
-    usagePercent: Schema.optionalKey(
-      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-    ),
+    usagePercent: Schema.optionalKey(usagePercent),
   }),
   acting("release", noteInput),
   command("request", { request: requestInput }),
@@ -187,7 +191,8 @@ export const PersonaCommand = Schema.Union([
   command("decide_memory", { memoryId: id, ...decisionInput }),
   acting("propose_grant", { grant: grantInput }),
   command("decide_grant", { grantId: id, ...decisionInput }),
-  command("use_grant", { grantId: id, agentId: id, permission: text, scope }),
+  command("start_agent_session", { agentId: id }),
+  command("use_grant", { grantId: id, agentProof, permission: text, scope }),
   command("settings", {}),
 ]);
 export type PersonaCommand = typeof PersonaCommand.Type;
@@ -197,7 +202,12 @@ export const PersonaResult = Schema.Union([
   command("settings", { config: PersonaConfig }),
   command("bundle", { bundleHash: hash }),
   command("bundle_content", { bundleHash: hash, bundle: PersonaBundle }),
-  command("session", { session, bundle: PersonaBundle, note, memory: Schema.Array(memory) }),
+  command("session", {
+    session,
+    bundle: PersonaBundle,
+    note: Schema.optionalKey(note),
+    memory: Schema.Array(memory),
+  }),
   command("duty", { duty: Schema.NullOr(holder) }),
   command("request", { request }),
   command("queue", { items: Schema.Array(request) }),
@@ -208,6 +218,7 @@ export const PersonaResult = Schema.Union([
   command("memory", { memory }),
   command("memory_proposals", { items: Schema.Array(memory) }),
   command("grant", { grant }),
+  command("agent_session", { agentProof }),
   command("approvals", { requests: Schema.Array(request), grants: Schema.Array(grant) }),
 ]);
 export type PersonaResult = typeof PersonaResult.Type;

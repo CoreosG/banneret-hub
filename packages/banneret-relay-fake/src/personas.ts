@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - Node-only relay conformance fixture.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PersonaCommand, PersonaResult } from "@t3tools/contracts";
 
 type Input<K extends PersonaCommand["op"]> = Extract<PersonaCommand, { op: K }>;
@@ -11,6 +11,13 @@ type Actor = Session["operator"];
 type Request = Output<"request">["request"];
 type Grant = Output<"grant">["grant"];
 type Scope = Grant["scope"];
+type PullRequestScope = Extract<Scope, { kind: "pull_request" }>;
+type AgentSession = {
+  id: string;
+  ownerId: string;
+  machineId: string;
+  secretDigest: Buffer;
+};
 type Audit = Output<"recorded">["audit"];
 type ErrorCode =
   | "malformed"
@@ -27,7 +34,7 @@ export interface FakePersonaOptions {
   readonly dutyTimeoutSeconds?: number;
   readonly clock?: () => number;
   readonly change?: (
-    scope: Extract<Scope, { kind: "pull_request" }>,
+    scope: PullRequestScope,
   ) => { head: string; checksPassed: boolean; reviewClear: boolean; upToDate: boolean } | undefined;
 }
 
@@ -50,7 +57,7 @@ interface Persona {
   approvedHash: string | null;
   sessions: Map<string, { view: Session; machineId: string }>;
   duty?: { sessionId: string; deadline: number; usagePercent?: number | undefined };
-  note: Output<"session">["note"];
+  note: NonNullable<Output<"session">["note"]>;
   requests: Map<string, Request>;
   resume: Set<string>;
   reports: Output<"report">["report"][];
@@ -60,6 +67,7 @@ interface Persona {
 }
 
 const id = () => randomBytes(32).toString("hex");
+const digest = (secret: string) => createHash("sha256").update(secret).digest();
 const iso = (ms: number) => new Date(ms).toISOString();
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -79,6 +87,27 @@ const canonical = (value: unknown): string => {
 
 export function createPersonas(options: FakePersonaOptions, access: Access) {
   const personas = new Map<string, Persona>();
+  const agentSessions = new Map<string, AgentSession>();
+  const observeHead = (repository: string, number: number, head: string) => {
+    for (const p of personas.values()) {
+      for (const grant of p.grants.values()) {
+        const { scope, state } = grant.view;
+        if (
+          (state === "proposed" || state === "active") &&
+          scope.kind === "pull_request" &&
+          scope.repository === repository &&
+          scope.number === number &&
+          scope.head !== head
+        )
+          grant.view = { ...grant.view, state: "void" };
+      }
+    }
+  };
+  const readChange = (scope: PullRequestScope) => {
+    const change = options.change?.(scope);
+    if (change) observeHead(scope.repository, scope.number, change.head);
+    return change;
+  };
   const now = options.clock ?? Date.now;
   const dutyTimeoutSeconds = options.dutyTimeoutSeconds ?? 60;
   if (!Number.isSafeInteger(dutyTimeoutSeconds) || dutyTimeoutSeconds <= 0)
@@ -192,6 +221,15 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     [...p.requests.values()].filter(
       (row) => row.state === "awaiting_approval" && canRead(p, reader, row),
     );
+  const canApproveGrant = (p: Persona, actor: Actor, grant: Grant) => {
+    const request = p.requests.get(grant.requestId);
+    return (
+      !!request &&
+      canRead(p, actor.id, request) &&
+      (grant.scope.kind !== "pull_request" ||
+        canRead(p, actor.id, { ...request, repository: grant.scope.repository }))
+    );
+  };
   const checkGrant = (
     p: Persona,
     operator: Actor,
@@ -200,13 +238,16 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
   ) => {
     if (Date.parse(input.expiresAt) <= now())
       access.fail("persona_grant_condition_failed", "The grant has expired.");
-    if (
-      !p.config.delegatePermissions.includes(input.permission) ||
-      !access.has(operator.id, input.permission)
-    )
-      access.fail("forbidden", "The persona cannot delegate this permission.");
+    const companyConditions = Object.hasOwn(p.config.delegatePermissions, input.permission)
+      ? p.config.delegatePermissions[input.permission]
+      : undefined;
+    if (!companyConditions || !access.has(operator.id, input.permission))
+      return access.fail("forbidden", "The persona cannot delegate this permission.");
     const scope = input.scope;
+    const recipient = agentSessions.get(input.agentId);
     if (
+      recipient?.id !== input.agentSessionId ||
+      recipient.ownerId !== requester.id ||
       !access.ownsAgent(
         requester.id,
         input.agentId,
@@ -214,7 +255,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       )
     )
       access.fail("forbidden", "Choose an agent owned by the requester and in scope.");
-    const change = scope.kind === "pull_request" ? options.change?.(scope) : undefined;
+    const change = scope.kind === "pull_request" ? readChange(scope) : undefined;
     if (scope.kind === "pull_request") {
       requireRepository(p, operator, scope.repository);
       requireRepository(p, requester, scope.repository);
@@ -224,7 +265,15 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           "The pull request head changed or could not be verified.",
         );
     }
-    for (const condition of input.conditions) {
+    const conditions = [
+      ...new Map(
+        [...companyConditions, ...input.conditions].map((condition) => [
+          canonical(condition),
+          condition,
+        ]),
+      ).values(),
+    ];
+    for (const condition of conditions) {
       const passed =
         condition.kind === "requester_role"
           ? access.role(requester.id) === condition.role
@@ -239,6 +288,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           "Grant condition failed: " + condition.kind + ".",
         );
     }
+    return conditions;
   };
 
   function run(
@@ -315,7 +365,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       op: "session",
       session,
       bundle: p.bundles.get(session.bundleHash)!,
-      note: session.mode === "duty" ? p.note : { goal: "", done: "", next: "" },
+      ...(p.duty?.sessionId === session.sessionId && { note: p.note }),
       memory: [...p.memory.values()].filter(
         ({ state, operator }) =>
           state === "shared" || (session.mode === "personal" && operator.id === actor.id),
@@ -395,7 +445,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           requests: approvalItems(p, actor.id),
           grants: [...p.grants.values()]
             .map(({ view }) => view)
-            .filter(({ state }) => state === "proposed"),
+            .filter((grant) => grant.state === "proposed" && canApproveGrant(p, actor, grant)),
         };
       case "decide_request":
         requirePermission(actor, "persona.approve");
@@ -421,47 +471,65 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       case "decide_grant": {
         requirePermission(actor, "persona.approve");
         const stored = getGrant(input.grantId);
+        if (!canApproveGrant(p, actor, stored.view)) access.fail("not_found", "Unknown grant.");
         if (stored.view.state !== "proposed")
           access.fail("persona_decision_closed", "This grant has already been decided.");
         access.scan(input.reason);
         if (input.decision === "accept") {
           checkProof(p, stored.proof);
           requirePermission(stored.view.operator, "persona.assume");
-          checkGrant(p, stored.view.operator, stored.view.requester, stored.view);
+          const conditions = checkGrant(
+            p,
+            stored.view.operator,
+            stored.view.requester,
+            stored.view,
+          );
+          stored.view = { ...stored.view, conditions, state: "active" };
+        } else {
+          stored.view = { ...stored.view, state: "refused" };
         }
-        stored.view = { ...stored.view, state: input.decision === "accept" ? "active" : "refused" };
         record(stored.view.requester, stored.view.requestId);
         return { op: "grant", grant: stored.view };
+      }
+      case "start_agent_session": {
+        if (!access.canUseAgent(actor.id, machineId, input.agentId))
+          access.fail("forbidden", "Choose an agent on this machine.");
+        const sessionId = id();
+        const secret = id();
+        agentSessions.set(input.agentId, {
+          id: sessionId,
+          ownerId: actor.id,
+          machineId,
+          secretDigest: digest(secret),
+        });
+        record();
+        return { op: "agent_session", agentProof: { sessionId, secret } };
       }
       case "use_grant": {
         const stored = getGrant(input.grantId);
         const { view, proof } = stored;
+        const credential = agentSessions.get(view.agentId);
         if (
           view.requester.id !== actor.id ||
-          view.agentId !== input.agentId ||
+          view.agentSessionId !== input.agentProof.sessionId ||
+          credential?.id !== view.agentSessionId ||
+          credential.machineId !== machineId ||
+          !timingSafeEqual(credential.secretDigest, digest(input.agentProof.secret)) ||
           view.permission !== input.permission ||
           canonical(view.scope) !== canonical(input.scope) ||
           !access.canUseAgent(
             actor.id,
             machineId,
-            input.agentId,
+            view.agentId,
             view.scope.kind === "environment" ? view.scope.environmentId : undefined,
           )
         )
-          access.fail("forbidden", "The grant does not cover this actor or operation.");
+          access.fail("forbidden", "The grant does not cover this agent session or operation.");
         if (view.state === "void")
           access.fail("persona_grant_condition_failed", "The pull request head changed.");
         if (view.state !== "active") access.fail("forbidden", "The grant has no approval.");
         checkProof(p, proof);
         requirePermission(view.operator, "persona.assume");
-        if (view.scope.kind === "pull_request") {
-          const change = options.change?.(view.scope);
-          if (change && change.head !== view.scope.head) {
-            stored.view = { ...view, state: "void" };
-            record(view.requester, view.requestId);
-            access.fail("persona_grant_condition_failed", "The pull request head changed.");
-          }
-        }
         checkGrant(p, view.operator, view.requester, view);
         return { op: "recorded", audit: record(view.requester, view.requestId) };
       }
@@ -506,149 +574,158 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
       return request;
     };
 
-    switch (op) {
-      case "session_state":
-        stored.view = { ...session, bundleHash: proof.bundleHash };
-        return sessionState(stored.view);
-      case "heartbeat":
-      case "release": {
-        if (input.note && !holding)
-          access.fail("forbidden", "Only the holder can write the hand-off note.");
-        if (input.note) {
-          access.scan(input.note);
-          p.note = input.note;
+    if (session.bundleHash !== proof.bundleHash)
+      stored.view = { ...session, bundleHash: proof.bundleHash };
+    try {
+      switch (op) {
+        case "session_state":
+          return sessionState(stored.view);
+        case "heartbeat":
+        case "release": {
+          if (input.note && !holding)
+            access.fail("forbidden", "Only the holder can write the hand-off note.");
+          if (input.note) {
+            access.scan(input.note);
+            p.note = input.note;
+          }
+          if (op === "release" || input.exhausted) {
+            if (holding) dropDuty(p);
+            p.sessions.delete(proof.sessionId);
+          } else if (p.duty && holding) {
+            p.duty.deadline = now() + dutyTimeoutSeconds * 1000;
+            p.duty.usagePercent = input.usagePercent;
+          }
+          record();
+          return { op: "duty", duty: duty(p) };
         }
-        if (op === "release" || input.exhausted) {
-          if (holding) dropDuty(p);
-          p.sessions.delete(proof.sessionId);
-        } else if (p.duty && holding) {
-          p.duty.deadline = now() + dutyTimeoutSeconds * 1000;
-          p.duty.usagePercent = input.usagePercent;
-        }
-        stored.view = { ...session, bundleHash: proof.bundleHash };
-        record();
-        return { op: "duty", duty: duty(p) };
-      }
-      case "queue": {
-        requireDuty();
-        for (const row of p.requests.values()) {
-          if (row.state !== "queued") continue;
-          if (!canRead(p, actor.id, row)) continue;
-          const handling = policy(p, row.requestType, row.requester.id);
-          const state =
-            p.resume.delete(row.id) || handling === "auto"
-              ? "accepted"
-              : handling === "judge"
-                ? "judging"
-                : "awaiting_approval";
-          p.requests.set(row.id, { ...row, state });
-        }
-        return {
-          op,
-          items: [...p.requests.values()].filter(
-            (row) =>
-              (row.state === "accepted" || row.state === "judging") && canRead(p, actor.id, row),
-          ),
-        };
-      }
-      case "judge": {
-        requireDuty();
-        const request = getRequest(input.requestId);
-        if (!canRead(p, actor.id, request)) access.fail("not_found", "Unknown request.");
-        access.scan(input.reason);
-        return decide(request, "judging", input.decision, input.reason);
-      }
-      case "act": {
-        const request = actionRequest(input.requestId);
-        const target = input.target;
-        if (
-          target.kind === "tool"
-            ? input.text !== undefined
-            : !input.text || input.arguments !== undefined
-        )
-          access.fail("malformed", "Provide text for a comment or post, or arguments for a tool.");
-        access.scan(input.text, input.arguments);
-        if (target.kind === "tool") {
-          const tool = p.bundles
-            .get(proof.bundleHash)
-            ?.tools.find(({ name }) => name === target.name);
-          if (!tool)
-            return access.fail("forbidden", "This tool is absent from the approved bundle.");
-          if (tool.permission) requirePermission(actor, tool.permission);
-          if (tool.repositoryAccess && !target.repository)
-            access.fail("forbidden", "This tool requires a repository in scope.");
-        }
-        if ("repository" in target && target.repository) {
-          requireRepository(p, actor, target.repository);
-          if (request?.repository && request.repository !== target.repository)
-            access.fail("forbidden", "The target repository differs from the accepted request.");
-        }
-        if (
-          target.kind === "comment" &&
-          options.change?.({ ...target, kind: "pull_request" })?.head !== target.head
-        )
-          access.fail(
-            "persona_grant_condition_failed",
-            "The pull request head changed or could not be verified.",
-          );
-        if (target.kind === "post") {
-          const channel = access.channel(actor.id, target.channelId);
-          if (channel === "dm")
-            access.fail("chat_dm_restricted", "Personas cannot use direct messages.");
-          if (channel !== "channel")
-            access.fail("forbidden", "The target channel is not available.");
+        case "queue": {
           requireDuty();
+          for (const row of p.requests.values()) {
+            if (row.state !== "queued") continue;
+            if (!canRead(p, actor.id, row)) continue;
+            const handling = policy(p, row.requestType, row.requester.id);
+            const state =
+              p.resume.delete(row.id) || handling === "auto"
+                ? "accepted"
+                : handling === "judge"
+                  ? "judging"
+                  : "awaiting_approval";
+            p.requests.set(row.id, { ...row, state });
+          }
+          return {
+            op,
+            items: [...p.requests.values()].filter(
+              (row) =>
+                (row.state === "accepted" || row.state === "judging") && canRead(p, actor.id, row),
+            ),
+          };
         }
-        return { op: "recorded", audit: record(request?.requester, request?.id, target) };
+        case "judge": {
+          requireDuty();
+          const request = getRequest(input.requestId);
+          if (!canRead(p, actor.id, request)) access.fail("not_found", "Unknown request.");
+          access.scan(input.reason);
+          return decide(request, "judging", input.decision, input.reason);
+        }
+        case "act": {
+          const request = actionRequest(input.requestId);
+          const target = input.target;
+          if (
+            target.kind === "tool"
+              ? input.text !== undefined
+              : !input.text || input.arguments !== undefined
+          )
+            access.fail(
+              "malformed",
+              "Provide text for a comment or post, or arguments for a tool.",
+            );
+          access.scan(input.text, input.arguments);
+          if (target.kind === "tool") {
+            const tool = p.bundles
+              .get(proof.bundleHash)
+              ?.tools.find(({ name }) => name === target.name);
+            if (!tool)
+              return access.fail("forbidden", "This tool is absent from the approved bundle.");
+            if (tool.permission) requirePermission(actor, tool.permission);
+            if (tool.repositoryAccess && !target.repository)
+              access.fail("forbidden", "This tool requires a repository in scope.");
+          }
+          if ("repository" in target && target.repository) {
+            requireRepository(p, actor, target.repository);
+            if (request?.repository && request.repository !== target.repository)
+              access.fail("forbidden", "The target repository differs from the accepted request.");
+          }
+          if (
+            target.kind === "comment" &&
+            readChange({ ...target, kind: "pull_request" })?.head !== target.head
+          )
+            access.fail(
+              "persona_grant_condition_failed",
+              "The pull request head changed or could not be verified.",
+            );
+          if (target.kind === "post") {
+            const channel = access.channel(actor.id, target.channelId);
+            if (channel === "dm")
+              access.fail("chat_dm_restricted", "Personas cannot use direct messages.");
+            if (channel !== "channel")
+              access.fail("forbidden", "The target channel is not available.");
+            requireDuty();
+          }
+          return { op: "recorded", audit: record(request?.requester, request?.id, target) };
+        }
+        case "report": {
+          const request = actionRequest(input.requestId);
+          access.scan(input.text);
+          const report = {
+            id: id(),
+            operator: actor,
+            requester: request?.requester ?? actor,
+            text: input.text,
+            at: iso(now()),
+          };
+          p.reports.push(report);
+          if (request) p.requests.set(request.id, { ...request, state: "done" });
+          record(report.requester, request?.id);
+          return { op, report };
+        }
+        case "propose_memory": {
+          access.scan(input.text);
+          const memory = {
+            id: id(),
+            operator: actor,
+            requester: actor,
+            text: input.text,
+            state: "proposed",
+          } as const;
+          p.memory.set(memory.id, memory);
+          record();
+          return { op: "memory", memory };
+        }
+        case "propose_grant": {
+          const request = actionRequest(input.grant.requestId)!;
+          if (
+            request.repository &&
+            input.grant.scope.kind === "pull_request" &&
+            input.grant.scope.repository !== request.repository
+          )
+            access.fail("forbidden", "The grant repository differs from the accepted request.");
+          const conditions = checkGrant(p, actor, request.requester, input.grant);
+          const grant = {
+            ...input.grant,
+            conditions,
+            id: id(),
+            operator: actor,
+            requester: request.requester,
+            state: "proposed",
+          } as const;
+          p.grants.set(grant.id, { proof, view: grant });
+          record(grant.requester, grant.requestId);
+          return { op: "grant", grant };
+        }
       }
-      case "report": {
-        const request = actionRequest(input.requestId);
-        access.scan(input.text);
-        const report = {
-          id: id(),
-          operator: actor,
-          requester: request?.requester ?? actor,
-          text: input.text,
-          at: iso(now()),
-        };
-        p.reports.push(report);
-        if (request) p.requests.set(request.id, { ...request, state: "done" });
-        record(report.requester, request?.id);
-        return { op, report };
-      }
-      case "propose_memory": {
-        access.scan(input.text);
-        const memory = {
-          id: id(),
-          operator: actor,
-          requester: actor,
-          text: input.text,
-          state: "proposed",
-        } as const;
-        p.memory.set(memory.id, memory);
-        record();
-        return { op: "memory", memory };
-      }
-      case "propose_grant": {
-        const request = actionRequest(input.grant.requestId)!;
-        if (
-          request.repository &&
-          input.grant.scope.kind === "pull_request" &&
-          input.grant.scope.repository !== request.repository
-        )
-          access.fail("forbidden", "The grant repository differs from the accepted request.");
-        checkGrant(p, actor, request.requester, input.grant);
-        const grant = {
-          ...input.grant,
-          id: id(),
-          operator: actor,
-          requester: request.requester,
-          state: "proposed",
-        } as const;
-        p.grants.set(grant.id, { proof, view: grant });
-        record(grant.requester, grant.requestId);
-        return { op: "grant", grant };
-      }
+    } catch (error) {
+      stored.view = session;
+      throw error;
     }
   }
 
@@ -656,6 +733,8 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
     capability: { version: 1 as const, dutyTimeoutSeconds },
     catalog: () => ({ items: [...personas].map(([id, p]) => entry(id, p)) }),
     run,
+    observeHead,
+    endAgentSession: (agentId: string) => agentSessions.delete(agentId),
     approvals: (personId: string) =>
       access.has(personId, "persona.approve")
         ? [...personas.values()].flatMap((persona) => approvalItems(persona, personId))
