@@ -4,7 +4,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import * as loadingSend from "../../banneret/useHeldProviderSend";
+import * as composerExtension from "../../banneret/composer/extension";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -482,7 +482,7 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-    ...snapshot: [annotation?: undefined, snapshot?: loadingSend.HeldComposerSnapshot]
+    ...snapshot: [annotation?: undefined, snapshot?: composerExtension.HeldComposerSnapshot]
   ) => void;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -998,7 +998,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
-  const sendReadiness = loadingSend.useComposerSendReadiness(props, noProviderAvailable);
+  const sendReadiness = composerExtension.useComposerSendReadiness(props, noProviderAvailable);
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
@@ -1359,9 +1359,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy ||
     composerSendHeld ||
     isSendDisabled ||
-    showNoProvider ||
     projectSelectionRequired ||
-    showEnvironmentUnavailable ||
     (!hasMessageToSend && !showResumeAction);
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt("Sending when ready")
@@ -2040,15 +2038,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A compact footer gives the dictation capsule the whole row beside the send button.
   const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
-  const heldSend = loadingSend.useHeldProviderSend(props, sendReadiness.access, composerFormRef, {
+  const extension = composerExtension.useComposerExtension(props, composerFormRef, {
     submissionTarget,
-    attachmentDraftTarget,
     noProviderAvailable,
     sendDisabledReason,
     attachmentBlockReason,
+    environmentUnavailable: environmentUnavailable !== null,
+    attachmentDraftTarget,
     pendingAction: pendingPrimaryAction,
+    access: sendReadiness.access,
   });
-  const { submissionBlocked } = heldSend;
+  const { submissionBlocked } = extension;
   const submitAfterPreparingImages = useSubmitAfterPreparingImages(
     attachmentTargetKey,
     submissionBlocked,
@@ -2321,17 +2321,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: { readonly afterDictation?: boolean },
     ) => void
   >(() => {});
-  const syncPrompt = loadingSend.promptSync(composerEditorRef, promptRef, onPromptChange);
+  const sendHooks = extension.bindEditor(composerEditorRef, onPromptChange, speechInput);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean },
   ) => {
-    syncPrompt.beforeSubmit(options);
+    if (sendHooks.beforeSubmit(event, options, dictationDisabled)) return false;
     if (voiceInputActive && !options?.afterDictation) {
-      event?.preventDefault();
-      if (heldSend.blockedByDictation(speechInput.preparing, dictationDisabled)) return false;
       const queuedOwnerKey = attachmentTargetKey;
       const capturedDraftTarget = composerDraftTarget;
       const resolvedDispatchMode =
@@ -2396,7 +2394,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (heldSend.offerIfBlocked(submissionIntent, dispatchMode, onTypingGuardSend)) {
+    if (sendHooks.offerIfBlocked(submissionIntent, dispatchMode, onTypingGuardSend)) {
       event?.preventDefault();
       return false;
     }
@@ -2591,7 +2589,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : null;
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
-    syncPrompt.beforeCommand(key, event);
+    sendHooks.beforeCommand(key, event);
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;
@@ -2846,7 +2844,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
-          item.id === "thread-decisions" ||
+          extension.keepInDrawer(item) ||
           item.id === HELD_COMPOSER_SEND_BANNER_ID ||
           (item.group === "environment" &&
             (item.variant === "error" || item.variant === "warning")),
@@ -3518,7 +3516,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
         images: composerImagesRef.current,
-        files: getComposerDraft(attachmentDraftTarget)?.files ?? [],
+        files: extension.readFiles(),
         terminalContexts: composerTerminalContextsRef.current,
         previewAnnotations: composerPreviewAnnotations,
         reviewComments: composerReviewComments,
@@ -3573,8 +3571,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertComposerTextAtEndStable,
       promptRef,
       composerImagesRef,
-      attachmentDraftTarget,
-      getComposerDraft,
+      extension.readFiles,
       composerTerminalContextsRef,
       composerPreviewAnnotations,
       composerReviewComments,
@@ -3722,7 +3719,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
-          <ComposerBannerStack items={heldSend.banners(shelfItems)} />
+          <ComposerBannerStack items={extension.banners(shelfItems)} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">

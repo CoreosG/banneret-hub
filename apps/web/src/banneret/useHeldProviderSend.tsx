@@ -32,7 +32,7 @@ import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerS
 import { HiddenThreadContext } from "../components/chat/backgroundThread";
 import {
   getComposerSubmissionValidationMessage,
-  isComposerSubmissionBlocked,
+  type isComposerSubmissionBlocked,
 } from "../components/chat/composerSubmission";
 import {
   countPreparingComposerImages,
@@ -110,11 +110,13 @@ export function useComposerSendReadiness(
       const offerHold = canSubmit && canHold;
       const visibleReason =
         access === "denied" ? heldComposerCopy().denied : offerHold ? null : blockedReason;
+      const showNoProvider = !offerHold && noProviderAvailable;
+      const showEnvironmentUnavailable = !offerHold && environmentUnavailable !== null;
       return {
         visibleReason,
-        isSendDisabled: visibleReason !== null,
-        showNoProvider: !offerHold && noProviderAvailable,
-        showEnvironmentUnavailable: !offerHold && environmentUnavailable !== null,
+        isSendDisabled: visibleReason !== null || showNoProvider || showEnvironmentUnavailable,
+        showNoProvider,
+        showEnvironmentUnavailable,
       };
     },
   };
@@ -225,10 +227,6 @@ export function useHeldProviderSend(
   const connectionPending = connectionIsLoading(connection);
   const catalogPending =
     providerTurn && submission.noProviderAvailable && !props.providerCatalogKnown;
-  const submissionBlocked = isComposerSubmissionBlocked({
-    ...submission,
-    environmentUnavailable: connection !== null,
-  });
   const waitingFor = (access: Access) =>
     connectionPending
       ? "connecting"
@@ -488,7 +486,6 @@ export function useHeldProviderSend(
         };
 
   return {
-    submissionBlocked,
     offerIfBlocked(
       intent: ComposerSubmissionIntent | undefined,
       dispatchMode: ComposerDispatchMode | undefined,
@@ -652,5 +649,3 @@ export function useHeldProviderSend(
     },
   };
 }
-
-export { promptSync } from "./composerSubmitPrompt";
