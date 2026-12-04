@@ -353,6 +353,36 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live("offers personas only while the relay advertises them", () =>
+    Effect.forEach([true, false], (advertised) =>
+      withFake(
+        (fake, relay) =>
+          onFreshHub(
+            Effect.gen(function* () {
+              const feed = yield* RelayFeed.BanneretRelayFeed;
+              const client = yield* subscribe;
+              yield* join(fake, relay);
+              const state = yield* client.next(
+                (event) => event.live && event.sectionsKnown,
+                "relay live",
+              );
+              const catalog = yield* feed.personas(relay.origin, { kind: "catalog" });
+              if (advertised) {
+                // The founder template holds no persona permission, so the screens are view-only.
+                expect(state.personas).toEqual({ dutyTimeoutSeconds: 60, permissions: [] });
+                expect(catalog).toEqual({ kind: "catalog", items: [] });
+              } else {
+                expect(state.personas).toBeUndefined();
+                expect(catalog).toEqual({ kind: "off" });
+                expect(relay.requests.some(({ url }) => url.includes("/personas"))).toBe(false);
+              }
+            }),
+          ),
+        advertised ? { personas: {} } : {},
+      ),
+    ),
+  );
+
   it.live("skips approval requests when the relay flag or a workspace switch is off", () =>
     Effect.forEach([null, "asks", "reviewRequests", "providerIntegrations"] as const, (disabled) =>
       withFake(

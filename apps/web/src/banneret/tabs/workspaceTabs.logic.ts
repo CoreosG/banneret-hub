@@ -19,6 +19,7 @@ const COMPANY_PATHS = new Set([
   "/map",
   "/feed",
   "/team",
+  "/personas",
   "/pool",
   "/offer-machine",
   "/chats",

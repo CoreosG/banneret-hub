@@ -95,6 +95,8 @@ export interface HubOptions {
   readonly call: (action: ChannelAction) => Promise<unknown>;
   /** Shown on the home route, inside the shell. */
   readonly home?: () => ReactNode;
+  /** More pages inside the shell, by path. */
+  readonly pages?: Readonly<Record<string, () => ReactNode>>;
 }
 
 const THREADS = [
@@ -244,6 +246,9 @@ export async function mountHub(resources: AsyncDisposableStack, options: HubOpti
     routeTree: shell.addChildren([
       channel,
       createRoute({ getParentRoute: () => shell, path: "/chats", component: ChatsPage }),
+      ...Object.entries(options.pages ?? {}).map(([path, component]) =>
+        createRoute({ getParentRoute: () => shell, path, component }),
+      ),
       createRoute({
         getParentRoute: () => shell,
         path: "/",

@@ -8,7 +8,7 @@ import {
   parseLeaseLine,
   type LeaseFoldInput,
   type LeaseFoldResult,
-} from "@t3tools/contracts/leaseProtocol";
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { specDirectory } from "./spec.ts";

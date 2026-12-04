@@ -1160,7 +1160,8 @@ The default hold timeout is 60 seconds. When `showUsage` is enabled, heartbeat a
 include the holder's reported integer `usagePercent` from 0 to 100. Otherwise both views omit it.
 A queue read by the holder admits eligible buffered requests in arrival order. The requester-role policy can require
 approval, leave a request for the persona to judge, or accept automatically. An empty policy requires human approval.
-Approval appears in Needs you as a neutral review question. A pending decision is atomic and first wins. A second
+Approval appears in Needs you as a neutral review question. Its `review_question` Needs item carries the persona
+request's id in `personaRequestId`; the item's own `id` is not that id, and a Hub matches on `personaRequestId` only. A pending decision is atomic and first wins. A second
 decision returns `409 persona_decision_closed`. Accepted work can be completed by posting a report. On release,
 unfinished accepted work is queued for the next holder and retains the approval that authorized it.
 

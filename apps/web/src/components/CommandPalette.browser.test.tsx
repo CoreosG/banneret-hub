@@ -8,6 +8,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { personalThreads } from "../banneret/test/personalThreads";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
@@ -57,7 +58,7 @@ function setup(state: Partial<typeof entities> = {}) {
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
   useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
   entities.projects = state.projects ?? [];
-  entities.threads = state.threads ?? [];
+  entities.threads = personalThreads(state.threads ?? []);
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
   entities.handleNewThread.mockClear();
@@ -81,8 +82,9 @@ describe("CommandPalette open intents", () => {
   it("drags a searched thread into the current composer without navigating", async () => {
     const environmentId = EnvironmentId.make("remote");
     const threadId = ThreadId.make("dragged-thread");
-    const thread = makeThreadFixture({ environmentId, id: threadId, title: "Drag this thread" });
-    setup({ threads: [{ ...thread, source: { ...thread.source, scratchWorkspaceId: null } }] });
+    setup({
+      threads: [makeThreadFixture({ environmentId, id: threadId, title: "Drag this thread" })],
+    });
     const onDrop = vi.fn();
     await using screen = await render(
       <CommandPalette>
