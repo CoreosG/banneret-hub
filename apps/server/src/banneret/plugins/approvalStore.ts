@@ -22,6 +22,8 @@ export interface HeldCall {
   allowAlways: boolean;
 }
 export type Choice = "once" | "always" | "refuse";
+/** What the agent reads when the person denies a call without giving a reason. */
+export const deniedWithoutReason = "The person denied this call.";
 export interface Approval extends HeldCall {
   id: string;
   created: number;
@@ -125,7 +127,8 @@ export function approvalStore(
           : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
     },
-    hold(input: HeldCall, exactArgs = input.args) {
+    /** `allowed`: Workspace & relay is on Allow, so the call runs like one an always rule matches. */
+    hold(input: HeldCall, exactArgs = input.args, allowed = false) {
       const call = maskRow(input);
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
@@ -161,7 +164,7 @@ export function approvalStore(
         context,
         hash,
         Number(allowAlways),
-        rule ? "running" : "pending",
+        rule || allowed ? "running" : "pending",
       );
       return get(id);
     },
@@ -175,10 +178,9 @@ export function approvalStore(
           won = true;
           if (choice === "always" && !call.allowAlways)
             throw new Error("This call needs approval each time.");
-          if (choice === "refuse" && !reason.trim()) throw new Error("Give the agent a reason.");
           const decision = maskRow({
             actor: actor.trim() || "Unknown client",
-            reason: choice === "refuse" ? reason : "",
+            reason: choice === "refuse" ? reason.trim() || deniedWithoutReason : "",
           });
           db.prepare("UPDATE calls SET state=?, actor=?, reason=? WHERE id=?").run(
             choice === "refuse" ? "refused" : "running",

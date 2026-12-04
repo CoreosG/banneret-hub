@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { dropThreadLease, holdThreadLease } from "../lease/ThreadLeaseOwnership.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { companySources, readSavedOwnership, type CompanySource } from "./ownership.ts";
@@ -118,7 +119,10 @@ const isCurrentClaim = (
   person: Pick<Person, "login">,
 ) => card?.lease?.claim === claim && mayRelease(person, card.lease.holder.login);
 
-const checkReleaseHolder = (person: Person, card: ProviderCard) =>
+const checkReleaseHolder = (
+  person: Person,
+  card: ProviderCard,
+): Effect.Effect<void, TaskLeaseError> =>
   card.lease && !mayRelease(person, card.lease.holder.login)
     ? Effect.fail(refused("You do not have permission to release this claim."))
     : Effect.void;
@@ -264,6 +268,8 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
   threadId?: ThreadId,
   options?: {
     readonly key?: string | undefined;
+    /** Record the thread as the task's holder before the claim goes out; the caller holds the lock. */
+    readonly track?: boolean;
     readonly handoff?:
       | { readonly input: TaskLeaseTakeInput; readonly scope: Scope.Scope }
       | undefined;
@@ -308,7 +314,11 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
   running.add(id);
   let intent: HandoffIntent | undefined;
   return yield* Effect.gen(function* () {
-    if (change.tool === "tasks_release") yield* checkReleaseHolder(person, card);
+    const leased = { relayOrigin, ...card.task.ref };
+    // A task the source no longer holds for this person holds no thread either.
+    const forget = dropThreadLease(leased).pipe(Effect.ignoreCause({ log: true }));
+    if (change.tool === "tasks_release")
+      yield* Effect.tapError(checkReleaseHolder(person, card), () => forget);
     yield* admit;
     const now = yield* Clock.currentTimeMillis;
     const fingerprint = changeOf(change);
@@ -360,6 +370,12 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         person.machineLabel && { machineLabel: person.machineLabel }),
     };
     yield* requireWrite(threadId, source);
+    const undo =
+      options?.track && threadId && change.tool === "tasks_claim"
+        ? (yield* holdThreadLease(leased, threadId).pipe(
+            Effect.mapError(() => unavailable("The Hub could not record this claim. Try again.")),
+          )).pipe(Effect.ignoreCause({ log: true }))
+        : Effect.void;
     let repeated = entry === earlier;
     const first = yield* Effect.result(session.call(change.tool, args));
     let outcome = first;
@@ -388,6 +404,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       // Only the source's own refusal of this call says the write did not happen.
       if (error.kind === "tool") {
         pending.delete(id);
+        yield* undo;
         if (intent) yield* removeIntent(intent.claim).pipe(Effect.ignore);
         return yield* refused(error.detail);
       }
@@ -409,13 +426,18 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
         `${source.title} answered in a way the Hub does not understand. Your ${verb} may have gone through.`,
       );
     pending.delete(id);
+    if (status === "conflict") yield* undo;
+    if (change.tool === "tasks_release") yield* forget;
     const after = yield* openSource(relayOrigin, source).pipe(
       Effect.flatMap((again) => readTask(again, card.task.id)),
       Effect.orElseSucceed(() => undefined),
     );
+    const lost = status === "claimed" && after && !isCurrentClaim(after, entry.key, person);
+    // A claim the read-back shows someone else holding holds no thread here.
+    if (lost) yield* undo;
     if (status === "claimed") yield* admit;
     if (!intent) return { status, repeated, person, after, key: entry.key };
-    if (status !== "claimed" || (after && !isCurrentClaim(after, entry.key, person))) {
+    if (status !== "claimed" || lost) {
       yield* removeIntent(entry.key).pipe(Effect.ignore);
       return { status, repeated, person, after, key: entry.key };
     }
@@ -678,7 +700,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
           : { reason, freeToContinue, ...(note !== undefined && { note }) },
     },
     threadId,
-    { key: idempotencyKey },
+    { key: idempotencyKey, track: true },
   );
   if (answer.status !== "claimed") return { status: answer.status };
   if (!answer.after)

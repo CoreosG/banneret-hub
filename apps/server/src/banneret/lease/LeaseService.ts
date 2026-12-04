@@ -5,7 +5,7 @@ import { featureEnabled } from "../Features.ts";
 import { workflowHandlers } from "../memory/workflowHandlers.ts";
 import { knowledgeConfigured } from "../memory/KbIndex.ts";
 import * as Path from "effect/Path";
-import { AuthOrchestrationOperateScope, type AuthSessionId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import { approvalHandlers } from "../plugins/approvalHandlers.ts";
 import { levelHandlers } from "../plugins/levelHandlers.ts";
@@ -74,6 +74,7 @@ import * as ProjectBoardLease from "./ProjectBoardLease.ts";
 import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
+import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { requireSandboxAdmission } from "./SandboxAdmission.ts";
@@ -601,6 +602,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       claimAgent,
     });
   });
+  // After the claim is written a refusal leaves it standing, so it must not read as "did not happen".
+  const admitClaimed = (ref: TaskLeaseRef, sandboxId?: string, claimAgent?: string) =>
+    admit(ref, sandboxId, claimAgent).pipe(
+      Effect.mapError((error) => new TaskLeaseError({ reason: "failed", detail: error.detail })),
+    );
 
   /** Complete a take the viewer holds: assignee, `claimed`, and no pause label on open pull requests. */
   const settleTake = Effect.fn("LeaseService.settleTake")(function* (
@@ -609,8 +615,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     claimAgent: string | undefined,
     sandboxId?: string,
     admitted: TaskLeaseRef = ref,
+    claimJustWritten = true,
   ) {
-    yield* admit(admitted, sandboxId, claimAgent);
+    // Finish rechecks before any write, so its refusal stays a plain refusal.
+    yield* (claimJustWritten ? admitClaimed : admit)(admitted, sandboxId, claimAgent);
     const assigned = yield* attempt(assignHolder(ref, viewer));
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
@@ -934,7 +942,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         const viewer = yield* requireAvailable(before);
         const claimants = before.fold.lease?.claimants ?? [];
         if (claimants[0] !== undefined && same(claimants[0], viewer)) {
-          return yield* settleTake(ref, viewer, before.fold.sandboxAgent);
+          return yield* settleTake(ref, viewer, before.fold.sandboxAgent, undefined, ref, false);
         }
         if (claimants.length === 0 && ownRelease(before) !== null) {
           return yield* settleRelease(ref, viewer, false);
@@ -1133,7 +1141,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 "take",
                 store,
                 check,
-                (status) => admit(admitted, sandboxId, status.sandboxAgent),
+                (status) => admitClaimed(admitted, sandboxId, status.sandboxAgent),
               )
             : result;
         return {
@@ -1254,7 +1262,7 @@ export const takeTask = Effect.fn("LeaseService.takeTask")(
   Effect.map((result: TaskLeaseResult): TaskLeaseResult => result),
 );
 
-export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
+const releaseTaskImpl = Effect.fn("LeaseService.releaseTask")(function* (
   input: TaskLeaseReleaseInput,
   expectedAgent?: string,
   threadId?: ThreadId,
@@ -1271,6 +1279,35 @@ export const releaseTask = Effect.fn("LeaseService.releaseTask")(function* (
     ? yield* ProviderLeases.release(input, owner, threadId)
     : yield* (yield* LeaseService).release(input, expectedAgent);
 });
+
+const isTaskLeaseError = Schema.is(TaskLeaseError);
+const leaseOwnershipError = (error: unknown) =>
+  isTaskLeaseError(error)
+    ? error
+    : new TaskLeaseError({
+        reason: "unavailable",
+        detail: "Could not read the thread's task leases.",
+      });
+
+export const releaseTask = (...args: Parameters<typeof releaseTaskImpl>) =>
+  trackThreadRelease(args[0], releaseTaskImpl(...args)).pipe(Effect.mapError(leaseOwnershipError));
+
+const repairTask = Effect.fn("LeaseService.repairTask")(function* (
+  input: TaskLeaseRef,
+  action: "finish" | "withdraw",
+) {
+  yield* requireTasks(input.relayOrigin);
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
+  return owner
+    ? yield* ProviderLeases.noRepair(owner)
+    : yield* (yield* LeaseService)[action](input);
+});
+
+const trackedRepair = (input: TaskLeaseRef, action: "finish" | "withdraw") =>
+  trackThreadRelease(input, repairTask(input, action)).pipe(Effect.mapError(leaseOwnershipError));
+
+export const withdrawTask = (input: TaskLeaseRef) => trackedRepair(input, "withdraw");
 
 /** Handlers for the lease RPCs, spread into the WebSocket handler group. */
 const memoryRpcError = (error: { message: string; code?: string }) =>
@@ -1417,6 +1454,32 @@ export const rpcHandlers = {
     const access = yield* reviewAccess(threadId);
     yield* access.open((s) => s.repo.setting());
     return yield* Effect.promise(access.repo.sync);
+  }, Effect.mapError(memoryRpcError)),
+  "memory.relayCopy": Effect.fn("BanneretMemory.relayCopy")(function* (
+    input: import("@t3tools/contracts").MemoryRelayCopyInput,
+  ) {
+    const access = yield* reviewAccess(input.threadId);
+    yield* access.open((s) => s.copy.setting());
+    const copy = access.relayCopy;
+    return yield* Effect.promise(() => {
+      switch (input.action) {
+        case "read":
+          return copy.view();
+        case "sync":
+          return copy.sync().then(() => copy.view());
+        case "setup":
+        case "pause":
+        case "resume":
+        case "remove":
+          return copy[input.action]();
+        case "confirm":
+        case "cancel":
+        case "restore":
+          return copy[input.action](input.pendingId);
+        case "unlock":
+          return copy.unlock(input.phrase);
+      }
+    });
   }, Effect.mapError(memoryRpcError)),
   "memory.preferences": Effect.fn("BanneretMemory.preferences")(function* ({
     threadId,
@@ -1677,38 +1740,22 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
   [TASK_LEASE_WS_METHODS.projectProblems]: (input: { readonly relayOrigin: string }) =>
     projectStatusProblems(input.relayOrigin),
-  [TASK_LEASE_WS_METHODS.finish]: Effect.fn("LeaseService.rpc.finish")(function* (
-    input: TaskLeaseRef,
-  ) {
-    yield* requireTasks(input.relayOrigin);
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    if (owner) yield* requireProviderTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.noRepair(owner)
-      : yield* (yield* LeaseService).finish(input);
-  }),
-  [TASK_LEASE_WS_METHODS.withdraw]: Effect.fn("LeaseService.rpc.withdraw")(function* (
-    input: TaskLeaseRef,
-  ) {
-    yield* requireTasks(input.relayOrigin);
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    if (owner) yield* requireProviderTasks(input.relayOrigin);
-    return owner
-      ? yield* ProviderLeases.noRepair(owner)
-      : yield* (yield* LeaseService).withdraw(input);
-  }),
+  [TASK_LEASE_WS_METHODS.finish]: (input: TaskLeaseRef) => trackedRepair(input, "finish"),
+  [TASK_LEASE_WS_METHODS.withdraw]: (input: TaskLeaseRef) => withdrawTask(input),
 };
 
 export const sessionHandlers = (
-  session: AuthSessionId,
+  session: EnvironmentAuth.AuthenticatedSession,
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) => ({
   ...rpcHandlers,
+  [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
+    Orchestrator.selection(input, "person", session),
   "memory.workflow": Effect.fn(function* (
     input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0],
   ) {
     if (input.action === "run" || input.action === "enable") {
-      const sessions = yield* auth.listClientSessions(session).pipe(
+      const sessions = yield* auth.listClientSessions(session.sessionId).pipe(
         Effect.mapError(
           () =>
             new TaskLeaseError({
@@ -1728,7 +1775,7 @@ export const sessionHandlers = (
     return yield* rpcHandlers["memory.workflow"](input);
   }),
   ...approvalHandlers(
-    auth.listClientSessions(session).pipe(
+    auth.listClientSessions(session.sessionId).pipe(
       Effect.map((rows) =>
         EnvironmentAuth.clientSessionLabel(rows.find((row) => row.current)?.client),
       ),

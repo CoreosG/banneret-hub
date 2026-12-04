@@ -72,10 +72,7 @@ export function WorkspaceTabsFollower() {
         ? undefined
         : isWorkspaceScratch(project) && routeProject.draftKey !== undefined
           ? effectiveWorkspaceId(draftOwner ?? null, workspaces)
-          : isWorkspaceScratch(project) &&
-              routeProject.source?.scratchWorkspaceId === undefined &&
-              !Object.hasOwn(owners, routeProject.environmentId) &&
-              workspaces.length > 0
+          : isWorkspaceScratch(project) && !Object.hasOwn(owners, routeProject.environmentId)
             ? undefined
             : workspaceIdForThread(routeProject, project, workspaces, owners);
   const ownerKey = owner === undefined ? null : tabKeyOf(owner);

@@ -9,10 +9,9 @@ Approved PRD · 2026-12-01. Partly built.
 The [local Personal memory layer](../map/memory.md#personal) is available without a relay, login or
 copy. The local store also works independently of recovery-phrase encryption for copies (#182).
 
-- Only a Git copy exists. Its URL must be `https://github.com/...`, and the repository must be private and owned
+- The relay copy is built: see the [map](../map/memory-copies-and-knowledge.md#relay-copy).
+- The Git copy's URL must be `https://github.com/...`, and the repository must be private and owned
   by the signed-in login, checked through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:64-114].
-- Relay copy setup and sync are pending. The [relay copy contract](../../banneret/relay-v1/memory-copies.md)
-  defines the encrypted storage format and the signed capability fields.
 
 ## Requirements
 

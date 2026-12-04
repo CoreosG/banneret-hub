@@ -932,6 +932,8 @@ export const ChatLimits = Schema.Struct({
   maxChannelMembers: Schema.optionalKey(PositiveInt),
   reviewPolicy: Schema.optionalKey(ChatReviewPolicy),
   secretPatternVersion: Schema.optionalKey(SecretPatternVersion),
+  /** `sha256:` + hex of the exact `GET /chat/secret-patterns` response bytes; signed with capabilities. */
+  secretPatternDigest: Schema.optionalKey(SecretPatternVersion),
   boards: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

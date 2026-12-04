@@ -3,6 +3,8 @@
   "state": "approved",
   "expiresAt": "2026-11-26T10:10:00Z",
   "retryAfterMs": 0,
+  "memberId": "p_4fT9wQ",
+  "capabilitiesPublicKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
   "machineId": "m_4fT9wQ",
   "token": "rdt_9vYkq2Lr7XbW4nQm8sTz3pFh6GcJ1dKe"
 }

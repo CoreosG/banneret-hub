@@ -71,6 +71,7 @@ const thread = (id: string, projectId: string, title: string) => ({
   archivedAt: null,
   settledAt: null,
   settledOverride: null,
+  source: { scratchWorkspaceId: null },
 });
 const threads = [
   thread("t1", "mine", "Plan the weekly menu"),
@@ -217,10 +218,10 @@ it("groups destinations by workspace within each machine and shows disabled reas
   using menu = showMenu({ loose: true, desktop: true });
   await moveTo().click();
   expect(menu.native).not.toHaveBeenCalled();
-  await expect.element(search()).not.toBeInTheDocument();
+  await expect.element(search()).toBeVisible();
   const local = page.getByRole("group", { name: "Workshop · this machine" });
   const away = page.getByRole("group", { name: "Studio" });
-  const here = local.getByRole("menuitemradio", { name: "No project, Workshop", checked: true });
+  const here = local.getByRole("menuitemradio", { name: "Personal, Workshop", checked: true });
   const other = away.getByRole("menuitem", { name: "No project, Studio" });
   await expect.element(here).toBeDisabled();
   await expect.element(other).toBeDisabled();
@@ -247,6 +248,7 @@ it("groups destinations by workspace within each machine and shows disabled reas
 it.each([
   ["No project", 'Move "Plan the weekly menu" to No project?'],
   ["No project (project)", 'Move "Plan the weekly menu" to No project (project)?'],
+  ["Guild", 'Move "Plan the weekly menu" to Guild?'],
 ])("shows a distinct confirmation after selecting %s", async (label, title) => {
   using _storage = keepBrowserStorage();
   using menu = showMenu({ many: true });
@@ -336,6 +338,9 @@ it("offers the No project home to a thread in a root the server flags as legacy 
   await expect
     .element(local.getByRole("menuitem", { name: "No project, Workshop" }))
     .not.toBeDisabled();
+  await expect
+    .element(local.getByRole("menuitemradio", { name: "Personal, Workshop", checked: true }))
+    .toBeDisabled();
   await expect
     .element(local.getByRole("menuitem", { name: "No project (project), Workshop" }))
     .toHaveAttribute("title", "/work/notes");

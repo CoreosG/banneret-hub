@@ -6,11 +6,14 @@ import {
   approvalRequestFeatures,
   type ApprovalRequestAction,
   type ApprovalRequestResult,
+  type PersonaHubAction,
+  type PersonaHubResult,
   banneretNeedSourceFeatures,
   banneretNeedVisible,
   type BanneretFeature,
 } from "@t3tools/contracts";
 import { approvalRequests } from "./ApprovalRequests.ts";
+import { makePersonaDesk, runPersonaHeartbeats } from "./Personas.ts";
 import { Features } from "../Features.ts";
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - the relay's event stream is one long-lived fetch; redirects, connect and idle time are capped here.
 // Banneret Hub: Today, Needs you, the board and the relay's event stream for an enrolled environment.
@@ -30,6 +33,7 @@ import {
   ChatRead,
   type ChannelAction,
   type ChannelResult,
+  type CapabilitiesStamp,
   type BanneretEnrolmentView,
   type BanneretFeedBoardRead,
   type BanneretFeedDeepLink,
@@ -158,6 +162,7 @@ interface RelayFeedInstance {
   readonly approvalRequests: (
     action: ApprovalRequestAction,
   ) => Effect.Effect<ApprovalRequestResult>;
+  readonly personas: (action: PersonaHubAction) => Effect.Effect<PersonaHubResult>;
   readonly events: Stream.Stream<BanneretFeedState>;
   /** The capabilities `mcpTools`, as last read; null until capabilities have been read. */
   readonly mcpTools: Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -201,6 +206,10 @@ interface FeedService {
     relayOrigin: string,
     action: ApprovalRequestAction,
   ) => Effect.Effect<ApprovalRequestResult>;
+  readonly personas: (
+    relayOrigin: string,
+    action: PersonaHubAction,
+  ) => Effect.Effect<PersonaHubResult>;
   readonly events: (relayOrigin: string) => Stream.Stream<BanneretFeedState>;
   /** Server only, for the agent toolkit; null for a relay not joined or whose capabilities are unread. */
   readonly mcpTools: (relayOrigin: string) => Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
@@ -258,6 +267,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       room: () => Effect.succeed(null),
       agents: () => Effect.succeed(null),
       approvalRequests: () => Effect.succeed({ kind: "off" }),
+      personas: () => Effect.succeed({ kind: "off" }),
       chat: () => Effect.succeed(chatUnavailable),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
@@ -380,6 +390,7 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
       Number.isInteger(source.count) &&
       source.count > 0 && { count: source.count }),
     ...optional("handoffId", text(source?.handoffId, 64)),
+    ...optional("personaRequestId", text(source?.personaRequestId, 64)),
     ...(source?.step === "waiting_release" || source?.step === "waiting_take"
       ? { step: source.step }
       : {}),
@@ -762,8 +773,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let elsewhere: ElsewhereOwners | null = null;
   let ownership: SavedOwnership | null = null;
   // Read with the capabilities and shared with the lease code; never saved, so until capabilities are
-  // read again the shipped reasons apply and a release adds no pause label.
+  // read again the shipped reasons apply and a release adds no pause label. The pool rule alone is
+  // saved with the enrolment and shown from `savedPool` until then.
   let workflow: WorkflowDocument | null = null;
+  let savedPool: WorkflowDocument["pool"];
   const setWorkflow = (next: WorkflowDocument | null) => {
     workflow = next;
     workflowDocuments.set(enrolment.origin, next);
@@ -776,9 +789,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     .pipe(Effect.provideContext(files));
   // The `ETag` of the capabilities last read: a heartbeat whose `capabilitiesVersion` differs means
   // the document changed, even when the stream missed `capabilities.changed` or the read failed.
-  let sectionsVersion: string | undefined;
+  let sectionsStamp: CapabilitiesStamp | undefined;
   // Never reset, so a client can tell any two states apart.
   let approvalRequestsOffered = false;
+  const personaDesk = makePersonaDesk({
+    get: (path) => enrolment.signedGet(path),
+    post: (personaId, command) => enrolment.signedPersona(personaId, command),
+  });
   let chatFlags: ReadonlyArray<string> = [];
   let chatSeq = 0;
   let boardChannels: Record<string, string | null> = {};
@@ -843,7 +860,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     sections,
     ...(elsewhere && { elsewhere }),
     ...(workflow?.releaseReasons && { releaseReasons: workflow.releaseReasons }),
-    ...optional("pool", workflow?.pool),
+    ...optional("pool", workflow === null ? savedPool : workflow.pool),
+    ...optional("personas", personaDesk.feature() ?? undefined),
     needsCount,
     ...(sections.includes("chat")
       ? {
@@ -1072,7 +1090,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let workflowRead = 0;
   const invalidateSandboxPolicy = () => {
     workflowRead++;
-    sectionsVersion = undefined;
+    // An empty ETag makes the next notice read again; the revision floor stays.
+    if (sectionsStamp) sectionsStamp = { ...sectionsStamp, etag: "" };
     if (workflow?.pool) {
       const { pool: _pool, ...otherRules } = workflow;
       setWorkflow(otherRules);
@@ -1088,10 +1107,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.flatMap((reply) =>
         Effect.gen(function* () {
           const latest = yield* enrolment.capabilitiesVersion;
+          // A reply without a stamp comes only from an unpinned enrolment (HTTPS alone).
+          const stamp = reply.capabilitiesStamp;
           if (
             !stillJoined(key) ||
             read !== workflowRead ||
-            (latest !== undefined && reply.etag !== `"${latest}"`)
+            (latest !== undefined && reply.etag !== `"${latest}"`) ||
+            (stamp && stamp.revision < (sectionsStamp?.revision ?? 0))
           )
             return;
           elsewhere = elsewhereOwners(reply.body);
@@ -1118,6 +1140,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             revision += 1;
           }
           approvalRequestsOffered = offersApprovals;
+          personaDesk.capabilities(reply.body);
           // A hand-off moves a Banneret lease, so there is none when Banneret does not own tasks.
           chatFlags = (sectionFlags(advertised, "chat") ?? []).filter(
             (flag) => !(flag === "handoffs" && elsewhere?.tasks),
@@ -1174,7 +1197,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ...optional("leaseClocks", clocks),
             ...(workflow.leaseTakeover && { leaseTakeover: true }),
           };
-          sectionsVersion = reply.etag;
+          // Unpinned replies carry no revision; 0 never outranks a verified one.
+          sectionsStamp =
+            stamp ?? (reply.etag === undefined ? undefined : { revision: 0, etag: reply.etag });
           mcpTools = mcpToolsOf(reply.body);
           // A tracker Banneret does not own keeps its own claims, so Banneret's leases are off. With a
           // company source, Take and Release call its claim tools (sources/providerLeases.ts).
@@ -1813,7 +1838,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const noticeCapabilities = Effect.gen(function* () {
     const version = yield* enrolment.capabilitiesVersion;
     const key = joined?.key;
-    if (key === undefined || version === undefined || `"${version}"` === sectionsVersion) return;
+    if (key === undefined || version === undefined || `"${version}"` === sectionsStamp?.etag)
+      return;
     if (sectionsReader !== undefined) {
       if (workflow?.pool) {
         invalidateSandboxPolicy();
@@ -1898,6 +1924,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         chatSeq = 0;
         chatFlags = [];
         approvalRequestsOffered = false;
+        yield* personaDesk.reset;
         chatPinSuggestions = undefined;
         joined = next;
         lastEventId = undefined;
@@ -1906,11 +1933,16 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         sections = [];
         sectionsKnown = false;
         dashboardSettings = {};
-        sectionsVersion = undefined;
+        sectionsStamp = undefined;
         mcpTools = [];
         elsewhere = null;
         ownership = null;
         setWorkflow(null);
+        // The pool rule saved with the last accepted capabilities holds until they are read again.
+        // Only this feed shows it: the shared document stays null ("not read"), which lease code holds on.
+        savedPool = (yield* enrolment.sandboxesRequired ?? Effect.succeed(false))
+          ? { sandboxes: { required: "on" } }
+          : undefined;
         needsCount = null;
         today = null;
         needsFirst = null;
@@ -1962,6 +1994,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     ),
     layerScope,
   );
+  // Persona duty heartbeats, on a timer only (Personas.ts).
+  yield* Effect.forkIn(runPersonaHeartbeats(personaDesk), layerScope);
 
   const events = Stream.callback<BanneretFeedState>(
     (mailbox) =>
@@ -2089,6 +2123,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           action,
         );
       }),
+    personas: (action) =>
+      Effect.suspend(() =>
+        joined === null ? Effect.succeed({ kind: "off" } as const) : personaDesk.run(action),
+      ),
     today: readToday,
     needs: readNeeds,
     agents: (cursor) =>
@@ -2226,6 +2264,10 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(origin), (feed) =>
         feed ? feed.approvalRequests(action) : Effect.succeed({ kind: "off" } as const),
       ),
+    personas: (origin, action) =>
+      Effect.flatMap(feedFor(origin), (feed) =>
+        feed ? feed.personas(action) : Effect.succeed({ kind: "off" } as const),
+      ),
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
     feedPage: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.feedPage(cursor)),
@@ -2286,6 +2328,10 @@ export const rpcHandlers = {
     Effect.flatMap(BanneretRelayFeed, (feed) =>
       feed.approvalRequests(input.relayOrigin, input.action),
     ),
+  [BANNERET_RELAY_FEED_WS_METHODS.personas]: (input: {
+    relayOrigin: string;
+    action: PersonaHubAction;
+  }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.personas(input.relayOrigin, input.action)),
   [BANNERET_RELAY_FEED_WS_METHODS.today]: (input: {
     readonly relayOrigin: string;
     readonly since?: string | undefined;

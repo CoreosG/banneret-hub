@@ -1,6 +1,7 @@
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
+  | "server.banneretWorkspaceRelayWatch"
   | "banneretRelay.feed"
   | "banneretWorkspaces.scratchOwners"
   | "leases.orchestratorChanges"
@@ -110,6 +111,7 @@ export const BanneretRelayHealth = Schema.Literals([
   "unknown_machine",
   "forbidden",
   "invalid_reply",
+  "invalid_capabilities",
 ]);
 export type BanneretRelayHealth = typeof BanneretRelayHealth.Type;
 
@@ -450,6 +452,8 @@ export {
   type MemoryConfirmProposalsInput,
   type MemoryPreferencesInput,
   type MemoryProviderImport,
+  type MemoryRelayCopyInput,
+  type MemoryRelayCopyView,
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";
 export * from "./banneretMemoryCopy.ts";

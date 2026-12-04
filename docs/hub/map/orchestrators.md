@@ -35,7 +35,9 @@ A thread can also move to another project or workspace, keeping its id and histo
 would leave its own folder behind. See "Moving a thread".
 
 Company persona discovery and commands are defined in the [signed relay contract](../../banneret/relay-v1/README.md#personas).
-The Hub offers no persona screen or execution loop. [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes those behaviours.
+The Hub shows a company's personas, lets a permitted person hold a persona's duty from their machine with its
+hand-off note, and lists persona approvals in Needs you. See "Company personas". The persona's own work loop and
+personal sessions are not built; [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes them.
 
 ## Parts
 
@@ -221,13 +223,11 @@ Settle and Delete are T3's own thread actions. Settle, Archive and Delete end th
 ### Moving a thread
 
 The thread menu's **Move to…** groups destinations by machine display name. It reads linked machine names from the
-thread’s machine and uses the projects this window can list. A link without a project list still has a machine
-heading and a disabled **No project** row. Each group starts
-with **No project**, then lists projects by name under workspace headings. Personal comes first, followed by
-other workspaces in name order. The app's local machine appears first with “this machine.” The thread's current
-project or **No project** row is checked and disabled. Projects on another machine are disabled with **Different
-machine**. Archived projects on the thread's machine are disabled with **Archived project**. Moves and copies stay
-on the thread's machine.
+thread's machine and uses the projects this window can list. Each machine lists workspace destinations and the
+projects in each workspace. Personal comes first, followed by other workspaces in name order. A project thread
+also has a **No project** destination in its own workspace. The local machine appears first with “this machine.”
+The thread's current project or No project workspace is checked and disabled. Destinations on other machines are
+disabled with **Different machine**. Archived projects on the thread's machine show **Archived project**.
 
 **Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
 path exactly matches the `scratch` folder under the server account’s `.t3` directory. The server recognizes
@@ -243,7 +243,7 @@ An ordinary project named No project appears as **No project (project)** in the 
 A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
 standard home-directory prefixes to `~`. The row's tooltip and accessible description give the full path.
 When there are more than eight destinations, the submenu opens with focus in **Search destinations**. It filters
-project name, full path and machine display name. Arrow keys move among available destinations, Enter selects,
+workspace, project name, full path and machine display name. Arrow keys move among available destinations, Enter selects,
 and Escape returns to the parent menu. [apps/web/src/banneret/threadMenu.ts]
 [apps/web/src/banneret/threadMove.logic.ts] [apps/web/src/banneret/threadMoveMenu.ts]
 
@@ -291,6 +291,35 @@ own setting for new worktrees is not applied.
 When a designation needs a thread from outside its workspace, `set` with `moveIn` runs the same move into No
 project, under the lock it already holds, and refuses when `plan` says copy or refused
 [Orchestrator.ts:200].
+
+#### Moving to a workspace
+
+**Kind:** agent decision. **Basis:** stated intent, pending approval of this wording.
+
+The WS plan and move calls accept `destinationWorkspace` with `environmentId` and `workspaceId` (use
+`personal` for Personal), together with a null `projectId`. The workspace destination preserves the thread id,
+history, branch, and working folder. The server checks its machine id before looking up the destination.
+Moving across workspace scopes requires `environment:maintain` in the authenticated session, in addition to the
+RPC's orchestration scope. An Enterprise workspace requires configured enrolment and member admission on that
+machine. The server uses the same membership resolver as the agent thread list and checks both ends. The menu and
+orchestrator designation RPCs pass the authenticated session to the same guard. Agent and scheduled calls
+without a session can move within their workspace and receive a refusal if a move would cross workspaces.
+Scratch promotion also verifies the scope of each thread it would adopt. **Move and copy threads** settings
+apply in both workspaces.
+[apps/server/src/banneret/workspaceThreadMove.ts]
+
+| Thread state                                                          | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No project                                                            | The machine replaces the thread id's scratch owner. When workspaces exist, the sidebar waits for the ownership snapshot before showing scratch threads; without any, it lists them as upstream does. The snapshot entry decides; a thread it does not name yet follows its shell hint, which the server sets when it creates a thread for a named workspace. A thread that leaves scratch loses its saved scratch owner and the server clears its shell hint. The same membership is used by thread and orchestrator guards. |
+| Project, folder has a project in the target workspace                 | The thread adopts that project and its scheduled tasks follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Project, folder has no active project and its assignment is available | The target workspace claims the folder by its machine and path, then the service creates and adopts its project. Personal needs no claim. Before the claim, the server records the thread and destination as a pending move, and clears the record once the thread moves. If creation fails and the project is absent, the claim and record are released. A retry adopts the created project and restores its claim only when the record names the same thread and destination.                                              |
+| Project, the folder is owned by a different workspace                 | The move is refused with “This folder belongs to <workspace>; move the project instead.” Each active project folder has one owner on the machine. A folder project in Personal counts as owned by Personal, so moving one of its threads to a named workspace is refused rather than taking the other threads along.                                                                                                                                                                                                         |
+| Holding a company task lease                                          | The move is refused with “Release the task first”. Agent takes and company-tool claims record the thread locally before the claim goes out, whether or not the chat links to the task. A confirmed release, a withdrawal, or the source saying the person no longer holds the task removes the record.                                                                                                                                                                                                                       |
+| Archived, or still working                                            | The move is refused. Restore the thread or finish or stop its turn before trying again.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Already in the target workspace with work left from the move          | Asking again clears obsolete orchestrator roles and catches up scheduled tasks. Otherwise the server says the thread is already there.                                                                                                                                                                                                                                                                                                                                                                                       |
+
+[apps/server/src/banneret/ThreadMove.ts] [apps/server/src/banneret/ScratchOwnership.ts]
+[apps/server/src/banneret/Workspaces.ts] [apps/web/src/banneret/threadMenu.ts]
 
 ### The sidebar row
 
@@ -466,6 +495,47 @@ not run the web's new-thread screens.
 "Review my workflow" launches no thread. It runs in the main orchestrator thread with that thread's current
 model [apps/server/src/banneret/memory/workflowModel.ts:82-115].
 
+### Company personas
+
+Everything here is shown only while the company relay advertises `personas` version 1 in its signed capabilities.
+Without it there is no **Personas** row in the sidebar, the screen says personas are off, and the Hub makes no
+persona call [apps/server/src/banneret/relay/Personas.ts] [apps/web/src/banneret/personas/personas.logic.ts].
+
+- **Personas** in the company sidebar opens the catalog: each persona with who holds its duty. A persona with no
+  approved version says so and cannot be assumed.
+- A persona's page shows its duty status and, under the header, **Overview**, **Queue** (only while this machine
+  holds the duty) and **Reports** (only with `persona.reports`).
+- The header's one action is **Assume duty** when nobody holds it, or **Load approved bundle** when this machine
+  holds it on an out-of-date version. **Release duty** is in the ⋯ menu while this machine holds it.
+- Assume asks for the model. It offers the persona's allowed models when the person may read its settings, and
+  this machine's providers otherwise; the relay refuses a model outside the list.
+- The hand-off note (Goal, Done, Next) is shown and editable only while this machine holds the duty, and is shown
+  again for review at release. The next holder starts from it.
+- What a person may do comes from their `persona.*` permissions in the capabilities, read in one place. An
+  unknown or missing permission allows nothing. The relay checks every call again.
+- **Needs you** lists the requests and scoped grants waiting for a person with `persona.approve`: who asked, the
+  persona, what it covers (a repository, or a pull request and its head commit), the conditions and when a grant
+  expires. **Approve** sends a fixed reason, because the relay requires one; **Decline** asks for the reason. The
+  first decision wins, and a later one is told so. The relay's own Needs item for the same request is not shown
+  twice.
+
+The Hub server holds the duty session for its machine, per persona:
+
+| State   | Event                                                | Next                          |
+| ------- | ---------------------------------------------------- | ----------------------------- |
+| none    | assume: a duty session starts and assumes            | holding                       |
+| none    | assume refused (held, model, permission)             | none; the unused session ends |
+| holding | heartbeat answered                                   | holding                       |
+| holding | heartbeat refused as out of date                     | holding; shown as stale       |
+| holding | load approved bundle: read it, heartbeat on its hash | holding on the approved hash  |
+| holding | release, or the relay names another holder or none   | none                          |
+| holding | heartbeat refused for any other reason               | none                          |
+| any     | leave, another machine id, or personas withdrawn     | none                          |
+
+Heartbeats go out three times per hold timeout, on a timer only. They report no usage and nothing about what the
+person does. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
+machine shows as "You, on another machine" without controls.
+
 ## Interactions
 
 ### Take and hand-off routing
@@ -554,9 +624,12 @@ Besides "Moving a thread", what ships:
   → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R2.
 - Mobile has no orchestrator, setup card or Move to… item.
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
-- Company personas are not built. The relay's old personas package is wired with an empty catalogue, so it serves
-  no persona [relay cmd/hub/phase3.go:189-190], and does not fit the design in
-  [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
+  posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
+- Not built: personal sessions with a persona (R11), the company settings screen with templates, bundle approval
+  and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
+  → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- Mobile has no persona screens.
 
 ## Decisions
 

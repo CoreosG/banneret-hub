@@ -1,16 +1,21 @@
 // @effect-diagnostics globalFetch:off globalFetchInEffect:off - one bounded fetch per relay call; redirects, size and time are capped here.
 import {
   ApprovalDecisionInput,
+  CAPABILITIES_PATH,
+  type CapabilitiesStamp,
+  type CapabilitiesTrust,
   CHAT_SECRET_NOTICE,
   CHAT_SECRET_PATTERNS_NOTICE,
   LEASE_TAKEOVER_PATH,
   SECRET_DETECTED,
   SECRET_PATTERNS_UNAVAILABLE,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { builtInSecrets, type SecretScanner } from "../safety/secretScan.ts";
+import { verifyCapabilitiesResponse } from "./CapabilitiesSignature.ts";
 import { type MachineKey, rfc3339, sign } from "./RelaySigning.ts";
 
 const TIMEOUT_MS = 10_000;
@@ -29,6 +34,14 @@ export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayC
   retryAfterMs: Schema.optional(Schema.Number),
   details: Schema.optional(Schema.Unknown),
 }) {}
+
+export const invalidCapabilities = () =>
+  new RelayCallError({
+    status: 0,
+    code: "invalid_capabilities",
+    message: "Could not verify the relay's settings.",
+    retryable: true,
+  });
 
 export const secretRefusal = () =>
   new RelayCallError({
@@ -75,10 +88,22 @@ export function scanRelayBody(scanner: SecretScanner, bytes: Uint8Array) {
   if (scanner.has(json) || scanner.has(JSON.parse(json))) return secretRefusal();
 }
 
+export type CapabilitiesProof =
+  | { readonly mode: "unpinned" }
+  | {
+      readonly mode: "pinned";
+      readonly trust: CapabilitiesTrust;
+      readonly previous: CapabilitiesStamp | undefined;
+    };
+
+export const isCapabilitiesTarget = (target: string) =>
+  target.split("?", 1)[0] === CAPABILITIES_PATH;
+
 export interface RelayReply {
   readonly status: number;
   readonly etag: string | undefined;
   readonly body: unknown;
+  readonly capabilitiesStamp?: CapabilitiesStamp;
   /** The exact body bytes, for content-addressed snapshot files. */
   readonly bytes: Uint8Array;
 }
@@ -104,6 +129,11 @@ export interface RelayRequest {
   readonly body?: unknown;
   readonly checkBody?: (body: Uint8Array) => RelayCallError | undefined;
   readonly signer?: RelaySigner;
+  /**
+   * Required on a device-signed capabilities read. Unpinned enrolments rely on HTTPS, as before relays
+   * signed; pinned ones verify every 200 and 304 against the pinned key and last accepted stamp.
+   */
+  readonly capabilities?: CapabilitiesProof;
   readonly relayLogin?: string;
   readonly ifNoneMatch?: string;
   /** Snapshot files may be larger than other answers. */
@@ -239,7 +269,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
         ...(request.body === undefined ? {} : { body: bodyBytes }),
         // A relay that redirects is refused, never followed: the next hop would get the token.
         redirect: "manual",
-        ...(request.target === "/relay/v1/capabilities" && { cache: "no-store" }),
+        ...(request.target === CAPABILITIES_PATH && { cache: "no-store" }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
       });
       return {
@@ -267,8 +297,30 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       retryable: false,
     });
   }
+  const success = response.status >= 200 && response.status < 300;
+  let capabilitiesStamp: CapabilitiesStamp | undefined;
+  if (
+    (success || response.status === 304) &&
+    request.signer?.kind === "device" &&
+    isCapabilitiesTarget(request.target) &&
+    request.capabilities?.mode !== "unpinned"
+  ) {
+    if (!request.capabilities) return yield* invalidCapabilities();
+    capabilitiesStamp = verifyCapabilitiesResponse({
+      trust: request.capabilities.trust,
+      previous: request.capabilities.previous,
+      origin: request.origin,
+      device: request.signer.machineId,
+      requestSignature: headers["X-Banneret-Signature"]!,
+      ifNoneMatch: request.ifNoneMatch?.trim() ?? "",
+      response,
+      bytes,
+      nowMs: yield* Clock.currentTimeMillis,
+    });
+    if (!capabilitiesStamp) return yield* invalidCapabilities();
+  }
   const body = parseJson(bytes);
-  if (response.status >= 200 && response.status < 300) {
+  if (success) {
     if (body === undefined) {
       return yield* new RelayCallError({
         status: response.status,
@@ -280,6 +332,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return {
       status: response.status,
       etag: response.headers.get("etag") ?? undefined,
+      ...(capabilitiesStamp && { capabilitiesStamp }),
       body,
       bytes,
     };
@@ -288,6 +341,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return {
       status: 304,
       etag: response.headers.get("etag") ?? undefined,
+      ...(capabilitiesStamp && { capabilitiesStamp }),
       body: null,
       bytes: new Uint8Array(),
     };

@@ -1148,8 +1148,7 @@ describe("BanneretRelayFeed feed and graveyard", () => {
   it.live("reads the feed without a board section, and no graveyard without its flag", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
-        relay.rewrite = (request, body) => {
-          if (request.url !== "/relay/v1/capabilities") return body;
+        relay.rewriteSignedCapabilities = (body) => {
           const capabilities = JSON.parse(body) as {
             sections?: Array<{ kind: string; flags: string[] }>;
           };
@@ -1777,7 +1776,9 @@ describe("BanneretRelayFeed map from the snapshot", () => {
             if (ref !== undefined) mapRefs.add(ref.replace(/^sha256:/, ""));
             return body;
           }
-          if (request.url !== "/relay/v1/capabilities") return body;
+          return body;
+        };
+        relay.rewriteSignedCapabilities = (body) => {
           const capabilities = JSON.parse(body) as { sections?: Array<{ kind: string }> };
           if (capabilities.sections === undefined) return body;
           capabilities.sections = capabilities.sections.filter((section) => section.kind !== "map");
@@ -2234,8 +2235,7 @@ describe("BanneretRelayFeed team from the snapshot", () => {
   it.live("reads no team while the relay does not advertise it", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
-        relay.rewrite = (request, body) => {
-          if (request.url !== "/relay/v1/capabilities") return body;
+        relay.rewriteSignedCapabilities = (body) => {
           const capabilities = JSON.parse(body) as { sections?: Array<{ kind: string }> };
           if (capabilities.sections === undefined) return body;
           capabilities.sections = capabilities.sections.filter(

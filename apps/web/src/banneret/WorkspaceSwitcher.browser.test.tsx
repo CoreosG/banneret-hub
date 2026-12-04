@@ -50,7 +50,11 @@ import {
 } from "./workspaceNotifications";
 import { useEnrolmentStore } from "./enrolmentStore";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
-import { workspaceProjectKey } from "./workspaces.logic";
+import {
+  filterThreadsForWorkspace,
+  resolveWorkspaces,
+  workspaceProjectKey,
+} from "./workspaces.logic";
 import { loadEnvironmentWorkspaces, useWorkspacesStore, workspacesRpc } from "./workspacesStore";
 
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -298,12 +302,17 @@ describe("WorkspaceSwitcher", () => {
     await prepareScreen(stack);
     setup();
     const scratch = { ...project("scratch"), title: "No project", isScratch: true as const };
-    const personal = makeThreadFixture({
+    const personalFixture = makeThreadFixture({
       id: ThreadId.make("personal"),
       projectId: scratch.id,
       environmentId: LOCAL,
       title: "Personal notes",
     });
+    // The server sends null for a No project thread it has no named workspace for.
+    const personal = {
+      ...personalFixture,
+      source: { ...personalFixture.source, scratchWorkspaceId: null },
+    };
     const company = makeThreadFixture({
       id: ThreadId.make("company"),
       projectId: scratch.id,
@@ -482,11 +491,37 @@ describe("loadEnvironmentWorkspaces", () => {
     updatedAt: "2026-11-26T10:00:00.000Z",
   };
 
-  it("counts an environment that cannot answer as loaded and keeps its last copy", async () => {
+  it("keeps an environment that cannot answer unloaded, and its company threads out of Personal", async () => {
     setup();
+    const scratch = { ...project("scratch"), isScratch: true as const };
+    const company = {
+      id: "company",
+      environmentId: LOCAL,
+      projectId: scratch.id,
+      source: { scratchWorkspaceId: "w1" },
+    };
+    const listed = () => {
+      const { local, byEnvironment } = useWorkspacesStore.getState();
+      return filterThreadsForWorkspace(
+        [company],
+        [scratch],
+        resolveWorkspaces(local, ...Object.values(byEnvironment)),
+        null,
+        {},
+        byEnvironment,
+      );
+    };
+    // A timed-out read answers null.
     vi.mocked(workspacesRpc.list).mockResolvedValue(null);
     await loadEnvironmentWorkspaces(LOCAL);
+    expect(Object.hasOwn(useWorkspacesStore.getState().byEnvironment, LOCAL)).toBe(false);
+    expect(listed()).toEqual([]);
+    // Only an answer, even an empty one, lets the machine's threads be placed.
+    vi.mocked(workspacesRpc.list).mockResolvedValue({ workspaces: [] });
+    await loadEnvironmentWorkspaces(LOCAL);
     expect(useWorkspacesStore.getState().byEnvironment[LOCAL]).toEqual([]);
+    expect(listed()).toEqual([company]);
+    vi.mocked(workspacesRpc.list).mockResolvedValue(null);
     useWorkspacesStore.setState({ byEnvironment: { [LOCAL]: [workspace] } });
     await loadEnvironmentWorkspaces(LOCAL);
     expect(useWorkspacesStore.getState().byEnvironment[LOCAL]).toEqual([workspace]);

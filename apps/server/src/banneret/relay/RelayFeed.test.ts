@@ -4,12 +4,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
+  CAPABILITIES_PATH,
   type ApprovalRequestAction,
   type BanneretFeature,
   type BanneretFeedState,
   type BanneretFeedTodayRead,
   EnvironmentId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -61,31 +63,33 @@ const feedLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
+const makeBaseDir = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
+}).pipe(Effect.provide(NodeServices.layer));
+
+/** One Hub over `baseDir`; providing it again over the same directory is a restart. */
+const onHub =
+  (baseDir: string, disabled: BanneretFeature | null = null) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provide(
+      effect,
+      feedLayer(baseDir).pipe(
+        Layer.provide(
+          Layer.succeed(Features, {
+            set: () => Effect.void,
+            watch: Stream.make({ choices: [] }),
+            changes: Stream.never,
+            enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
+          }),
+        ),
+      ),
+    );
+
 const onFreshHub = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   disabled: BanneretFeature | null = null,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "banneret-feed-" }));
-  }).pipe(
-    Effect.provide(NodeServices.layer),
-    Effect.flatMap((baseDir) =>
-      Effect.provide(
-        effect,
-        feedLayer(baseDir).pipe(
-          Layer.provide(
-            Layer.succeed(Features, {
-              set: () => Effect.void,
-              watch: Stream.make({ choices: [] }),
-              changes: Stream.never,
-              enabled: (feature: BanneretFeature) => Effect.succeed(feature !== disabled),
-            }),
-          ),
-        ),
-      ),
-    ),
-  );
+) => Effect.flatMap(makeBaseDir, (baseDir) => onHub(baseDir, disabled)(effect));
 
 /** The fake behind the shared recording forwarder, with a movable event-log clock. */
 const withFakeClock = <A, E, R>(
@@ -179,6 +183,84 @@ const eventsRequests = (relay: Forwarder) =>
   relay.requests.filter((request) => request.url === "/relay/v1/events");
 
 describe("BanneretRelayFeed", () => {
+  it.live("retains verified role and pool availability on a tampered refresh", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* join(fake, relay);
+          const before = yield* client.next(
+            (event) => event.live && event.sectionsKnown,
+            "capabilities",
+          );
+          expect(before.sections).toContain("roles");
+          expect(before.sections).not.toContain("pool");
+
+          relay.rewrite = (request, body) => {
+            if (request.url !== CAPABILITIES_PATH || !request.headers.authorization) return body;
+            const caps = JSON.parse(body);
+            return JSON.stringify({
+              ...caps,
+              pool: { sandboxes: { required: "on" } },
+              sections: [{ id: "pool", kind: "pool", version: 1, flags: [] }],
+            });
+          };
+          const enrolment = yield* Enrolment.BanneretEnrolment;
+          fake.bumpCapabilities();
+          yield* Effect.gen(function* () {
+            for (;;) {
+              const changed = yield* enrolment.nextChange;
+              if ((yield* enrolment.status(relay.origin)).health === "invalid_capabilities") return;
+              yield* changed;
+            }
+          }).pipe(Effect.timeout("5 seconds"));
+
+          const feed = yield* RelayFeed.BanneretRelayFeed;
+          const state = yield* feed.events(relay.origin).pipe(Stream.runHead);
+          expect(state).toMatchObject({ _tag: "Some", value: { sections: before.sections } });
+          expect(state).not.toHaveProperty("value.pool");
+        }),
+      ),
+    ),
+  );
+
+  it.live("keeps a verified pool requirement through a restart whose first refresh fails", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeBaseDir;
+        relay.rewriteSignedCapabilities = (body) =>
+          JSON.stringify({ ...JSON.parse(body), pool: { sandboxes: { required: "on" } } });
+        yield* Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* join(fake, relay);
+          yield* client.next((event) => event.pool !== undefined, "verified pool rule");
+        }).pipe(onHub(baseDir));
+
+        const refused = yield* Deferred.make<void>();
+        relay.intercept = (request) => {
+          if (request.url !== CAPABILITIES_PATH || !request.headers.authorization) return;
+          Deferred.doneUnsafe(refused, Effect.void);
+          return {
+            status: 503,
+            body: JSON.stringify({
+              error: { code: "unavailable", message: "No.", retryable: true },
+            }),
+          };
+        };
+        yield* Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* client.next((event) => event.joined, "joined after restart");
+          yield* Deferred.await(refused);
+          const state = yield* (yield* feed).events.pipe(Stream.runHead);
+          expect(state).toMatchObject({
+            _tag: "Some",
+            value: { pool: { sandboxes: { required: "on" } } },
+          });
+        }).pipe(onHub(baseDir));
+      }),
+    ),
+  );
+
   it.live("keeps the first approval receipt and handles stale or refused decisions", () =>
     withFake(
       (fake, relay) =>
@@ -268,6 +350,36 @@ describe("BanneretRelayFeed", () => {
           }),
         ),
       { approvalRequests: { enabled: true } },
+    ),
+  );
+
+  it.live("offers personas only while the relay advertises them", () =>
+    Effect.forEach([true, false], (advertised) =>
+      withFake(
+        (fake, relay) =>
+          onFreshHub(
+            Effect.gen(function* () {
+              const feed = yield* RelayFeed.BanneretRelayFeed;
+              const client = yield* subscribe;
+              yield* join(fake, relay);
+              const state = yield* client.next(
+                (event) => event.live && event.sectionsKnown,
+                "relay live",
+              );
+              const catalog = yield* feed.personas(relay.origin, { kind: "catalog" });
+              if (advertised) {
+                // The founder template holds no persona permission, so the screens are view-only.
+                expect(state.personas).toEqual({ dutyTimeoutSeconds: 60, permissions: [] });
+                expect(catalog).toEqual({ kind: "catalog", items: [] });
+              } else {
+                expect(state.personas).toBeUndefined();
+                expect(catalog).toEqual({ kind: "off" });
+                expect(relay.requests.some(({ url }) => url.includes("/personas"))).toBe(false);
+              }
+            }),
+          ),
+        advertised ? { personas: {} } : {},
+      ),
     ),
   );
 

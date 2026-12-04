@@ -14,6 +14,7 @@ const PAGE_PATHS = [
   "/feed",
   "/needs",
   "/team",
+  "/personas",
   "/offer-machine",
   "/chats",
 ] as const;
@@ -246,6 +247,8 @@ export function pageTitle(path: PagePath): string {
       return "Offer a machine";
     case "/team":
       return "Team";
+    case "/personas":
+      return "Personas";
     case "/chats":
       return "Chats";
   }

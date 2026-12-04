@@ -22,6 +22,7 @@ import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
 import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
+import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
 
 const groups = {
   Questions: ["agent_ask", "chat_ask", "thread_question", "review_question", "agent_question"],
@@ -43,6 +44,11 @@ export function NeedsPage() {
   const enterprise = useEnterpriseFeed();
   const [loading, setLoading] = useState(false);
   const boardRead = enterprise?.feed.board;
+  const personaApprovals = usePersonaApprovals(
+    enterprise?.target ?? null,
+    enterprise?.feed.personas,
+    enterprise?.feed.revision ?? 0,
+  );
   const pending = useProjectStatusProblems(
     enterprise &&
       boardRead?.leases &&
@@ -94,8 +100,9 @@ export function NeedsPage() {
       </ul>
     </Section>
   );
-  const filter = selected === "Approvals" && !feed.approvalRequests ? "All" : selected;
-  const shownFilters = feed.approvalRequests ? filters : filters.filter((f) => f !== "Approvals");
+  const offersApprovals = feed.approvalRequests || personaApprovals.lists.length > 0;
+  const filter = selected === "Approvals" && !offersApprovals ? "All" : selected;
+  const shownFilters = offersApprovals ? filters : filters.filter((f) => f !== "Approvals");
   if (!offersSection(feed, "needs")) {
     return (
       <FeedFrame title="Needs you" company={workspace.name}>
@@ -110,8 +117,9 @@ export function NeedsPage() {
       </FeedFrame>
     );
   }
-  const matches = (item: { kind: string }) =>
-    filter === "All" || groups[filter].includes(item.kind);
+  const matches = (item: { kind: string; personaRequestId?: string | undefined }) =>
+    !(item.personaRequestId !== undefined && personaApprovals.ids.has(item.personaRequestId)) &&
+    (filter === "All" || groups[filter].includes(item.kind));
   const items = feed.needs?.filter(matches) ?? null;
   const receipts =
     items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
@@ -164,14 +172,18 @@ export function NeedsPage() {
           </Toggle>
         ))}
       </ToggleGroup>
+      {(filter === "All" || filter === "Approvals") && (
+        <PersonaApprovals target={target} state={personaApprovals} />
+      )}
       {items === null ? (
         feed.needsProblem === null && !feed.unreachable ? (
           <QuietLine fact="Loading…" />
         ) : null
       ) : items.length === 0 &&
         receipts.length === 0 &&
-        pendingCards.length > 0 &&
-        filter === "All" ? null : (
+        ((pendingCards.length > 0 && filter === "All") ||
+          (personaApprovals.lists.length > 0 &&
+            (filter === "All" || filter === "Approvals"))) ? null : (
         <Section
           title="Needs you"
           icon={InboxIcon}

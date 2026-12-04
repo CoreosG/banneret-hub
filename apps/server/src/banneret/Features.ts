@@ -152,9 +152,8 @@ export const layer = Layer.effect(
     const policiesOf = (views: Effect.Success<typeof enrolment.list>) =>
       Object.fromEntries(
         views.flatMap((view) =>
-          view.state === "configured" && view.featurePolicy !== undefined
-            ? [[view.workspaceId, view.featurePolicy] as const]
-            : [],
+          // A replacement approval carries the last verified policy until it is set up.
+          view.featurePolicy !== undefined ? [[view.workspaceId, view.featurePolicy] as const] : [],
         ),
       );
     const policyChanges = membershipChanges.pipe(

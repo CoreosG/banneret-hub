@@ -36,6 +36,7 @@ import {
   generateMachineKey,
   keyFromSeed,
   publicKeyFromBase64,
+  sign,
   verify,
   type MachineKey,
 } from "./signing.ts";
@@ -103,13 +104,13 @@ afterAll(async () => {
 /** Runs one case against its own fake, for switches and clocks the shared relay does not have. */
 async function onOwnFake(
   options: NonNullable<Parameters<typeof startFakeRelay>[0]>,
-  run: () => Promise<void>,
+  run: (relay: FakeRelay) => Promise<void>,
 ) {
   const own = await startFakeRelay({ autoApprove: false, retryAfterMs: 0, ...options });
   const shared = client;
   client = new RelayClient(own.url);
   try {
-    await run();
+    await run(own);
   } finally {
     client = shared;
     await own.close();
@@ -177,6 +178,8 @@ const poll = async (started: Started) => {
     expiresAt: string;
     machineId?: string;
     token?: string;
+    memberId?: string;
+    capabilitiesPublicKey?: string;
     reason?: string;
   };
 };
@@ -190,6 +193,8 @@ interface Enrolled {
   readonly machineId: string;
   readonly token: string;
   readonly login: string;
+  readonly memberId?: string;
+  readonly capabilitiesPublicKey?: string;
 }
 
 const enrol = async (
@@ -221,6 +226,10 @@ const enrol = async (
     machineId: approved.machineId,
     token: approved.token,
     login,
+    ...(approved.memberId && { memberId: approved.memberId }),
+    ...(approved.capabilitiesPublicKey && {
+      capabilitiesPublicKey: approved.capabilitiesPublicKey,
+    }),
   };
 };
 
@@ -980,6 +989,132 @@ describe("capabilities", () => {
         } finally {
           await stream.cancel();
         }
+      }),
+  );
+
+  it.skipIf(external)(
+    "signs the enrolled capability policy and its conditional response",
+    async () =>
+      onOwnFake({}, async (relay) => {
+        const path = "/relay/v1/capabilities";
+        const founder = await enrol({ login: "signed-founder", role: "founder" });
+        const device = await enrol({ login: "signed-member", role: "staff" });
+        const { memberId, capabilitiesPublicKey } = device;
+        if (!memberId || !capabilitiesPublicKey)
+          throw new Error("Missing approved capabilities pin");
+        const publicKey = publicKeyFromBase64(capabilitiesPublicKey)!;
+
+        const read = async (ifNoneMatch = "") => {
+          const counter = client.nextCounter();
+          const sentAt = client.now();
+          const requestSignature = sign(device.key, {
+            method: "GET",
+            target: path,
+            device: device.machineId,
+            counter,
+            sentAt,
+            body: new Uint8Array(),
+          });
+          const response = await client.raw(device.key, "GET", path, {
+            counter,
+            sentAt,
+            token: device.token,
+            device: device.machineId,
+            headers: ifNoneMatch ? { "If-None-Match": ifNoneMatch } : {},
+          });
+          const bytes = Buffer.from(await response.arrayBuffer());
+          const etag = response.headers.get("etag")!;
+          const revision = response.headers.get("x-banneret-capabilities-revision")!;
+          const expires = response.headers.get("x-banneret-capabilities-expires")!;
+          const signature = Buffer.from(
+            response.headers.get("x-banneret-capabilities-signature")!,
+            "base64",
+          );
+          const verifies = ({
+            body = bytes,
+            proof = requestSignature,
+            now = Date.parse(client.now()),
+            minimumRevision = 0,
+          } = {}) => {
+            const prefix = [
+              "relay/v1/capabilities/response",
+              client.origin,
+              device.machineId,
+              memberId,
+              proof,
+              ifNoneMatch,
+              response.status,
+              etag,
+              revision,
+              expires,
+              "",
+            ].join("\n");
+            return (
+              Number(revision) >= minimumRevision &&
+              Number(expires) * 1000 > now &&
+              NodeCrypto.verify(
+                null,
+                Buffer.concat([Buffer.from(prefix), body]),
+                publicKey,
+                signature,
+              )
+            );
+          };
+          expect(response.headers.get("cache-control")).toBe("no-store");
+          return {
+            status: response.status,
+            bytes,
+            etag,
+            expires,
+            revision,
+            requestSignature,
+            verifies,
+          };
+        };
+
+        const unlocked = await read();
+        expect(unlocked.verifies()).toBe(true);
+        relay.setFeatureLocks({ today: { enabled: false } });
+        const before = await read(unlocked.etag);
+        expect(before.status).toBe(200);
+        expect(before.verifies()).toBe(true);
+        expect(Number(before.revision)).toBeGreaterThan(Number(unlocked.revision));
+        expect(JSON.parse(before.bytes.toString("utf8"))).toMatchObject({
+          me: { id: memberId },
+          workflow: { featureLocks: { today: { enabled: false } } },
+        });
+        expect(before.verifies({ body: Buffer.concat([before.bytes, Buffer.from(" ")]) })).toBe(
+          false,
+        );
+        expect(before.verifies({ now: Number(before.expires) * 1000 })).toBe(false);
+
+        const unchanged = await read(before.etag);
+        expect(unchanged.status).toBe(304);
+        expect(unchanged.bytes).toHaveLength(0);
+        expect(unchanged.verifies()).toBe(true);
+
+        expect(
+          (await call(founder, "PUT", `/relay/v1/staff/${memberId}/role`, { roleId: "founder" }))
+            .status,
+        ).toBe(204);
+        const promoted = await read(before.etag);
+        expect(promoted.verifies()).toBe(true);
+        expect(Number(promoted.revision)).toBeGreaterThan(Number(before.revision));
+        expect(JSON.parse(promoted.bytes.toString("utf8"))).toMatchObject({
+          me: { role: { id: "founder" }, permissions: expect.arrayContaining(["relay.admin"]) },
+          workflow: { featureLocks: { today: { enabled: false } } },
+        });
+        relay.setFeatureLocks({});
+        const after = await read(promoted.etag);
+        expect(after.status).toBe(200);
+        expect(after.verifies()).toBe(true);
+        expect(Number(after.revision)).toBeGreaterThan(Number(promoted.revision));
+        expect(JSON.parse(after.bytes.toString("utf8"))).toMatchObject({
+          me: { role: { id: "founder" }, permissions: expect.arrayContaining(["relay.admin"]) },
+          workflow: { featureLocks: {} },
+        });
+        expect(before.verifies({ proof: after.requestSignature })).toBe(false);
+        expect(before.verifies({ minimumRevision: Number(after.revision) })).toBe(false);
       }),
   );
 
@@ -11679,7 +11814,7 @@ describe("company persona contract", () => {
         const requestId = pending.request.id;
         expect((await call(second, "GET", "/relay/v1/needs")).body).toMatchObject({
           items: expect.arrayContaining([
-            expect.objectContaining({ id: requestId, kind: "review_question" }),
+            expect.objectContaining({ personaRequestId: requestId, kind: "review_question" }),
           ]),
         });
         const decide = {

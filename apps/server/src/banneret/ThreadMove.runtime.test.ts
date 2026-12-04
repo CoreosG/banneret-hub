@@ -153,6 +153,8 @@ const layerAround = Layer.mergeAll(
   Layer.mock(ProjectService.ProjectService)({
     getById: (id) =>
       Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id)) as never),
+    getShell: (id) =>
+      Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id)) as never),
     listShells: () => Effect.succeed(projects as never),
   }),
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({

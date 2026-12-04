@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -79,9 +80,17 @@ export const makeScratchCommandOwnership = Effect.fn("Banneret.makeScratchComman
           )
             return yield* operation.pipe(withScratchWorkspace(null));
           if (!sourceId) return yield* operation.pipe(withScratchWorkspace(null));
+          // Unknown ownership refuses the command rather than placing the thread in Personal.
           const owner = yield* readScratchWorkspaceId(sourceId).pipe(
             Effect.provideContext(state),
-            Effect.orElseSucceed(() => null),
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
+            ),
           );
           return yield* operation.pipe(withScratchWorkspace(owner ?? "personal"));
         });
@@ -123,7 +132,7 @@ export const authorizeScratchLaunch =
           return yield* refused();
       }
       if (input.threadId !== undefined) {
-        const owners = yield* readScratchOwners;
+        const owners = yield* readScratchOwners.pipe(Effect.mapError(refused));
         const assigned = Object.hasOwn(owners, input.threadId) ? owners[input.threadId] : undefined;
         const existing = yield* threads
           .getThreadShell(input.threadId)

@@ -14,6 +14,8 @@ export const rpcAggregates = {
   ...BANNERET_RELAY_RPC_AGGREGATES,
   "server.banneretFeaturesWatch": "orchestration",
   "server.banneretFeaturesSet": "orchestration",
+  "server.banneretWorkspaceRelayWatch": "orchestration",
+  "server.banneretWorkspaceRelaySet": "orchestration",
   [setupSyncMethod]: "orchestration",
   "banneretPause.status": "orchestration",
   "banneretPause.change": "orchestration",

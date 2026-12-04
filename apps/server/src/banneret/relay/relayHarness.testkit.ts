@@ -1,8 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - a real HTTP relay (the fake) behind a recording forwarder.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - a real HTTP relay (the fake) behind a recording forwarder.
 import * as NodeZlib from "node:zlib";
 import * as NodeHttp from "node:http";
 
 import { type FakeRelay, startFakeRelay } from "@t3tools/banneret-relay-fake";
+import {
+  CAPABILITIES_EXPIRES,
+  CAPABILITIES_PATH,
+  CAPABILITIES_REVISION,
+  CAPABILITIES_SIGNATURE,
+  CAPABILITIES_TTL_SECONDS,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 export interface Recorded {
@@ -29,19 +36,61 @@ export interface Forwarder {
   readonly requests: Recorded[];
   intercept: ((request: Recorded) => Interception | Promise<Interception> | undefined) | undefined;
   rewrite: ((request: Recorded, body: string) => string) | undefined;
+  rewriteSignedCapabilities: ((body: string) => string) | undefined;
+  /** Answers as a relay from before signing: no pin in approved polls, no capability proofs. */
+  unsigned: boolean;
   /** After the relay has answered: true loses the answer (the client's connection is cut). */
   drop: ((request: Recorded, body: string) => boolean) | undefined;
   readonly close: () => Promise<void>;
   readonly reopen: () => Promise<void>;
 }
 
-const startForwarder = async (target: string): Promise<Forwarder> => {
-  const targetUrl = new URL(target);
+export function signedCapability(
+  fake: FakeRelay,
+  request: Recorded,
+  body: string,
+  options: {
+    memberId: string;
+    etag: string;
+    revision: number;
+    expires?: number;
+    status?: 200 | 304;
+    requestSignature?: string;
+  },
+): Interception {
+  const status = options.status ?? 200;
+  return {
+    status,
+    body,
+    headers: fake.signCapabilities(
+      {
+        origin: `http://${request.headers.host}`,
+        device: String(request.headers["x-banneret-device"]),
+        memberId: options.memberId,
+        requestSignature:
+          options.requestSignature ?? String(request.headers["x-banneret-signature"]),
+        ifNoneMatch: String(request.headers["if-none-match"] ?? ""),
+        status,
+        etag: options.etag,
+        revision: String(options.revision),
+        expires: String(
+          options.expires ?? Math.floor(Date.now() / 1000) + CAPABILITIES_TTL_SECONDS,
+        ),
+      },
+      Buffer.from(body),
+    ),
+  };
+}
+
+const startForwarder = async (fake: FakeRelay): Promise<Forwarder> => {
+  const targetUrl = new URL(fake.url);
   const forwarder: Forwarder = {
     origin: "",
     requests: [],
     intercept: undefined,
     rewrite: undefined,
+    rewriteSignedCapabilities: undefined,
+    unsigned: false,
     drop: undefined,
     close: async () => undefined,
     reopen: async () => undefined,
@@ -95,8 +144,47 @@ const startForwarder = async (target: string): Promise<Forwarder> => {
               response.destroy();
               return;
             }
-            const edited = forwarder.rewrite?.(recorded, text) ?? text;
             const headers = { ...reply.headers };
+            const path = recorded.url.split("?", 1)[0];
+            if (forwarder.unsigned && path === CAPABILITIES_PATH) {
+              for (const name of [
+                CAPABILITIES_REVISION,
+                CAPABILITIES_EXPIRES,
+                CAPABILITIES_SIGNATURE,
+              ])
+                delete headers[name.toLowerCase()];
+            }
+            const unsigned =
+              forwarder.unsigned &&
+              reply.statusCode === 200 &&
+              (path === "/relay/v1/enroll/poll" || path === CAPABILITIES_PATH)
+                ? JSON.stringify(
+                    ((body) => {
+                      delete body.memberId;
+                      delete body.capabilitiesPublicKey;
+                      if (body.me) delete body.me.machineId;
+                      return body;
+                    })(JSON.parse(text)),
+                  )
+                : text;
+            const rewritten =
+              reply.statusCode === 200 &&
+              recorded.url === CAPABILITIES_PATH &&
+              recorded.headers.authorization &&
+              forwarder.rewriteSignedCapabilities
+                ? forwarder.rewriteSignedCapabilities(unsigned)
+                : unsigned;
+            const edited = forwarder.rewrite?.(recorded, rewritten) ?? rewritten;
+            if (rewritten !== unsigned) {
+              const signed = signedCapability(fake, recorded, rewritten, {
+                memberId: JSON.parse(text).me.id,
+                etag: String(headers.etag),
+                revision: Number(headers[CAPABILITIES_REVISION.toLowerCase()]),
+                expires: Number(headers[CAPABILITIES_EXPIRES.toLowerCase()]),
+              }).headers;
+              for (const [name, value] of Object.entries(signed ?? {}))
+                headers[name.toLowerCase()] = value;
+            }
             delete headers["content-length"];
             delete headers["transfer-encoding"];
             recorded.status = reply.statusCode ?? 502;
@@ -151,7 +239,7 @@ export const withFake = <A, E, R>(
         retryAfterMs: 20,
         ...options,
       });
-      const relay = await startForwarder(fake.url);
+      const relay = await startForwarder(fake);
       return { fake, relay };
     }),
     ({ fake, relay }) => Effect.promise(() => Promise.all([relay.close(), fake.close()])),

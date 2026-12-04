@@ -76,10 +76,7 @@ export function useWorkspaceRouteDecision(routed: RouteProject | null) {
         targetId = workspaceIdForThread(routed, project, workspaces, owners);
       } else if (draftOwner !== undefined) {
         targetId = effectiveWorkspaceId(draftOwner, workspaces);
-      } else if (
-        routed.source?.scratchWorkspaceId !== undefined ||
-        Object.hasOwn(owners, routed.environmentId)
-      ) {
+      } else if (Object.hasOwn(owners, routed.environmentId)) {
         targetId = workspaceIdForThread(routed, project, workspaces, owners);
       }
     }

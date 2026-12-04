@@ -156,6 +156,8 @@ export interface OlderPages<T> {
 
 export interface EnvironmentFeed {
   readonly approvalRequests?: boolean | undefined;
+  /** Present while the relay advertises company personas. */
+  readonly personas?: BanneretFeedState["personas"];
   readonly revision?: number;
   readonly approvalReceiptItems?: ReadonlyArray<BanneretFeedNeedsItem> | undefined;
   readonly disabledSections?: ReadonlyArray<string>;
@@ -474,6 +476,10 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     live: state.live,
     liveSince: state.since,
     approvalRequests: state.approvalRequests,
+    personas:
+      JSON.stringify(before?.personas) === JSON.stringify(state.personas)
+        ? before?.personas
+        : state.personas,
     revision: state.revision,
     ...((!state.joined || !state.approvalRequests) && { approvalReceiptItems: undefined }),
     chatRevision: state.chatRevision,

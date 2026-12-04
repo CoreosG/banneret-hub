@@ -1,0 +1,195 @@
+import { EnvironmentId, ThreadId, type MemoryRelayCopyView } from "@t3tools/contracts";
+import * as Redacted from "effect/Redacted";
+import { expect, it, vi } from "vite-plus/test";
+import { render } from "../../test/render";
+import { MemoryCopies } from "./MemoryCopies";
+import {
+  expectClickable,
+  expectNoOverlap,
+  expectNoPageScroll,
+  expectUnclipped,
+  forEachViewport,
+} from "./test/viewports";
+import "~/index.css";
+
+const respond = vi.hoisted(() => vi.fn());
+vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
+  const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    ...original,
+    createEnvironmentRpcCommand: (
+      ...args: Parameters<typeof original.createEnvironmentRpcCommand>
+    ) =>
+      args[1].tag.startsWith("memory.")
+        ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
+        : original.createEnvironmentRpcCommand(...args),
+    runAtomCommand: respond,
+  };
+});
+
+const PHRASE = "k7m2x-9q4ab-cdefg-hjk23-mnp45-rstuv";
+const ref = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("orchestrator") };
+
+/** The Hub side of `memory.relayCopy`, in the states the server returns. */
+function hub(start: MemoryRelayCopyView["state"]) {
+  let state = start;
+  const calls: Record<string, unknown>[] = [];
+  respond.mockImplementation(async (_registry, { tag }, { input }) => {
+    if (tag === "memory.repoSetting")
+      return { _tag: "Success", value: { url: "", projects: false, enterprise: true, status: "" } };
+    if (tag !== "memory.relayCopy") return { _tag: "Success", value: null };
+    calls.push(input);
+    const view = (extra: Partial<MemoryRelayCopyView> = {}) => ({
+      _tag: "Success",
+      value: { state, status: state === "active" ? "Up to date." : "", ...extra },
+    });
+    switch (input.action) {
+      case "setup":
+        return view({ pendingId: "setup-1", phrase: Redacted.make(PHRASE) });
+      case "confirm":
+        state = "active";
+        return view();
+      case "unlock":
+        return Redacted.value(input.phrase) === PHRASE
+          ? view({
+              pendingId: "restore-1",
+              preview: { restore: 3, same: 1, review: 2, upload: 0, unreadable: 0 },
+            })
+          : view({ error: "This recovery phrase does not open the relay copy." });
+      case "restore":
+        state = "active";
+        return view();
+      case "pause":
+        state = "paused";
+        return view();
+      default:
+        return view();
+    }
+  });
+  return calls;
+}
+
+const storageHolds = (text: string) =>
+  [localStorage, sessionStorage].some((storage) =>
+    Object.keys(storage).some((key) => (storage.getItem(key) ?? "").includes(text)),
+  );
+
+it("sets up a relay copy only after the phrase is acknowledged, and keeps no copy of it", async () => {
+  const calls = hub("off");
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await screen.getByRole("button", { name: "Set up relay copy" }).click();
+  await expect.element(screen.getByTestId("recovery-phrase")).toHaveTextContent(PHRASE);
+  const enable = screen.getByRole("button", { name: "Enable encrypted copy" });
+  await expect.element(enable).toBeDisabled();
+  await screen.getByRole("checkbox").click();
+  await enable.click();
+  await expect.element(screen.getByTestId("recovery-phrase")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Up to date.", { exact: false })).toBeVisible();
+  expect(calls.at(-1)).toEqual({
+    threadId: ref.threadId,
+    action: "confirm",
+    pendingId: "setup-1",
+    acknowledged: true,
+  });
+  expect(document.body.textContent).not.toContain(PHRASE);
+  expect(storageHolds(PHRASE)).toBe(false);
+  await screen.getByRole("button", { name: "Turn off" }).click();
+  await expect.element(screen.getByRole("button", { name: "Remove relay copy…" })).toBeVisible();
+});
+
+it("restores through a preview and sends the phrase only as a redacted value", async () => {
+  const calls = hub("off");
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await screen.getByRole("button", { name: "Restore copy" }).click();
+  const field = screen.getByRole("textbox", { name: "Recovery phrase" });
+  await field.fill("wrong words");
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  await expect
+    .element(screen.getByText("This recovery phrase does not open the relay copy."))
+    .toBeVisible();
+  await field.fill(PHRASE + "  ");
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  // The dialog is portalled outside the render container.
+  const preview = () => document.querySelector('[data-testid="restore-preview"]')?.textContent;
+  await expect.poll(preview).toContain("3 notes to restore");
+  expect(preview()).toContain("2 notes that differ go to memory review");
+  const unlock = calls.find((call) => call.action === "unlock" && call.phrase);
+  expect(Redacted.isRedacted(unlock?.phrase)).toBe(true);
+  expect(JSON.stringify(calls)).not.toContain(PHRASE);
+  await screen.getByRole("button", { name: "Restore notes" }).click();
+  await expect.poll(preview).toBeUndefined();
+  expect(calls.at(-1)).toMatchObject({ action: "restore", pendingId: "restore-1" });
+  expect(storageHolds(PHRASE)).toBe(false);
+});
+
+it("offers no relay copy or restore when the company relay does not", async () => {
+  hub("unavailable");
+  await using screen = await render(<MemoryCopies {...ref} />);
+  await expect.element(screen.getByText("Private Git repository")).toBeVisible();
+  await expect.element(screen.getByText("Unencrypted")).toBeVisible();
+  expect(screen.getByText("Company relay").elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Restore copy" }).elements()).toHaveLength(0);
+});
+
+const frame = (child: React.ReactNode) => (
+  <div className="flex h-dvh overflow-hidden bg-background text-foreground">
+    <aside className="w-56 shrink-0 border-r p-4">Settings</aside>
+    <main className="min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+      <div className="mx-auto max-w-3xl p-4">{child}</div>
+    </main>
+  </div>
+);
+
+forEachViewport("Memory copy destinations", async (at) => {
+  hub("active");
+  await using screen = await render(frame(<MemoryCopies {...ref} />));
+  const sync = screen.getByRole("button", { name: "Sync now" });
+  await expect.element(sync).toBeVisible();
+  const parts = {
+    relay: screen.getByRole("heading", { name: "Company relay" }).element(),
+    sync: sync.element(),
+    off: screen.getByRole("button", { name: "Turn off" }).element(),
+    git: screen.getByRole("heading", { name: "Private Git repository" }).element(),
+    repository: screen.getByRole("textbox", { name: "Private GitHub repository" }).element(),
+  };
+  expectNoOverlap(parts);
+  for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label, "x");
+  expectClickable(parts.sync, "Sync now");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
+forEachViewport("Recovery phrase setup", async (at) => {
+  hub("off");
+  await using screen = await render(frame(<MemoryCopies {...ref} />));
+  await screen.getByRole("button", { name: "Set up relay copy" }).click();
+  const phrase = screen.getByTestId("recovery-phrase");
+  await expect.element(phrase).toBeVisible();
+  const parts = {
+    phrase: phrase.element(),
+    saved: screen.getByRole("checkbox").element(),
+    enable: screen.getByRole("button", { name: "Enable encrypted copy" }).element(),
+  };
+  expectNoOverlap(parts);
+  for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label);
+  await at.screenshot();
+});
+
+forEachViewport("Restore preview", async (at) => {
+  hub("off");
+  await using screen = await render(frame(<MemoryCopies {...ref} />));
+  await screen.getByRole("button", { name: "Restore copy" }).click();
+  await screen.getByRole("textbox", { name: "Recovery phrase" }).fill(PHRASE);
+  await screen.getByRole("button", { name: "Unlock copy" }).click();
+  const preview = screen.getByTestId("restore-preview");
+  await expect.element(preview).toBeVisible();
+  const parts = {
+    preview: preview.element(),
+    restore: screen.getByRole("button", { name: "Restore notes" }).element(),
+  };
+  expectNoOverlap(parts);
+  for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label);
+  expectClickable(parts.restore, "Restore notes");
+  await at.screenshot();
+});

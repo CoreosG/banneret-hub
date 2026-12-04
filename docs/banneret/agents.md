@@ -418,7 +418,9 @@ The recipient can decline or go through **Take**. A named-person auto-accept rul
 
 Open the thread's tool settings to choose **None**, **Read** or **Read + write** for each source. The Hub checks the current level on each call. Between turns, calls are parked. Shell and file permissions follow the thread's own permission mode.
 
-When a Hub write needs your approval, inspect the tool, destination and arguments on the card. **Approve once** runs that stored call after another permission check. Refuse with a reason to tell the agent why. When offered, **Always allow** applies to that tool for the agent. Sensitive calls and agent answer turns require individual decisions. Pending calls expire when the turn ends or after 24 hours. If a restart interrupts a write, its outcome is unknown. Check the destination before trying again.
+When a Hub write needs your approval, inspect the tool, destination and arguments on the card. A thread move or copy shows where the thread goes instead. **Approve once** runs that stored call after another permission check. **Deny** refuses it; add a reason to tell the agent why. When offered, **Always allow** applies to that tool for the agent. Sensitive calls and agent answer turns require individual decisions.
+
+The composer's **Workspace & relay** chip sets each thread to **Ask first** (the default) or **Allow**. Allow runs workspace moves and other Hub writes that are not sensitive without a card, in turns you started or that your own agent threads started. Sensitive tools, review threads and turns that other people or their agents started still ask. Settings → Banneret holds the default for new threads; delegated and linked threads start on Ask first. A company can lock Allow off for its workspace. Pending calls expire when the turn ends or after 24 hours. If a restart interrupts a write, its outcome is unknown. Check the destination before trying again.
 
 ### Reviewing a pull request
 
@@ -549,6 +551,15 @@ Enterprise workspaces copy personal notes by default. You can include project no
 your company allows Git copies. Review conflicting edits in the card before syncing
 your choice. Clear the saved URL to stop future copies. Existing Git history stays in
 the repository.
+
+If your company relay offers it, **Memory copies** in the same place also lists **Company
+relay**. Choose **Set up relay copy** and save the recovery phrase it shows: Hub encrypts
+your personal notes on this machine before they reach the relay, and never keeps the phrase.
+Without the phrase and an unlocked machine, the copy cannot be restored. On another
+machine, choose **Restore copy**, enter the phrase and check the preview before restoring.
+Notes already on that machine are never replaced; differing ones wait for your review.
+**Turn off** pauses copying. **Remove relay copy** deletes the notes from the relay; relay
+backups may keep encrypted copies until they expire.
 
 To enable rule reminders, open **Memory preferences** for an orchestrator, select
 a configured text generator, enter its model ID and enable **Rule reminders**.

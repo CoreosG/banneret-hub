@@ -79,6 +79,8 @@ const reviewNote = Schema.Struct({
   ),
   previousSkill: Schema.optional(Schema.String),
   alternative: Schema.optional(Schema.String),
+  /** Where `alternative` came from: the relay copy, or the Git copy when absent. */
+  alternativeSource: Schema.optional(Schema.Literal("relay")),
   key: Schema.String,
   text: Schema.String,
   kind: Schema.String,
@@ -209,6 +211,50 @@ export function providerHandoffEnds(
     : { from, to, resumed: item.strategy === "delta_since_target_last_seen" };
 }
 
+const relayCopyCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const relayCopyView = Schema.Struct({
+  state: Schema.Literals(["unavailable", "off", "active", "paused"]),
+  status: Schema.String,
+  error: Schema.optional(Schema.String),
+  /** A setup or restore step waiting for the person. */
+  pendingId: Schema.optional(Schema.String),
+  /** Shown once at setup. The Hub never stores it. */
+  phrase: Schema.optional(Schema.RedactedFromValue(Schema.String)),
+  preview: Schema.optional(
+    Schema.Struct({
+      restore: relayCopyCount,
+      same: relayCopyCount,
+      review: relayCopyCount,
+      upload: relayCopyCount,
+      unreadable: relayCopyCount,
+    }),
+  ),
+});
+export type MemoryRelayCopyView = typeof relayCopyView.Type;
+const relayCopyInput = Schema.Union([
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literals(["read", "setup", "sync", "pause", "resume", "remove"]),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literals(["cancel", "restore"]),
+    pendingId: bounded(64),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literal("confirm"),
+    pendingId: bounded(64),
+    acknowledged: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literal("unlock"),
+    phrase: Schema.RedactedFromValue(bounded(512)),
+  }),
+]);
+export type MemoryRelayCopyInput = typeof relayCopyInput.Type;
+
 export const MEMORY_RPCS = [
   Rpc.make("memory.workflow", {
     payload: Schema.Struct({
@@ -257,6 +303,7 @@ export const MEMORY_RPCS = [
     success: Schema.String,
     error,
   }),
+  Rpc.make("memory.relayCopy", { payload: relayCopyInput, success: relayCopyView, error }),
   Rpc.make("memory.preferences", {
     payload: Schema.Struct({ threadId: ThreadId }),
     success: preferences,
@@ -414,6 +461,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.workflow": AuthSettingsWriteScope,
   "memory.workflowNeeds": AuthSettingsWriteScope,
   "memory.sync": AuthSettingsWriteScope,
+  "memory.relayCopy": AuthSettingsWriteScope,
   "memory.configure": AuthSettingsWriteScope,
   "memory.preferences": AuthSettingsWriteScope,
   "memory.confirmProposals": AuthSettingsWriteScope,
@@ -441,6 +489,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.workflow": "leases",
   "memory.workflowNeeds": "leases",
   "memory.sync": "leases",
+  "memory.relayCopy": "leases",
   "memory.configure": "leases",
   "memory.preferences": "leases",
   "memory.confirmProposals": "leases",

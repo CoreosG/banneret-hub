@@ -1,3 +1,4 @@
+import { WorkspaceRelayDefault } from "./composerAccess";
 import { details, groups, labels, type FeatureRow } from "./featureRows";
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
 import { useAtomValue } from "@effect/atom-react";
@@ -288,6 +289,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
           );
         })}
       </SettingsSection>
+      <WorkspaceRelayDefault environmentId={environmentId} />
     </>
   );
 }

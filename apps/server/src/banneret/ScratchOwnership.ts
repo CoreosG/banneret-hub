@@ -4,7 +4,6 @@ import {
   type ThreadId,
   scratchThreadWorkspaceId,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -25,7 +24,6 @@ class ScratchOwnerConflict extends Schema.TaggedError<ScratchOwnerConflict>()(
 ) {}
 const lock = Semaphore.makeUnsafe(1);
 const cache = new Map<string, ScratchOwners>();
-const pendingQuarantine = new Map<string, string>();
 const subscribers = new Map<string, Set<Queue.Queue<void>>>();
 const location = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -37,13 +35,6 @@ const write = Effect.fn(function* (owners: ScratchOwners) {
   const { dir, file } = yield* location;
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
-  const quarantine = pendingQuarantine.get(file);
-  if (quarantine !== undefined) {
-    yield* fs
-      .rename(file, quarantine)
-      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
-    pendingQuarantine.delete(file);
-  }
   yield* fs.writeFileString(file + ".new", yield* Schema.encodeEffect(json)(owners));
   yield* fs.rename(file + ".new", file);
   cache.set(file, owners);
@@ -58,20 +49,13 @@ const readOrSeed = Effect.gen(function* () {
   const fileOwners = yield* fs.readFileString(file).pipe(
     Effect.flatMap(Schema.decodeEffect(json)),
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-    Effect.catch((error) =>
-      Effect.gen(function* () {
-        const timestamp = yield* Clock.currentTimeMillis;
-        const quarantine = `${file}.corrupt-${timestamp}`;
-        yield* fs.rename(file, quarantine).pipe(
-          Effect.catch(() =>
-            Effect.sync(() => {
-              pendingQuarantine.set(file, quarantine);
-            }),
-          ),
-        );
-        yield* Effect.logWarning("Could not read scratch ownership; using Personal.", error);
-        return {} as ScratchOwners;
-      }),
+    // An unreadable file leaves every No project thread's workspace unknown, so reads fail until it
+    // is repaired. Removing it instead would put every No project thread in Personal.
+    Effect.tapError((error) =>
+      Effect.logWarning(
+        `Could not read scratch ownership at ${file}; No project threads stay closed.`,
+        error,
+      ),
     ),
   );
   if (fileOwners !== undefined) {
@@ -116,6 +100,26 @@ export const recordScratchOwner = (threadId: ThreadId, workspaceId: string, requ
       // Personal uses the empty sidecar entry, but checks for another reservation above.
       if (workspaceId === "personal") return;
       yield* write({ ...owners, [threadId]: workspaceId });
+    }),
+  );
+
+/** An explicit Personal owner supersedes an older named owner carried in the shell. */
+export const moveScratchOwner = (threadId: ThreadId, workspaceId: string) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* readOrSeed;
+      yield* write({ ...current, [threadId]: workspaceId });
+    }),
+  );
+
+export const clearScratchOwner = (threadId: ThreadId) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const current = yield* readOrSeed;
+      if (!Object.hasOwn(current, threadId)) return;
+      const owners = { ...current };
+      delete owners[threadId];
+      yield* write(owners);
     }),
   );
 

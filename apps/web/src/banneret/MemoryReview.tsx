@@ -114,7 +114,10 @@ export function MemoryReview({
         </p>
       )}
       {note.alternative && (
-        <p className="whitespace-pre-wrap">Repository text: {note.alternative}</p>
+        <p className="whitespace-pre-wrap">
+          {note.alternativeSource === "relay" ? "Relay copy text" : "Repository text"}:{" "}
+          {note.alternative}
+        </p>
       )}
       {disputed && (
         <p>
@@ -165,7 +168,9 @@ export function MemoryReview({
                 )}
               {note.alternative &&
                 button(
-                  "Use repository text",
+                  note.alternativeSource === "relay"
+                    ? "Use relay copy text"
+                    : "Use repository text",
                   () => void save({ kind: "editConfirm", text: note.alternative! }),
                 )}
               {disputed && button("Keep", () => void save({ kind: "keep" }))}
@@ -391,13 +396,12 @@ export function useMemoryProposalReview(scope: string, send: ProposalAction) {
       if (receipt.expiresAt > Date.now())
         setUndo((items) => [...items, { ...receipt, scope, count: notes.length }]);
     },
-    async restore(id: string) {
-      try {
-        await send({ confirmationId: id });
-        setResolved((current) => new Map([...current].filter(([, receipt]) => receipt !== id)));
-      } finally {
-        setUndo((items) => items.filter((item) => item.id !== id));
-      }
+    restore(id: string) {
+      return send({ confirmationId: id })
+        .then(() =>
+          setResolved((current) => new Map([...current].filter(([, receipt]) => receipt !== id))),
+        )
+        .finally(() => setUndo((items) => items.filter((item) => item.id !== id)));
     },
   };
 }

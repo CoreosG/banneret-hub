@@ -67,11 +67,11 @@ All under `/relay/v1`.
    pairing is `expired` with reason `approval_expired`. [Orchestrator]
 6. The Hub polls `POST /enroll/poll`, no sooner than `retryAfterMs`. `expiresAt` is the deadline of the current
    state (the code while `pending`, the approval while `awaiting_approval`). Once the pairing is `approved`:
-   - every poll returns `machineId` and a **fresh token** until a token is used, meaning the relay authenticates
+   - every poll returns `machineId`, `memberId` and `capabilitiesPublicKey`. It also returns a **fresh token** until a token is used, meaning the relay authenticates
      a signed call made with it;
    - each fresh token replaces the one before it, so only the latest one works; an older one is refused with
      401 `unauthenticated`;
-   - after the first call the relay authenticates, or once the machine is revoked, polls still answer `approved` with `machineId`, but without
+   - after the first call the relay authenticates, or once the machine is revoked, polls still answer `approved` with the same machine, member and key, but without
      `token`.
 
    So a lost poll reply costs nothing: the Hub polls again. **Hub rule:** if the token is refused with 401
@@ -1160,7 +1160,8 @@ The default hold timeout is 60 seconds. When `showUsage` is enabled, heartbeat a
 include the holder's reported integer `usagePercent` from 0 to 100. Otherwise both views omit it.
 A queue read by the holder admits eligible buffered requests in arrival order. The requester-role policy can require
 approval, leave a request for the persona to judge, or accept automatically. An empty policy requires human approval.
-Approval appears in Needs you as a neutral review question. A pending decision is atomic and first wins. A second
+Approval appears in Needs you as a neutral review question. Its `review_question` Needs item carries the persona
+request's id in `personaRequestId`; the item's own `id` is not that id, and a Hub matches on `personaRequestId` only. A pending decision is atomic and first wins. A second
 decision returns `409 persona_decision_closed`. Accepted work can be completed by posting a report. On release,
 unfinished accepted work is queued for the next holder and retains the approval that authorized it.
 
@@ -1230,6 +1231,89 @@ thread when the environment is its own, and otherwise says which machine holds i
   to refetch. The `GET /capabilities` `ETag` is the same value in double quotes: `capabilitiesVersion` `c-7f3a`
   is `ETag: "c-7f3a"`. [Orchestrator]
 
+### Authenticating the enrolled response
+
+The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesPublicKey`, the standard
+padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
+The relay holds the private key separately from device credentials and keeps it across restarts. A token
+reissue repeats the key and member ID; while setup has not finished, the latest approved poll's pair
+replaces an earlier one (or removes it, which a replacement of a pinned join refuses; see Rollout 3). The loopback fake uses HTTP for testing.
+
+**Rollout.** Signing is turned on per enrolment, in this order:
+
+1. **Unsigned relays keep working.** An approved poll with neither `memberId` nor `capabilitiesPublicKey`
+   enrols the machine *unpinned*, and joins saved before signing load as unpinned. An unpinned
+   enrolment reads capabilities over HTTPS from its enrolled origin with redirects refused, exactly as
+   before. An approved poll with only one of the two fields, or a malformed key, ends the join with
+   `invalid_capabilities`.
+2. **Pinned from the first verified answer.** A keyed approval is only an offer until setup reads
+   capabilities. The Hub saves the key, member ID, first accepted revision and ETag, and the policy they
+   carried in one write, when the first signed answer verifies. From then on every enrolled 200 and 304
+   must verify. A capabilities answer can never add, change or remove a pin, so an unpinned enrolment
+   becomes pinned only through a new approval. While the first answer fails verification, the Hub stays in
+   setup and offers Join again and Forget.
+3. **Key rotation or loss is a replacement approval.** Provision the new key, then have each affected
+   machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
+   while the replacement is approved and set up, and after a cancelled or refused replacement until the
+   person forgets the join. That covers feature locks, the pool rule and the automatic-work hold of a
+   join in repair. The new pin replaces it only when its first answer verifies. A replacement of a
+   pinned join requires signing: an approval (or token reissue) without a key stays in setup as
+   `invalid_capabilities` and keeps the hold, and never enrols the machine unpinned. Only Join again
+   with a keyed approval, or forgetting the join, ends that.
+
+**Unsigned refusals on a pinned enrolment.** HTTP errors are not signed. So a 401 `token_revoked` sent to
+a pinned enrolment, or to a replacement of one that is still in setup, never deletes the machine key,
+token or kept policy. The Hub shows the machine as refused. While the Hub shows a set-up machine as
+refused, for any reason, it sends no data: no facts, activity, usage, chat, memory or other calls. The
+only calls are a body-free signed `GET /relay/v1/capabilities`, repeated on a backoff at most a minute
+apart (in setup too), and the person's own Leave (`DELETE /relay/v1/machines/{id}`). The Hub checks the
+refusal right before each call goes out, retries included, so a call that was waiting when the refusal
+arrived is not sent. Data calls resume only once that read returns a full answer that decodes as enrolled
+capabilities and, on a pinned enrolment, verifies; a 304 or a body that does not decode keeps the machine
+refused. The refused state is kept in memory, so after a restart the first heartbeat
+is sent before the relay can refuse again. A person confirms a real revocation by forgetting the machine
+or joining again. Unpinned enrolments still move to revoked on `token_revoked`.
+
+Every enrolled 200 and 304 supplies a strong `ETag` and these headers:
+
+| Header | Value |
+|---|---|
+| `X-Banneret-Capabilities-Revision` | Positive decimal integer, without leading zeros, at most 9007199254740991 |
+| `X-Banneret-Capabilities-Expires` | Unix seconds in decimal, without leading zeros, issued as relay time rounded down plus 60 seconds |
+| `X-Banneret-Capabilities-Signature` | Standard padded base64 of an Ed25519 signature |
+
+Ed25519 signs the UTF-8 bytes of the following fields in this order, each followed by one LF (0x0A).
+The body follows the final LF directly, with no added terminator.
+
+1. Literal `relay/v1/capabilities/response`
+2. Enrolled origin, canonical URL origin including any non-default port
+3. Approved device ID
+4. Approved member ID
+5. The request's `X-Banneret-Signature` value, binding the response to the method, target, request counter and timestamp
+6. The request's `If-None-Match` value after HTTP field whitespace is stripped, or the empty string
+7. HTTP status in decimal
+8. The quoted ETag
+9. The revision header value
+10. The expiry header value
+
+The body bytes are the exact HTTP representation after content decoding, before JSON parsing. The signer
+serializes JSON once, signs those bytes and sends them. A 304 has zero body bytes. The relay signs each
+answer for its request, serves it with `Cache-Control: no-store`, and returns 304 only for an exact match
+on a single strong ETag. Anonymous discovery has no signature and carries no policy.
+
+The revision is monotonic for each enrolment. Increase it whenever the member's document changes, including
+role and permission changes or when locks are set or cleared. Keep it across relay restarts and do not roll
+it back on a restore. The same revision always identifies the same ETag and representation. The Hub rejects
+an expired answer, an expiry more than 90 seconds in the future, a mismatched member or device, a lower
+revision, or a different ETag at the same revision. It persists the last accepted revision and ETag with the
+enrolment. A signed 304 must match both the accepted revision and the ETag sent with the request. It leaves
+the accepted policy in force.
+
+For a pinned enrolment, a missing or invalid proof keeps the last accepted policy and shows a verification
+failure. A keyed initial setup does not configure the workspace until it has a verified document. On a refresh failure, consumers with no
+verified policy available withhold the relay-provided configuration. Response expiry limits acceptance of
+new reads, including 304s. It does not discard the last accepted policy.
+
 ## Workflow document
 
 `workflow` is the company's policy in one document, served inline in the enrolled capabilities response. It is not a
@@ -1255,16 +1339,19 @@ The object maps stable workspace feature IDs to `{ "enabled": true }` or `{ "ena
 validates that each lock has a boolean value, and sends them only to an authenticated enrolled machine.
 Requests made by clients cannot set these values.
 
+`workspaceRelayAllow` is a lock-only ID with no member switch. Locked off, every thread of the workspace stays
+on the composer's Workspace & relay **Ask first**: each Hub write waits for an exact-call approval. Locked on, or
+absent, the member may choose **Allow**. A relay accepts it like any other feature ID.
+
 Clients ignore unknown feature IDs. A relay that has never advertised support supplies no locks.
 An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
 a missing or false flag after support is known, or a malformed policy leaves the last valid policy
 in force for that enrolment and member. A capabilities response may include an RFC 3339 UTC
-`expiresAt`. An expired response cannot set or clear locks. If the relay advertises support without a
+`expiresAt`. A pinned enrolment rejects the whole response at or after this timestamp, even if its signature is still fresh; an
+unpinned one only stops an expired response from setting or clearing locks. If the relay advertises support without a
 valid policy for the current member, the Hub suspends workspace features until it reads one.
 
-The machine signs its request. For capabilities, the Hub relies on HTTPS to the enrolled origin
-and refuses redirects. The loopback fake can use HTTP for testing. The Hub makes capabilities
-requests without using the HTTP cache. A 304 retains the current policy.
+The Hub refuses redirects, bypasses the HTTP cache, and, once pinned, [verifies each enrolled response](#authenticating-the-enrolled-response) before applying locks.
 
 A lock set to on takes precedence over the member's choice. Scope, access checks, prerequisites and separate
 opt-ins still apply. A lock set to off stops new use of the feature. Safety controls and limits still apply
@@ -1272,7 +1359,7 @@ to work already running. A relay that serves a locked feature refuses new member
 `403 feature_unavailable`. Enrolment, the capabilities and event feeds, and safety recovery stay reachable.
 
 Changing locks changes `capabilitiesVersion` and the capabilities `ETag`, and sends `capabilities.changed`.
-An enrolled conditional GET with the current ETag returns 304.
+An enrolled conditional GET with the current ETag returns a signed 304.
 
 ## Open sets
 
@@ -1469,8 +1556,11 @@ receipts. A match returns HTTP 400 with
 the matched content out of storage, logs and events. Send edited content as a fresh signed request.
 
 When signed chat capabilities advertise `secret_scan`, `chat.secretPatternVersion` identifies the effective
-list. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
-version. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
+list and `chat.secretPatternDigest` binds it: `sha256:` plus the lowercase hex SHA-256 of the exact body bytes
+that `GET /relay/v1/chat/secret-patterns` returns for that version, after content decoding. The relay serves byte-identical output
+for a version. Signed `GET /relay/v1/chat/secret-patterns` takes no body and returns `{version, patterns}` with the same
+version. A pinned Hub refuses a published list without a digest. It installs a fetched document only when its
+bytes match. On a mismatch it keeps the list it had installed, and with none installed it refuses chat writes. Each item has a distinct `id`, a `pattern` (an RE2 expression) and `ignoreCase`. The array can be
 empty. Clients treat the version as opaque and fetch the list again when it changes. Public capabilities omit
 the version. An enrolled caller gets HTTP 404 when discovery is off.
 

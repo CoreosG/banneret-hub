@@ -2044,7 +2044,7 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
-        ...(yield* BanneretRpc.handlers(currentSessionId, serverAuth)),
+        ...(yield* BanneretRpc.handlers(currentSession, serverAuth)),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),

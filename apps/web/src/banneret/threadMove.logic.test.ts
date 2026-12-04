@@ -53,7 +53,15 @@ it("groups projects by workspace within each machine and preserves archived proj
         ["Guild", ["Zebra"]],
       ],
     ],
-    ["Studio", false, undefined, [["Guild", ["Remote app"]]]],
+    [
+      "Studio",
+      false,
+      undefined,
+      [
+        ["Personal", []],
+        ["Guild", ["Remote app"]],
+      ],
+    ],
   ]);
 });
 

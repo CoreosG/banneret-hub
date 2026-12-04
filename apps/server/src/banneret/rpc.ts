@@ -1,5 +1,5 @@
 export { makeScratchLaunch } from "./scratchCreation.ts";
-import { setupSyncMethod, type AuthSessionId, type SetupSyncInput } from "@t3tools/contracts";
+import { setupSyncMethod, type SetupSyncInput } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -7,6 +7,7 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretFeatures from "./Features.ts";
+import * as WorkspaceRelay from "./plugins/workspaceRelay.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
@@ -21,7 +22,7 @@ import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
 export const handlers = Effect.fnUntraced(function* (
-  currentSessionId: AuthSessionId,
+  session: EnvironmentAuth.AuthenticatedSession,
   serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) {
   return {
@@ -36,13 +37,14 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers,
     ...BanneretFeatures.rpcHandlers,
+    ...WorkspaceRelay.rpcHandlers,
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
     ...WorktreeJanitor.rpcHandlers,
-    ...ThreadMove.rpcHandlers,
+    ...ThreadMove.rpcHandlers(session),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
-    ...LeaseService.sessionHandlers(currentSessionId, serverAuth),
+    ...LeaseService.sessionHandlers(session, serverAuth),
   };
 });
 

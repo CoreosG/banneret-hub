@@ -4,6 +4,12 @@
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 
+A workspace's project claims merge by claim key. Each claim records its own update time and removal marker.
+Editing workspace metadata or assigning a different folder preserves the times of untouched claims.
+The newest live claim wins a key, with workspace id breaking ties. A path and a repository that resolve to
+different owners make the project ambiguous for server-side membership checks.
+[packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
+
 ## What it is
 
 A **workspace** is a named scope over the projects a person already has. The sidebar, threads, drafts and the
@@ -99,7 +105,7 @@ Rules:
 - A machine that does not answer within 10 seconds counts as empty and never blocks the switcher
   [workspacesStore.ts:33-47].
 - A project belongs to at most one workspace. Assigning projects removes them from every other workspace
-  [workspaces.logic.ts:135-157]. When two copies disagree, the newest workspace keeps the project
+  [workspaces.logic.ts:135-157]. When two claims for a key disagree, the newest claim keeps the project
   [workspaces.logic.ts:38-57].
 - Deleting a workspace leaves a tombstone; its projects go back to Personal [workspaces.logic.ts:159-162].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
@@ -178,8 +184,13 @@ A pairing is stored in the relay database (`relay_pairings`). Its state is persi
    until a signed call with a token succeeds; each fresh token replaces the last [store/relay.go:462-488;
    enrolment/enrol.go:193-205]. The relay stores only the SHA-256 digest of a token [enrolment/enrol.go:54-61;
    signed.go:75-78].
-8. The Hub stores the token, then makes its first signed calls: `GET /relay/v1/capabilities` for `me`. It then
-   writes the Enterprise workspace and moves to `configured` [Enrolment.ts:1070-1112, 630-649].
+8. The Hub stores the token and the capabilities key and member ID the same poll offers, then reads
+   `GET /relay/v1/capabilities`. It writes the Enterprise workspace and moves to `configured` once the answer
+   is accepted. With a key, it must verify and match the member and device; the pin is saved only then,
+   together with that answer's revision and policy. A poll without a key enrols unpinned (HTTPS only).
+   Joining again replaces a join whose answers stopped verifying, keeping its locks and pool rule until
+   the replacement is set up.
+   [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 9. While `configured`, the Hub sends `POST /facts` every 30 s and refetches capabilities when
    `capabilitiesVersion` changes [Enrolment.ts:1175-1210, 322-325].
 
@@ -213,12 +224,16 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 | `approved`                                                                | capabilities call succeeds                        | `configured`                                           |
 | `approved`                                                                | 401 `unauthenticated`, then poll returns a token  | `approved`, new token                                  |
 | `approved`                                                                | person forgets the machine                        | `none`, `forgotten` (still listed on the relay)        |
-| `approved`, `configured`                                                  | 401 `token_revoked`                               | `revoked`                                              |
+| `approved`, `configured` (unpinned)                                       | 401 `token_revoked`                               | `revoked`                                              |
+| `configured` pinned, or `approved` replacing a pinned join                | 401 `token_revoked` (unsigned)                    | unchanged, health `refused`; secrets and hold kept     |
+| `configured` with health `refused`                                        | heartbeat                                         | body-free capabilities check only; no data sent        |
+| `approved` replacing a pinned join                                        | approval or reissue without a key                 | unchanged, health `invalid_capabilities`; hold kept    |
 | `configured`                                                              | Key or token missing at startup                   | `none`, `key_lost` or `token_lost`, with recovery hold |
 | `configured`                                                              | Leave, relay confirms                             | `none`, `left`; workspace tombstoned                   |
 | `configured`                                                              | Leave, relay replies 404 or 401 `unauthenticated` | `none`, `unknown_machine`                              |
 | `configured` (relay unreachable)                                          | Forget                                            | `none`, `forgotten`; the relay still lists the machine |
 | `none`, `revoked`, `configured` with health `refused` / `unknown_machine` | Join again                                        | `requested` with a new key                             |
+| `approved` with health `refused` / `invalid_capabilities`                 | Join again                                        | `requested` with a new key, hold kept                  |
 
 - Writes go secrets first, then the state file; removals go state file first. Start-up deletes secrets no state
   matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].

@@ -11,6 +11,7 @@ machine and usage, secrets and privacy, and the relay itself.
 
 - **Tool levels** limit what a thread may call through the Hub: none, read, or read and write.
 - **Exact-call approvals** hold every Hub write until the person approves that one stored call.
+  **Workspace & relay** lets a person skip that card per thread; a company can lock it off.
 - **Answer turns** run read-only by default when an agent answers another person's agent.
 - **Pause** stops new automatic work on a machine; **Stop all** also interrupts running turns.
 - **Read guards** keep chat text away from agents that may not read it, including through Needs you.
@@ -39,6 +40,7 @@ limits and the secret scans are in [safety-limits.md](safety-limits.md).
 | Pause                               | app server `Pause.ts`, `PauseStore.ts`, `agents/pause.ts`                                         | The per-machine switch, the held-message queue, Stop and Stop all                                              |
 | Needs guard and answer mask         | app server `agents/handlers.ts:60-100, 587-588`                                                   | Filters what `banneret_needs` returns to agents; masks tokens in ask answers                                   |
 | Header controls                     | web `ThreadToolLevels.tsx`, `Pause.tsx`, `CallApprovals.tsx`, `chat/ThreadHeader.tsx`             | **Tool access** dialog, **Pause new work** / **Stop all**, approval cards                                      |
+| Workspace & relay                   | app server `plugins/workspaceRelay.ts`; web `banneret/composerAccess.tsx`                         | The per-thread value, its default and company lock; the check at the hold; the composer chip                   |
 | Personal and company wake pause     | Relay-v1 chat settings and pause endpoints                                                        | Personal `agentsPaused`, optional `companyPaused`, and `chat.pause.changed`                                    |
 | Relay limits                        | relay `internal/hub/chat/store.go:291-307`, `chat/handles.go:315-350`, `chat/asks.go:77-103`      | Posting rates, hop cap, pair budget, ask limits                                                                |
 | Permission modes and managed policy | T3 Code (upstream); docs `docs/user/permission-modes.md`, `docs/user/managed-policy.md`           | The CLI's approval mode per thread; machine-wide caps                                                          |
@@ -131,11 +133,57 @@ own message: created by the user, not sent by another thread, not a linked or de
 `Only a turn started by its owner can save an always-allow rule.` [CallApprovals.tsx:83-84]. So an answer turn
 never offers it.
 
+### Workspace & relay
+
+A person-level loosening of the exact-call approval, which a company can lock
+([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
+
+- **Where.** A composer chip after the model picker and the code **Permissions** chip, with two values:
+  **Ask first** (the default) and **Allow**. It stays visible at its default. It collapses with the
+  Permissions chip: labels, then icons with a tooltip, then both inside the **⋯** menu. It has no shortcut.
+  Settings → Banneret holds the default for new threads.
+- **What Allow does.** A built-in `banneret_*` write that is not sensitive runs without a card: a workspace
+  move or copy, or a relay write. The call is stored as running with no actor, like a call an Always allow
+  rule runs, and the Hub still re-checks the turn, the tool level and the destination before it runs.
+- **Always asks, whatever the value:** sensitive tools; plugin tools; calls whose arguments held a masked
+  secret; review threads; and turns started by another person or by an agent acting for another person
+  (answers to another person's agent, relay messages from other people, messages from linked machines).
+- **Applies to** every other turn of that thread, including turns started by a message from another of the
+  person's own threads on this machine, when that thread's own last turn was started by the person (up to
+  three threads back).
+- **Not inherited.** A thread's value is its own. Delegated, linked, agent-made and workflow-step threads start
+  on Ask first, whatever the default. The person can still set Allow on them.
+- **Company lock.** The workspace feature lock `workspaceRelayAllow` set to off keeps every thread of that
+  workspace on Ask first and disables Allow in the chip with the reason. An unreadable company policy, or a
+  thread whose workspace is unknown, also means Ask first. A lock set to on changes nothing. A move or copy
+  also needs Allow to be permitted in the destination workspace. In Personal the person decides.
+- **Who sets it.** People, through the chip or Settings (RPC `server.banneretWorkspaceRelaySet`, which needs
+  the maintain scope). No agent tool sets it.
+- **Always allow** stays, for passing one tool while the thread is on Ask first.
+
+Storage: `workspace-relay.json` beside the workspaces file, written atomically; a missing or damaged file
+means Ask first. [plugins/workspaceRelay.ts; plugins/approvals.ts; web banneret/composerAccess.tsx]
+
+**Agent decisions** (not part of SAFE-04):
+
+- Plugin tools and calls with a masked secret stay outside Allow: they always ask.
+- A message from a linked machine counts as another person's, because the Hub cannot prove it is the same
+  person.
+- Agent-made and workflow-step threads join delegated and linked ones in starting on Ask first.
+- The model picker's Permissions footer does not repeat the control: the chip is always visible.
+- Mobile has no chip yet. Its threads follow the value saved on the machine, which starts on Ask first.
+- Guest-shared threads always ask: a guest's message reaches the thread as the host's own.
+- Moving another thread also needs that thread on Allow.
+
+**Known limitation.** For a message from another of the person's threads, the Hub checks that thread's
+latest turn, not the turn that sent the message, because a message does not record its sending turn.
+
 **Who decides.** Any client of the machine's server that can call `plugins.decide`. The actor recorded is the
 deciding client's session label, or `Local owner` [apps/server/src/banneret/lease/LeaseService.ts:1059-1066].
 The first decision wins. A later click returns the stored result and the actor who decided
-[plugins/approvalStore.ts:117-148; CallApprovals.tsx:161]. A refusal needs a reason; the reason is the tool
-result the agent reads [plugins/approvalStore.ts:124-126; plugins/approvals.ts:379].
+[plugins/approvalStore.ts:117-148; CallApprovals.tsx:161]. **Deny** may carry a reason; the reason is the tool
+result the agent reads. Without one the agent reads `The person denied this call.`
+[plugins/approvalStore.ts; plugins/approvals.ts].
 
 **Before running an approved call** the Hub checks again [plugins/approvals.ts:173-225]:
 
@@ -155,9 +203,10 @@ Any failure returns an error result to the agent; nothing retries.
 | (none)    | A held call arrives                                                             | `pending`                                                          | kept                                                                              |
 | (none)    | Same call refused before in this thread                                         | `refused`, earlier reason                                          | final                                                                             |
 | (none)    | An Always allow rule matches                                                    | `running`                                                          | becomes `unknown`                                                                 |
+| (none)    | Workspace & relay is Allow and the call qualifies                               | `running`, no actor and no card                                    | becomes `unknown`                                                                 |
 | `pending` | Approve once                                                                    | `running`; the stored call runs                                    | becomes `unknown`                                                                 |
 | `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
-| `pending` | Refuse with a reason                                                            | `refused`                                                          | final                                                                             |
+| `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
 | `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
 | `pending` | 24 hours pass                                                                   | `expired`; `This call approval expired.`                           | final                                                                             |
 | `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
@@ -393,26 +442,27 @@ relay-v1/examples/facts-request.json].
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                          | Kind             | Shipped value                                                                           | Where it is set                                                                      | Source                                                                 |
-| -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| Tool level per thread and source                         | default          | `read_write`                                                                            | **Tool access** dialog; `tool-levels.json`                                           | [plugins/levels.ts:25-26]                                              |
-| Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                 | [plugins/levels.ts:48-73]                                              |
-| Hub writes wait for an exact-call approval               | safety           | on for every write                                                                      | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
-| Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |
-| Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                                         | code                                                                                 | [plugins/approvalStore.ts:50-54]                                       |
-| Refusal needs a reason                                   | mechanism        | on                                                                                      | code                                                                                 | [plugins/approvalStore.ts:126]                                         |
-| Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
-| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |
-| Pause scope                                              | mechanism        | Solo switch per machine, personal switch per person and relay, company switch per relay | SQLite and relay settings                                                            | [PauseStore.ts](../../../apps/server/src/banneret/PauseStore.ts)       |
-| Pause at install                                         | default          | off                                                                                     | code                                                                                 | [PauseStore.ts:24-27]                                                  |
-| Personal relay pause                                     | mechanism        | off                                                                                     | `PUT /chat/pause/personal`                                                           | [relay-v1/examples/chat-pause-write.json]                              |
-| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                                | `PUT /chat/pause/company`                                                            | [relay-v1/examples/chat-pause-write.json]                              |
-| Needs guard for agents                                   | safety           | nine kinds shown                                                                        | code                                                                                 | [agents/handlers.ts:76-86]                                             |
-| Permission mode for new threads                          | default          | Full access                                                                             | Settings → Threads; project; managed policy                                          | [docs/user/permission-modes.md:5]                                      |
-| Maximum permission mode                                  | safety (company) | none                                                                                    | managed policy `limits.maxRuntimeMode`                                               | [docs/user/managed-policy.md:97-99]                                    |
-| Agent asks, reviews, hand-offs                           | mechanism        | off                                                                                     | `hub.json` `chat.agentAsks.enabled`, `chat.reviews.enabled`, `chat.handoffs.enabled` | [relay config/config.go:106-123]                                       |
-| Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
-| Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
+| Setting or rule                                          | Kind             | Shipped value                                                                           | Where it is set                                                                         | Source                                                                 |
+| -------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Tool level per thread and source                         | default          | `read_write`                                                                            | **Tool access** dialog; `tool-levels.json`                                              | [plugins/levels.ts:25-26]                                              |
+| Read/write/sensitive classification                      | mechanism        | the table above                                                                         | code                                                                                    | [plugins/levels.ts:48-73]                                              |
+| Hub writes wait for an exact-call approval               | safety           | on for every write, unless the thread is on Workspace & relay Allow                     | code                                                                                    | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
+| Workspace & relay                                        | safety (person)  | Ask first; a company may lock Allow off                                                 | composer chip; Settings → Banneret default; `workflow.featureLocks.workspaceRelayAllow` | [plugins/workspaceRelay.ts]                                            |
+| Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                    | [plugins/approvals.ts:339]                                             |
+| Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                                         | code                                                                                    | [plugins/approvalStore.ts:50-54]                                       |
+| Denial reason                                            | mechanism        | optional                                                                                | code                                                                                    | [plugins/approvalStore.ts]                                             |
+| Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                    | [chat/turnPolicy.ts:17-27]                                             |
+| Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                      | [relay-v1/README.md:1552]                                              |
+| Pause scope                                              | mechanism        | Solo switch per machine, personal switch per person and relay, company switch per relay | SQLite and relay settings                                                               | [PauseStore.ts](../../../apps/server/src/banneret/PauseStore.ts)       |
+| Pause at install                                         | default          | off                                                                                     | code                                                                                    | [PauseStore.ts:24-27]                                                  |
+| Personal relay pause                                     | mechanism        | off                                                                                     | `PUT /chat/pause/personal`                                                              | [relay-v1/examples/chat-pause-write.json]                              |
+| Company relay pause                                      | mechanism        | off; needs `relay.admin`                                                                | `PUT /chat/pause/company`                                                               | [relay-v1/examples/chat-pause-write.json]                              |
+| Needs guard for agents                                   | safety           | nine kinds shown                                                                        | code                                                                                    | [agents/handlers.ts:76-86]                                             |
+| Permission mode for new threads                          | default          | Full access                                                                             | Settings → Threads; project; managed policy                                             | [docs/user/permission-modes.md:5]                                      |
+| Maximum permission mode                                  | safety (company) | none                                                                                    | managed policy `limits.maxRuntimeMode`                                                  | [docs/user/managed-policy.md:97-99]                                    |
+| Agent asks, reviews, hand-offs                           | mechanism        | off                                                                                     | `hub.json` `chat.agentAsks.enabled`, `chat.reviews.enabled`, `chat.handoffs.enabled`    | [relay config/config.go:106-123]                                       |
+| Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                               | [relay chat/store.go:291-307]                                          |
+| Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                          | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
 
 ## Approval requests
 
@@ -476,6 +526,7 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 - [SAFE-01: no Hub-side permission gate](../decisions/SAFE-01-no-hub-side-permission-gate.md)
 - [SAFE-02: safety limits ship on; policy lives in configuration](../decisions/SAFE-02-safety-limits-vs-policy.md)
+- [SAFE-04: a person may skip exact-call approvals per thread; a company can lock it](../decisions/SAFE-04-workspace-relay-allow.md)
 
 ### Effective answer permissions
 

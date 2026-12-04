@@ -557,9 +557,11 @@ describe("BanneretFacts heartbeat", () => {
     );
   });
 
-  it.live("a 401 token_revoked on the heartbeat moves to revoked and goes quiet", () =>
+  it.live("a 401 token_revoked on an unpinned heartbeat moves to revoked and goes quiet", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        // Unpinned: a relay from before signing; pinned joins keep credentials (Enrolment.test.ts).
+        relay.unsigned = true;
         yield* join(fake, relay);
         yield* waitForFacts(relay, () => true);
         relay.intercept = (request) =>

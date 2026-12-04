@@ -2,7 +2,9 @@
 
 ## Status
 
-Draft. Agent decision based on the encryption follow-up and the private, personal opt-in
+Draft, partly built: relay copy encryption, setup with a recovery phrase and restore are in the
+[map](../map/memory-copies-and-knowledge.md#relay-copy). Encrypted Git copies and key rotation are not.
+Agent decision based on the encryption follow-up and the private, personal opt-in
 in [RELAY-05](../decisions/RELAY-05-opt-in-features-safety-on.md).
 
 ## Requirements

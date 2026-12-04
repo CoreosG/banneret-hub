@@ -35,6 +35,7 @@ import { feedRpc, useRelayFeedStore } from "../relayFeedStore";
 import { TabsFrame } from "../tabs/TabsFrame";
 import { useTabsStore } from "../tabs/tabsStore";
 import { keepBrowserStorage } from "../test/browserStorage";
+import { useScratchOwners } from "../scratchOwnership";
 import { useWorkspacesStore } from "../workspacesStore";
 import { ChannelPage } from "./ChannelPage";
 import { ChatsPage } from "./ChatsPage";
@@ -94,6 +95,8 @@ export interface HubOptions {
   readonly call: (action: ChannelAction) => Promise<unknown>;
   /** Shown on the home route, inside the shell. */
   readonly home?: () => ReactNode;
+  /** More pages inside the shell, by path. */
+  readonly pages?: Readonly<Record<string, () => ReactNode>>;
 }
 
 const THREADS = [
@@ -179,6 +182,9 @@ export async function mountHub(resources: AsyncDisposableStack, options: HubOpti
     return { ...thread, source: { ...thread.source, scratchWorkspaceId: WORKSPACE } };
   });
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  // No project threads wait for their machine's ownership map; this one names none of them.
+  useScratchOwners.setState({ byEnvironment: { [ENVIRONMENT]: {} } });
+  resources.defer(() => useScratchOwners.setState({ byEnvironment: {} }));
   // Answered: a read with no answer would mark this machine unreachable.
   const answered = { joined: true, value: null, fetchedAt: null };
   resources.use(vi.spyOn(feedRpc, "today")).mockResolvedValue(answered);
@@ -240,6 +246,9 @@ export async function mountHub(resources: AsyncDisposableStack, options: HubOpti
     routeTree: shell.addChildren([
       channel,
       createRoute({ getParentRoute: () => shell, path: "/chats", component: ChatsPage }),
+      ...Object.entries(options.pages ?? {}).map(([path, component]) =>
+        createRoute({ getParentRoute: () => shell, path, component }),
+      ),
       createRoute({
         getParentRoute: () => shell,
         path: "/",

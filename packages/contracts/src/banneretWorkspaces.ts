@@ -29,6 +29,15 @@ export const BanneretWorkspace = Schema.Struct({
   kind: BanneretWorkspaceKind,
   /** Stable project identities: `repo:<repository key>` or `path:<environment>:<folder>`. */
   projectKeys: Schema.Array(Schema.String),
+  projectClaims: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        updatedAt: Schema.String,
+        removed: Schema.Boolean,
+      }),
+    ),
+  ),
   /** ISO time of the last change; the newest copy of a workspace wins. */
   updatedAt: Schema.String,
   /** The relay an Enterprise workspace belongs to; its id is derived from `origin`. */
@@ -56,10 +65,64 @@ export const WsBanneretWorkspacesPutRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHOD
   error: EnvironmentAuthorizationError,
 });
 
+const metadataOrder = (workspace: BanneretWorkspace) =>
+  JSON.stringify([
+    workspace.deleted === true ? 1 : 0,
+    workspace.name,
+    workspace.kind,
+    workspace.relay?.origin,
+    workspace.relay?.displayName,
+  ]);
+
 const newer = (candidate: BanneretWorkspace, current: BanneretWorkspace) =>
   candidate.updatedAt > current.updatedAt ||
-  (candidate.updatedAt === current.updatedAt &&
-    JSON.stringify(candidate) > JSON.stringify(current));
+  (candidate.updatedAt === current.updatedAt && metadataOrder(candidate) > metadataOrder(current));
+
+const claimsOf = (workspace: BanneretWorkspace) =>
+  workspace.projectClaims ??
+  Object.fromEntries(
+    workspace.projectKeys.map((key) => [key, { updatedAt: workspace.updatedAt, removed: false }]),
+  );
+
+export function withWorkspaceClaims(
+  workspace: BanneretWorkspace,
+  changes: ReadonlyMap<string, boolean>,
+  updatedAt: string,
+): BanneretWorkspace {
+  const projectClaims = { ...claimsOf(workspace) };
+  for (const [key, removed] of changes) projectClaims[key] = { updatedAt, removed };
+  return {
+    ...workspace,
+    projectClaims,
+    projectKeys: Object.keys(projectClaims)
+      .filter((key) => !projectClaims[key]!.removed)
+      .sort(),
+    updatedAt,
+  };
+}
+
+export function workspaceOwnersByKey(workspaces: readonly BanneretWorkspace[]) {
+  const owners = new Map<string, BanneretWorkspace>();
+  const timestamps = new Map<string, string>();
+  for (const workspace of workspaces) {
+    if (workspace.deleted) continue;
+    for (const [key, claim] of Object.entries(claimsOf(workspace))) {
+      if (claim.removed) continue;
+      const previous = owners.get(key);
+      const time = timestamps.get(key);
+      if (
+        !previous ||
+        !time ||
+        claim.updatedAt > time ||
+        (claim.updatedAt === time && workspace.id.localeCompare(previous.id) < 0)
+      ) {
+        owners.set(key, workspace);
+        timestamps.set(key, claim.updatedAt);
+      }
+    }
+  }
+  return owners;
+}
 
 /**
  * Merges copies of workspaces by id: the newest `updatedAt` wins, ties broken deterministically so
@@ -72,7 +135,35 @@ export function mergeBanneretWorkspaces(
   for (const list of lists) {
     for (const workspace of list) {
       const current = byId.get(workspace.id);
-      if (current === undefined || newer(workspace, current)) byId.set(workspace.id, workspace);
+      if (!current) {
+        byId.set(workspace.id, workspace);
+        continue;
+      }
+      const latest = newer(workspace, current) ? workspace : current;
+      if (!current.projectClaims && !workspace.projectClaims) {
+        byId.set(workspace.id, latest);
+        continue;
+      }
+      const claims = { ...claimsOf(current) };
+      for (const [key, claim] of Object.entries(claimsOf(workspace))) {
+        const previous = claims[key];
+        if (
+          !previous ||
+          claim.updatedAt > previous.updatedAt ||
+          (claim.updatedAt === previous.updatedAt && claim.removed)
+        )
+          claims[key] = claim;
+      }
+      const projectClaims = Object.fromEntries(
+        Object.entries(claims).sort(([a], [b]) => a.localeCompare(b)),
+      );
+      byId.set(workspace.id, {
+        ...latest,
+        projectClaims,
+        projectKeys: latest.deleted
+          ? []
+          : Object.keys(projectClaims).filter((key) => !projectClaims[key]!.removed),
+      });
     }
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));

@@ -4,6 +4,7 @@ import {
   type BanneretWorkspace,
   type RepositoryIdentity,
   ThreadId,
+  withWorkspaceClaims,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -41,7 +42,7 @@ function project(
   };
 }
 
-const workspace = (overrides: Partial<BanneretWorkspace>): BanneretWorkspace => ({
+const workspace = (overrides: Partial<BanneretWorkspace> = {}): BanneretWorkspace => ({
   id: "w1",
   name: "Client",
   kind: "solo",
@@ -73,6 +74,48 @@ describe("resolveWorkspaces", () => {
       ["repo:y"],
     ]);
   });
+  it("keeps the disputed owner when another workspace adds an unrelated claim", () => {
+    const shared = "repo:shared";
+    const first = workspace({ id: "first", projectKeys: [shared] });
+    const second = workspace({
+      id: "second",
+      projectKeys: [shared],
+      updatedAt: "2026-11-26T11:00:00Z",
+    });
+    const edited = withWorkspaceClaims(
+      first,
+      new Map([["repo:new", false]]),
+      "2026-11-26T12:00:00Z",
+    );
+    expect(
+      resolveWorkspaces([edited, second]).find((entry) => entry.id === second.id)?.projectKeys,
+    ).toEqual([shared]);
+    const editing = workspace({
+      id: "editing",
+      projectKeys: [shared],
+      updatedAt: second.updatedAt,
+    });
+    expect(
+      assignProjects({
+        workspaces: [first, editing],
+        workspace: editing,
+        projectKeys: [shared, "repo:new"],
+        now: edited.updatedAt,
+      }).map((entry) => entry.id),
+    ).toEqual([editing.id]);
+  });
+  it("syncs a missing claim when the environment already has the workspace metadata", () => {
+    const current = withWorkspaceClaims(
+      workspace(),
+      new Map([["repo:first", false]]),
+      "2026-11-26T14:00:00Z",
+    );
+    const union = {
+      ...withWorkspaceClaims(current, new Map([["repo:second", false]]), "2026-11-26T13:00:00Z"),
+      updatedAt: current.updatedAt,
+    };
+    expect(staleOnEnvironment([union], [current])).toEqual([union]);
+  });
 });
 
 describe("filterThreadsForWorkspace", () => {
@@ -83,6 +126,7 @@ describe("filterThreadsForWorkspace", () => {
     id,
     environmentId: EnvironmentId.make("local"),
     projectId,
+    source: { scratchWorkspaceId: null as string | null | undefined },
   });
   const threads = [
     thread("a", "alpha"),
@@ -98,8 +142,8 @@ describe("filterThreadsForWorkspace", () => {
       filterThreadsForWorkspace(threads, [alpha, beta, scratch], [client], activeId, {
         local: { [ThreadId.make("company")]: "w1" },
       }).map((entry) => entry.id);
-    expect(ids(null)).toEqual(["a", "s", "n"]);
-    expect(ids("w1")).toEqual(["b", "company", "n"]);
+    expect(ids(null)).toEqual(["a", "s"]);
+    expect(ids("w1")).toEqual(["b", "company"]);
   });
 
   it("keeps a company thread out of Personal while the workspace copy loads", () => {
@@ -112,7 +156,7 @@ describe("filterThreadsForWorkspace", () => {
         [scratch],
         [],
         null,
-        {},
+        { local: {} },
         { [EnvironmentId.make("local")]: [] },
       ),
     ).toEqual([personal, company]);
@@ -130,8 +174,64 @@ describe("filterThreadsForWorkspace", () => {
     expect(ids(null)).toEqual([]);
   });
 
+  it("uses the current scratch owner even while the shell has the old workspace", () => {
+    const moved = { ...thread("moved", "scratch"), source: { scratchWorkspaceId: client.id } };
+    const movedId = ThreadId.make(moved.id);
+    const owners = { local: { [movedId]: "other" } };
+    const workspaces = [client, workspace({ id: "other" })];
+    expect(filterThreadsForWorkspace([moved], [scratch], workspaces, client.id, owners)).toEqual(
+      [],
+    );
+    expect(filterThreadsForWorkspace([moved], [scratch], workspaces, "other", owners)).toEqual([
+      moved,
+    ]);
+    expect(
+      filterThreadsForWorkspace([moved], [scratch], workspaces, null, {
+        local: { [movedId]: "personal" },
+      }),
+    ).toEqual([moved]);
+  });
+
+  it("lists a new company thread only in its workspace until its ownership arrives", () => {
+    const owners = { local: {} };
+    const company = { ...thread("new", "scratch"), source: { scratchWorkspaceId: client.id } };
+    const unknown = { ...thread("unknown", "scratch"), source: {} };
+    const personal = thread("personal", "scratch");
+    const listed = (activeId: string | null) =>
+      filterThreadsForWorkspace(
+        [company, unknown, personal],
+        [scratch],
+        [client],
+        activeId,
+        owners,
+      );
+    expect(listed(null)).toEqual([personal]);
+    expect(listed(client.id)).toEqual([company]);
+  });
+
+  it("holds a No project thread of no known owner until its machine's workspaces load", () => {
+    const unknown = { ...thread("unknown", "scratch"), source: {} };
+    expect(filterThreadsForWorkspace([unknown, threads[0]!], [alpha, scratch], [], null)).toEqual([
+      threads[0],
+    ]);
+    expect(
+      filterThreadsForWorkspace(
+        [unknown],
+        [scratch],
+        [],
+        null,
+        {},
+        {
+          [EnvironmentId.make("local")]: [],
+        },
+      ),
+    ).toEqual([unknown]);
+  });
+
   it("leaves the list untouched without workspaces", () => {
-    expect(filterThreadsForWorkspace(threads, [alpha, beta], [], null)).toBe(threads);
+    expect(filterThreadsForWorkspace(threads.slice(0, 2), [alpha, beta], [], null)).toEqual(
+      threads.slice(0, 2),
+    );
   });
 });
 
@@ -200,8 +300,21 @@ describe("assignProjects and deleteWorkspace", () => {
     expect(
       assignProjects({ workspaces: [a, b, c], workspace: b, projectKeys: ["repo:y"], now }),
     ).toEqual([
-      { ...b, projectKeys: ["repo:y"], updatedAt: now },
-      { ...a, projectKeys: ["repo:x"], updatedAt: now },
+      {
+        ...b,
+        projectKeys: ["repo:y"],
+        updatedAt: now,
+        projectClaims: { "repo:y": { updatedAt: now, removed: false } },
+      },
+      {
+        ...a,
+        projectKeys: ["repo:x"],
+        updatedAt: now,
+        projectClaims: {
+          "repo:x": { updatedAt: a.updatedAt, removed: false },
+          "repo:y": { updatedAt: now, removed: true },
+        },
+      },
     ]);
     // A project stored by path before its repository identity arrived still moves out of `a`.
     const site = project("site", { repo: "github.com/acme/site" });
@@ -214,7 +327,7 @@ describe("assignProjects and deleteWorkspace", () => {
       now,
     });
     expect(released?.projectKeys).toEqual([]);
-    expect(deleteWorkspace(a, now)).toEqual({
+    expect(deleteWorkspace(a, now)).toMatchObject({
       ...a,
       projectKeys: [],
       deleted: true,

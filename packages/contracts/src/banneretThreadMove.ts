@@ -3,7 +3,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 export const BANNERET_THREAD_MOVE_WS_METHODS = {
   plan: "server.banneretThreadMovePlan",
@@ -15,6 +15,12 @@ export const BANNERET_THREAD_MOVE_WS_METHODS = {
 export const ThreadMoveInput = Schema.Struct({
   threadId: ThreadId,
   projectId: Schema.NullOr(ProjectId),
+  destinationWorkspace: Schema.optional(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      workspaceId: Schema.String,
+    }),
+  ),
 });
 export type ThreadMoveInput = typeof ThreadMoveInput.Type;
 

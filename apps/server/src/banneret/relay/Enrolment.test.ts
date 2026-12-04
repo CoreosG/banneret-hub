@@ -8,21 +8,26 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type FakeRelay,
+  startFakeRelay,
   keyFromSeed,
   type PersonInput,
   RelayClient,
 } from "@t3tools/banneret-relay-fake";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  CAPABILITIES_PATH,
   CHAT_SECRET_NOTICE,
   CHAT_SECRET_PATTERNS_NOTICE,
+  SECRET_PATTERNS_UNAVAILABLE,
   type BanneretBoard,
   type BanneretEnrolmentView,
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
@@ -45,7 +50,13 @@ import { chatClient } from "../chat/AgentChat.ts";
 import { channelAction } from "./ChatSync.ts";
 import * as Facts from "./Facts.ts";
 import { readWorkflow } from "./WorkflowDocument.ts";
-import { focus, type Forwarder, type Recorded, withFake } from "./relayHarness.testkit.ts";
+import {
+  focus,
+  signedCapability,
+  type Forwarder,
+  type Recorded,
+  withFake,
+} from "./relayHarness.testkit.ts";
 
 const FAST: Partial<Enrolment.EnrolmentOptions> = {
   pollFloorMs: 20,
@@ -53,7 +64,7 @@ const FAST: Partial<Enrolment.EnrolmentOptions> = {
   maxBackoffMs: 100,
   counterSaveMs: 0,
 };
-const ADA: PersonInput = { login: "ada-example", role: "founder" };
+const MEMBER_A: PersonInput = { login: "member-a", role: "founder" };
 
 /** Machine facts only: these tests cover enrolment; Facts.test.ts covers what the heartbeat reports. */
 const noActivity = Facts.layerFromInputs({
@@ -138,7 +149,7 @@ const waitFor = <A, E, R>(
 const waitForState = (state: BanneretEnrolmentView["state"], timeoutMs?: number) =>
   waitFor(status, (view) => view.state === state, timeoutMs);
 
-const start = (origin: string, label = "Ada laptop") =>
+const start = (origin: string, label = "Member laptop") =>
   Effect.flatMap(Enrolment.BanneretEnrolment, (enrolment) =>
     enrolment.start({ origin, label, kind: "laptop" }),
   );
@@ -192,7 +203,7 @@ const crashOf = (exit: Exit.Exit<unknown, unknown>) =>
 const pairingId = Effect.map(stateFileText, (text) => JSON.parse(text).pairingId as string);
 
 /** Enrols as `person` and waits for `configured`. */
-const join = (fake: FakeRelay, relay: Forwarder, person: PersonInput = ADA, label?: string) =>
+const join = (fake: FakeRelay, relay: Forwarder, person: PersonInput = MEMBER_A, label?: string) =>
   Effect.gen(function* () {
     const view = yield* start(relay.origin, label);
     fake.approve(view.confirmCode!, person);
@@ -339,6 +350,158 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("requires a verified capability response to finish enrolment", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH && request.headers.authorization
+            ? { status: 200, body: "{}" }
+            : undefined;
+        const requested = yield* start(relay.origin);
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        yield* waitFor(status, (view) => view.health === "invalid_capabilities");
+        expect(yield* status).toMatchObject({ state: "approved" });
+        relay.intercept = undefined;
+        yield* waitForState("configured");
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live(
+    "keeps accepted permissions, locks and secret patterns when signature verification fails",
+    () =>
+      withFake(
+        (fake, relay) =>
+          Effect.gen(function* () {
+            const other = yield* Effect.acquireRelease(
+              Effect.promise(() => startFakeRelay({})),
+              (relay) => Effect.promise(() => relay.close()),
+            );
+            const locks = { today: { enabled: false } };
+            fake.setFeatureLocks(locks);
+            const joined = yield* join(fake, relay);
+            const service = yield* Enrolment.BanneretEnrolment;
+            const device = (yield* service.relay(relay.origin))!;
+            const fixture = ["fixture", "0000"].join("-");
+            expect((yield* device.secretScanner).has(fixture)).toBe(true);
+            const valid = yield* device.signedGet(CAPABILITIES_PATH);
+            const conditional = () =>
+              device.signedGet(CAPABILITIES_PATH, { ifNoneMatch: valid.etag! });
+            expect(yield* conditional()).toMatchObject({
+              status: 304,
+              capabilitiesStamp: valid.capabilitiesStamp,
+            });
+
+            const replacement = JSON.stringify({
+              ...(valid.body as object),
+              me: { ...joined.me, machineId: joined.machineId, permissions: ["fake.grant"] },
+              workflow: { featureLocks: {} },
+              sections: [],
+            });
+            const base = {
+              memberId: joined.me!.id,
+              etag: '"replacement"',
+              revision: valid.capabilitiesStamp!.revision + 1,
+            };
+            for (const fault of [
+              "missing",
+              "tampered",
+              "expired",
+              "wrong key",
+              "wrong member",
+              "wrong request",
+              "old revision",
+            ] as const) {
+              relay.intercept = (request) => {
+                if (request.url !== CAPABILITIES_PATH) return;
+                if (fault === "missing") return { status: 200, body: replacement };
+                const response = signedCapability(
+                  fault === "wrong key" ? other : fake,
+                  request,
+                  replacement,
+                  {
+                    ...base,
+                    ...(fault === "expired" && { expires: 1_700_000_000 }),
+                    ...(fault === "wrong member" && { memberId: "someone-else" }),
+                    ...(fault === "wrong request" && { requestSignature: "another-request" }),
+                    ...(fault === "old revision" && {
+                      revision: valid.capabilitiesStamp!.revision - 1,
+                    }),
+                  },
+                );
+                return fault === "tampered" ? { ...response, body: replacement + " " } : response;
+              };
+              expect(
+                yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.flip),
+                fault,
+              ).toMatchObject({ code: "invalid_capabilities" });
+              expect(yield* status).toMatchObject({
+                health: "invalid_capabilities",
+                featurePolicy: locks,
+                me: joined.me,
+              });
+              expect((yield* device.secretScanner).has(fixture)).toBe(true);
+            }
+            relay.intercept = (request) =>
+              request.url === CAPABILITIES_PATH
+                ? { status: 304, headers: { etag: valid.etag! } }
+                : undefined;
+            expect(yield* conditional().pipe(Effect.flip)).toMatchObject({
+              code: "invalid_capabilities",
+            });
+            relay.intercept = undefined;
+            expect(yield* conditional()).toHaveProperty("status", 304);
+            expect((yield* status).health).toBe("healthy");
+          }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+        {
+          chat: {
+            secretScan: {
+              publishPatterns: true,
+              patterns: [{ id: "fixture", pattern: "fixture-[0-9]{4}", ignoreCase: false }],
+            },
+          },
+        },
+      ),
+  );
+
+  it.live("rejects a freshly signed old revision after restarting", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeBaseDir;
+        const service = Enrolment.BanneretEnrolment;
+        const locks = { teamChat: { enabled: false } };
+        const before = yield* Effect.gen(function* () {
+          const joined = yield* join(fake, relay);
+          const device = (yield* (yield* service).relay(relay.origin))!;
+          const older = yield* device.signedGet(CAPABILITIES_PATH);
+          fake.setFeatureLocks(locks);
+          const newer = yield* device.signedGet(CAPABILITIES_PATH);
+          expect(newer.capabilitiesStamp!.revision).toBeGreaterThan(
+            older.capabilitiesStamp!.revision,
+          );
+          expect((yield* status).featurePolicy).toEqual(locks);
+          return { older, memberId: joined.me!.id };
+        }).pipe(Effect.provide(hubLayer(baseDir, { healthIntervalMs: 60_000 })));
+
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH
+            ? signedCapability(fake, request, JSON.stringify(before.older.body), {
+                memberId: before.memberId,
+                etag: before.older.etag!,
+                revision: before.older.capabilitiesStamp!.revision,
+              })
+            : undefined;
+        yield* Effect.gen(function* () {
+          const device = (yield* (yield* service).relay(relay.origin))!;
+          expect(yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.flip)).toMatchObject({
+            code: "invalid_capabilities",
+          });
+          expect((yield* status).featurePolicy).toEqual(locks);
+        }).pipe(Effect.provide(hubLayer(baseDir)));
+      }),
+    ),
+  );
+
   it.live("keeps the built-in chat limit without a signed advertisement", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
@@ -366,7 +529,7 @@ describe("BanneretEnrolment", () => {
     withFake(
       (fake, relay) =>
         Effect.gen(function* () {
-          yield* join(fake, relay);
+          const joined = yield* join(fake, relay);
           const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
           const created = yield* device.signedChat("POST", "conversations", {
             kind: "channel",
@@ -419,6 +582,7 @@ describe("BanneretEnrolment", () => {
 
           const tooLong = "é".repeat(9001);
           const refusal = "Shorten the chat text to 18000 bytes or less per field.";
+          let revision = (signed.capabilitiesStamp?.revision ?? 0) + 1;
           for (const invalid of [
             {
               ...caps,
@@ -437,9 +601,19 @@ describe("BanneretEnrolment", () => {
           ]) {
             relay.intercept = (request) =>
               request.url === "/relay/v1/capabilities"
-                ? { status: 200, body: JSON.stringify(invalid) }
+                ? signedCapability(fake, request, JSON.stringify(invalid), {
+                    memberId: joined.me!.id,
+                    etag: `"fixture-${revision}"`,
+                    revision,
+                  })
                 : undefined;
-            yield* device.signedGet("/relay/v1/capabilities");
+            const outcome = yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.result);
+            expect(outcome._tag).toBe(
+              invalid.me.machineId !== caps.me.machineId || "expiresAt" in invalid
+                ? "Failure"
+                : "Success",
+            );
+            revision++;
             expect(yield* post(tooLong, "long")).toMatchObject({
               code: "too_large",
               message: refusal,
@@ -629,42 +803,50 @@ describe("BanneretEnrolment", () => {
         const old = yield* device.signedGet("/relay/v1/capabilities");
         const changed = "test-capabilities-v2";
         const patternVersion = "sha256:" + "a".repeat(64);
-        const caps = old.body as { sections: unknown[] };
+        const patternsBody = JSON.stringify({
+          version: patternVersion,
+          patterns: [{ id: "fixture", pattern: fixture, ignoreCase: false }],
+        });
+        const patternDigest =
+          "sha256:" + NodeCrypto.createHash("sha256").update(patternsBody).digest("hex");
+        const caps = old.body as { me: { id: string }; sections: unknown[] };
         let refresh: "failed" | "stale" | "fresh" = "failed";
         relay.intercept = (request) => {
           if (request.url === "/relay/v1/facts")
             return { status: 200, body: JSON.stringify({ capabilitiesVersion: changed }) };
-          if (request.url === "/relay/v1/capabilities") {
+          if (request.url === CAPABILITIES_PATH) {
             if (refresh === "failed") return { status: 503, body: "{}" };
-            return refresh === "fresh"
-              ? {
-                  status: 200,
-                  headers: { etag: JSON.stringify(changed) },
-                  body: JSON.stringify({
-                    ...caps,
-                    sections: [
-                      ...caps.sections.filter(
-                        (section) => (section as { kind: string }).kind !== "chat",
-                      ),
-                      { kind: "chat", flags: ["secret_scan"] },
-                    ],
-                    chat: { secretPatternVersion: patternVersion },
-                  }),
-                }
-              : {
-                  status: 200,
-                  headers: { etag: '"earlier-version"' },
-                  body: JSON.stringify(old.body),
-                };
+            if (refresh === "stale")
+              return signedCapability(fake, request, JSON.stringify(caps), {
+                memberId: caps.me.id,
+                etag: old.etag!,
+                revision: old.capabilitiesStamp!.revision,
+              });
+            return signedCapability(
+              fake,
+              request,
+              JSON.stringify({
+                ...caps,
+                sections: [
+                  ...caps.sections.filter(
+                    (section) => (section as { kind: string }).kind !== "chat",
+                  ),
+                  { kind: "chat", flags: ["secret_scan"] },
+                ],
+                chat: {
+                  secretPatternVersion: patternVersion,
+                  secretPatternDigest: patternDigest,
+                },
+              }),
+              {
+                memberId: caps.me.id,
+                etag: JSON.stringify(changed),
+                revision: old.capabilitiesStamp!.revision + 1,
+              },
+            );
           }
           if (request.url === "/relay/v1/chat/secret-patterns")
-            return {
-              status: 200,
-              body: JSON.stringify({
-                version: patternVersion,
-                patterns: [{ id: "fixture", pattern: fixture, ignoreCase: false }],
-              }),
-            };
+            return { status: 200, body: patternsBody };
         };
         // The heartbeat must publish the new version before it attempts the capabilities read.
         yield* waitFor(device.capabilitiesVersion, (version) => version === changed);
@@ -740,11 +922,11 @@ describe("BanneretEnrolment", () => {
                 return { status: 200, body: JSON.stringify({ capabilitiesVersion: changed }) };
               if (policyChanged && request.url === "/relay/v1/capabilities") {
                 if (pauseAt === "credential load") return { status: 503, body: "{}" };
-                return {
-                  status: 200,
-                  headers: { etag: JSON.stringify(changed) },
-                  body: JSON.stringify(capabilities.body),
-                };
+                return signedCapability(fake, request, JSON.stringify(capabilities.body), {
+                  memberId: (capabilities.body as { me: { id: string } }).me.id,
+                  etag: JSON.stringify(changed),
+                  revision: capabilities.capabilitiesStamp!.revision + 1,
+                });
               }
             };
 
@@ -845,7 +1027,7 @@ describe("BanneretEnrolment", () => {
   it.live("keeps the fake board and Hub on the transferred holder with takeovers off", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
-        yield* join(fake, relay, { ...ADA, login: ME });
+        yield* join(fake, relay, { ...MEMBER_A, login: ME });
         const tracker = newTracker({ assignees: [OTHER], labels: ["claimed"] });
         const now = Date.UTC(2026, 2, 20);
         const day = 86_400_000;
@@ -946,16 +1128,16 @@ describe("BanneretEnrolment", () => {
             expect(machine.environmentId).not.toBe("");
             expect(machine.hostname).toMatch(/^[A-Za-z0-9]/);
 
-            expect(fake.confirmPairing(yield* pairingId, requested.confirmCode!, ADA)).toBe(
+            expect(fake.confirmPairing(yield* pairingId, requested.confirmCode!, MEMBER_A)).toBe(
               "approved",
             );
             const configured = yield* waitForState("configured");
             expect(configured.me).toMatchObject({
-              login: "ada-example",
+              login: "member-a",
               role: { id: "founder" },
               admission: "member",
             });
-            expect(configured.label).toBe("Ada laptop");
+            expect(configured.label).toBe("Member laptop");
             yield* waitFor(status, (view) => view.health === "healthy");
 
             const workspaces = (yield* Workspaces.list()).workspaces;
@@ -1069,7 +1251,8 @@ describe("BanneretEnrolment", () => {
           fake.expirePairing(id);
         }
         if (how === "wrong-codes") {
-          for (let attempt = 0; attempt < 5; attempt += 1) fake.confirmPairing(id, "AAAAAAAA", ADA);
+          for (let attempt = 0; attempt < 5; attempt += 1)
+            fake.confirmPairing(id, "AAAAAAAA", MEMBER_A);
         }
         const none = yield* waitForState("none");
         expect(none.reason).toBe(reason);
@@ -1124,11 +1307,13 @@ describe("BanneretEnrolment", () => {
   it.live("a same-owner re-enrolment replaces the old machine, whose Hub lands in revoked", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        // Unpinned: a relay from before signing; pinned joins keep credentials.
+        relay.unsigned = true;
         const oldHub = yield* makeBaseDir;
         const newHub = yield* makeBaseDir;
-        yield* join(fake, relay, ADA, "Old laptop").pipe(Effect.provide(hubLayer(oldHub)));
+        yield* join(fake, relay, MEMBER_A, "Old laptop").pipe(Effect.provide(hubLayer(oldHub)));
         // The same environment (a Hub that lost its files) joins again as the same person.
-        const replaced = yield* join(fake, relay, ADA, "New laptop").pipe(
+        const replaced = yield* join(fake, relay, MEMBER_A, "New laptop").pipe(
           Effect.provide(hubLayer(newHub)),
         );
         expect(replaced.replacedLabel).toBe("Old laptop");
@@ -1159,6 +1344,8 @@ describe("BanneretEnrolment", () => {
   it.live("says 'replaced' when token_revoked details carry that reason", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        // Unpinned: a relay from before signing; pinned joins keep credentials.
+        relay.unsigned = true;
         yield* join(fake, relay);
         relay.intercept = (request) =>
           request.url === "/relay/v1/facts"
@@ -1182,8 +1369,10 @@ describe("BanneretEnrolment", () => {
   it.live("removeStaff revokes the machine; afterwards the environment makes no relay call", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        // Unpinned: a relay from before signing; pinned joins keep credentials.
+        relay.unsigned = true;
         yield* join(fake, relay);
-        fake.removeStaff("ada-example");
+        fake.removeStaff("member-a");
         expect((yield* waitForState("revoked")).reason).toBe("removed");
         expect(yield* requestsDuring(relay)).toEqual([]);
       }).pipe(onFreshHub()),
@@ -1195,6 +1384,8 @@ describe("BanneretEnrolment", () => {
     () =>
       withFake((fake, relay) =>
         Effect.gen(function* () {
+          // Unpinned: a relay from before signing; pinned joins keep credentials.
+          relay.unsigned = true;
           const login = "rosa-dev";
           yield* join(fake, relay, { login, role: "outside", admission: "outside" });
           const client = new RelayClient(fake.url);
@@ -1278,7 +1469,9 @@ describe("BanneretEnrolment", () => {
                   }
                   return JSON.stringify(capabilities);
                 };
-                yield* enrolled!.signedGet(path);
+                expect(yield* enrolled!.signedGet(path).pipe(Effect.flip)).toMatchObject({
+                  code: "invalid_capabilities",
+                });
                 expect((yield* status).featurePolicy, invalid).toEqual(locks);
               }
               relay.intercept = (request) =>
@@ -1317,8 +1510,7 @@ describe("BanneretEnrolment", () => {
       Effect.gen(function* () {
         fake.setFeatureLocks({ teamChat: { enabled: false } });
         const path = "/relay/v1/capabilities";
-        relay.rewrite = (request, body) => {
-          if (request.url !== path || !body) return body;
+        relay.rewriteSignedCapabilities = (body) => {
           const capabilities = JSON.parse(body);
           if (capabilities.workflow) delete capabilities.workflow.featureLocks;
           return JSON.stringify(capabilities);
@@ -1326,7 +1518,8 @@ describe("BanneretEnrolment", () => {
         expect((yield* join(fake, relay)).featurePolicy).toBeNull();
         const enrolment = yield* Enrolment.BanneretEnrolment;
         const enrolled = (yield* enrolment.relay(relay.origin))!;
-        relay.rewrite = undefined;
+        relay.rewriteSignedCapabilities = undefined;
+        fake.bumpCapabilities();
         yield* enrolled.signedGet(path);
         expect((yield* status).featurePolicy).toEqual({ teamChat: { enabled: false } });
       }).pipe(onFreshHub()),
@@ -1340,8 +1533,8 @@ describe("BanneretEnrolment", () => {
         const joined = yield* join(fake, relay);
         expect(joined.me?.namedPermissions).toContain("leases.releaseOthers");
 
-        relay.rewrite = (request, body) => {
-          if (request.url !== "/relay/v1/capabilities") return body;
+        fake.bumpCapabilities();
+        relay.rewriteSignedCapabilities = (body) => {
           const capabilities = JSON.parse(body);
           delete capabilities.me.namedPermissions;
           return JSON.stringify(capabilities);
@@ -1397,6 +1590,13 @@ describe("BanneretEnrolment", () => {
           relayOrigin: relay.origin,
           label: "Old machine",
           machineId: "old-machine",
+          pin: {
+            trust: {
+              memberId: "old-account",
+              capabilitiesPublicKey: keyFromSeed(new Uint8Array(32).fill(25)).publicKey,
+            },
+            stamp: { revision: 1, etag: '"c-1"' },
+          },
           displayName: "Example Company",
           kind: "laptop",
           me: { id: "old-account", login: "old-login", role: "founder" },
@@ -1574,7 +1774,7 @@ describe("BanneretEnrolment", () => {
             yield* checkHold;
             relay.rewrite = (request, body) =>
               request.url === "/relay/v1/chat/pause" ? "{}" : body;
-            fake.approve(requested.confirmCode!, ADA);
+            fake.approve(requested.confirmCode!, MEMBER_A);
             yield* waitFor(
               status,
               (view) => view.state === "approved" && view.health === "invalid_reply",
@@ -1618,11 +1818,11 @@ describe("BanneretEnrolment", () => {
       Effect.gen(function* () {
         const baseDir = yield* makeBaseDir;
         const requested = yield* start(relay.origin).pipe(Effect.provide(hubLayer(baseDir)));
-        fake.approve(requested.confirmCode!, ADA);
+        fake.approve(requested.confirmCode!, MEMBER_A);
         const configured = yield* waitForState("configured").pipe(
           Effect.provide(hubLayer(baseDir)),
         );
-        expect(configured.me?.login).toBe("ada-example");
+        expect(configured.me?.login).toBe("member-a");
       }),
     ),
   );
@@ -1715,14 +1915,16 @@ describe("BanneretEnrolment", () => {
   it.live("lists the person's machines and revokes another one", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
+        // Unpinned: a relay from before signing; pinned joins keep credentials.
+        relay.unsigned = true;
         const laptop = yield* makeBaseDir;
         const desktop = yield* makeBaseDir;
-        yield* join(fake, relay, ADA, "Desktop").pipe(
+        yield* join(fake, relay, MEMBER_A, "Desktop").pipe(
           Effect.provide(hubLayer(desktop, {}, "env-desktop")),
         );
         yield* Effect.gen(function* () {
           const enrolment = yield* Enrolment.BanneretEnrolment;
-          const joined = yield* join(fake, relay, ADA, "Laptop");
+          const joined = yield* join(fake, relay, MEMBER_A, "Laptop");
           const page = yield* enrolment.machines(focus.origin, undefined);
           expect(page.items.map((machine) => [machine.label, machine.thisMachine])).toEqual(
             expect.arrayContaining([
@@ -1967,7 +2169,7 @@ describe("BanneretEnrolment", () => {
   );
 
   it.live.each([
-    ["an answer without me", 200, "{}", "invalid_reply", "cancel"],
+    ["an unsigned answer", 200, "{}", "invalid_capabilities", "cancel"],
     ["a relay that is down", 503, "", "unreachable", "forget"],
     [
       "a 401 that is not token_revoked",
@@ -1994,7 +2196,7 @@ describe("BanneretEnrolment", () => {
             ? { status: code, body }
             : undefined;
         const view = yield* start(relay.origin);
-        fake.approve(view.confirmCode!, ADA);
+        fake.approve(view.confirmCode!, MEMBER_A);
         const stuck = yield* waitFor(
           status,
           (current) => current.state === "approved" && current.health === health,
@@ -2024,7 +2226,7 @@ describe("BanneretEnrolment", () => {
             ? { status: 503 }
             : undefined;
         const view = yield* start(relay.origin);
-        fake.approve(view.confirmCode!, ADA);
+        fake.approve(view.confirmCode!, MEMBER_A);
         yield* waitForState("approved");
         const machinesCall = yield* Effect.exit(enrolment.machines(focus.origin, undefined));
         expect(JSON.stringify(machinesCall)).toContain("has not joined");
@@ -2189,7 +2391,7 @@ describe("BanneretEnrolment", () => {
             expect(secrets.next).toBeUndefined();
             expect(secrets.token).toBeUndefined();
             expect(Buffer.from(secrets.key!).equals(Buffer.from(before.key!))).toBe(false);
-            fake.approve(resumed.confirmCode!, ADA);
+            fake.approve(resumed.confirmCode!, MEMBER_A);
             yield* waitForState("configured");
             yield* waitFor(status, (view) => view.health === "healthy");
           }).pipe(Effect.provide(hub));
@@ -2218,7 +2420,7 @@ describe("BanneretEnrolment", () => {
             });
           const lostToken = yield* Effect.gen(function* () {
             const requested = yield* start(relay.origin);
-            fake.approve(requested.confirmCode!, ADA);
+            fake.approve(requested.confirmCode!, MEMBER_A);
             yield* Effect.promise(() => crashed);
             return (yield* secretsOnDisk).token;
           }).pipe(Effect.provide(hubLayer(baseDir, { beforeWrite })));
@@ -2253,7 +2455,7 @@ describe("BanneretEnrolment", () => {
             return true;
           };
           const requested = yield* start(relay.origin);
-          fake.approve(requested.confirmCode!, ADA);
+          fake.approve(requested.confirmCode!, MEMBER_A);
           yield* waitForState("configured");
           yield* waitFor(status, (view) => view.health === "healthy");
           expect(dropped).toHaveLength(1);
@@ -2271,7 +2473,7 @@ describe("BanneretEnrolment", () => {
           relay.intercept = (request) =>
             request.headers["x-banneret-device"] !== undefined ? { status: 503 } : undefined;
           const requested = yield* start(relay.origin);
-          fake.approve(requested.confirmCode!, ADA);
+          fake.approve(requested.confirmCode!, MEMBER_A);
           yield* waitForState("approved");
           const held = yield* secretsOnDisk;
           const id = yield* pairingId;
@@ -2316,7 +2518,7 @@ describe("BanneretEnrolment", () => {
         const quiet = { healthIntervalMs: 60_000, counterSaveMs: 60_000 };
         const joinAndLeave = Effect.gen(function* () {
           const started = yield* Effect.exit(start(relay.origin));
-          if (Exit.isSuccess(started)) fake.approve(started.value.confirmCode!, ADA);
+          if (Exit.isSuccess(started)) fake.approve(started.value.confirmCode!, MEMBER_A);
           yield* Effect.exit(waitForState("configured", 2000));
           const enrolment = yield* Enrolment.BanneretEnrolment;
           yield* Effect.exit(enrolment.leave(focus.origin, "revoke"));
@@ -2376,10 +2578,10 @@ describe("BanneretEnrolment", () => {
 
   describe("two relays on one environment", () => {
     /** Enrols with `relay` and waits for its `configured`. */
-    const joinRelay = (fake: FakeRelay, relay: Forwarder, label = "Ada laptop") =>
+    const joinRelay = (fake: FakeRelay, relay: Forwarder, label = "Member laptop") =>
       Effect.gen(function* () {
         const view = yield* start(relay.origin, label);
-        fake.approve(view.confirmCode!, ADA);
+        fake.approve(view.confirmCode!, MEMBER_A);
         return yield* waitFor(statusOf(relay.origin), (current) => current.state === "configured");
       });
 
@@ -2479,7 +2681,7 @@ describe("BanneretEnrolment", () => {
             const hashB = Enrolment.relayHash(relayB.origin);
             const joinAndLeaveB = Effect.gen(function* () {
               const started = yield* Effect.exit(start(relayB.origin));
-              if (Exit.isSuccess(started)) fakeB.approve(started.value.confirmCode!, ADA);
+              if (Exit.isSuccess(started)) fakeB.approve(started.value.confirmCode!, MEMBER_A);
               yield* Effect.exit(
                 waitFor(statusOf(relayB.origin), (view) => view.state === "configured", 2000),
               );
@@ -2544,4 +2746,392 @@ describe("BanneretEnrolment", () => {
       ),
     );
   });
+});
+
+describe("signed capabilities rollout", () => {
+  const relayError = (status: number, code: string, retryable = false) => ({
+    status,
+    body: JSON.stringify({ error: { code, message: "No.", retryable } }),
+  });
+  const patternsFixture = {
+    chat: {
+      secretScan: {
+        publishPatterns: true,
+        patterns: [{ id: "fixture", pattern: "fixture-[0-9]{4}", ignoreCase: false }],
+      },
+    },
+  };
+  const fixture = ["fixture", "0000"].join("-");
+
+  it.live("joins an unsigned relay unpinned, and that saved join loads and refreshes", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        relay.unsigned = true;
+        const base = yield* makeBaseDir;
+        const fs = yield* FileSystem.FileSystem;
+        const joined = yield* join(fake, relay).pipe(Effect.provide(hubLayer(base)));
+        const file =
+          base + "/userdata/banneret/relays/" + Enrolment.relayHash(relay.origin) + ".json";
+        // The same shape as a join saved before relays signed: no pin, no stamp.
+        const saved = JSON.parse(yield* fs.readFileString(file));
+        expect(saved).not.toHaveProperty("pin");
+        expect(saved).not.toHaveProperty("capabilitiesTrust");
+        const locks = { today: { enabled: false } };
+        fake.setFeatureLocks(locks);
+        yield* Effect.gen(function* () {
+          const service = yield* Enrolment.BanneretEnrolment;
+          expect(yield* service.unreadableWorkspaces).toEqual([]);
+          const device = (yield* service.relay(relay.origin))!;
+          const reply = yield* device.signedGet(CAPABILITIES_PATH);
+          expect(reply.status).toBe(200);
+          expect(reply.capabilitiesStamp).toBeUndefined();
+          expect(yield* status).toMatchObject({
+            state: "configured",
+            health: "healthy",
+            machineId: joined.machineId,
+            featurePolicy: locks,
+          });
+        }).pipe(Effect.provide(hubLayer(base, { healthIntervalMs: 60_000 })));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.live("a keyed approval pins only with its first verified answer", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH && request.headers.authorization
+            ? relayError(503, "unavailable", true)
+            : undefined;
+        const requested = yield* start(relay.origin);
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        yield* waitFor(
+          status,
+          (view) => view.state === "approved" && view.health === "unreachable",
+        );
+        const approved = JSON.parse(yield* stateFileText);
+        expect(approved.capabilitiesTrust.memberId).toEqual(expect.any(String));
+        expect(approved).not.toHaveProperty("pin");
+        relay.intercept = undefined;
+        const configured = yield* waitForState("configured");
+        const saved = JSON.parse(yield* stateFileText);
+        expect(saved.pin.trust).toEqual(approved.capabilitiesTrust);
+        expect(saved.pin.trust.memberId).toBe(configured.me!.id);
+        expect(saved.pin.stamp.revision).toBeGreaterThan(0);
+        expect(saved).not.toHaveProperty("capabilitiesTrust");
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("an unsigned token_revoked never deletes a pinned join's credentials", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const joined = yield* join(fake, relay);
+        const before = yield* secretsOnDisk;
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/facts" ? relayError(401, "token_revoked") : undefined;
+        const refused = yield* waitFor(status, (view) => view.health === "refused");
+        expect(refused).toMatchObject({ state: "configured", machineId: joined.machineId });
+        expect(yield* secretsOnDisk).toEqual(before);
+        expect(JSON.parse(yield* stateFileText)).toHaveProperty("pin");
+        relay.intercept = undefined;
+        yield* waitFor(status, (view) => view.health === "healthy");
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("join again replaces a pinned join that stopped verifying and holds its locks", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const locks = { today: { enabled: false } };
+        fake.setFeatureLocks(locks);
+        const joined = yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH ? { status: 200, body: "{}" } : undefined;
+        expect(yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.flip)).toMatchObject({
+          code: "invalid_capabilities",
+        });
+        relay.intercept = undefined;
+        const first = yield* start(relay.origin);
+        expect(first).toMatchObject({ state: "requested", featurePolicy: locks });
+        // A cancelled replacement keeps the hold and the last verified locks.
+        const service = yield* Enrolment.BanneretEnrolment;
+        expect(yield* service.cancel(relay.origin)).toMatchObject({
+          state: "none",
+          featurePolicy: locks,
+        });
+        expect(yield* service.unreadableWorkspaces).toEqual([
+          `ent-${Enrolment.relayHash(relay.origin)}`,
+        ]);
+        const requested = yield* start(relay.origin);
+        expect(requested).toMatchObject({ state: "requested", featurePolicy: locks });
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        const replaced = yield* waitForState("configured");
+        expect(replaced.machineId).not.toBe(joined.machineId);
+        expect(replaced.featurePolicy).toEqual(locks);
+        expect(JSON.parse(yield* stateFileText)).not.toHaveProperty("held");
+        expect(yield* service.unreadableWorkspaces).toEqual([]);
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+    ),
+  );
+
+  /** A pinned join with locks and the pool rule whose answers stopped verifying, then Join again. */
+  const replacePinned = (fake: FakeRelay, relay: Forwarder, locks?: object) =>
+    Effect.gen(function* () {
+      if (locks) fake.setFeatureLocks(locks);
+      relay.rewriteSignedCapabilities = (body) =>
+        JSON.stringify({ ...JSON.parse(body), pool: { sandboxes: { required: "on" } } });
+      const joined = yield* join(fake, relay);
+      relay.rewriteSignedCapabilities = undefined;
+      const service = yield* Enrolment.BanneretEnrolment;
+      const device = (yield* service.relay(relay.origin))!;
+      expect(yield* device.sandboxesRequired!).toBe(true);
+      relay.intercept = (request) =>
+        request.url === CAPABILITIES_PATH ? { status: 200, body: "{}" } : undefined;
+      yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.flip);
+      relay.intercept = undefined;
+      const requested = yield* start(relay.origin);
+      return { joined, device, requested };
+    });
+
+  it.live("a keyless approval never replaces a pinned join and keeps its hold", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const locks = { today: { enabled: false } };
+        const { device, requested } = yield* replacePinned(fake, relay, locks);
+        relay.unsigned = true;
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        const waiting = yield* waitFor(
+          status,
+          (view) => view.state === "approved" && view.health === "invalid_capabilities",
+        );
+        expect(waiting.featurePolicy).toEqual(locks);
+        const saved = JSON.parse(yield* stateFileText);
+        expect(saved.held).toEqual({
+          featurePolicy: locks,
+          sandboxesRequired: true,
+          signingRequired: true,
+        });
+        expect(saved).not.toHaveProperty("capabilitiesTrust");
+        expect(yield* device.sandboxesRequired!).toBe(true);
+        // Setup waits: no capabilities read with the new token, so nothing can enrol it unpinned.
+        const seen = yield* requestsDuring(relay);
+        expect(seen.filter((r) => r.url === CAPABILITIES_PATH)).toEqual([]);
+        expect(yield* status).toMatchObject({ state: "approved" });
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("a reissue that drops the key under a pinned replacement stays in setup", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        // No locks: the pinned join alone must still hold.
+        const { requested } = yield* replacePinned(fake, relay);
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH && request.headers.authorization
+            ? relayError(401, "unauthenticated")
+            : undefined;
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        yield* waitFor(stateFileText, (text) => text.includes('"capabilitiesTrust"'));
+        relay.unsigned = true;
+        yield* waitFor(
+          status,
+          (view) => view.state === "approved" && view.health === "invalid_capabilities",
+        );
+        relay.intercept = undefined;
+        const saved = JSON.parse(yield* stateFileText);
+        expect(saved).not.toHaveProperty("capabilitiesTrust");
+        expect(saved.held).toEqual({ sandboxesRequired: true, signingRequired: true });
+        yield* requestsDuring(relay);
+        expect(yield* status).toMatchObject({ state: "approved", health: "invalid_capabilities" });
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("an unsigned token_revoked during a pinned replacement keeps the hold", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const locks = { today: { enabled: false } };
+        const { device, requested } = yield* replacePinned(fake, relay, locks);
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH && request.headers.authorization
+            ? relayError(401, "token_revoked")
+            : undefined;
+        fake.approve(requested.confirmCode!, MEMBER_A);
+        const refused = yield* waitFor(
+          status,
+          (view) => view.state === "approved" && view.health === "refused",
+        );
+        expect(refused.featurePolicy).toEqual(locks);
+        const secrets = yield* secretsOnDisk;
+        expect(secrets.key).toBeDefined();
+        expect(secrets.token).toBeDefined();
+        expect(JSON.parse(yield* stateFileText).held).toEqual({
+          featurePolicy: locks,
+          sandboxesRequired: true,
+          signingRequired: true,
+        });
+        expect(yield* device.sandboxesRequired!).toBe(true);
+        // The refusal backs off (here capped at 1 s) instead of retrying at once.
+        const retries = yield* requestsDuring(relay, 500);
+        expect(retries.filter((r) => r.url === CAPABILITIES_PATH).length).toBeLessThanOrEqual(1);
+        relay.intercept = undefined;
+        const configured = yield* waitForState("configured");
+        expect(configured.featurePolicy).toEqual(locks);
+        expect(JSON.parse(yield* stateFileText)).toHaveProperty("pin");
+      }).pipe(onFreshHub({ maxBackoffMs: 1000 })),
+    ),
+  );
+
+  it.live.each([
+    ["pinned", "token_revoked"],
+    ["unsigned", "unknown_device"],
+  ] as const)("a refused %s device sends no data until a full answer decodes", ([pin, code]) =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        relay.unsigned = pin === "unsigned";
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        relay.intercept = (request) =>
+          request.headers.authorization ? relayError(401, code) : undefined;
+        yield* waitFor(status, (view) => view.health === "refused");
+        expect(
+          yield* device.signedChat("POST", "channels", { name: "x" }).pipe(Effect.flip),
+        ).toMatchObject({ code: "suspended" });
+        // Several health intervals (FAST: 150 ms) and backoffs (at most 100 ms).
+        const seen = yield* requestsDuring(relay, 800);
+        expect(seen.length).toBeGreaterThan(1);
+        for (const request of seen) {
+          expect({ method: request.method, url: request.url, body: request.body }).toEqual({
+            method: "GET",
+            url: CAPABILITIES_PATH,
+            body: "",
+          });
+        }
+        // An answer that does not verify, or (unsigned) fails the schema, keeps the device quiet.
+        relay.intercept = (request) =>
+          request.url === CAPABILITIES_PATH && request.headers.authorization
+            ? { status: 200, body: '{"me":5}' }
+            : request.headers.authorization
+              ? relayError(401, code)
+              : undefined;
+        const unverified = yield* requestsDuring(relay, 400);
+        expect(unverified.every((r) => r.url === CAPABILITIES_PATH)).toBe(true);
+        expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
+        relay.intercept = undefined;
+        yield* waitFor(status, (view) => view.health === "healthy");
+        yield* waitFor(
+          Effect.sync(() => relay.requests.some((r) => r.url === "/relay/v1/facts")),
+          (sent) => sent,
+        );
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live.each(["clock wait", "counter retry"] as const)(
+    "a call parked at the %s is not sent once the device is refused",
+    (parkAt) =>
+      withFake((fake, relay) =>
+        Effect.gen(function* () {
+          const base = yield* makeBaseDir;
+          yield* join(fake, relay).pipe(Effect.provide(hubLayer(base)));
+          if (parkAt === "clock wait") {
+            // A saved mark just ahead: after the restart, every signed call first waits for it.
+            const fs = yield* FileSystem.FileSystem;
+            const file = `${base}/userdata/banneret/relays/${Enrolment.relayHash(relay.origin)}.json`;
+            const saved = JSON.parse(yield* fs.readFileString(file));
+            saved.counterMark = String(BigInt((yield* Clock.currentTimeMillis) + 2000) * 1000n);
+            yield* fs.writeFileString(file, JSON.stringify(saved));
+          }
+          const parked = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<{ status: number; body: string }>();
+          let refuse = false;
+          relay.intercept = (request) => {
+            if (request.url === "/relay/v1/facts" && refuse)
+              return relayError(401, "token_revoked");
+            if (request.url === "/relay/v1/machines" && parkAt === "counter retry") {
+              parked.resolve();
+              return release.promise;
+            }
+          };
+          yield* Effect.gen(function* () {
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const clock = yield* Clock.Clock;
+            let sleeps = 0;
+            // Only this call sees a clock far behind the mark; its first sleep is the clock wait.
+            const behind: Clock.Clock = Object.assign(Object.create(clock), {
+              currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now - 10_000),
+              sleep: (duration: Duration.Duration) =>
+                sleeps++ > 0
+                  ? clock.sleep(duration)
+                  : Effect.sync(() => parked.resolve()).pipe(
+                      Effect.andThen(Effect.promise(() => release.promise)),
+                      Effect.asVoid,
+                    ),
+            });
+            const before = relay.requests.length;
+            const call = yield* device
+              .signedGet("/relay/v1/machines")
+              .pipe(
+                parkAt === "clock wait" ? Effect.provideService(Clock.Clock, behind) : (e) => e,
+                Effect.flip,
+                Effect.forkScoped,
+              );
+            yield* Effect.promise(() => parked.promise);
+            refuse = true;
+            yield* waitFor(status, (view) => view.health === "refused");
+            release.resolve(relayError(401, "counter_reused"));
+            expect(yield* Fiber.join(call)).toMatchObject({ code: "suspended" });
+            const sent = relay.requests.slice(before).filter((r) => r.url === "/relay/v1/machines");
+            expect(sent).toHaveLength(parkAt === "clock wait" ? 0 : 1);
+          }).pipe(Effect.provide(hubLayer(base)), Effect.scoped);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
+
+  it.live("refuses a first pattern document that does not match the signed digest", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          relay.rewrite = (request, body) =>
+            request.url === "/relay/v1/chat/secret-patterns"
+              ? JSON.stringify({ ...JSON.parse(body), patterns: [] })
+              : body;
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          expect(yield* device.secretScanner.pipe(Effect.flip)).toMatchObject({
+            code: SECRET_PATTERNS_UNAVAILABLE,
+          });
+          relay.rewrite = undefined;
+          expect((yield* device.secretScanner).has(fixture)).toBe(true);
+        }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+      patternsFixture,
+    ),
+  );
+
+  it.live("keeps the installed patterns when a new digest's document does not match", () =>
+    withFake(
+      (fake, relay) =>
+        Effect.gen(function* () {
+          yield* join(fake, relay);
+          const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+          expect((yield* device.secretScanner).has(fixture)).toBe(true);
+          relay.rewriteSignedCapabilities = (body) => {
+            const caps = JSON.parse(body);
+            return JSON.stringify({
+              ...caps,
+              chat: { ...caps.chat, secretPatternDigest: "sha256:" + "0".repeat(64) },
+            });
+          };
+          fake.bumpCapabilities();
+          yield* device.signedGet(CAPABILITIES_PATH);
+          expect((yield* device.secretScanner).has(fixture)).toBe(true);
+          expect(
+            relay.requests.filter((r) => r.url === "/relay/v1/chat/secret-patterns").length,
+          ).toBeGreaterThan(1);
+        }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+      patternsFixture,
+    ),
+  );
 });
