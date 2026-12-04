@@ -193,11 +193,14 @@ Rate windows are fixed one-minute windows in memory; a restart clears them [enro
 
 `GET /relay/v1/capabilities` is how a relay tells a Hub what it offers [enrolment/machines.go:181-309].
 
-**Agent decision.** Feature locks use the same trust boundary as member permissions and named
-roles. The machine signs its request and accepts capabilities over HTTPS from its enrolled origin
-with redirects refused. Capabilities have no response signature or pinned verification key in
-enrolment. The loopback fake uses HTTP for testing.
-[RelayClient.ts](../../../apps/server/src/banneret/relay/RelayClient.ts)
+**Agent decision, pending approval.** The Hub pins the relay's Ed25519 public key and the approved
+member ID from the enrolment poll. It verifies the complete enrolled response against that key before
+using policy. The proof binds the HTTPS origin, device, member, request, status, ETag, revision, expiry,
+and exact response bytes. The Hub refuses redirects, rejects older revisions using a persisted mark,
+and requires a proof on conditional 304 responses. A verification failure retains accepted policy and
+shows “Could not verify the relay’s settings.” With no accepted policy, the Hub withholds relay-provided
+configuration. A key change requires enrolment again.
+[Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 [Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
 
 - **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`

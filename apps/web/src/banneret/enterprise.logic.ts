@@ -245,6 +245,8 @@ export function healthLine(view: BanneretEnrolmentView): EnrolmentLine {
         tone: "error",
         text: `The relay does not allow this machine. Relay account: ${view.me?.login ?? "Not available"}.`,
       };
+    case "invalid_capabilities":
+      return { tone: "error", text: "Could not verify the relay’s settings" };
     case "invalid_reply":
       return { tone: "error", text: "The relay's answers do not match this version" };
     default:
@@ -282,6 +284,8 @@ export function forgetNotice(view: BanneretEnrolmentView | null): string | null 
       return `The relay does not allow this machine to remove itself. Relay account: ${view.me?.login ?? "Not available"}. ${then}`;
     case "clock_wrong":
       return `This machine's clock is wrong, so the relay would reject its calls. Fix the clock and try again, or forget it. ${then}`;
+    case "invalid_capabilities":
+      return `Could not verify the relay’s settings. ${then}`;
     case "invalid_reply":
       return `The relay's answers do not match this version of Banneret Hub. ${then}`;
     default:

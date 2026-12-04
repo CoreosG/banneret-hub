@@ -34,6 +34,11 @@ import {
 } from "@t3tools/contracts/leaseProtocol";
 
 import {
+  CAPABILITIES_EXPIRES,
+  CAPABILITIES_REVISION,
+  CAPABILITIES_SIGNATURE,
+  CAPABILITIES_TTL_SECONDS,
+  capabilitiesSignaturePrefix,
   banneretFeatureEnabled,
   clockState,
   leaseClock,
@@ -111,7 +116,7 @@ import type {
 import { createPersonas, type FakePersonaOptions } from "./personas.ts";
 import { createPool, queueSettings, withQueueDefaults } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
-import { rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
+import { generateMachineKey, rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
 import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
 import { checkStagePlan, type StagePlan } from "./stage-plan.ts";
 import { mapGraph, resolveMapStatuses, type PlanItem } from "./map-graph.ts";
@@ -1008,6 +1013,11 @@ export interface FakeRelay {
   readonly seedRepositories: (count: number) => void;
   /** Changes the capabilities document and sends `capabilities.changed`. */
   readonly bumpCapabilities: () => string;
+  /** Lets the local harness construct signed responses with controlled revisions and expiry. */
+  readonly signCapabilities: (
+    parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
+    bytes: Uint8Array,
+  ) => Record<string, string>;
   readonly setFeatureLocks: (locks?: BanneretFeatureLocks) => string;
   /**
    * A config change of owners and sources while running: validated as at start, then the capabilities
@@ -1022,6 +1032,18 @@ export interface FakeRelay {
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
+  const capabilitiesKey = generateMachineKey();
+  const signCapabilities: FakeRelay["signCapabilities"] = (parts, bytes) => ({
+    etag: parts.etag,
+    "cache-control": "no-store",
+    [CAPABILITIES_REVISION]: parts.revision,
+    [CAPABILITIES_EXPIRES]: parts.expires,
+    [CAPABILITIES_SIGNATURE]: NodeCrypto.sign(
+      null,
+      Buffer.concat([Buffer.from(capabilitiesSignaturePrefix(parts), "utf8"), bytes]),
+      capabilitiesKey.privateKey,
+    ).toString("base64"),
+  });
   const configuredChat = typeof options.chat === "object" ? options.chat : undefined;
   const ownsChatByDefault =
     options.chat === true || (configuredChat !== undefined && configuredChat.enabled !== false);
@@ -4411,12 +4433,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     status: number,
     schema: SchemaName,
     body: unknown,
-    headers: Record<string, string> = {},
+    headers: Record<string, string> | ((bytes: Buffer) => Record<string, string>) = {},
   ) => {
     if (spec.check(schema, body) !== null)
       throw new RelayError("internal", "The fake relay built an invalid response.");
-    response.writeHead(status, { "content-type": "application/json", ...headers });
-    response.end(JSON.stringify(body));
+    const bytes = Buffer.from(JSON.stringify(body), "utf8");
+    response.writeHead(status, {
+      "content-type": "application/json",
+      ...(typeof headers === "function" ? headers(bytes) : headers),
+    });
+    response.end(bytes);
   };
 
   const sendError = (response: NodeHttp.ServerResponse, error: RelayError) => {
@@ -4549,8 +4575,24 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       }
       const caller = authenticate(request, body);
       const etag = `"${capabilitiesVersion()}"`;
-      if (matchesEtag(headerValue(request, "If-None-Match"), etag)) {
-        response.writeHead(304, { etag }).end();
+      const ifNoneMatch = headerValue(request, "If-None-Match") ?? "";
+      const signedHeaders = (status: number, bytes: Uint8Array) =>
+        signCapabilities(
+          {
+            origin: publicOrigin ?? `http://${headerValue(request, "Host") ?? "localhost"}`,
+            device: caller.machine.id,
+            memberId: caller.person.id,
+            requestSignature: signingHeaders(request).signature,
+            ifNoneMatch,
+            status,
+            etag,
+            revision: String(capabilitiesRevision),
+            expires: String(Math.floor(Date.now() / 1000) + CAPABILITIES_TTL_SECONDS),
+          },
+          bytes,
+        );
+      if (ifNoneMatch === etag) {
+        response.writeHead(304, signedHeaders(304, new Uint8Array())).end();
         return;
       }
       sendJson(
@@ -4753,7 +4795,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ],
           snapshot: { version: 1, head: `${PREFIX}/snapshot/head` },
         },
-        { etag },
+        (bytes) => signedHeaders(200, bytes),
       );
       return;
     }
@@ -4827,6 +4869,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         reply.account = { login: pairing.refusedLogin };
       if (pairing.state === "approved") {
         reply.machineId = pairing.machineId;
+        if (!hostEnroll) {
+          reply.memberId = pairing.personId;
+          reply.capabilitiesPublicKey = capabilitiesKey.publicKey;
+        }
         const machine =
           pairing.machineId === undefined ? undefined : machines.get(pairing.machineId);
         const token = machine === undefined ? undefined : reissueToken(machine);
@@ -8940,6 +8986,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedNeeds,
     seedRepositories,
     bumpCapabilities,
+    signCapabilities,
     setOwnership,
     setFeatureLocks,
     publishBundle,

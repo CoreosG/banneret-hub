@@ -30,6 +30,7 @@ import {
   ChatRead,
   type ChannelAction,
   type ChannelResult,
+  type CapabilitiesStamp,
   type BanneretEnrolmentView,
   type BanneretFeedBoardRead,
   type BanneretFeedDeepLink,
@@ -776,7 +777,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     .pipe(Effect.provideContext(files));
   // The `ETag` of the capabilities last read: a heartbeat whose `capabilitiesVersion` differs means
   // the document changed, even when the stream missed `capabilities.changed` or the read failed.
-  let sectionsVersion: string | undefined;
+  let sectionsStamp: CapabilitiesStamp | undefined;
   // Never reset, so a client can tell any two states apart.
   let approvalRequestsOffered = false;
   let chatFlags: ReadonlyArray<string> = [];
@@ -1072,7 +1073,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let workflowRead = 0;
   const invalidateSandboxPolicy = () => {
     workflowRead++;
-    sectionsVersion = undefined;
+    // An empty ETag makes the next notice read again; the revision floor stays.
+    if (sectionsStamp) sectionsStamp = { ...sectionsStamp, etag: "" };
     if (workflow?.pool) {
       const { pool: _pool, ...otherRules } = workflow;
       setWorkflow(otherRules);
@@ -1088,10 +1090,13 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.flatMap((reply) =>
         Effect.gen(function* () {
           const latest = yield* enrolment.capabilitiesVersion;
+          const stamp = reply.capabilitiesStamp;
           if (
             !stillJoined(key) ||
             read !== workflowRead ||
-            (latest !== undefined && reply.etag !== `"${latest}"`)
+            (latest !== undefined && reply.etag !== `"${latest}"`) ||
+            !stamp ||
+            stamp.revision < (sectionsStamp?.revision ?? 0)
           )
             return;
           elsewhere = elsewhereOwners(reply.body);
@@ -1174,7 +1179,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ...optional("leaseClocks", clocks),
             ...(workflow.leaseTakeover && { leaseTakeover: true }),
           };
-          sectionsVersion = reply.etag;
+          sectionsStamp = stamp;
           mcpTools = mcpToolsOf(reply.body);
           // A tracker Banneret does not own keeps its own claims, so Banneret's leases are off. With a
           // company source, Take and Release call its claim tools (sources/providerLeases.ts).
@@ -1813,7 +1818,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const noticeCapabilities = Effect.gen(function* () {
     const version = yield* enrolment.capabilitiesVersion;
     const key = joined?.key;
-    if (key === undefined || version === undefined || `"${version}"` === sectionsVersion) return;
+    if (key === undefined || version === undefined || `"${version}"` === sectionsStamp?.etag)
+      return;
     if (sectionsReader !== undefined) {
       if (workflow?.pool) {
         invalidateSandboxPolicy();
@@ -1906,7 +1912,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         sections = [];
         sectionsKnown = false;
         dashboardSettings = {};
-        sectionsVersion = undefined;
+        sectionsStamp = undefined;
         mcpTools = [];
         elsewhere = null;
         ownership = null;

@@ -67,11 +67,11 @@ All under `/relay/v1`.
    pairing is `expired` with reason `approval_expired`. [Orchestrator]
 6. The Hub polls `POST /enroll/poll`, no sooner than `retryAfterMs`. `expiresAt` is the deadline of the current
    state (the code while `pending`, the approval while `awaiting_approval`). Once the pairing is `approved`:
-   - every poll returns `machineId` and a **fresh token** until a token is used, meaning the relay authenticates
+   - every poll returns `machineId`, `memberId` and `capabilitiesPublicKey`. It also returns a **fresh token** until a token is used, meaning the relay authenticates
      a signed call made with it;
    - each fresh token replaces the one before it, so only the latest one works; an older one is refused with
      401 `unauthenticated`;
-   - after the first call the relay authenticates, or once the machine is revoked, polls still answer `approved` with `machineId`, but without
+   - after the first call the relay authenticates, or once the machine is revoked, polls still answer `approved` with the same machine, member and key, but without
      `token`.
 
    So a lost poll reply costs nothing: the Hub polls again. **Hub rule:** if the token is refused with 401
@@ -1230,6 +1230,55 @@ thread when the environment is its own, and otherwise says which machine holds i
   to refetch. The `GET /capabilities` `ETag` is the same value in double quotes: `capabilitiesVersion` `c-7f3a`
   is `ETag: "c-7f3a"`. [Orchestrator]
 
+### Authenticating the enrolled response
+
+The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesPublicKey`, the standard
+padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
+The Hub pins both alongside the device ID before reading policy. The relay holds the private key separately
+from device credentials and keeps it across restarts. A token reissue must repeat the pin and member ID.
+To rotate, provision a new key and have affected devices leave and enrol again through the normal approval flow. A
+capabilities reply cannot replace the pin. The loopback fake uses HTTP for testing.
+
+Every enrolled 200 and 304 supplies a strong `ETag` and these headers:
+
+| Header | Value |
+|---|---|
+| `X-Banneret-Capabilities-Revision` | Positive decimal integer, without leading zeros, at most 9007199254740991 |
+| `X-Banneret-Capabilities-Expires` | Unix seconds in decimal, without leading zeros, issued as relay time rounded down plus 60 seconds |
+| `X-Banneret-Capabilities-Signature` | Standard padded base64 of an Ed25519 signature |
+
+Ed25519 signs the UTF-8 bytes of the following fields in this order, each followed by one LF (0x0A).
+The body follows the final LF directly, with no added terminator.
+
+1. Literal `relay/v1/capabilities/response`
+2. Enrolled origin, canonical URL origin including any non-default port
+3. Approved device ID
+4. Approved member ID
+5. The request's `X-Banneret-Signature` value, binding the response to the method, target, request counter and timestamp
+6. The request's `If-None-Match` value after HTTP field whitespace is stripped, or the empty string
+7. HTTP status in decimal
+8. The quoted ETag
+9. The revision header value
+10. The expiry header value
+
+The body bytes are the exact HTTP representation after content decoding, before JSON parsing. The signer
+serializes JSON once, signs those bytes and sends them. A 304 has zero body bytes. The relay signs each
+answer for its request, serves it with `Cache-Control: no-store`, and returns 304 only for an exact match
+on a single strong ETag. Anonymous discovery has no signature and carries no policy.
+
+The revision is monotonic for each enrolment. Increase it whenever the member's document changes, including
+role and permission changes or when locks are set or cleared. Keep it across relay restarts and do not roll
+it back on a restore. The same revision always identifies the same ETag and representation. The Hub rejects
+an expired answer, an expiry more than 90 seconds in the future, a mismatched member or device, a lower
+revision, or a different ETag at the same revision. It persists the last accepted revision and ETag with the
+enrolment. A signed 304 must match both the accepted revision and the ETag sent with the request. It leaves
+the accepted policy in force.
+
+A missing or invalid proof keeps the last accepted policy and shows a verification failure. Initial setup
+does not configure the workspace until it has a verified document. On a refresh failure, consumers with no
+verified policy available withhold the relay-provided configuration. Response expiry limits acceptance of
+new reads, including 304s. It does not discard the last accepted policy.
+
 ## Workflow document
 
 `workflow` is the company's policy in one document, served inline in the enrolled capabilities response. It is not a
@@ -1259,12 +1308,10 @@ Clients ignore unknown feature IDs. A relay that has never advertised support su
 An explicit empty `workflow.featureLocks` object with a true flag clears the locks. A missing section,
 a missing or false flag after support is known, or a malformed policy leaves the last valid policy
 in force for that enrolment and member. A capabilities response may include an RFC 3339 UTC
-`expiresAt`. An expired response cannot set or clear locks. If the relay advertises support without a
+`expiresAt`. The Hub rejects the whole response at or after this timestamp, even if its signature is still fresh. If the relay advertises support without a
 valid policy for the current member, the Hub suspends workspace features until it reads one.
 
-The machine signs its request. For capabilities, the Hub relies on HTTPS to the enrolled origin
-and refuses redirects. The loopback fake can use HTTP for testing. The Hub makes capabilities
-requests without using the HTTP cache. A 304 retains the current policy.
+The Hub refuses redirects, bypasses the HTTP cache, and [verifies each enrolled response](#authenticating-the-enrolled-response) before applying locks.
 
 A lock set to on takes precedence over the member's choice. Scope, access checks, prerequisites and separate
 opt-ins still apply. A lock set to off stops new use of the feature. Safety controls and limits still apply
@@ -1272,7 +1319,7 @@ to work already running. A relay that serves a locked feature refuses new member
 `403 feature_unavailable`. Enrolment, the capabilities and event feeds, and safety recovery stay reachable.
 
 Changing locks changes `capabilitiesVersion` and the capabilities `ETag`, and sends `capabilities.changed`.
-An enrolled conditional GET with the current ETag returns 304.
+An enrolled conditional GET with the current ETag returns a signed 304.
 
 ## Open sets
 

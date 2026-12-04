@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
+  CAPABILITIES_PATH,
   type ApprovalRequestAction,
   type BanneretFeature,
   type BanneretFeedState,
@@ -179,6 +180,47 @@ const eventsRequests = (relay: Forwarder) =>
   relay.requests.filter((request) => request.url === "/relay/v1/events");
 
 describe("BanneretRelayFeed", () => {
+  it.live("retains verified role and pool availability on a tampered refresh", () =>
+    withFake((fake, relay) =>
+      onFreshHub(
+        Effect.gen(function* () {
+          const client = yield* subscribe;
+          yield* join(fake, relay);
+          const before = yield* client.next(
+            (event) => event.live && event.sectionsKnown,
+            "capabilities",
+          );
+          expect(before.sections).toContain("roles");
+          expect(before.sections).not.toContain("pool");
+
+          relay.rewrite = (request, body) => {
+            if (request.url !== CAPABILITIES_PATH || !request.headers.authorization) return body;
+            const caps = JSON.parse(body);
+            return JSON.stringify({
+              ...caps,
+              pool: { sandboxes: { required: "on" } },
+              sections: [{ id: "pool", kind: "pool", version: 1, flags: [] }],
+            });
+          };
+          const enrolment = yield* Enrolment.BanneretEnrolment;
+          fake.bumpCapabilities();
+          yield* Effect.gen(function* () {
+            for (;;) {
+              const changed = yield* enrolment.nextChange;
+              if ((yield* enrolment.status(relay.origin)).health === "invalid_capabilities") return;
+              yield* changed;
+            }
+          }).pipe(Effect.timeout("5 seconds"));
+
+          const feed = yield* RelayFeed.BanneretRelayFeed;
+          const state = yield* feed.events(relay.origin).pipe(Stream.runHead);
+          expect(state).toMatchObject({ _tag: "Some", value: { sections: before.sections } });
+          expect(state).not.toHaveProperty("value.pool");
+        }),
+      ),
+    ),
+  );
+
   it.live("keeps the first approval receipt and handles stale or refused decisions", () =>
     withFake(
       (fake, relay) =>

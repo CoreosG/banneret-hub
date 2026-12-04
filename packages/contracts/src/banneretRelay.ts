@@ -110,6 +110,7 @@ export const BanneretRelayHealth = Schema.Literals([
   "unknown_machine",
   "forbidden",
   "invalid_reply",
+  "invalid_capabilities",
 ]);
 export type BanneretRelayHealth = typeof BanneretRelayHealth.Type;
 

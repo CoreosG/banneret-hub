@@ -247,6 +247,7 @@ describe("enrolmentLine", () => {
       "error",
       "The relay does not allow this machine. Relay account: ada-example.",
     ],
+    [{ health: "invalid_capabilities" }, "error", "Could not verify the relay’s settings"],
     [{ health: "invalid_reply" }, "error", "The relay's answers do not match this version"],
     [{}, "muted", "Checking the connection…"],
     [{ state: "approved", health: "unreachable" }, "warn", "Cannot reach relay.example.com"],
@@ -315,6 +316,7 @@ describe("helpers", () => {
     ["refused", "The relay refused this machine, so it cannot confirm that it left."],
     ["forbidden", "The relay does not allow this machine to remove itself."],
     ["clock_wrong", "This machine's clock is wrong, so the relay would reject its calls."],
+    ["invalid_capabilities", "Could not verify the relay’s settings."],
     ["invalid_reply", "The relay's answers do not match this version of Banneret Hub."],
   ] as const)("explains forgetting while %s", (health, opening) => {
     const notice = forgetNotice(joined({ health }));

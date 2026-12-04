@@ -22,6 +22,9 @@ import {
   BanneretFeaturePolicy,
   readBanneretFeaturePolicy,
   RelayMe,
+  CAPABILITIES_PATH,
+  CapabilitiesStamp,
+  CapabilitiesTrust,
   RelayPauseCapability,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - node:os machine facts and node:crypto seed and digest are synchronous.
@@ -112,6 +115,7 @@ import { BanneretFacts, factsRequestBody } from "./Facts.ts";
 import { projectKeyFromRemote } from "./projectKey.ts";
 import {
   isRelayApiCall,
+  invalidCapabilities,
   notRelayApiError,
   relayBodyNeedsScan,
   RelayCallError,
@@ -181,6 +185,7 @@ const Persisted = Schema.Union([
     /** Kept until the first signed call succeeds, to poll for a re-issued token. */
     pairingId: Schema.String,
     machineId: Schema.String,
+    capabilitiesTrust: CapabilitiesTrust,
     label: Schema.String,
     kind: BanneretMachineKind,
     startedAt: Schema.String,
@@ -192,6 +197,8 @@ const Persisted = Schema.Union([
     relayOrigin: Schema.String,
     displayName: Schema.String,
     machineId: Schema.String,
+    capabilitiesTrust: CapabilitiesTrust,
+    capabilitiesStamp: CapabilitiesStamp,
     label: Schema.String,
     kind: BanneretMachineKind,
     community: Schema.optional(Schema.Boolean),
@@ -235,6 +242,8 @@ const PollReply = Schema.Struct({
   retryAfterMs: Schema.Number,
   machineId: Schema.optional(Schema.String),
   token: Schema.optional(Schema.String),
+  memberId: Schema.optional(Schema.String),
+  capabilitiesPublicKey: Schema.optional(Schema.String),
   account: Schema.optional(Schema.Struct({ login: Schema.String })),
   reason: Schema.optional(Schema.String),
 });
@@ -257,7 +266,8 @@ const decodeMemoryCopyCapability = Schema.decodeUnknownOption(
 );
 const EnrolledCapabilities = Schema.Struct({
   ...RelayPauseCapability.fields,
-  me: RelayMe,
+  expiresAt: Schema.optional(Schema.String),
+  me: Schema.Struct({ ...RelayMe.fields, machineId: Schema.String }),
   team: Schema.optional(Schema.Struct({ preset: Schema.Literals(["company", "community"]) })),
 });
 const MachinesReply = Schema.Struct({
@@ -290,6 +300,7 @@ const FactsReply = Schema.Struct({
   snapshotEtag: Schema.optional(Schema.String),
 });
 
+const decodeCapabilitiesTrust = Schema.decodeUnknownOption(CapabilitiesTrust);
 const decodeEnrolledCapabilities = Schema.decodeUnknownOption(EnrolledCapabilities);
 const decodeFactsReply = Schema.decodeUnknownOption(FactsReply);
 const decodePublicCapabilities = Schema.decodeUnknownEffect(PublicCapabilities);
@@ -940,17 +951,51 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
   });
 
+  const verifyCapabilitiesIdentity = Effect.fn("BanneretEnrolment.verifyCapabilitiesIdentity")(
+    function* (from: Enrolled, reply: RelayReply) {
+      const decoded = decodeEnrolledCapabilities(reply.body);
+      if (
+        !reply.capabilitiesStamp ||
+        Option.isNone(decoded) ||
+        decoded.value.me.id !== from.capabilitiesTrust.memberId ||
+        decoded.value.me.machineId !== from.machineId
+      ) {
+        return yield* invalidCapabilities();
+      }
+      const {
+        me: { machineId: _, ...me },
+        expiresAt,
+        ...policy
+      } = decoded.value;
+      if (expiresAt !== undefined) {
+        const expiry = DateTime.make(expiresAt);
+        if (
+          Option.isNone(expiry) ||
+          DateTime.formatIso(expiry.value).slice(0, 19) !== expiresAt.slice(0, 19) ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(expiresAt) ||
+          DateTime.toEpochMillis(expiry.value) <= (yield* nowMs())
+        )
+          return yield* invalidCapabilities();
+      }
+      return { me, ...policy, stamp: reply.capabilitiesStamp };
+    },
+  );
+
   const updateHealth = Effect.fn("BanneretEnrolment.updateHealth")(function* (
     error: RelayCallError | null,
   ) {
     if (!isEnrolled(current)) return;
     if (error === null) {
+      if (health === "invalid_capabilities") return;
       health = "healthy";
       unreachableSince = undefined;
       return;
     }
     if (error.code === "clock_wrong" || error.code === "clock_skew") health = "clock_wrong";
-    else if (error.code === "bad_response") health = "invalid_reply";
+    else if (error.code === "invalid_capabilities") {
+      health = "invalid_capabilities";
+      etag = undefined;
+    } else if (error.code === "bad_response") health = "invalid_reply";
     else if (
       error.code === "unavailable" &&
       error.retryable &&
@@ -1004,6 +1049,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
                     : undefined),
               }),
           ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+          ...(target === CAPABILITIES_PATH && {
+            capabilitiesTrust: from.capabilitiesTrust,
+            ...(from.state === "configured" && { previousCapabilities: from.capabilitiesStamp }),
+          }),
           signer: {
             kind: "device",
             key: credentials.key,
@@ -1024,14 +1073,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     yield* saveCounterMark;
     if (Result.isSuccess(outcome)) {
       // While approved, finishSetup decides: an answer without `me` is not healthy.
-      if (from.state === "configured") yield* updateHealth(null);
+      if (from.state === "configured" && target !== CAPABILITIES_PATH) yield* updateHealth(null);
       return outcome.success;
     }
     const error = outcome.failure;
     if (error.code === SECRET_PATTERNS_UNAVAILABLE) return yield* error;
     if (error.code === "token_revoked") {
       yield* whileStill(from, toRevoked(from, error.details));
-    } else if (!(from.state === "approved" && error.code === "unauthenticated")) {
+    } else if (
+      target !== CAPABILITIES_PATH &&
+      !(from.state === "approved" && error.code === "unauthenticated")
+    ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
       yield* updateHealth(error);
     }
@@ -1098,12 +1150,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           yield* whileStill(from, toNone("token_lost"));
           return 0;
         }
+        const trust = decodeCapabilitiesTrust(reply);
+        if (Option.isNone(trust)) {
+          yield* whileStill(from, toNone("invalid_capabilities", invalidCapabilities().message));
+          return 0;
+        }
         yield* whileStill(
           from,
           Effect.gen(function* () {
             yield* setSecret(TOKEN_SECRET, Buffer.from(token, "utf8"));
             yield* persist({
               state: "approved",
+              capabilitiesTrust: trust.value,
               relayOrigin: from.relayOrigin,
               displayName: from.displayName,
               pairingId: from.pairingId,
@@ -1174,6 +1232,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           yield* updateHealth(refusal);
           return nextBackoff();
         }
+        const trust = decodeCapabilitiesTrust(reply);
+        if (
+          Option.isNone(trust) ||
+          trust.value.memberId !== from.capabilitiesTrust.memberId ||
+          trust.value.capabilitiesPublicKey !== from.capabilitiesTrust.capabilitiesPublicKey
+        ) {
+          yield* whileStill(from, updateHealth(invalidCapabilities()));
+          return nextBackoff();
+        }
         yield* whileStill(from, setSecret(TOKEN_SECRET, Buffer.from(token, "utf8")));
         return nextBackoff();
       }
@@ -1193,8 +1260,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
 
   const finishSetup = Effect.fn("BanneretEnrolment.finishSetup")(function* (from: Approved) {
     const outcome = yield* Effect.gen(function* () {
-      const capabilities = yield* signedCall(from, "GET", "/relay/v1/capabilities");
-      const { me, team, pauseResource } = yield* decodeReply(EnrolledCapabilities, capabilities);
+      const capabilities = yield* signedCall(from, "GET", CAPABILITIES_PATH);
+      const { me, team, pauseResource, stamp } = yield* verifyCapabilitiesIdentity(
+        from,
+        capabilities,
+      );
       const replacedLabel = yield* findReplaced(from, me.id);
       if (from.repairPending) {
         yield* readRelayPause(
@@ -1210,6 +1280,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         replacedLabel,
         pauseResource,
         capabilities,
+        stamp,
         community: team?.preset === "community",
       };
     }).pipe(Effect.result);
@@ -1218,12 +1289,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       if (outcome.failure.status === 401 && outcome.failure.code === "unauthenticated") {
         return yield* reissue(from, outcome.failure);
       }
-      // signedCall records transport failures; an answer that arrived without `me` lands here.
-      yield* updateHealth(outcome.failure);
+      yield* whileStill(from, updateHealth(outcome.failure));
       return nextBackoff();
     }
     backoffMs = 0;
-    const { me, replacedLabel, community, pauseResource, capabilities } = outcome.success;
+    const { me, replacedLabel, community, pauseResource, capabilities, stamp } = outcome.success;
     const lastOkAt = yield* nowIso;
     yield* whileStill(
       from,
@@ -1233,6 +1303,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         yield* persist(
           {
             state: "configured",
+            capabilitiesTrust: from.capabilitiesTrust,
+            capabilitiesStamp: stamp,
             relayOrigin: from.relayOrigin,
             displayName: from.displayName,
             machineId: from.machineId,
@@ -1278,22 +1350,25 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     reply: RelayReply,
     secretRevision: number,
   ) {
-    if (reply.status === 304) return yield* touchLastOk(from);
-    const decoded = decodeEnrolledCapabilities(reply.body);
+    const decoded =
+      reply.status === 304 ? undefined : yield* verifyCapabilitiesIdentity(from, reply);
     const lastOkAt = yield* nowIso;
-    yield* whileStill(
+    const applied = yield* whileStill(
       from,
       Effect.gen(function* () {
-        if (current.state !== "configured" || secretRevision !== secretPolicy.revision()) return;
+        if (current.state !== "configured" || secretRevision !== secretPolicy.revision())
+          return false;
+        const healthChanged = health !== "healthy";
+        health = "healthy";
+        unreachableSince = undefined;
+        if (!decoded) {
+          current = { ...current, lastOkAt };
+          if (healthChanged) yield* notify;
+          return true;
+        }
         const advertised = readBanneretFeaturePolicy(reply.body, yield* nowMs());
         const { featurePolicy: previous, me: previousMe, ...state } = current;
-        if (Option.isNone(decoded)) {
-          etag = undefined;
-          if (advertised !== undefined && previous === undefined)
-            yield* persist({ ...current, featurePolicy: null }).pipe(Effect.uninterruptible);
-          return;
-        }
-        const { me, team, pauseResource } = decoded.value;
+        const { me, team, pauseResource, stamp } = decoded;
         const community = team?.preset === "community";
         // Once advertised, only an explicit, fresh policy can change the locks.
         const usable = advertised !== null && (advertised !== undefined || previous === undefined);
@@ -1303,12 +1378,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             ? (previous ?? null)
             : null;
         if (
+          stamp.revision !== state.capabilitiesStamp.revision ||
           !Equal.equals(featurePolicy, previous) ||
           community !== Boolean(state.community) ||
           !Equal.equals(me, previousMe)
         ) {
           yield* persist({
             ...state,
+            capabilitiesStamp: stamp,
             me,
             community,
             lastOkAt,
@@ -1326,23 +1403,44 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           secretPolicy.advertise(from.machineId, reply.body);
         yield* requestScrub;
         pauseAdvertisement = { machineId: from.machineId, supported: pauseResource === true };
+        if (healthChanged) yield* notify;
+        return true;
       }),
     );
+    if (!Option.getOrElse(applied, () => false)) return yield* invalidCapabilities();
   });
 
   // One capabilities read at a time, so a response from before a config change cannot restore old locks.
   const readCapabilities = (from: Configured, ifNoneMatch?: string, maxResponseBytes?: number) =>
     capabilityReads.withPermits(1)(
-      Effect.suspend(() => {
-        const secretRevision = secretPolicy.revision();
-        return signedCall(
+      Effect.gen(function* () {
+        const latest = yield* whileStill(
           from,
+          Effect.sync(() => current),
+        );
+        if (Option.isNone(latest) || latest.value.state !== "configured")
+          return yield* invalidCapabilities();
+        const secretRevision = secretPolicy.revision();
+        return yield* signedCall(
+          latest.value,
           "GET",
-          "/relay/v1/capabilities",
+          CAPABILITIES_PATH,
           ifNoneMatch,
           undefined,
           maxResponseBytes,
-        ).pipe(Effect.tap((reply) => applyCapabilities(from, reply, secretRevision)));
+        ).pipe(
+          Effect.tap((reply) => applyCapabilities(from, reply, secretRevision)),
+          Effect.tapError((error) =>
+            whileStill(
+              from,
+              Effect.suspend(() =>
+                error.code === "invalid_capabilities" && health === "invalid_capabilities"
+                  ? Effect.void
+                  : updateHealth(error),
+              ),
+            ),
+          ),
+        );
       }),
     );
 
@@ -1396,13 +1494,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     const refresh = yield* whileStill(
       from,
       Effect.sync(() => {
+        if (current.state !== "configured") return false;
         snapshotEtag = reply?.snapshotEtag;
         const version = reply?.capabilitiesVersion;
         const versionDiffers = version !== undefined && `"${version}"` !== etag;
-        const versionChanged =
-          version !== undefined &&
-          version !== capabilitiesVersion &&
-          (capabilitiesVersion !== undefined || versionDiffers);
+        const lastVersion =
+          capabilitiesVersion === undefined
+            ? current.capabilitiesStamp.etag
+            : `"${capabilitiesVersion}"`;
+        const versionChanged = version !== undefined && `"${version}"` !== lastVersion;
         if (versionChanged) {
           secretPolicy.invalidate(from.machineId);
           etag = undefined;
@@ -1413,7 +1513,6 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     );
     if (Option.isNone(refresh)) return options.healthIntervalMs;
     if (refresh.value) {
-      pauseAdvertisement = undefined;
       yield* readCapabilities(from).pipe(Effect.ignore);
     } else {
       yield* touchLastOk(from);
@@ -2054,7 +2153,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     }),
     signedGet: (target, options = {}) =>
       Effect.flatMap(configuredNow, (from) =>
-        target === "/relay/v1/capabilities"
+        target === CAPABILITIES_PATH
           ? readCapabilities(from, options.ifNoneMatch, options.maxResponseBytes)
           : signedCall(
               from,
