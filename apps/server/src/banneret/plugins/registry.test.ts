@@ -7,6 +7,7 @@ import { setLevel, pluginSource } from "./levels.ts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { pluginRoute } from "./proxy.ts";
 import * as NodeHttp from "node:http";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -20,6 +21,8 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { approvalLifecycle, approvalMachine } from "./approvals.ts";
+import { expiredByAgeMessage, heldCallLifetimeMs } from "./approvalStore.ts";
+import { workspacesFilePath } from "../Workspaces.ts";
 import { McpServer } from "effect/ai";
 import * as Queue from "effect/Queue";
 import { Features, layer as featureLayer } from "../Features.ts";
@@ -54,7 +57,11 @@ const manifest = {
 const environmentId = EnvironmentId.make("plugin-test");
 const threadId = ThreadId.make("test-chat");
 const providerInstanceId = ProviderInstanceId.make("codex");
-const thread = { ...liveThreadShell(threadId), activeRunId: RunId.make("turn") };
+const thread = {
+  ...liveThreadShell(threadId),
+  activeRunId: RunId.make("turn"),
+  latestRunId: RunId.make("turn"),
+};
 const layers = Layer.mergeAll(
   Activity.layer,
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -362,6 +369,30 @@ it.live(
         yield* approvals.decide(third.id, "once", "Leo", "");
         expect(yield* Fiber.join(denied)).toMatchObject({ result: { isError: true } });
         expect(writes).toEqual([changed]);
+
+        // Nobody decides within 24 hours: the agent hears why, and Needs you keeps the call
+        // until someone dismisses it.
+        yield* setLevel(threadId, pluginSource("starter"), "read_write");
+        const lapsing = yield* submit({
+          ...request,
+          params: { ...request.params, arguments: { task: "T401" } },
+        }).pipe(Effect.forkChild);
+        const fourth = yield* nextCard;
+        expect(fourth.expiresAt).toBe(Math.round(fourth.created) + heldCallLifetimeMs);
+        const stored = (yield* workspacesFilePath).replace(/workspaces\.json$/, "approvals.sqlite");
+        {
+          using db = new NodeSqlite.DatabaseSync(stored);
+          db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(
+            heldCallLifetimeMs,
+            fourth.id,
+          );
+        }
+        expect((yield* approvals.list()).map((row) => [row.id, row.state])).toEqual([
+          [fourth.id, "expired"],
+        ]);
+        yield* approvals.decide(fourth.id, "dismiss", "Ana", "");
+        expect(JSON.stringify(yield* Fiber.join(lapsing))).toContain(expiredByAgeMessage);
+        expect(yield* approvals.list()).toEqual([]);
       }
       if (templateEndpoint) {
         const skills = yield* send(

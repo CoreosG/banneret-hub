@@ -4,7 +4,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
-import { approvalStore, deniedWithoutReason } from "./approvalStore.ts";
+import {
+  approvalStore,
+  deniedWithoutReason,
+  expiredByAgeMessage,
+  heldCallLifetimeMs,
+} from "./approvalStore.ts";
 
 const call = {
   threadId: "thread",
@@ -174,4 +179,31 @@ test("Needs you lists every thread's held calls until each is decided or expires
   expect(store.decide(move.id, "refuse", "Thread card", "Late").won).toBe(false);
   expect(store.list().map((row) => row.id)).toEqual([masked.id]);
   expect(store.list("a")).toMatchObject([{ id: move.id, state: "running", actor: "Needs you" }]);
+});
+
+test("a held call carries its expiry, and one that expires by age waits in Needs you until dismissed", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const held = store.hold(call);
+  const created = db.prepare("SELECT created FROM calls WHERE id=?").get(held.id)?.created;
+  expect(held.expiresAt).toBe(Math.round(Number(created)) + heldCallLifetimeMs);
+  expect(store.list()[0]?.expiresAt).toBe(held.expiresAt);
+  expect(() => store.decide(held.id, "dismiss", "Ana", "")).toThrow();
+
+  // A turn that ended is not an age expiry, so it never waits in Needs you.
+  const ended = store.hold({ ...call, name: "ended" });
+  store.expire(ended.id);
+  expect(store.get(ended.id)).toMatchObject({ state: "expired", reason: "" });
+
+  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(heldCallLifetimeMs, held.id);
+  expect(store.get(held.id)).toMatchObject({ state: "expired", reason: expiredByAgeMessage });
+  expect(store.pending()).toEqual([]);
+  expect(store.list().map((row) => row.id)).toEqual([held.id]);
+  expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id, ended.id]);
+
+  expect(store.decide(held.id, "dismiss", "Ana", "").call.state).toBe("expired");
+  expect(store.list()).toEqual([]);
+  expect(store.list(call.threadId).map((row) => row.id)).toEqual([ended.id]);
+  store.decide(ended.id, "dismiss", "Ana", "");
+  expect(store.list(call.threadId)).toEqual([]);
 });

@@ -34,6 +34,8 @@ export const CallApproval = Schema.Struct({
   name: Schema.String,
   args: Schema.String,
   allowAlways: Schema.Boolean,
+  /** When a pending call expires, in epoch ms on the machine's clock. */
+  expiresAt: Schema.Number,
   state: Schema.Literals(["pending", "running", "ran", "failed", "refused", "expired", "unknown"]),
   actor: Schema.String,
   reason: Schema.String,
@@ -124,7 +126,7 @@ export const PLUGIN_RPCS = [
   Rpc.make("plugins.decide", {
     payload: Schema.Struct({
       id: Schema.NonEmptyString,
-      choice: Schema.Literals(["once", "always", "refuse"]),
+      choice: Schema.Literals(["once", "always", "refuse", "dismiss"]),
       reason: Schema.String,
     }),
     success: CallApproval,

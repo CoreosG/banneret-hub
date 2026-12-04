@@ -272,6 +272,7 @@ const heldMove: CallApproval = {
   name: "banneret_thread_move",
   args: '{"action":"move","projectId":null}',
   allowAlways: true,
+  expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
   state: "pending",
   actor: "",
   reason: "",
