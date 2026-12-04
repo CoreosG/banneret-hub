@@ -39,6 +39,7 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts, taskPromptText } from "./startTask.ts";
+import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 import { isOrchestratorRead, orchestratorReadAccess, threadToolNames } from "./threadTools.ts";
 
@@ -300,10 +301,12 @@ const joinResource = Layer.effectDiscard(
           const relay =
             thread &&
             (yield* relays.forThread(thread.threadId).pipe(Effect.orElseSucceed(() => null)));
-          return taskPromptText(
-            prompt.text,
-            !!(relay && workflowDocuments.get(relay.relayOrigin)?.pool),
-          );
+          const policy = yield* readSandboxPolicy(
+            relay ? yield* enrolment.relay(relay.relayOrigin) : undefined,
+          ).pipe(Effect.result);
+          return policy._tag === "Success"
+            ? taskPromptText(prompt.text, !!policy.success.workflow.pool)
+            : policy.failure.detail;
         }),
       });
     yield* McpServer.registerResource({

@@ -1069,11 +1069,31 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     };
   });
 
-  const refreshSections = (key: string) =>
-    enrolment.signedGet("/relay/v1/capabilities").pipe(
+  let workflowRead = 0;
+  const invalidateSandboxPolicy = () => {
+    workflowRead++;
+    sectionsVersion = undefined;
+    if (workflow?.pool) {
+      const { pool: _pool, ...otherRules } = workflow;
+      setWorkflow(otherRules);
+    }
+  };
+
+  const refreshSections = Effect.fn("RelayFeed.refreshSections")(function* (key: string) {
+    if (!stillJoined(key)) return;
+    invalidateSandboxPolicy();
+    const read = workflowRead;
+    yield* publishSnapshot;
+    yield* enrolment.signedGet("/relay/v1/capabilities").pipe(
       Effect.flatMap((reply) =>
-        Effect.suspend(() => {
-          if (!stillJoined(key)) return Effect.void;
+        Effect.gen(function* () {
+          const latest = yield* enrolment.capabilitiesVersion;
+          if (
+            !stillJoined(key) ||
+            read !== workflowRead ||
+            (latest !== undefined && reply.etag !== `"${latest}"`)
+          )
+            return;
           elsewhere = elsewhereOwners(reply.body);
           const workflow = readWorkflow(reply.body);
           setWorkflow(workflow);
@@ -1169,11 +1189,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             fields(fields(reply.body)?.team)?.preset === "company" ? "company" : "community";
           snapshotOffered = fields(reply.body)?.snapshot !== undefined;
           wakeSnapshot();
-          return saveOwnership.pipe(Effect.andThen(publishSnapshot));
+          yield* saveOwnership.pipe(Effect.andThen(publishSnapshot));
         }),
       ),
       Effect.ignore,
     );
+  });
 
   const setLive = Effect.fn("BanneretRelayFeed.setLive")(function* (key: string, next: boolean) {
     if (!stillJoined(key) || live === next) return;
@@ -1792,8 +1813,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const noticeCapabilities = Effect.gen(function* () {
     const version = yield* enrolment.capabilitiesVersion;
     const key = joined?.key;
-    if (key === undefined || version === undefined || sectionsReader !== undefined) return;
-    if (`"${version}"` === sectionsVersion) return;
+    if (key === undefined || version === undefined || `"${version}"` === sectionsVersion) return;
+    if (sectionsReader !== undefined) {
+      if (workflow?.pool) {
+        invalidateSandboxPolicy();
+        yield* publishSnapshot;
+      }
+      return;
+    }
     sectionsReader = yield* Effect.forkIn(
       refreshSections(key).pipe(
         Effect.ensuring(

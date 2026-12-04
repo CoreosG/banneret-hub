@@ -69,7 +69,10 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 - When `pool.sandboxes.required` is on, the Pool must be enabled and have an approved image.
   Every signed caller receives the requirement, including people who cannot browse the Pool.
   Take and the start-task prompt offer only sandboxes. If booking is unavailable, the Hub
-  explains why before writing a claim.
+  explains why before writing a claim. Take, claim completion and resumption read the current signed
+  policy. If sandboxes are required, Hub checks a running booking for the enrolled owner, current
+  machine and signed task reference. Unknown policy blocks work admission. Release, withdrawal and
+  release repair remain available.
 - With `missing_sign_ins`, the host can report provider IDs for the current offer.
   Only the owner sees the nonempty list in its booking. An empty list clears it.
 - With `oom_kill`, a host that has received the flag in its facts reply can report a seat OOM-kill warning.
@@ -209,7 +212,9 @@ sandbox claim as usual before cancelling through MCP.
 container store inside the seat's home. The root-owned host file's `runner.sign_ins` map specifies
 which provider directories are mounted read-only. Sources are owner-owned directories relative to
 the booking owner's seat home or their dedicated `runner.accounts` home. A missing or symlinked
-source is skipped. When the relay advertises `missing_sign_ins`, the host returns provider IDs
+source is skipped. The host pins each opened directory in a root-owned path accessible to the booking
+account. It verifies the container ID, image, mount destination, read-only flag, source device and
+inode before launch and during recovery. A mismatch ends the booking. When the relay advertises `missing_sign_ins`, the host returns provider IDs
 at the running acknowledgement and the owner sees the names on the Booking card.
 An empty mount map mounts nothing. See the [host guide](../../banneret/pool-host.md#sandbox-runner).
 

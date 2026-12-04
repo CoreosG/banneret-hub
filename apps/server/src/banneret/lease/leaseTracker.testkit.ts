@@ -310,6 +310,22 @@ export const commentEdits = (tracker: FakeTracker) =>
       }),
   });
 
+export const sandboxPolicyFixture = (pool?: WorkflowDocument["pool"]) =>
+  ({
+    capabilitiesVersion: Effect.undefined,
+    signedGet: () =>
+      Effect.succeed({
+        status: 200,
+        etag: undefined,
+        body: { sections: [], ...(pool && { pool }) },
+        bytes: new Uint8Array(),
+      }),
+    sandbox: () => Effect.die("No sandbox booking was configured in this fixture."),
+  }) satisfies Pick<
+    BanneretEnrolment.RelayEnrolment,
+    "capabilitiesVersion" | "signedGet" | "sandbox"
+  >;
+
 export const enrolledAs = (
   login: string,
   permissions: ReadonlyArray<string> = [],
@@ -318,14 +334,11 @@ export const enrolledAs = (
 ) =>
   Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
     ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
-    ...(signedTakeover && {
-      relay: () =>
-        Effect.succeed({
-          signedTakeover,
-          signedGet: () =>
-            Effect.succeed({ status: 200, etag: undefined, body: {}, bytes: new Uint8Array() }),
-        } as BanneretEnrolment.RelayEnrolment),
-    }),
+    relay: () =>
+      Effect.succeed({
+        signedTakeover,
+        ...sandboxPolicyFixture(),
+      } as unknown as BanneretEnrolment.RelayEnrolment),
     status: (relayOrigin: string) =>
       Effect.succeed({
         state: "configured" as const,
@@ -383,7 +396,21 @@ export const leases = (
           Layer.mergeAll(
             leaseTrackerLayer(tracker),
             Layer.succeed(CommentEdits.CommentEdits, commentEdits(tracker)),
-            enrolment,
+            Layer.effect(
+              BanneretEnrolment.BanneretEnrolment,
+              Effect.map(BanneretEnrolment.BanneretEnrolment, (service) => ({
+                ...service,
+                relay: (origin: string) =>
+                  Effect.map(service.relay(origin), (relay) =>
+                    workflow
+                      ? ({
+                          ...relay,
+                          ...sandboxPolicyFixture(workflow.pool),
+                        } as BanneretEnrolment.RelayEnrolment)
+                      : relay,
+                  ),
+              })),
+            ).pipe(Layer.provide(enrolment)),
             workflowLayer(workflow),
           ),
         ),

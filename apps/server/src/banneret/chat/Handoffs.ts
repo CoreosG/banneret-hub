@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
+import { requireSandboxAdmission } from "../lease/SandboxAdmission.ts";
 import { isNoModel, isNoOrchestrator, sendTask } from "../Orchestrator.ts";
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
@@ -26,7 +27,16 @@ import { invalid } from "./AgentChat.ts";
 import { verifyPushedWork } from "./pushedWork.ts";
 import { handoffNote } from "./handoffNote.ts";
 
-type RelayEnrolment = Pick<FullEnrolment, "origin" | "status" | "pauseSupport" | "signedChat">;
+type RelayEnrolment = Pick<
+  FullEnrolment,
+  | "origin"
+  | "status"
+  | "pauseSupport"
+  | "signedChat"
+  | "signedGet"
+  | "capabilitiesVersion"
+  | "sandbox"
+>;
 const isRelayRefusal = Schema.is(RelayCallError);
 const decodeSettings = Schema.decodeUnknownEffect(ChatSettings);
 const decode = Schema.decodeUnknownEffect(ChatHandoffs);
@@ -107,10 +117,7 @@ export function handoffsForMachine(
     const give =
       h.step === "waiting_release" && me.id === h.from.id && machineId === h.fromMachineId;
     const take =
-      h.step === "waiting_take" &&
-      me.id === h.to.id &&
-      (!h.machineId || machineId === h.machineId) &&
-      !workflows.get(relay.origin)?.pool;
+      h.step === "waiting_take" && me.id === h.to.id && (!h.machineId || machineId === h.machineId);
     if (!give && !take) return;
     const ref = yield* taskRef(relay, read, h.taskId);
     const current = yield* leases.check(ref);
@@ -143,14 +150,12 @@ export function handoffsForMachine(
     byRule: boolean,
     newThread = false,
   ) {
-    if (workflows.get(relay.origin)?.pool)
-      return yield* invalid(
-        "This company requires a sandbox. Accepting a hand-off directly is unavailable.",
-      );
     const { me, machineId } = yield* relay.status;
     if (h.state !== "offered" || !machineId || me?.id !== h.to.id)
       return yield* invalid("Only the named receiver can accept an open offer.");
-    const current = yield* leases.check(yield* taskRef(relay, read, h.taskId));
+    const ref = yield* taskRef(relay, read, h.taskId);
+    yield* requireSandboxAdmission(ref, relay);
+    const current = yield* leases.check(ref);
     if (
       current.availability !== "available" ||
       current.busy ||

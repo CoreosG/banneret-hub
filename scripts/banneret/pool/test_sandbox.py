@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sandbox import Bookings, Podman
+from sandbox import Bookings, Podman, pin_mount
 
 
 class SandboxTest(unittest.TestCase):
@@ -101,9 +101,10 @@ class SandboxTest(unittest.TestCase):
                    limits={"cpu": 1, "memory": "1G", "disk": "1G"}, host_until=151)
         with (patch.object(podman, "containers", return_value=[]),
               patch.object(podman, "command") as command,
+              patch.object(podman, "verify"),
               patch("sandbox.time.time", return_value=100)):
             podman.start(job)
-        args = command.call_args.args
+        args = command.call_args_list[0].args
         self.assertEqual(args[args.index("--timeout") + 1], "51")
 
     def test_queue_policy_can_leave_run_and_idle_unbounded(self):
@@ -168,14 +169,75 @@ class SandboxTest(unittest.TestCase):
         job = dict(id="sandbox", name="booking", image="example/image",
                    limits={"cpu": 1, "memory": "1G", "disk": "1G"},
                    sign_ins={"claudeAgent": ".claude", "codex": ".codex", "cursor": ".cursor"})
+        directory = self.jobs.path.parent / "pinned"
+        claude = owner / ".claude"
+        before = claude.stat()
+        def bind(fd, target):
+            claude.rename(owner / ".old")
+            claude.symlink_to(other, target_is_directory=True)
+            after = os.fstat(fd)
+            self.assertEqual((after.st_dev, after.st_ino), (before.st_dev, before.st_ino))
+            self.assertEqual(target, directory / "claudeAgent")
         with (patch.object(podman, "containers", return_value=[]),
               patch.object(podman, "command") as command,
+              patch.object(podman, "verify"),
+              patch("sandbox.open_mount_directory", return_value=directory),
+              patch("sandbox.pin_mount", side_effect=bind),
               patch("sandbox.booking_account", return_value=account)):
             self.assertEqual(podman.start(job), ["codex", "cursor"])
-        args = command.call_args.args
+        args = command.call_args_list[0].args
         self.assertEqual(args.count("--volume"), 1)
-        self.assertIn(f"{owner}/.claude:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec", args)
+        self.assertIn(f"{directory}/claudeAgent:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec", args)
         self.assertIn("CLAUDE_CONFIG_DIR=/run/banneret-sign-ins/claudeAgent", args)
+
+    def test_fd_bind_uses_the_open_object_and_rejects_an_inode_mismatch(self):
+        owner = self.jobs.path.parent / "owner"
+        owner.mkdir()
+        target = self.jobs.path.parent / "target"
+        fd = os.open(owner, os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        with patch("sandbox.subprocess.run") as run:
+            with self.assertRaisesRegex(RuntimeError, "sign-in mount changed"):
+                pin_mount(fd, target)
+        self.assertIn(f"/proc/self/fd/{fd}", run.call_args.args[0])
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (fd,))
+
+    def test_new_container_is_removed_without_launch_on_verification_failure(self):
+        podman = Podman()
+        container = "a" * 64
+        job = dict(id="sandbox", name="booking", image="example/image@sha256:" + "a" * 64,
+                   limits={"cpu": 1, "memory": "1G", "disk": "1G"})
+        with (patch.object(podman, "containers", side_effect=[[], [container]]),
+              patch.object(podman, "command", side_effect=[container, '[{}]']) as command,
+              patch.object(podman, "clean") as clean):
+            with self.assertRaises(RuntimeError):
+                podman.start(job)
+        self.assertEqual([call.args[1] for call in command.call_args_list], ["create", "container"])
+        clean.assert_called_once_with(job)
+
+    def test_recovered_container_cannot_use_an_unrelated_readonly_source(self):
+        podman = Podman()
+        owner = self.jobs.path.parent / "alice"
+        owner.mkdir()
+        (owner / ".claude").mkdir()
+        container = "a" * 64
+        job = dict(id="sandbox", name="booking", image="example/image@sha256:" + "a" * 64,
+                   sign_ins={"claudeAgent": ".claude"}, container_id=container,
+                   mount_inodes={"claudeAgent": [1, 2]})
+        inspection = json.dumps([{
+            "Id": container, "Name": job["name"], "ImageDigest": "sha256:" + "a" * 64,
+            "Config": {"Labels": {"banneret.sandbox": job["id"], "banneret.booking": job["name"]}},
+            "State": {"Running": True},
+            "Mounts": [{"Source": str(owner), "Destination": "/run/banneret-sign-ins/claudeAgent",
+                        "Type": "bind", "RW": False}],
+        }])
+        with (patch.object(podman, "containers", return_value=[container]),
+              patch.object(podman, "command", return_value=inspection),
+              patch.object(podman, "clean") as clean,
+              patch("sandbox.booking_account", return_value=SimpleNamespace(pw_dir=str(owner), pw_uid=os.getuid()))):
+            with self.assertRaises(RuntimeError):
+                podman.start(job)
+        clean.assert_called_once_with(job)
 
     def test_mapped_sign_in_account_cannot_be_shared_with_a_seat(self):
         self.jobs.sign_ins = {"codex": ".codex"}
@@ -199,10 +261,22 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.report.call_args.args[1]["state"], "starting")
         self.assertNotIn("missingSignIns", self.report.call_args.args[1])
         self.jobs.step(key, [], ["missing_sign_ins"])
-        self.runtime.start.assert_called_once()
+        self.assertEqual(self.runtime.start.call_count, 2)
         state = self.report.call_args.args[1]
         self.assertEqual(state["state"], "running")
         self.assertEqual(state["missingSignIns"], ["claudeAgent"])
+
+    def test_restart_removes_invalid_running_container_before_reporting_host_facts(self):
+        key = self.accept()
+        self.jobs.step(key, [])
+        self.runtime.verify.side_effect = RuntimeError("Sandbox sign-in mount changed")
+        restarted = Bookings(self.jobs.path.parent, self.jobs.config, self.runtime,
+                             self.report, "boot", now=lambda: 1)
+        self.runtime.clean.assert_called_once()
+        facts = {"contention": {"freeSlots": {}}}
+        restarted.facts(facts, {"gpu": 1})
+        self.assertEqual(facts["running"], [])
+        self.assertEqual(restarted.jobs[key]["phase"], "report_cleanup")
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

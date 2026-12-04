@@ -65,6 +65,31 @@ describe("LeaseService take", () => {
     }),
   );
 
+  it.effect("refuses to finish an ordinary claim when a sandbox is required", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      addComment(tracker, ME, `claim: ${ME}/hub`, 30);
+      const service = yield* leases(tracker, undefined, undefined, {
+        ...SHIPPED_WORKFLOW,
+        pool: { sandboxes: { required: "on" } },
+      });
+      const failure = yield* failureOf(service.finish(ref));
+      expect(failure.detail).toContain("pool.sandboxes.required");
+      expect(tracker.writes).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a take when the company policy is unknown", () =>
+    Effect.gen(function* () {
+      const tracker = newTracker();
+      const service = yield* leases(tracker, Layer.empty, undefined, null);
+      const failure = yield* failureOf(service.take(ref));
+      expect(failure.detail).toContain("Couldn't confirm the company's sandbox rule");
+      expect(tracker.writes).toEqual([]);
+    }),
+  );
+
   it.effect("counts a claim one second ahead of the Hub clock without a takeover policy", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(EPOCH);

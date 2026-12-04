@@ -13,6 +13,7 @@ import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
 import {
   ResourceBar,
+  SeatPressure,
   SeatWarnings,
   bytes,
   sandboxSlotsLabel,
@@ -112,6 +113,7 @@ function HostCard({
         </div>
       )}
       <SeatWarnings quota={quota} report={report} />
+      <SeatPressure report={report} />
       {report?.recentOomKill && (
         <span className="block text-destructive text-xs">Out-of-memory kill</span>
       )}

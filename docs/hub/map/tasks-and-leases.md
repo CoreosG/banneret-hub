@@ -310,7 +310,9 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   when the booking runs ([pool](pool-and-shared-machines.md)) [docs/banneret/agents.md:351-369].
 - With the signed requirement `pool.sandboxes.required: on`, Take offers only a sandbox and
   `banneret_lease_take` requires the task's running booking ID on the matching sandbox machine.
-  A direct claim or takeover on an ordinary machine is refused before a lease write.
+  A direct claim or takeover on an ordinary machine is refused before a lease write. Finishing a claim,
+  retrying its project status update and resuming its work use the same check. A failed current policy
+  read pauses admission. Release, withdrawal and release repair can still run.
 
 ### Agents and leases
 

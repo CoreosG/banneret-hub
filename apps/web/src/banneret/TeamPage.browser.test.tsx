@@ -609,7 +609,7 @@ describe("Team page", () => {
               disk: null,
               inodes: null,
               ...seat.resources,
-              warnings: { memory: true, cpu: false, pids: false, pressure: false, oomKill: true },
+              warnings: { memory: true, cpu: false, pids: false, pressure: true, oomKill: true },
             },
           })),
         },
@@ -628,7 +628,7 @@ describe("Team page", () => {
     const { emit, screen } = await openTeam(stack, "/pool");
     await using _screen = screen;
     await emit(state(["pool"], null));
-    const warnings = page.getByText("Memory near limit · Out-of-memory kill");
+    const warnings = page.getByText("Memory near limit · Out-of-memory kill · Under pressure");
     await expect.element(warnings).toBeVisible();
     expect(direct).not.toHaveBeenCalled();
     const machines = useEnrolmentStore.getState().machines;
@@ -649,6 +649,7 @@ describe("Team page", () => {
     });
     await expect.element(page.getByText("1.25 / 4.00")).toBeVisible();
     await expect.element(warnings).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Your pressure ·/)).toBeVisible();
   });
 
   it("launches, follows and cancels the owner's booking", async () => {

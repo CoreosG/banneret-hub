@@ -5,7 +5,7 @@ Run these commands from a root administrator shell on the approved shared machin
 The kit has its own executable under /opt so the member's Banneret Hub launcher stays available.
 Each subcommand previews its action by default. Add `--apply` to execute it.
 
-1. Install the distro packages for Python 3, python3-cryptography, xfsprogs, curl and util-linux.
+1. Install the distro packages for Python 3, python3-cryptography, xfsprogs, curl, util-linux and acl.
    From the repository root install the kit and configure its host ID, installed Hub version,
    relay origin, local capacity and initial warning thresholds. For example, using jq and
    the example configuration for the host named dev:
@@ -99,8 +99,12 @@ Set `runner.sign_ins` to the [example provider directory map](template-pack/pool
 for Claude, Codex and Cursor. Each value is a path relative to the booking owner's home.
 Replace the map to use different directories or set it to `{}` to skip mounts. The host checks
 that each source is an owner-owned directory inside that account's home and skips symlinked or
-missing sources. Only the listed directories are mounted, read-only. Point each provider at its
-mounted directory through its usual environment variable. The sandbox cannot refresh a sign-in
+missing sources. It pins the opened directories behind root-owned bind mounts under
+`/run/banneret-pool-mounts`. Only the booking account can traverse its mount directory.
+The host checks the container ID, image and read-only mounts against the recorded source device
+and inode before launch and on recovery. A mismatch ends the booking and removes the container
+and its staging mounts. It points each provider at the mounted directory through its usual
+environment variable. The sandbox cannot refresh a sign-in
 by writing to the mount. When the relay enables `missing_sign_ins`, the owner sees which sign-ins
 were unavailable on the Booking card. Sign in from the owner account on the host before booking
 again.

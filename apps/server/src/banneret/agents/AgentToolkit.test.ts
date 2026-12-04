@@ -487,9 +487,25 @@ describe("agent toolkit listing", () => {
       }) satisfies BanneretEnrolmentView,
   );
 
+  let mockPromptPolicy = false;
+  let sandboxPolicyKnown = true;
+  let poolRequired = false;
+  const promptRelay = {
+    capabilitiesVersion: Effect.undefined,
+    signedGet: () =>
+      Effect.succeed({
+        status: 200,
+        etag: undefined,
+        bytes: new Uint8Array(),
+        body: sandboxPolicyKnown
+          ? { sections: [], ...(poolRequired && { pool: { sandboxes: { required: "on" } } }) }
+          : {},
+      }),
+  } as unknown as Enrolment.RelayEnrolment;
+
   const enrolmentStub = Layer.succeed(Enrolment.BanneretEnrolment, {
     ...Enrolment.BanneretEnrolment.defaultValue(),
-    relay: () => Effect.sync(() => relayDevice),
+    relay: () => Effect.sync(() => relayDevice ?? (mockPromptPolicy ? promptRelay : undefined)),
     status: (relayOrigin: string) =>
       relayOrigin === ORIGIN
         ? companyView
@@ -1817,6 +1833,12 @@ describe("agent toolkit listing", () => {
               "banneret_route_task",
             ]),
           );
+          mockPromptPolicy = true;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              mockPromptPolicy = false;
+            }),
+          );
           const procedure = JSON.stringify((yield* company.prompt("banneret_start_task")).result);
           expect(procedure).not.toContain("Offer only sandboxes");
           for (const instruction of [
@@ -1828,6 +1850,24 @@ describe("agent toolkit listing", () => {
             "target machine",
           ])
             expect(procedure).toContain(instruction);
+          expect(procedure).toContain("even when the owner already holds it");
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              sandboxPolicyKnown = true;
+              poolRequired = false;
+            }),
+          );
+          poolRequired = true;
+          expect(JSON.stringify((yield* company.prompt("banneret_start_task")).result)).toContain(
+            "Offer only sandboxes",
+          );
+          sandboxPolicyKnown = false;
+          const unconfirmed = JSON.stringify((yield* company.prompt("banneret_start_task")).result);
+          expect(unconfirmed).toContain("Couldn't confirm the company's sandbox rule");
+          expect(unconfirmed).not.toContain("banneret_lease_take");
+          sandboxPolicyKnown = true;
+          poolRequired = false;
+
           for (const [name, words] of [
             [
               "banneret_route_task",
@@ -1838,6 +1878,7 @@ describe("agent toolkit listing", () => {
             const body = JSON.stringify((yield* company.prompt(name)).result);
             for (const word of words) expect(body).toContain(word);
           }
+          mockPromptPolicy = false;
           expect(yield* company.resources).toEqual(
             expect.arrayContaining([JOIN_URI, ...defaults.map((s) => `skill://${s.name}/`)]),
           );

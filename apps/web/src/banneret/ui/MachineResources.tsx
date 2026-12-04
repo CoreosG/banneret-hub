@@ -146,6 +146,19 @@ export function SeatWarnings({
   ) : null;
 }
 
+export function SeatPressure({ report }: { report: ResourceReport | null }) {
+  const pressure = report?.own.pressure;
+  if (!pressure) return null;
+  const samples = Object.entries(pressure).flatMap(([kind, reading]) =>
+    reading ? [kind.toUpperCase() + " " + reading.sample.some.avg60.toFixed(1) + "%"] : [],
+  );
+  return samples.length ? (
+    <span className="block text-muted-foreground text-xs">
+      Your pressure · {samples.join(" · ")}
+    </span>
+  ) : null;
+}
+
 function useDirectReading(
   target: RelayTarget,
   environmentId: EnvironmentId | null,
@@ -322,19 +335,7 @@ function ResourceSummary({
                 ? "CPU throttling: Not available on Windows"
                 : "CPU throttling not measured"}
           </span>
-          {own && Object.values(own.pressure).some(Boolean) && (
-            <span className="text-muted-foreground">
-              Your pressure ·{" "}
-              {Object.entries(own.pressure)
-                .map(
-                  ([key, p]) =>
-                    key.toUpperCase() +
-                    " " +
-                    (p ? p.sample.some.avg60.toFixed(1) + "%" : "not measured"),
-                )
-                .join(" · ")}
-            </span>
-          )}
+          <SeatPressure report={report} />
           {report?.recentOomKill && (
             <span className="text-destructive">
               A process in your workspace was killed after it ran out of memory.

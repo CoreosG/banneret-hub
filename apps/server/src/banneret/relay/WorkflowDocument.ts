@@ -9,12 +9,9 @@ import {
   parseBanneretRelayAddress,
   type LeaseReasonEntry,
   type PoolRequirement,
-  TaskLeaseError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { RelayEnrolment } from "./Enrolment.ts";
 
 export interface WorkflowDocument {
   /** `release.reasons`, in display order; null when the document lists none, so the shipped list applies. */
@@ -97,28 +94,6 @@ export interface WorkflowDocumentsShape {
   readonly get: (relayOrigin: string) => WorkflowDocument | null;
   readonly set: (relayOrigin: string, document: WorkflowDocument | null) => void;
 }
-
-export const workflowForClaim = Effect.fn("WorkflowDocuments.forClaim")(function* (
-  relayOrigin: string,
-  documents: WorkflowDocumentsShape,
-  enrolment: { readonly relay: (origin: string) => Effect.Effect<RelayEnrolment | undefined> },
-) {
-  const known = documents.get(relayOrigin);
-  if (known) return known;
-  const relay = yield* enrolment.relay(relayOrigin);
-  if (!relay) return NO_WORKFLOW;
-  return yield* relay.signedGet("/relay/v1/capabilities").pipe(
-    Effect.map((reply) => readWorkflow(reply.body)),
-    Effect.mapError(
-      () =>
-        new TaskLeaseError({
-          reason: "unavailable",
-          detail:
-            "Could not check the company’s sandbox requirement. Try again when the relay is available.",
-        }),
-    ),
-  );
-});
 
 export const NO_WORKFLOW_DOCUMENTS: WorkflowDocumentsShape = { get: () => null, set: () => {} };
 

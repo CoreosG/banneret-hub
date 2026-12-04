@@ -2,9 +2,11 @@
 import base64
 import hashlib
 import json
+import os
 import pwd
 import re
 import stat
+from contextlib import ExitStack
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -21,6 +23,9 @@ SIGN_IN_ENV = {
     "cursor": "CURSOR_DATA_DIR",
 }
 SIGN_IN_ROOT = "/run/banneret-sign-ins"
+HOST_MOUNTS = Path("/run/banneret-pool-mounts")
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+CONTAINER_ID = re.compile("[0-9a-f]{64}")
 
 
 def timestamp(value):
@@ -50,20 +55,61 @@ def booking_account(job):
     return account
 
 
-def sign_in_source(account, relative):
+def sign_in_source(account, relative, stack):
     home = Path(account.pw_dir)
-    try:
-        if not home.is_absolute() or home.resolve(strict=True) != home:
-            return None
-        source = home
-        for part in ("", *relative.split("/")):
-            source = source / part
-            info = source.lstat()
-            if info.st_uid != account.pw_uid or not stat.S_ISDIR(info.st_mode):
-                return None
-        return source if ":" not in str(source) else None
-    except (OSError, RuntimeError):
+    parts = relative.split("/")
+    if not home.is_absolute() or home == Path("/") or any(part in ("", ".", "..") for part in parts):
         return None
+    depth = len(home.parts) - 1
+    try:
+        with ExitStack() as opened:
+            fd = os.open("/", DIR_FLAGS)
+            opened.callback(os.close, fd)
+            for index, part in enumerate((*home.parts[1:], *parts), start=1):
+                if part in (".", ".."):
+                    return None
+                fd = os.open(part, DIR_FLAGS, dir_fd=fd)
+                opened.callback(os.close, fd)
+                if index >= depth and os.fstat(fd).st_uid != account.pw_uid:
+                    return None
+            pinned = os.dup(fd)
+            stack.callback(os.close, pinned)
+            return pinned
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def inode(info):
+    return info.st_dev, info.st_ino
+
+
+def mount_directory(job):
+    if not re.fullmatch(r"[a-z0-9-]+", job["name"]):
+        raise RuntimeError("Invalid sandbox mount directory")
+    return HOST_MOUNTS / job["name"]
+
+
+def pin_mount(fd, path):
+    path.mkdir(mode=0o700)
+    # The fd survives exec. The root-owned target remains stable across Podman's path resolution.
+    subprocess.run(["/usr/bin/mount", "--no-canonicalize", "--bind", f"/proc/self/fd/{fd}", path],
+                   pass_fds=(fd,), capture_output=True, timeout=15, check=True)
+    if inode(path.stat()) != inode(os.fstat(fd)):
+        raise RuntimeError("Sandbox sign-in mount changed")
+
+
+def open_mount_directory(job):
+    HOST_MOUNTS.mkdir(mode=0o711, exist_ok=True)
+    info = HOST_MOUNTS.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError("Unsafe sandbox mount directory")
+    HOST_MOUNTS.chmod(0o711)
+    directory = mount_directory(job)
+    directory.mkdir(mode=0o700)
+    # Only the booking account can traverse this root-owned path.
+    subprocess.run(["/usr/bin/setfacl", "-m", f"u:{job['uid']}:--x", directory],
+                   capture_output=True, timeout=15, check=True)
+    return directory
 
 
 class Podman:
@@ -78,31 +124,56 @@ class Podman:
         rows = self.command(job, "ps", "-a", "--no-trunc", "--filter",
                             "label=banneret.booking=" + job["name"], "--format", "{{.ID}}")
         ids = rows.splitlines()
-        if any(not re.fullmatch("[0-9a-f]{64}", cid) for cid in ids):
+        if any(not CONTAINER_ID.fullmatch(cid) for cid in ids):
             raise RuntimeError("Cannot verify sandbox container IDs")
         return ids
 
+    def verify(self, job, *, running=True):
+        cid = job.get("container_id")
+        if not cid or not CONTAINER_ID.fullmatch(cid) or self.containers(job) != [cid]:
+            raise RuntimeError("Sandbox container identity changed")
+        rows = json.loads(self.command(job, "container", "inspect", cid))
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise RuntimeError("Cannot verify sandbox container")
+        info = rows[0]
+        labels = (info.get("Config") or {}).get("Labels") or {}
+        if (info.get("Id") != cid or info.get("Name") != job["name"]
+                or info.get("ImageDigest") != job["image"].rsplit("@", 1)[-1]
+                or labels.get("banneret.booking") != job["name"]
+                or labels.get("banneret.sandbox") != job["id"]
+                or (running and info.get("State", {}).get("Running") is not True)):
+            raise RuntimeError("Sandbox container identity changed")
+        expected = job.get("mount_inodes", {})
+        configured = job.get("sign_ins", {})
+        missing = job.get("missing_sign_ins", [])
+        if set(expected) != set(configured).difference(missing) or not set(missing) <= set(configured):
+            raise RuntimeError("Sandbox sign-in mounts were not recorded")
+        mounts = info.get("Mounts") or []
+        if not isinstance(mounts, list) or len(mounts) != len(expected) or not all(
+                isinstance(mount, dict) for mount in mounts):
+            raise RuntimeError("Sandbox sign-in mounts changed")
+        by_destination = {mount.get("Destination"): mount for mount in mounts}
+        for provider, identity in expected.items():
+            source = mount_directory(job) / provider
+            target = f"{SIGN_IN_ROOT}/{provider}"
+            mount = by_destination.get(target, {})
+            if (mount.get("Source") != str(source) or mount.get("Type") != "bind"
+                    or mount.get("RW") is not False or inode(source.stat()) != tuple(identity)):
+                raise RuntimeError("Sandbox sign-in mount changed")
+
     def start(self, job):
-        sign_ins = job.get("sign_ins", {})
-        containers = self.containers(job)
-        if containers:
-            if not sign_ins:
-                return []
-            destinations = self.command(job, "inspect", "--format",
-                                        "{{range .Mounts}}{{println .Destination}}{{end}}",
-                                        containers[0]).splitlines()
-            return [provider for provider in sign_ins if f"{SIGN_IN_ROOT}/{provider}" not in destinations]
-        mounts, missing = [], []
-        if sign_ins:
-            account = booking_account(job)
-            for provider, relative in sign_ins.items():
-                source = sign_in_source(account, relative)
-                if source is None:
-                    missing.append(provider)
-                    continue
-                target = f"{SIGN_IN_ROOT}/{provider}"
-                mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
-                               "-e", f"{SIGN_IN_ENV[provider]}={target}"])
+        try:
+            if self.containers(job):
+                # A crash before recording the new ID cannot authorize a recovered container.
+                self.verify(job)
+                return job.get("missing_sign_ins", [])
+            with ExitStack() as pinned:
+                return self.create(job, pinned)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            self.clean(job)
+            raise
+
+    def create(self, job, pinned):
         size = job["limits"]
         host_until = job.get("host_until")
         timeout = []
@@ -111,19 +182,42 @@ class Podman:
             if remaining <= 0:
                 raise RuntimeError("Sandbox host deadline elapsed before startup")
             timeout = ["--timeout", str(remaining)]
-        self.command(job, "run", "--detach", *timeout, "--pull=never", "--name", job["name"],
-                     "--runtime=runsc", "--image-volume=ignore", "--security-opt=no-new-privileges",
-                     "--cap-drop=ALL", "--cpus", str(size["cpu"]), "--memory", size["memory"],
-                     "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
-                     "--label", "banneret.booking=" + job["name"],
-                     "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
-                     *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+        # Clear a bind left by a crash before Podman created the container.
+        self.clean_mounts(job)
+        mounts, missing, identities = [], [], {}
+        if job.get("sign_ins"):
+            account = booking_account(job)
+            directory = open_mount_directory(job)
+            for provider, relative in job["sign_ins"].items():
+                fd = sign_in_source(account, relative, pinned)
+                if fd is None:
+                    missing.append(provider)
+                    continue
+                source = directory / provider
+                pin_mount(fd, source)
+                identities[provider] = inode(os.fstat(fd))
+                target = f"{SIGN_IN_ROOT}/{provider}"
+                mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
+                               "-e", f"{SIGN_IN_ENV[provider]}={target}"])
+        cid = self.command(job, "create", *timeout, "--pull=never", "--name", job["name"],
+                           "--runtime=runsc", "--image-volume=ignore", "--security-opt=no-new-privileges",
+                           "--cap-drop=ALL", "--cpus", str(size["cpu"]), "--memory", size["memory"],
+                           "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
+                           "--label", "banneret.booking=" + job["name"],
+                           "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
+                           *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+        job.update(container_id=cid, mount_inodes=identities, missing_sign_ins=missing)
+        self.verify(job, running=False)
+        if host_until is not None and time.time() >= host_until:
+            raise RuntimeError("Sandbox host deadline elapsed before startup")
+        self.command(job, "start", cid)
+        self.verify(job)
         return missing
 
     def machine(self, job):
         path = "/tmp/banneret/userdata/banneret/relays/" + hashlib.sha256(job["origin"].encode()).hexdigest()[:16] + ".json"
         script = "const fs=require('node:fs');if(fs.existsSync(process.argv[1]))process.stdout.write(fs.readFileSync(process.argv[1]))"
-        data = json.loads(self.command(job, "exec", job["name"], "node", "-e", script, path) or "{}")
+        data = json.loads(self.command(job, "exec", job["container_id"], "node", "-e", script, path) or "{}")
         if (data.get("state") == "configured" and data.get("relayOrigin") == job["origin"]
                 and data.get("me", {}).get("id") == job["person"]):
             return data["machineId"]
@@ -132,14 +226,36 @@ class Podman:
         sql = "SELECT EXISTS(SELECT 1 FROM projection_thread_sessions WHERE active_turn_id IS NOT NULL) AS busy"
         script = ("const db=new(require('node:sqlite').DatabaseSync)('/tmp/banneret/userdata/statev2.sqlite',{readOnly:true});"
                   "console.log(db.prepare(process.argv[1]).get().busy)")
-        return self.command(job, "exec", job["name"], "node", "-e", script, sql) == "1"
+        return self.command(job, "exec", job["container_id"], "node", "-e", script, sql) == "1"
 
     def clean(self, job):
         ids = self.containers(job)
+        recorded = job.get("container_id")
+        if recorded and CONTAINER_ID.fullmatch(recorded) and recorded not in ids:
+            ids.append(recorded)
         if ids:
             self.command(job, "rm", "--force", "--volumes", "--ignore", *ids)
         if self.containers(job):
             raise RuntimeError("Container still present")
+        self.clean_mounts(job)
+
+    def clean_mounts(self, job):
+        directory = mount_directory(job)
+        if not directory.exists():
+            return
+        for provider in SIGN_IN_ENV:
+            source = directory / provider
+            if not source.exists():
+                continue
+            mounted = subprocess.run(["/usr/bin/mountpoint", "-q", source],
+                                     timeout=15, capture_output=True).returncode
+            if mounted == 0:
+                subprocess.run(["/usr/bin/umount", "--", source], timeout=15,
+                               capture_output=True, check=True)
+            elif mounted != 32:
+                raise RuntimeError("Cannot verify sandbox sign-in cleanup")
+            source.rmdir()
+        directory.rmdir()
 
 
 class Bookings:
@@ -153,6 +269,20 @@ class Bookings:
                     part in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9._-]+", part) for part in path.split("/")
                 ) for provider, path in self.sign_ins.items()):
             raise ValueError("runner.sign_ins must map built-in providers to directories relative to the seat home")
+
+        for key, job in self.jobs.items():
+            if job["phase"] not in ("starting", "running"):
+                continue
+            if job["boot"] != self.boot:
+                job.update(phase="ending", reason="host_restarted")
+                self.persist()
+            elif job["phase"] == "running" or job.get("container_id"):
+                try:
+                    self.runtime.verify(job)
+                except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                    job.update(phase="ending", reason="runtime_failed")
+                    self.persist()
+                    self.cleanup_ending(key)
 
     def persist(self):
         save(self.path, self.jobs)
@@ -323,13 +453,12 @@ class Bookings:
                 j["until"] = lower_limit(j["until"], j["host_until"])
                 self.persist()
             try:
-                if "missing_sign_ins" not in j:
-                    missing = self.runtime.start(j)
-                    if j.get("sign_ins"):
-                        j["missing_sign_ins"] = missing
-                        self.persist()
+                missing = self.runtime.start(j)
+                if j.get("sign_ins"):
+                    j["missing_sign_ins"] = missing
+                self.persist()
                 machine=self.runtime.machine(j)
-            except (RuntimeError, subprocess.SubprocessError, ValueError):
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 j.update(phase="ending",reason="startup_failed")
             else:
                 if not self.expire(j) and machine:
@@ -358,19 +487,8 @@ class Bookings:
             except (RuntimeError, subprocess.SubprocessError):
                 j.update(phase="ending",reason="runtime_failed")
             self.persist()
-        if j["phase"] in ("ending","stale"):
-            stale=j["phase"]=="stale"
-            try:
-                self.runtime.clean(j)
-            except (RuntimeError, subprocess.SubprocessError):
-                outcome="cleanup_failed"
-            else:
-                outcome="ended"
-            if stale and outcome=="ended":
-                del self.jobs[key]
-            else:
-                j.update(phase="quarantined" if stale else "report_cleanup", outcome=outcome, stale=stale)
-            self.persist()
+        if j["phase"] in ("ending", "stale"):
+            self.cleanup_ending(key)
         if j.get("phase")=="report_cleanup" and self.send(j,"ending"):
             j["phase"]="report_outcome"
             self.persist()
@@ -381,3 +499,19 @@ class Bookings:
                 else:
                     j["phase"]="quarantined"
                 self.persist()
+
+
+    def cleanup_ending(self, key):
+        job = self.jobs[key]
+        stale = job["phase"] == "stale"
+        try:
+            self.runtime.clean(job)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            outcome = "cleanup_failed"
+        else:
+            outcome = "ended"
+        if stale and outcome == "ended":
+            del self.jobs[key]
+        else:
+            job.update(phase="quarantined" if stale else "report_cleanup", outcome=outcome, stale=stale)
+        self.persist()

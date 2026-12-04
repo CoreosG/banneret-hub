@@ -75,11 +75,8 @@ import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import * as CommentEdits from "./CommentEdits.ts";
-import {
-  SANDBOX_CLAIM_REQUIRED,
-  workflowForClaim,
-  WorkflowDocuments,
-} from "../relay/WorkflowDocument.ts";
+import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import { requireSandboxAdmission } from "./SandboxAdmission.ts";
 
 /** How long a take waits before reading back who claimed first. */
 const alreadyTaken = (machine?: string) =>
@@ -101,7 +98,7 @@ export interface LeaseServiceShape {
   readonly take: (
     input: TaskLeaseTakeInput,
     person?: boolean,
-    sandboxClaim?: boolean,
+    sandboxId?: string,
   ) => Effect.Effect<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError>;
   readonly release: (
     input: TaskLeaseReleaseInput,
@@ -594,11 +591,25 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return yield* result(ref, "released");
   });
 
+  const admit = Effect.fn("LeaseService.admit")(function* (
+    ref: TaskLeaseRef,
+    sandboxId?: string,
+    claimAgent?: string,
+  ) {
+    return yield* requireSandboxAdmission(ref, yield* enrolment.relay(ref.relayOrigin), {
+      bookingId: sandboxId,
+      claimAgent,
+    });
+  });
+
   /** Complete a take the viewer holds: assignee, `claimed`, and no pause label on open pull requests. */
   const settleTake = Effect.fn("LeaseService.settleTake")(function* (
     ref: TaskLeaseRef,
     viewer: string,
+    claimAgent: string | undefined,
+    sandboxId?: string,
   ) {
+    yield* admit(ref, sandboxId, claimAgent);
     const assigned = yield* attempt(assignHolder(ref, viewer));
     if (assigned !== null) {
       return yield* result(ref, "incomplete", `Assigning you failed: ${assigned}`);
@@ -693,6 +704,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   const take = (
     input: TaskLeaseTakeInput,
     person = false,
+    sandboxId?: string,
   ): ReturnType<LeaseServiceShape["take"]> => {
     const ref = input;
     return exclusive(
@@ -740,9 +752,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 reason: "refused",
                 detail: "Release your earlier claim before moving to this sandbox.",
               });
-            if (lease.state !== "incomplete")
+            if (lease.state !== "incomplete") {
+              yield* admit(ref, sandboxId, before.fold.sandboxAgent);
               return yield* result(ref, "lost", alreadyTaken(before.fold.claim?.agent));
-            return yield* settleTake(ref, viewer);
+            }
+            return yield* settleTake(ref, viewer, before.fold.sandboxAgent, sandboxId);
           }
           return yield* new TaskLeaseError({
             reason: "refused",
@@ -755,13 +769,14 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         }
         const label = input.agent ?? "hub";
         const policy = (yield* workflowOf(ref))?.leaseTakeover;
-        const agent = !policy
-          ? label
-          : person
-            ? `person-${label}`.slice(0, 64)
-            : input.agent && leaseHolderKind(label) !== "agent"
-              ? `agent-${label}`.slice(0, 64)
-              : label;
+        const agent =
+          label.startsWith("sandbox-") || !policy
+            ? label
+            : person
+              ? `person-${label}`.slice(0, 64)
+              : input.agent && leaseHolderKind(label) !== "agent"
+                ? `agent-${label}`.slice(0, 64)
+                : label;
         const body = `${formatClaimLine(viewer, agent)}\n\nClaim ID: ${NodeCrypto.randomUUID()}`;
         const matches = (snapshot: Snapshot) =>
           snapshot.foldComments.some(
@@ -808,7 +823,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           const claim = after.fold.claim;
           if (!claim || !matches(after))
             return yield* result(ref, "lost", alreadyTaken(claim?.agent));
-          const taken = yield* settleTake(ref, viewer);
+          const taken = yield* settleTake(ref, viewer, after.fold.sandboxAgent, sandboxId);
           if (!input.handoffTaskId || taken.outcome !== "taken") return taken;
           return {
             ...taken,
@@ -911,7 +926,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         const viewer = yield* requireAvailable(before);
         const claimants = before.fold.lease?.claimants ?? [];
         if (claimants[0] !== undefined && same(claimants[0], viewer)) {
-          return yield* settleTake(ref, viewer);
+          return yield* settleTake(ref, viewer, before.fold.sandboxAgent);
         }
         if (claimants.length === 0 && ownRelease(before) !== null) {
           return yield* settleRelease(ref, viewer, false);
@@ -1045,13 +1060,9 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
   const takeScoped = Effect.fn("LeaseService.takeScoped")(function* (
     input: TaskLeaseTakeInput,
     person = false,
-    sandboxClaim = false,
+    sandboxId?: string,
   ): Effect.fn.Return<TaskLeaseResult & { handoff?: TaskHandoff }, TaskLeaseError> {
-    if (!input.retryProjectStatus && !sandboxClaim) {
-      const workflow = yield* workflowForClaim(input.relayOrigin, workflowDocuments, enrolment);
-      if (workflow.pool)
-        return yield* new TaskLeaseError({ reason: "refused", detail: SANDBOX_CLAIM_REQUIRED });
-    }
+    const admission = input.retryProjectStatus ? undefined : yield* admit(input, sandboxId);
     const selection = yield* projectSelection(input);
     const store = projectStatuses;
     if (input.retryProjectStatus && (!selection || !store))
@@ -1071,20 +1082,28 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       const change = input.retryProjectStatus;
       return yield* orderLeaseWrites(
         ref,
-        ProjectBoardLease.retryStatus(
-          { relayOrigin: input.relayOrigin, projectBoard: selection, change },
-          context,
-          ref,
-          store,
-          check,
-        ),
+        Effect.gen(function* () {
+          if (change.action === "take") {
+            const status = yield* check(ref);
+            yield* admit(ref, sandboxId, status.sandboxAgent);
+          }
+          return yield* ProjectBoardLease.retryStatus(
+            { relayOrigin: input.relayOrigin, projectBoard: selection, change },
+            context,
+            ref,
+            store,
+            check,
+          );
+        }),
         true,
       );
     }
     return yield* orderLeaseWrites(
       ref,
       Effect.gen(function* () {
-        const result = yield* take({ ...input, ...ref }, person).pipe(
+        const agent =
+          admission?.agent ?? (input.agent?.startsWith("sandbox-") ? "hub" : input.agent);
+        const result = yield* take({ ...input, ...ref, agent }, person, sandboxId).pipe(
           Effect.mapError((error) =>
             context?.card.kind === "draft"
               ? new TaskLeaseError({
@@ -1196,12 +1215,12 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
 });
 
 export const takeTask = Effect.fn("LeaseService.takeTask")(
-  function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false, sandboxClaim = false) {
+  function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false, sandboxId?: string) {
     yield* requireTasks(input.relayOrigin);
     const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
     if (owner) yield* requireProviderTasks(input.relayOrigin);
     if (owner) return yield* ProviderLeases.take(input, owner, threadId);
-    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxClaim);
+    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
     if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
     return yield* Orchestrator.routeTake(input, handoff, answer);
   },

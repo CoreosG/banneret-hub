@@ -43,7 +43,8 @@ import { pluginSource, setLevel, toolkitSource } from "../plugins/levels.ts";
 import { readIntents } from "./handoffIntents.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { Features } from "../Features.ts";
-import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
+import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
@@ -354,6 +355,7 @@ const enrolledAs = (
   machineId = "machine-a",
 ) => ({
   ...BanneretEnrolment.defaultValue(),
+  relay: () => Effect.succeed(sandboxPolicyFixture() as unknown as RelayEnrolment),
   status: () =>
     Effect.succeed({
       state: "configured" as const,
@@ -1000,6 +1002,22 @@ describe("linking a thread to the task its agent claimed", () => {
           detail: expect.stringContaining("Claim sent, not yet confirmed."),
           idempotencyKey: company.writes()[0]!.args.idempotencyKey,
         });
+        const sandboxRequired = {
+          ...enrolledAs("member-a"),
+          relay: () =>
+            Effect.succeed(
+              sandboxPolicyFixture({
+                sandboxes: { required: "on" },
+              }) as unknown as RelayEnrolment,
+            ),
+        };
+        const refused = yield* Effect.flip(
+          claim(answer.idempotencyKey).pipe(
+            Effect.provideService(BanneretEnrolment, sandboxRequired),
+          ),
+        );
+        expect(refused.detail).toContain("pool.sandboxes.required");
+        expect(company.writes()).toHaveLength(1);
         expect(yield* claim(answer.idempotencyKey)).toEqual({
           status: "claimed",
         });

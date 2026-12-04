@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 
 import { NO_WORKFLOW, readWorkflow } from "./WorkflowDocument.ts";
 
@@ -11,6 +13,23 @@ describe("readWorkflow", () => {
     expect(readWorkflow({ workflow: { pool } }).pool).toBeUndefined();
     expect(readWorkflow({ pool: { sandboxes: { required: "off" } } }).pool).toBeUndefined();
   });
+
+  it.effect("rejects a capabilities response that predates the reported version", () =>
+    Effect.gen(function* () {
+      const relay = {
+        capabilitiesVersion: Effect.succeed("new"),
+        signedGet: () =>
+          Effect.succeed({
+            status: 200,
+            etag: '"old"',
+            body: { sections: [] },
+            bytes: new Uint8Array(),
+          }),
+      };
+      const rejected = yield* Effect.flip(readSandboxPolicy(relay));
+      expect(rejected.detail).toContain("Couldn't confirm the company's sandbox rule");
+    }),
+  );
 
   it("reads nothing from capabilities without a document", () => {
     expect(readWorkflow({ displayName: "Acme" })).toEqual(NO_WORKFLOW);
