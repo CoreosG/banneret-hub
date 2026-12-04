@@ -15,6 +15,13 @@ folder. If the folder already belongs to a different workspace, move the project
 When you choose a project with a different folder, **Copy into project** is offered if the thread has a worktree
 or files in its own folder. The copy starts from the conversation and the original stays where it is.
 
+## Thread titles
+
+A No project thread's folder is named after its first message, so its title is written in an empty, plainly named
+folder instead. Every generated title, in or out of a project, then drops words the title model copied from where it
+ran: the folder's name, a No project folder's date and id, temporary folder names and hex ids. A word from the
+conversation is always kept. If nothing is left, the thread keeps the title it has.
+
 ## Delete a No project thread, or move it out
 
 T3 leaves a deleted No project thread's folder on disk, and a thread moved from No project into a project leaves
