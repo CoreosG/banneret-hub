@@ -17,7 +17,7 @@ export const scopedMilestoneHub = Layer.effect(
   MilestoneHub,
   Effect.gen(function* () {
     const hub = yield* MilestoneHub;
-    const { discoverableIds } = yield* ThreadDiscovery;
+    const { discoverableItems } = yield* ThreadDiscovery;
     // Taken when the request is made: a stream's items, or a webhook's, arrive after it ends.
     // Without a caller nothing is shown.
     const allowedFor = Effect.fn("Banneret.milestoneScope")(function* () {
@@ -26,15 +26,7 @@ export const scopedMilestoneHub = Layer.effect(
         caller === undefined ? Effect.succeed(events.map(() => false)) : allowed(caller, events);
     });
     const allowed = (caller: McpInvocationScope, events: ReadonlyArray<MilestoneEvent>) =>
-      Effect.map(discoverableIds(caller, events.flatMap(threadsOf)), (ids) =>
-        events.map((event) => {
-          const threads = threadsOf(event);
-          // Thread-less events (workflow runs) belong to no workspace a peer link can see.
-          return threads.length === 0
-            ? caller.thread !== undefined || caller.client?.linked !== true
-            : threads.every((id) => ids.has(id));
-        }),
-      );
+      discoverableItems(caller, events.map(threadsOf));
     const keep = <A>(items: ReadonlyArray<A>, shown: ReadonlyArray<boolean>) =>
       items.filter((_, index) => shown[index]);
     return MilestoneHub.of({

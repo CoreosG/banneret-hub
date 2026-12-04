@@ -11,13 +11,19 @@ import { Features } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import * as Workspaces from "./Workspaces.ts";
 
+import { ThreadDiscovery } from "./agentWorkspaceThreads.ts";
+import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
+
 export { scopedThreads } from "./agentWorkspaceThreads.ts";
 
 // Peer forwarding uses the same thread list as a local caller.
 export const layer = Layer.effect(
   Orchestrators.OrchestratorMcpService,
   Effect.gen(function* () {
-    const upstream = yield* Orchestrators.OrchestratorMcpService;
+    const upstream = scopeRelatedThreads(
+      yield* Orchestrators.OrchestratorMcpService,
+      yield* Effect.serviceOption(ThreadDiscovery),
+    );
     const features = yield* Features;
     // Standalone upstream toolkits can be used without a Hub state directory.
     const config = yield* Effect.serviceOption(ServerConfig);
