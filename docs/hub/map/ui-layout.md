@@ -158,6 +158,17 @@ reconciliation loop per relay when the switch is on.
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
   home, with the same names as the sidebar headings. The row the shortcut starts comes first, and the other machines
   follow by name [apps/web/src/banneret/paletteProjects.ts] [apps/web/src/banneret/newThreadPickerRows.ts].
+  Rows show the active workspace's name in place of a folder path; the flat list adds the machine.
+  **Group by machine** is a switch in the picker's footer, shown only while another machine is linked, off by
+  default and remembered per person on this device; Alt+G toggles it while the picker is open. When on, the list
+  has one group per machine: this machine, then machines that answer by name, then machines not heard from. Each
+  group starts with its No project row. A machine not heard from has one quiet line ("Not heard from for 2
+  hours") and no rows; a search hides it. Ctrl 1–9 number the project rows in the order shown, across groups,
+  and skip No project rows [apps/web/src/banneret/newThreadPickerGrouping.tsx].
+  _Agent decisions:_ group headers are text (the machine's name), without the machine icon the mockup drew,
+  because the palette's group label is plain text; "not heard from for" counts from when this window first saw
+  the machine silent, since the Hub keeps no earlier time. Basis: no upstream edit fits the line budget, and no
+  disconnect time reaches the client.
 - **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
   the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
   `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),

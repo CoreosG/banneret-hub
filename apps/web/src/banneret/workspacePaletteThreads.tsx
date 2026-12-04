@@ -14,6 +14,7 @@ import {
   CommandPaletteThreadQueryContext,
 } from "../components/CommandPaletteThreadItems";
 import { useVisibleThreadShells } from "../state/entities";
+import { useMachineGrouping } from "./newThreadPickerGrouping";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 
 const OTHER_WORKSPACES_VALUE = "banneret:other-workspace-threads";
@@ -53,7 +54,7 @@ function countOtherWorkspaceMatches(input: {
  */
 export { CommandPaletteThreadQueryContext };
 
-export function useCommandPaletteThreadItems(input: Parameters<typeof useUpstreamThreadItems>[0]) {
+function useWorkspaceThreadItems(input: Parameters<typeof useUpstreamThreadItems>[0]) {
   const threads = useUpstreamThreadItems(input);
   const query = input.threadSearchQuery;
   const shells = useVisibleThreadShells();
@@ -91,5 +92,16 @@ export function useCommandPaletteThreadItems(input: Parameters<typeof useUpstrea
             ...groups,
             { value: OTHER_WORKSPACES_VALUE, label: "Other workspaces", items: [widenItem] },
           ],
+  };
+}
+
+/** The thread rows narrowed to the workspace; the displayed groups also follow the picker's machine grouping. */
+export function useCommandPaletteThreadItems(input: Parameters<typeof useUpstreamThreadItems>[0]) {
+  const threads = useWorkspaceThreadItems(input);
+  const groupPicker = useMachineGrouping();
+  return {
+    ...threads,
+    withOtherWorkspaces: (groups: ReadonlyArray<CommandPaletteGroup>, searching?: boolean) =>
+      groupPicker(threads.withOtherWorkspaces(groups, searching)),
   };
 }

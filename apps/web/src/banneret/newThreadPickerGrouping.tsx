@@ -1,0 +1,307 @@
+// Banneret Hub: the New thread picker's "Group by machine" switch. Off by default and remembered per
+// person on this device. When it is on, the picker lists one group per machine: this machine, then
+// the machines that answer by name, then one quiet line per machine not heard from. The picker's
+// numbered shortcuts count project rows only, in the order shown.
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { type ReactElement, type ReactNode, isValidElement, useEffect, useState } from "react";
+import { create } from "zustand";
+
+import {
+  type CommandPaletteActionItem,
+  type CommandPaletteGroup,
+  type CommandPaletteView,
+} from "../components/CommandPalette.logic";
+import { EnvironmentMachineIcon } from "../components/EnvironmentMachineIcon";
+import { Switch } from "../components/ui/switch";
+import {
+  COMMAND_PALETTE_META_ICON_CLASS,
+  CommandPaletteMetaDot,
+} from "../components/ThreadCommandSubtitle";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
+import { noProjectName } from "./sidebarProjectSnapshots";
+import { effectiveWorkspaceId } from "./workspaces.logic";
+import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+
+/** The picker's list group, as the palette names it. */
+const PROJECTS_GROUP = "projects";
+const PREFIX = "new-thread-in:";
+export const NO_PROJECT_ON = `${PREFIX}no-project-on:`;
+const NOT_HEARD_FROM = `${PREFIX}not-heard-from:`;
+const STORAGE_KEY = "banneret:new-thread-picker:group-by-machine";
+
+function readStored(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export const useGroupByMachineStore = create<{ readonly on: boolean }>(() => ({
+  on: readStored(),
+}));
+
+function toggleGroupByMachine() {
+  const on = !useGroupByMachineStore.getState().on;
+  useGroupByMachineStore.setState({ on });
+  try {
+    if (on) localStorage.setItem(STORAGE_KEY, "1");
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Private windows keep working, just without remembering.
+  }
+}
+
+export interface PickerMachine {
+  readonly environmentId: string;
+  readonly label: string;
+  readonly primary: boolean;
+  /** When this client first found the machine silent; null while it answers. */
+  readonly silentSince: number | null;
+}
+
+type Row = CommandPaletteGroup["items"][number];
+
+const MINUTE = 60_000;
+
+/** "Not heard from for 2 hours": the machine status word of the glossary, never "offline". */
+export function notHeardFromText(silentSince: number, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - silentSince) / MINUTE);
+  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
+  if (minutes < 1) return "Not heard from for less than a minute";
+  if (minutes < 60) return `Not heard from for ${unit(minutes, "minute")}`;
+  if (minutes < 60 * 24) return `Not heard from for ${unit(Math.floor(minutes / 60), "hour")}`;
+  return `Not heard from for ${unit(Math.floor(minutes / (60 * 24)), "day")}`;
+}
+
+function isNoProjectRow(item: Row): boolean {
+  return item.value.startsWith(`${PREFIX}no-project`);
+}
+
+function isProjectRow(item: Row): boolean {
+  return item.kind === "action" && !isNoProjectRow(item) && !item.value.startsWith(NOT_HEARD_FROM);
+}
+
+/** The picker's numbered shortcuts: project rows only, top to bottom as shown. */
+export function numberProjectRows<T extends Row>(items: ReadonlyArray<T>): T[] {
+  let next = 0;
+  return items.map((item) => {
+    const { shortcutCommand, ...plain } = item;
+    if (!isProjectRow(item)) {
+      return shortcutCommand === "chat.newWithoutProject" ? item : (plain as T);
+    }
+    const command = THREAD_JUMP_KEYBINDING_COMMANDS[next++];
+    return (command ? { ...plain, shortcutCommand: command } : plain) as T;
+  });
+}
+
+/**
+ * One group per machine, in the order of the glossary's machine status: this machine, then
+ * machines that answer A to Z, then machines not heard from. A machine not heard from shows one
+ * line and no rows. Rows that belong to no known machine leave the list unchanged (null).
+ */
+export function groupByMachine(input: {
+  readonly items: ReadonlyArray<Row>;
+  readonly machines: ReadonlyArray<PickerMachine>;
+  readonly noProjectTitle: (environmentId: string) => string;
+}): CommandPaletteGroup[] | null {
+  const titles = new Map(input.machines.map((m) => [input.noProjectTitle(m.environmentId), m]));
+  const owner = (item: Row) => {
+    if (item.value.startsWith(NO_PROJECT_ON)) {
+      return input.machines.find((m) => item.value === `${NO_PROJECT_ON}${m.environmentId}`);
+    }
+    if (item.value.startsWith(NOT_HEARD_FROM)) {
+      return input.machines.find((m) => item.value === `${NOT_HEARD_FROM}${m.environmentId}`);
+    }
+    if (item.value === `${PREFIX}no-project`) return titles.get(String(item.title));
+    return input.machines.find((m) => item.value.startsWith(`${PREFIX}${m.environmentId}:`));
+  };
+  const owned = input.items.map((item) => ({ item, machine: owner(item) }));
+  if (owned.some(({ machine }) => machine === undefined)) return null;
+  const order = input.machines.toSorted(
+    (a, b) =>
+      Number(a.silentSince !== null) - Number(b.silentSince !== null) ||
+      Number(b.primary) - Number(a.primary) ||
+      a.label.localeCompare(b.label),
+  );
+  const groups = order.flatMap((machine): CommandPaletteGroup[] => {
+    const mine = owned.filter((entry) => entry.machine === machine).map(({ item }) => item);
+    const silent = machine.silentSince !== null;
+    const items = silent
+      ? mine.filter((item) => item.value.startsWith(NOT_HEARD_FROM))
+      : [...mine.filter(isNoProjectRow), ...mine.filter(isProjectRow)];
+    return items.length === 0
+      ? []
+      : [{ value: `${PROJECTS_GROUP}:${machine.environmentId}`, label: machine.label, items }];
+  });
+  const numbered = numberProjectRows(groups.flatMap((group) => group.items));
+  let at = 0;
+  return groups.map((group) => ({
+    ...group,
+    items: group.items.map(() => numbered[at++] as Row),
+  }));
+}
+
+/** The line a machine not heard from leaves in a grouped picker. */
+export function notHeardFromRow(machine: PickerMachine, now: number): CommandPaletteActionItem {
+  return {
+    kind: "action",
+    value: `${NOT_HEARD_FROM}${machine.environmentId}`,
+    searchTerms: [],
+    title: notHeardFromText(machine.silentSince ?? now, now),
+    description: "Its projects show here again when it reconnects.",
+    icon: <EnvironmentMachineIcon aria-hidden kind="server" className="size-4 opacity-60" />,
+    disabled: true,
+    run: async () => undefined,
+  };
+}
+
+const silentSince = new Map<string, number>();
+
+/** Every linked machine, with how long this client has found it silent, and the time that was read. */
+export function usePickerMachines(): { readonly machines: PickerMachine[]; readonly now: number } {
+  const identities = useEnvironmentIdentities();
+  const primary = usePrimaryEnvironmentId();
+  const connected = useConnectedEnvironmentIds();
+  // Read once per picker, so the line does not tick while the person reads it.
+  const [now] = useState(Date.now);
+  const machines = identities.map(({ environmentId, label }) => {
+    if (connected.includes(environmentId)) silentSince.delete(environmentId);
+    else if (!silentSince.has(environmentId)) silentSince.set(environmentId, now);
+    return {
+      environmentId,
+      label: label.trim() || (environmentId === primary ? "This machine" : "Unnamed machine"),
+      primary: environmentId === primary,
+      silentSince: silentSince.get(environmentId) ?? null,
+    };
+  });
+  return { machines, now };
+}
+
+/** True when the picker offers the switch: another machine is linked. */
+export function useGroupingAvailable(): boolean {
+  return useEnvironmentIdentities().length > 1;
+}
+
+/** The displayed groups, grouped by machine when the person chose it; shortcuts renumbered either way. */
+export function useMachineGrouping(): (
+  groups: ReadonlyArray<CommandPaletteGroup>,
+) => ReadonlyArray<CommandPaletteGroup> {
+  const on = useGroupByMachineStore((state) => state.on);
+  const available = useGroupingAvailable();
+  const { machines } = usePickerMachines();
+  const primary = usePrimaryEnvironmentId();
+  const labels = new Map(machines.map((m) => [m.environmentId, m.label] as const));
+  const context = {
+    primaryEnvironmentId: primary,
+    resolveEnvironmentLabel: (environmentId: string) => labels.get(environmentId) ?? null,
+  };
+  return (groups) =>
+    groups.flatMap((group) => {
+      if (group.value !== PROJECTS_GROUP) return [group];
+      const split =
+        on && available
+          ? groupByMachine({
+              items: group.items,
+              machines,
+              noProjectTitle: (id) => noProjectName(id as never, context as never),
+            })
+          : null;
+      return split ?? [{ ...group, items: numberProjectRows(group.items) }];
+    });
+}
+
+/** The active workspace's name, which the picker's rows show in place of a folder path. */
+export function useActiveWorkspaceName(): string {
+  const workspaces = useWorkspaces();
+  const activeId = useWorkspacesStore((state) => state.activeId);
+  const id = effectiveWorkspaceId(activeId, workspaces);
+  return workspaces.find((workspace) => workspace.id === id)?.name ?? "Personal";
+}
+
+interface UpstreamDescription {
+  readonly location?: { readonly kind: string; readonly label: string; readonly machine: never };
+  readonly current?: boolean;
+}
+
+/** A project row's second line: Current, the machine (flat list only), and the workspace. */
+export function withWorkspaceDescription<T extends Row>(
+  item: T,
+  workspace: string,
+  showMachine: boolean,
+): T {
+  const old: ReactNode = item.description;
+  const props = isValidElement(old) ? (old as ReactElement<UpstreamDescription>).props : null;
+  if (props === null) return item;
+  const machine =
+    showMachine && props.location ? (
+      <span className="inline-flex min-w-0 items-center gap-1">
+        {props.location.kind === "remote" ? (
+          <EnvironmentMachineIcon
+            aria-hidden
+            kind={props.location.machine}
+            className={COMMAND_PALETTE_META_ICON_CLASS}
+          />
+        ) : null}
+        <span className="truncate">{props.location.label}</span>
+      </span>
+    ) : null;
+  const description = (
+    <span className="flex min-w-0 items-center gap-1">
+      {props.current ? (
+        <>
+          <span className="shrink-0">Current</span>
+          <CommandPaletteMetaDot />
+        </>
+      ) : null}
+      {machine ? (
+        <>
+          {machine}
+          <CommandPaletteMetaDot />
+        </>
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{workspace}</span>
+    </span>
+  );
+  return { ...item, description };
+}
+
+function GroupByMachineSwitch() {
+  const on = useGroupByMachineStore((state) => state.on);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for Alt+G, held while the switch is mounted
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "KeyG" || !event.altKey) return;
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      toggleGroupByMachine();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  return (
+    <label className="flex items-center gap-2 text-foreground text-xs">
+      Group by machine
+      <Switch
+        size="sm"
+        aria-keyshortcuts="Alt+G"
+        checked={on}
+        onCheckedChange={toggleGroupByMachine}
+      />
+    </label>
+  );
+}
+
+function SwitchWhenAvailable() {
+  return useGroupingAvailable() ? <GroupByMachineSwitch /> : null;
+}
+
+/** The footer's trailing slot while the picker's list is showing; nothing elsewhere. */
+export function machineSwitch(view: CommandPaletteView | null): ReactElement | null {
+  return view?.groups[0]?.value === PROJECTS_GROUP ? <SwitchWhenAvailable /> : null;
+}
