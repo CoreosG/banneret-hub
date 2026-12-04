@@ -111,6 +111,88 @@ export function sandboxSlotsLabel(slots: Readonly<Record<string, number>>) {
 }
 
 type PoolHost = PoolResources["hosts"][number];
+type SeatResources = NonNullable<PoolResources["me"]["workspaces"][number]["resources"]>;
+
+const seatWarningLabels = {
+  memory: "Memory near limit",
+  oomKill: "Out-of-memory kill",
+  cpu: "CPU throttled",
+  pids: "Process limit near",
+  pressure: "Under pressure",
+} as const;
+
+export function SeatWarnings({
+  quota,
+  report,
+}: {
+  quota: SeatResources | null | undefined;
+  report: ResourceReport | null;
+}) {
+  const warnings = quota?.warnings;
+  if (!warnings) return null;
+  const own = report?.own;
+  const measured = {
+    memory: own?.memory,
+    oomKill: own?.memory || report?.recentOomKill,
+    cpu: own?.cpu,
+    pids: own?.pids,
+    pressure: own && Object.values(own.pressure).some(Boolean),
+  };
+  const labels = (Object.keys(seatWarningLabels) as Array<keyof typeof seatWarningLabels>)
+    .filter((key) => warnings[key] && !measured[key])
+    .map((key) => seatWarningLabels[key]);
+  return labels.length ? (
+    <span className="block text-destructive text-xs">{labels.join(" · ")}</span>
+  ) : null;
+}
+
+export function SeatPressure({ report }: { report: ResourceReport | null }) {
+  const pressure = report?.own.pressure;
+  if (!pressure) return null;
+  const samples = Object.entries(pressure).flatMap(([kind, reading]) =>
+    reading ? [kind.toUpperCase() + " " + reading.sample.some.avg60.toFixed(1) + "%"] : [],
+  );
+  return samples.length ? (
+    <span className="block text-muted-foreground text-xs">
+      Your pressure · {samples.join(" · ")}
+    </span>
+  ) : null;
+}
+
+function useDirectReading(
+  target: RelayTarget,
+  environmentId: EnvironmentId | null,
+  owner: string | undefined,
+  policy: NonNullable<PoolHost["policy"]>["warnings"] | undefined,
+) {
+  const key =
+    environmentId && owner ? JSON.stringify([environmentId, target.relayOrigin, owner]) : null;
+  return useReading(key, () => enrolmentRpc.resources(environmentId!, policy));
+}
+
+export function usePoolSeatReading(target: RelayTarget, host: PoolHost, hasSeat: boolean) {
+  const views = useEnrolmentStore((state) => state.views);
+  const machines = useEnrolmentStore((state) => state.machines);
+  const connected = useConnectedEnvironmentIds();
+  const owner = views[target.environmentId]?.find(
+    (view) => view.relayOrigin === target.relayOrigin && view.state === "configured",
+  )?.me?.login;
+  const direct =
+    hasSeat && owner
+      ? connected.find(
+          (id) =>
+            machines[id]?.poolHostId === host.hostId &&
+            views[id]?.some(
+              (view) =>
+                view.relayOrigin === target.relayOrigin &&
+                view.state === "configured" &&
+                view.me?.login === owner,
+            ),
+        )
+      : undefined;
+  return useDirectReading(target, direct ?? null, owner, host.policy?.warnings);
+}
+
 function ResourceSummary({
   report,
   host,
@@ -213,6 +295,7 @@ function ResourceSummary({
       {mine && !own && !quota && (
         <span className="text-muted-foreground">Workspace resources not measured</span>
       )}
+      {mine && <SeatWarnings quota={quota} report={report} />}
       {mine && (own || quota) && (
         <>
           <span className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
@@ -252,19 +335,7 @@ function ResourceSummary({
                 ? "CPU throttling: Not available on Windows"
                 : "CPU throttling not measured"}
           </span>
-          {own && Object.values(own.pressure).some(Boolean) && (
-            <span className="text-muted-foreground">
-              Your pressure ·{" "}
-              {Object.entries(own.pressure)
-                .map(
-                  ([key, p]) =>
-                    key.toUpperCase() +
-                    " " +
-                    (p ? p.sample.some.avg60.toFixed(1) + "%" : "not measured"),
-                )
-                .join(" · ")}
-            </span>
-          )}
+          <SeatPressure report={report} />
           {report?.recentOomKill && (
             <span className="text-destructive">
               A process in your workspace was killed after it ran out of memory.
@@ -339,13 +410,10 @@ export function MachineResources({
       )) ||
     null;
   const host = pool?.hosts.find((h) => h.hostId === hostId);
-  const policy = host?.policy?.warnings;
-  const read = () => enrolmentRpc.resources(environmentId!, policy);
-  const key = environmentId ? JSON.stringify([environmentId, target.relayOrigin, owner]) : null;
-  const report = useReading(key, read);
+  const report = useDirectReading(target, environmentId, owner, host?.policy?.warnings);
   return (
     <ResourceSummary
-      key={key ?? "offline"}
+      key={JSON.stringify([environmentId, target.relayOrigin, owner])}
       mine={mine}
       report={report}
       environmentId={environmentId}

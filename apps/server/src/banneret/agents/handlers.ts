@@ -56,6 +56,8 @@ import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { checkTask, LeaseService, releaseTask, takeTask } from "../lease/LeaseService.ts";
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
+import { SANDBOX_CLAIM_REQUIRED } from "../relay/WorkflowDocument.ts";
+import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { type AgentRelay, BanneretAgentRelays } from "./AgentRelays.ts";
 import { verifyPushedWork } from "../chat/pushedWork.ts";
@@ -1107,6 +1109,8 @@ const make = Effect.gen(function* () {
               retryProjectStatus: pending.change,
             },
             thread.threadId,
+            false,
+            sandboxId,
           ).pipe(Effect.provideContext(threadContext));
         }
         if (sourceTask && sandboxId !== undefined)
@@ -1121,34 +1125,32 @@ const make = Effect.gen(function* () {
             Effect.provideContext(watchContext),
             Effect.mapError(poolFailure),
           ))
-        )
+        ) {
+          const { workflow } = yield* readSandboxPolicy(yield* enrolment.relay(relayOrigin));
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message:
-              "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
+            message: workflow.pool
+              ? SANDBOX_CLAIM_REQUIRED
+              : "This task has a sandbox booking. Claim it on the running sandbox Hub with its sandboxId.",
           });
-        if (sandboxId !== undefined) {
-          const booking = yield* sandbox({ kind: "read", id: sandboxId });
-          const here = yield* enrolment.status(relay.relayOrigin);
-          if (
-            booking.taskId !== taskId ||
-            booking.state !== "running" ||
-            !booking.machineId ||
-            here.machineId !== booking.machineId
-          )
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Claim from the running sandbox Hub for this task.",
-            });
         }
         const result = yield* takeTask(
           {
             ...ref,
             relayOrigin,
-            agent: sandboxId ? "sandbox-" + relayHash(sandboxId) : yield* agentFor(thread),
+            agent: yield* agentFor(thread),
           },
           thread.threadId,
-        ).pipe(Effect.provideContext(threadContext));
+          false,
+          sandboxId,
+        ).pipe(
+          Effect.provideContext(threadContext),
+          Effect.mapError((error) =>
+            sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
+              ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
+              : error,
+          ),
+        );
         if (result.outcome === "taken") {
           if (sourceTask)
             yield* updateTaskLink(

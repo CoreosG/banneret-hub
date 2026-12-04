@@ -23,6 +23,9 @@ export interface WorkflowDocument {
   readonly pool?: PoolRequirement;
 }
 
+export const SANDBOX_CLAIM_REQUIRED =
+  "This company requires a sandbox for task claims (pool.sandboxes.required). Claim from the running sandbox with its booking ID.";
+
 export const NO_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel: null };
 
 /** The contract's caps: 32 reasons, labels of 1 to 80 characters. GitHub's label names stop at 50. */

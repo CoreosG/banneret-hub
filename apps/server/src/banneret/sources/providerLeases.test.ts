@@ -43,7 +43,8 @@ import { pluginSource, setLevel, toolkitSource } from "../plugins/levels.ts";
 import { readIntents } from "./handoffIntents.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { Features } from "../Features.ts";
-import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
+import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
@@ -354,6 +355,7 @@ const enrolledAs = (
   machineId = "machine-a",
 ) => ({
   ...BanneretEnrolment.defaultValue(),
+  relay: () => Effect.succeed(sandboxPolicyFixture() as unknown as RelayEnrolment),
   status: () =>
     Effect.succeed({
       state: "configured" as const,
@@ -805,6 +807,30 @@ describe("take and release against a company's tracker", () => {
     ),
   );
 
+  it.live("refuses a project card selection before any call, so it cannot claim another task", () =>
+    run(
+      "provider-card",
+      Effect.gen(function* () {
+        const { company } = yield* setUp("provider-card");
+        const calls = company.state.calls.length;
+        // Card B is selected while the task ID names task A (r1), which the source does show.
+        const cardB = { projectBoard: { boardId: "delivery", itemId: "item_b" } };
+        const take = rpcHandlers[TASK_LEASE_WS_METHODS.take]({ ...input("r1"), ...cardB });
+        const release = rpcHandlers[TASK_LEASE_WS_METHODS.release]({
+          ...releaseOf("r1"),
+          ...cardB,
+        });
+        for (const write of [take, release])
+          expect(yield* Effect.flip(write)).toMatchObject({
+            reason: "refused",
+            detail: expect.stringContaining("Project board cards are not taken or released here"),
+          });
+        expect(company.state.calls).toHaveLength(calls);
+        expect(company.writes()).toEqual([]);
+      }),
+    ),
+  );
+
   it.live("says why take and release are off, naming the source", () =>
     run(
       "provider-off",
@@ -1000,6 +1026,22 @@ describe("linking a thread to the task its agent claimed", () => {
           detail: expect.stringContaining("Claim sent, not yet confirmed."),
           idempotencyKey: company.writes()[0]!.args.idempotencyKey,
         });
+        const sandboxRequired = {
+          ...enrolledAs("member-a"),
+          relay: () =>
+            Effect.succeed(
+              sandboxPolicyFixture({
+                sandboxes: { required: "on" },
+              }) as unknown as RelayEnrolment,
+            ),
+        };
+        const refused = yield* Effect.flip(
+          claim(answer.idempotencyKey).pipe(
+            Effect.provideService(BanneretEnrolment, sandboxRequired),
+          ),
+        );
+        expect(refused.detail).toContain("pool.sandboxes.required");
+        expect(company.writes()).toHaveLength(1);
         expect(yield* claim(answer.idempotencyKey)).toEqual({
           status: "claimed",
         });

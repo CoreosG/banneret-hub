@@ -16,10 +16,12 @@ Usage sharing and its display stay off. Memory copies and built-in memory mode r
 The fragment sets `stuckFoldSeconds` to 604800 (seven days). Set a different number of seconds to change
 when Today folds older stuck items, or remove the key from the relay configuration to leave every item visible.
 
-The [default host template](../relay-v1/examples/pool-config.json) offers workspaces and shows sandbox
-holder and queue names. Substitute [pool-host-sandboxes-only.json](pool-host-sandboxes-only.json) for the
-host entry to offer sandboxes with counts only. The corresponding switches must also be on in the host file
-for either feature to take effect.
+The [default host template](../relay-v1/examples/pool-config.json) offers workspaces and enables
+sandbox holder and queue IDs in the relay payload. The Pool page shows counts. Substitute
+[pool-host-sandboxes-only.json](pool-host-sandboxes-only.json) for the host entry to offer only sandboxes and
+omit those IDs from the payload. The corresponding switches must also be on in the host file.
+Use [pool-runner-sign-ins.json](pool-runner-sign-ins.json) as the sandbox runner's default
+`sign_ins` map when configuring the host.
 
 The Hub's existing [shipped skills](../../../apps/server/src/banneret/skills/defaults) and
 [agent instructions](../../../apps/server/src/banneret/agents/join.ts) stay in their runtime sources. The

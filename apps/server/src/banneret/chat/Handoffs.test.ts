@@ -10,7 +10,15 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
-import { ME, OTHER, leases, newTracker, ref, enrolledAs } from "../lease/leaseTracker.testkit.ts";
+import {
+  ME,
+  OTHER,
+  leases,
+  newTracker,
+  ref,
+  enrolledAs,
+  sandboxPolicyFixture,
+} from "../lease/leaseTracker.testkit.ts";
 import { handoffsForMachine } from "./Handoffs.ts";
 import { pushedCheckout } from "./pushedCheckout.testkit.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
@@ -60,6 +68,7 @@ it.effect(
         };
         return {
           origin: ref.relayOrigin,
+          ...sandboxPolicyFixture(),
           pauseSupport: Effect.succeed(false),
           status: Effect.succeed(status),
           signedChat: () =>
@@ -179,6 +188,7 @@ it.effect("opens the task thread before an offer only on a relay with task threa
     const calls: string[] = [];
     let noThread = false;
     const relay = {
+      ...sandboxPolicyFixture(),
       pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed<BanneretEnrolmentView>({ state: "none" } as BanneretEnrolmentView),
@@ -288,6 +298,7 @@ it.effect("keeps the no_model code when a taken hand-off has no model to continu
       expiresAt: "tomorrow",
     };
     const relay = {
+      ...sandboxPolicyFixture(),
       pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed({
@@ -345,6 +356,7 @@ it.effect("releases a hand-off as other when the company's list leaves out handi
       expiresAt: "tomorrow",
     };
     const giverDevice = {
+      ...sandboxPolicyFixture(),
       pauseSupport: Effect.succeed(false),
       origin: ref.relayOrigin,
       status: Effect.succeed<BanneretEnrolmentView>({

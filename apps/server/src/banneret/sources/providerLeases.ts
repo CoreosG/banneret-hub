@@ -29,6 +29,7 @@ import {
   type HandoffIntent,
 } from "./handoffIntents.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import { requireSandboxAdmission } from "../lease/SandboxAdmission.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -268,8 +269,20 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       | undefined;
   },
 ) {
+  // The selected card is never read on this path, so a selection could name a different task.
+  if ("board" in target && target.board.projectBoard)
+    return yield* refused(
+      `Project board cards are not taken or released here: ${source.title} owns tasks.`,
+    );
   yield* checkSourceFeatures(relayOrigin);
   yield* requireWrite(threadId, source);
+  const enrolment = yield* BanneretEnrolment;
+  const admit =
+    change.tool === "tasks_release"
+      ? Effect.void
+      : Effect.flatMap(enrolment.relay(relayOrigin), (relay) =>
+          requireSandboxAdmission("board" in target ? target.board : undefined, relay),
+        );
   const person = yield* personFor(relayOrigin);
   const lookup = "providerId" in target ? target : { task: yield* boardTask(target.board, source) };
   const session = yield* openSource(relayOrigin, source).pipe(Effect.mapError(asLeaseError));
@@ -296,6 +309,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
   let intent: HandoffIntent | undefined;
   return yield* Effect.gen(function* () {
     if (change.tool === "tasks_release") yield* checkReleaseHolder(person, card);
+    yield* admit;
     const now = yield* Clock.currentTimeMillis;
     const fingerprint = changeOf(change);
     const earlier = pending.get(id);
@@ -350,6 +364,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     const first = yield* Effect.result(session.call(change.tool, args));
     let outcome = first;
     if (first._tag === "Failure" && first.failure.kind === "no_answer") {
+      yield* admit;
       repeated = true;
       outcome = yield* Effect.result(
         openSource(relayOrigin, source).pipe(
@@ -398,6 +413,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       Effect.flatMap((again) => readTask(again, card.task.id)),
       Effect.orElseSucceed(() => undefined),
     );
+    if (status === "claimed") yield* admit;
     if (!intent) return { status, repeated, person, after, key: entry.key };
     if (status !== "claimed" || (after && !isCurrentClaim(after, entry.key, person))) {
       yield* removeIntent(entry.key).pipe(Effect.ignore);
@@ -434,6 +450,7 @@ const currentIntent = Effect.fn("PluginHandoff.current")(function* (intent: Hand
   if (view.state !== "configured") return false;
   if (!view.me) return yield* unavailable("The joined account is temporarily unavailable.");
   if (view.me.id !== intent.personId || (view.machineId ?? "") !== intent.machineId) return false;
+  yield* requireSandboxAdmission(intent.input, yield* (yield* BanneretEnrolment).relay(origin));
   const owner = yield* externalTasks(origin);
   if (
     !owner ||
@@ -489,10 +506,8 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   owner: ExternalTasks,
   threadId?: ThreadId,
 ) {
-  if (input.retryProjectStatus || input.projectBoard?.draftRepository)
-    return yield* unavailable(
-      "This task owner does not support project draft conversion or status retry.",
-    );
+  if (input.retryProjectStatus)
+    return yield* unavailable("This task owner does not support project status retry.");
   if ("off" in owner) return yield* unavailable(owner.off);
   const { source } = owner;
   if (input.handoffTaskId !== undefined && input.handoffTaskId !== input.taskId)

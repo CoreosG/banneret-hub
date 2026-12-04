@@ -487,9 +487,25 @@ describe("agent toolkit listing", () => {
       }) satisfies BanneretEnrolmentView,
   );
 
+  let mockPromptPolicy = false;
+  let sandboxPolicyKnown = true;
+  let poolRequired = false;
+  const promptRelay = {
+    capabilitiesVersion: Effect.undefined,
+    signedGet: () =>
+      Effect.succeed({
+        status: 200,
+        etag: undefined,
+        bytes: new Uint8Array(),
+        body: sandboxPolicyKnown
+          ? { sections: [], ...(poolRequired && { pool: { sandboxes: { required: "on" } } }) }
+          : {},
+      }),
+  } as unknown as Enrolment.RelayEnrolment;
+
   const enrolmentStub = Layer.succeed(Enrolment.BanneretEnrolment, {
     ...Enrolment.BanneretEnrolment.defaultValue(),
-    relay: () => Effect.sync(() => relayDevice),
+    relay: () => Effect.sync(() => relayDevice ?? (mockPromptPolicy ? promptRelay : undefined)),
     status: (relayOrigin: string) =>
       relayOrigin === ORIGIN
         ? companyView
@@ -1817,7 +1833,14 @@ describe("agent toolkit listing", () => {
               "banneret_route_task",
             ]),
           );
+          mockPromptPolicy = true;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              mockPromptPolicy = false;
+            }),
+          );
           const procedure = JSON.stringify((yield* company.prompt("banneret_start_task")).result);
+          expect(procedure).not.toContain("Offer only sandboxes");
           for (const instruction of [
             "banneret_task",
             "banneret://join",
@@ -1827,6 +1850,24 @@ describe("agent toolkit listing", () => {
             "target machine",
           ])
             expect(procedure).toContain(instruction);
+          expect(procedure).toContain("even when the person already holds it");
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              sandboxPolicyKnown = true;
+              poolRequired = false;
+            }),
+          );
+          poolRequired = true;
+          expect(JSON.stringify((yield* company.prompt("banneret_start_task")).result)).toContain(
+            "Offer only sandboxes",
+          );
+          sandboxPolicyKnown = false;
+          const unconfirmed = JSON.stringify((yield* company.prompt("banneret_start_task")).result);
+          expect(unconfirmed).toContain("Couldn't confirm the company's sandbox rule");
+          expect(unconfirmed).not.toContain("banneret_lease_take");
+          sandboxPolicyKnown = true;
+          poolRequired = false;
+
           for (const [name, words] of [
             [
               "banneret_route_task",
@@ -1837,6 +1878,7 @@ describe("agent toolkit listing", () => {
             const body = JSON.stringify((yield* company.prompt(name)).result);
             for (const word of words) expect(body).toContain(word);
           }
+          mockPromptPolicy = false;
           expect(yield* company.resources).toEqual(
             expect.arrayContaining([JOIN_URI, ...defaults.map((s) => `skill://${s.name}/`)]),
           );
@@ -4461,6 +4503,11 @@ describe("agent lease tools against the fake relay", () => {
             Effect.gen(function* () {
               yield* joinWithBoard(fake, relay);
               const taskId = "t_free";
+              expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
+                reason: "refused",
+                detail: expect.stringContaining("pool.sandboxes.required"),
+              });
+              expect(tracker.writes).toEqual([]);
               const offered = yield* (yield* AgentRelays.BanneretAgentRelays).offered(
                 COMPANY_THREAD,
               );
@@ -4513,6 +4560,7 @@ describe("agent lease tools against the fake relay", () => {
               const sandboxId = booking.id;
               expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
                 code: "capability_denied",
+                message: expect.stringContaining("pool.sandboxes.required"),
               });
               expect(yield* call("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
                 code: "capability_denied",
@@ -4610,7 +4658,7 @@ describe("agent lease tools against the fake relay", () => {
             ...(poolFixture as PoolConfig),
             enabled: true,
             hosts: (poolFixture as PoolConfig).hosts.map((host) => ({ ...host, sandbox_slots })),
-            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes },
+            sandboxes: { ...(poolFixture as PoolConfig).sandboxes, sizes, required: "on" },
           },
         },
       );

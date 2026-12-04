@@ -5,7 +5,7 @@ Run these commands from a root administrator shell on the approved shared machin
 The kit has its own executable under /opt so the member's Banneret Hub launcher stays available.
 Each subcommand previews its action by default. Add `--apply` to execute it.
 
-1. Install the distro packages for Python 3, python3-cryptography, xfsprogs, curl and util-linux.
+1. Install the distro packages for Python 3, python3-cryptography, xfsprogs, curl, util-linux and acl.
    From the repository root install the kit and configure its host ID, installed Hub version,
    relay origin, local capacity and initial warning thresholds. For example, using jq and
    the example configuration for the host named dev:
@@ -22,7 +22,8 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```
 
    The host file and relay configuration must both set `workspaces: "on"` to offer seats, and both must set
-   `showNames: "on"` to show sandbox holders and the queue by person ID. The
+   `showNames: "on"` to include person IDs in the relay's holder and queue lists. The Pool page shows
+   counts. The
    [sandbox-only host template](template-pack/pool-host-sandboxes-only.json) sets both switches off.
    Seat ceilings go under `workspaceLimits`. Add sandbox names to `sizes` and give each name its own
    `sandbox_slots` limit. A host offers a size only when it also appears in the relay's size map and both sides
@@ -92,7 +93,22 @@ and `runner.idle_limit` when the host sets those values. Without that flag, set
 both values in the host file. The agent checks the
 signed request against that local image map. It uses the member's systemd user
 manager to run the container and publishes the Hub on a loopback port. Each
-booking has its own writable container layer. No host home is mounted inside.
+booking has its own writable container layer.
+
+Set `runner.sign_ins` to the [example provider directory map](template-pack/pool-runner-sign-ins.json)
+for Claude, Codex and Cursor. Each value is a path relative to the booking person's home directory.
+Replace the map to use different directories or set it to `{}` to skip mounts. The host checks
+that each source is a directory owned by that account inside its home and skips symlinked or
+missing sources. It pins the opened directories behind root-owned bind mounts under
+`/run/banneret-pool-mounts`. Only the booking account can traverse its mount directory.
+The host checks the container ID, image and read-only mounts against the recorded source device
+and inode before launch and on recovery. A mismatch ends the booking and removes the container
+and its staging mounts. It points each provider at the mounted directory through its usual
+environment variable. The sandbox cannot refresh a sign-in
+by writing to the mount. When the relay enables `missing_sign_ins`, the booking person sees which sign-ins
+were unavailable on the Booking card. Sign in from that person's account on the host before booking
+again.
+
 The idle timer uses only the presence of an active sandbox turn. It sends no
 activity sample to the relay. A cleanup failure reserves the slot for inspection.
 
@@ -105,7 +121,9 @@ company and sign in as the requesting member during the three-minute startup
 window. The Pool card shows its machine ID when enrolment completes.
 
 For members without managed workspace seats, set `runner.accounts` to a map
-from relay person IDs to their dedicated OS logins on this host. After correcting
+from relay person IDs to their dedicated OS logins on this host. Sign-ins use that account's home.
+When sign-in mounts are configured, an account shared by two people cannot start a booking.
+After correcting
 a cleanup failure, stop the agent and run `banneret pool cleanup SANDBOX_ID
 OFFER_ID --apply` using the kit executable. Restart the agent. Cleanup verifies
 container removal before releasing the slot.

@@ -32,7 +32,8 @@ import { approvalLifecycle } from "../plugins/approvals.ts";
 import { pluginRoute } from "../plugins/proxy.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { layer as featureLayer } from "../Features.ts";
 import { put } from "../Workspaces.ts";
 import { writeSavedOwnership, type SavedSource } from "./ownership.ts";
@@ -98,6 +99,8 @@ const layersFor = (threadId: ThreadId) =>
     }),
     Layer.succeed(BanneretEnrolment, {
       ...BanneretEnrolment.defaultValue(),
+      // A joined company always has its relay; admission reads the sandbox rule from it.
+      relay: () => Effect.succeed(sandboxPolicyFixture() as unknown as RelayEnrolment),
       status: () =>
         Effect.succeed({
           state: "configured",

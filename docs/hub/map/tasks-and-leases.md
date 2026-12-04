@@ -308,6 +308,11 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - **Moving.** `banneret_move_task` records Goal, Done and Next, pushes, and hands the branch and task to another
   machine [docs/banneret/agents.md:341-349]. **A new sandbox** books a pool sandbox first; the sandbox thread claims
   when the booking runs ([pool](pool-and-shared-machines.md)) [docs/banneret/agents.md:351-369].
+- With the signed requirement `pool.sandboxes.required: on`, Take offers only a sandbox and
+  `banneret_lease_take` requires the task's running booking ID on the matching sandbox machine.
+  A direct claim or takeover on an ordinary machine is refused before a lease write. Finishing a claim,
+  retrying its project status update and resuming its work use the same check. A failed current policy
+  read pauses admission. Release, withdrawal and release repair can still run.
 
 ### Agents and leases
 

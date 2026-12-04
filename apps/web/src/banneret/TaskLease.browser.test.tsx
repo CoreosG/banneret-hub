@@ -387,6 +387,29 @@ describe("Take", () => {
     expect(rpc.take).not.toHaveBeenCalled();
   });
 
+  it("offers only a sandbox when the company requires one", async () => {
+    const { emit, rpc } = setup();
+    rpc.check.mockResolvedValue(ok(leaseStatus()));
+    vi.mocked(orchestrators.sandboxHandoff).mockResolvedValue(null);
+    await using _task = await openTask(card());
+    const pool = { sandboxes: { required: "on" as const } };
+    await emit({ ...feed([card()]), sections: ["board", "pool"], pool });
+    await userEvent.click(button("Take…"));
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    await expect.element(dialog.getByTestId("lease-machine-picker")).not.toBeInTheDocument();
+    await expect
+      .element(dialog.getByRole("button", { name: "Take on desk" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "A new sandbox" }));
+    expect(orchestrators.sandboxHandoff).toHaveBeenCalledWith(RELAY, "t_2", expect.any(String));
+    expect(rpc.take).not.toHaveBeenCalled();
+    await emit({ ...feed([card()]), sections: ["board"], pool });
+    await expect.element(dialog.getByText(/sandbox booking is unavailable/)).toBeVisible();
+    await expect
+      .element(dialog.getByRole("button", { name: "A new sandbox" }))
+      .not.toBeInTheDocument();
+  });
+
   it("shows the read-back while the take confirms, then the task as taken by you", async () => {
     const { emit, rpc } = setup();
     rpc.check.mockResolvedValue(ok(leaseStatus()));
