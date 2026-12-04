@@ -218,12 +218,16 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 | `approved`                                                                | capabilities call succeeds                        | `configured`                                           |
 | `approved`                                                                | 401 `unauthenticated`, then poll returns a token  | `approved`, new token                                  |
 | `approved`                                                                | person forgets the machine                        | `none`, `forgotten` (still listed on the relay)        |
-| `approved`, `configured`                                                  | 401 `token_revoked`                               | `revoked`                                              |
+| `approved`, `configured` (unpinned)                                       | 401 `token_revoked`                               | `revoked`                                              |
+| `configured` pinned, or `approved` replacing a pinned join                | 401 `token_revoked` (unsigned)                    | unchanged, health `refused`; secrets and hold kept     |
+| `configured` with health `refused`                                        | heartbeat                                         | body-free capabilities check only; no data sent        |
+| `approved` replacing a pinned join                                        | approval or reissue without a key                 | unchanged, health `invalid_capabilities`; hold kept    |
 | `configured`                                                              | Key or token missing at startup                   | `none`, `key_lost` or `token_lost`, with recovery hold |
 | `configured`                                                              | Leave, relay confirms                             | `none`, `left`; workspace tombstoned                   |
 | `configured`                                                              | Leave, relay replies 404 or 401 `unauthenticated` | `none`, `unknown_machine`                              |
 | `configured` (relay unreachable)                                          | Forget                                            | `none`, `forgotten`; the relay still lists the machine |
 | `none`, `revoked`, `configured` with health `refused` / `unknown_machine` | Join again                                        | `requested` with a new key                             |
+| `approved` with health `refused` / `invalid_capabilities`                 | Join again                                        | `requested` with a new key, hold kept                  |
 
 - Writes go secrets first, then the state file; removals go state file first. Start-up deletes secrets no state
   matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].

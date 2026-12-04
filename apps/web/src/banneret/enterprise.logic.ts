@@ -278,7 +278,8 @@ export function canJoinAgain(view: BanneretEnrolmentView | null): boolean {
       (view.health === "refused" ||
         view.health === "unknown_machine" ||
         view.health === "invalid_capabilities")) ||
-    (view?.state === "approved" && view.health === "invalid_capabilities")
+    (view?.state === "approved" &&
+      (view.health === "invalid_capabilities" || view.health === "refused"))
   );
 }
 

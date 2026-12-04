@@ -302,7 +302,7 @@ describe("helpers", () => {
     expect(canJoinAgain(joined({ health: "forbidden" }))).toBe(false);
     expect(canJoinAgain(joined({ health: "invalid_capabilities" }))).toBe(true);
     expect(canJoinAgain(joined({ state: "approved", health: "invalid_capabilities" }))).toBe(true);
-    expect(canJoinAgain(joined({ state: "approved", health: "refused" }))).toBe(false);
+    expect(canJoinAgain(joined({ state: "approved", health: "refused" }))).toBe(true);
     expect(canJoinAgain(null)).toBe(false);
   });
 

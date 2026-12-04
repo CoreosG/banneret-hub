@@ -58,8 +58,13 @@ import {
 // | configured                   | successful signed call after pending                | healthy; clear pending |
 // | approved, unpinned configured | 401 `token_revoked`                                | revoked                          |
 // | pinned configured            | 401 `token_revoked` (unsigned)                     | keep state and secrets; health `refused` |
+// | approved replacing a pin     | 401 `token_revoked` (unsigned)                     | keep state, secrets and hold; health `refused` |
+// | configured, health `refused` | heartbeat                                          | body-free capabilities check only, on backoff |
+// | configured, health `refused` | that check succeeds (verified when pinned)         | healthy; data calls resume       |
 // | approved with offered key    | first capabilities answer verifies                 | configured, pin + stamp + policy in one write |
+// | approved replacing a pin     | approval offered no key                            | approved, `invalid_capabilities`; hold kept |
 // | approved, configured         | answers stop verifying, then Join again            | requested, last policy held until set up |
+// | approved replacing a pin     | Leave → forget                                     | none, hold dropped               |
 import * as PauseWorkspace from "../PauseWorkspace.ts";
 import * as NodeCrypto from "node:crypto";
 import { readTailscaleLogin } from "./tailscaleLogin.ts";
@@ -170,12 +175,17 @@ const CachedMe = Schema.Union([RelayMe, Schema.Struct({ login: Schema.String })]
 const Repair = { repairPending: Schema.optional(Schema.Literal(true)) };
 /** `pool.sandboxes.required: on` from the last accepted capabilities, so a restart keeps it. */
 const SandboxesRequired = { sandboxesRequired: Schema.optional(Schema.Literal(true)) };
-/** A replacement approval keeps the last verified locks and pool rule until the new join is set up. */
+/**
+ * A replacement approval keeps the last verified locks and pool rule until the new join is set up.
+ * `signingRequired`: the replaced join was pinned, so only a keyed approval whose answer verifies
+ * may end the hold; a keyless one stays in setup. Only forgetting the join clears it.
+ */
 const Held = {
   held: Schema.optional(
     Schema.Struct({
       featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
       ...SandboxesRequired,
+      signingRequired: Schema.optional(Schema.Literal(true)),
     }),
   ),
 };
@@ -353,7 +363,11 @@ const proofOf = (from: Enrolled): CapabilitiesProof => {
         previous: from.state === "configured" ? from.pin?.stamp : undefined,
       };
 };
-const isPinned = (from: Persisted) => from.state === "configured" && from.pin !== undefined;
+/** Pinned, or a replacement of a pinned join: an unsigned refusal never deletes its credentials. */
+const isPinned = (from: Persisted) =>
+  from.state === "configured"
+    ? from.pin !== undefined
+    : from.state === "approved" && from.held?.signingRequired === true;
 
 /** The last verified locks and pool rule a join in repair keeps; undefined when there are none. */
 const heldOf = (state: Persisted) => {
@@ -364,6 +378,7 @@ const heldOf = (state: Persisted) => {
       featurePolicy: "id" in state.me ? state.featurePolicy : null,
     }),
     ...(state.sandboxesRequired && { sandboxesRequired: true as const }),
+    ...(state.pin && { signingRequired: true as const }),
   };
   return Object.keys(held).length > 0 ? held : undefined;
 };
@@ -711,6 +726,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   );
   let onDisk = loaded !== undefined;
   let health: BanneretRelayHealth | undefined;
+  /** The configured machine the relay refused: it sends nothing but a capabilities check until one verifies. */
+  let suspended: string | undefined;
   let unreachableSince: string | undefined;
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
@@ -1049,7 +1066,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const updateHealth = Effect.fn("BanneretEnrolment.updateHealth")(function* (
     error: RelayCallError | null,
   ) {
-    if (!isEnrolled(current)) return;
+    if (!isEnrolled(current) || suspended === current.machineId) return;
     if (error === null) {
       if (health === "invalid_capabilities") return;
       health = "healthy";
@@ -1076,6 +1093,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     } else if (error.status === 401) {
       // `unauthenticated` on a token that worked: the relay no longer knows this machine at all.
       health = error.code === "unauthenticated" ? "unknown_machine" : "refused";
+      if (health === "refused" && current.state === "configured") suspended = current.machineId;
     } else if (error.status === 403) health = "forbidden";
   }, Effect.ensuring(notify));
 
@@ -1088,6 +1106,22 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     body?: unknown,
     maxResponseBytes?: number,
   ): Effect.fn.Return<RelayReply, RelayCallError> {
+    // Refused: no data leaves this machine. Only a body-free capabilities check (to recover) and
+    // the person's own Leave go out; credentials and policy stay.
+    if (
+      from.state === "configured" &&
+      suspended === from.machineId &&
+      !(method === "GET" && target === CAPABILITIES_PATH && ifNoneMatch === undefined) &&
+      !(
+        method === "DELETE" && target === `/relay/v1/machines/${encodeURIComponent(from.machineId)}`
+      )
+    )
+      return yield* new RelayCallError({
+        status: 401,
+        code: "suspended",
+        message: "The relay refused this machine, so nothing is sent until it accepts it again.",
+        retryable: false,
+      });
     const policy =
       from.state === "configured" && relayBodyNeedsScan(method, target, body)
         ? yield* scannerFor(from)
@@ -1335,6 +1369,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   });
 
   const finishSetup = Effect.fn("BanneretEnrolment.finishSetup")(function* (from: Approved) {
+    // A keyless (or key-dropping) approval never replaces a pinned join: setup waits, the hold stays.
+    if (from.held?.signingRequired && from.capabilitiesTrust === undefined) {
+      yield* whileStill(from, updateHealth(invalidCapabilities()));
+      return nextBackoff();
+    }
     const outcome = yield* Effect.gen(function* () {
       const capabilities = yield* signedCall(from, "GET", CAPABILITIES_PATH);
       const read = yield* readEnrolledCapabilities(from, capabilities);
@@ -1434,6 +1473,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         if (current.state !== "configured" || secretRevision !== secretPolicy.revision())
           return false;
+        // Only a full answer lifts a refusal: a 304 proves nothing new.
+        if (reply.status === 304 && suspended === from.machineId) return false;
+        suspended = undefined;
         const healthChanged = health !== "healthy";
         health = "healthy";
         unreachableSince = undefined;
@@ -1540,9 +1582,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       .pipe(Effect.tap(() => requestScrub));
 
   // The heartbeat (P1-15): machine facts, plus activity facts for this relay's Enterprise projects
-  // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves to revoked in
-  // signedCall. A failed send only reschedules, so nothing waits on it.
+  // only (Facts.ts). Its outcome is the machine's health; 401 token_revoked moves an unpinned join to
+  // revoked in signedCall. While refused it only checks capabilities. A failed send only reschedules.
   const heartbeat = Effect.fn("BanneretEnrolment.heartbeat")(function* (from: Configured) {
+    if (suspended === from.machineId) {
+      yield* readCapabilities(from).pipe(Effect.ignore);
+      if (suspended === from.machineId) return nextBackoff();
+      backoffMs = 0;
+      return options.healthIntervalMs;
+    }
     const tasks = (yield* allows("tasksAndLeases", from.relayOrigin)) ? boardTasks : [];
     const shareUsage =
       (yield* allows("usageDisplay", from.relayOrigin)) && from.sharing?.shareUsage !== false;
@@ -1748,7 +1796,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             (health === "refused" ||
               health === "unknown_machine" ||
               health === "invalid_capabilities")) ||
-          (before.state === "approved" && health === "invalid_capabilities");
+          (before.state === "approved" &&
+            (health === "invalid_capabilities" || health === "refused"));
         if (!joinAgain) {
           return yield* fail("This machine is already joining or has joined this company.");
         }

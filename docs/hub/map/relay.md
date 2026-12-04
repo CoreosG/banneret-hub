@@ -201,8 +201,10 @@ and requires a proof on conditional 304 responses. A verification failure retain
 shows “Could not verify the relay’s settings” with Join again for a replacement approval. With no accepted
 policy, the Hub withholds relay-provided configuration. A relay that offers no key enrols machines unpinned,
 and joins saved before signing stay unpinned: they keep HTTPS-only capabilities until a new approval pins
-them. An unsigned `token_revoked` never deletes a pinned machine's credentials; a person confirms by
-forgetting it or joining again. Signed capabilities also bind the secret-pattern document by digest.
+them. An unsigned `token_revoked` never deletes a pinned machine's credentials or kept policy, nor a
+pinned join's replacement in setup; a person confirms by forgetting it or joining again. A refused machine
+sends no data, only a body-free capabilities check on a backoff, until that check succeeds. Replacing a
+pinned join requires a keyed approval; a keyless one stays in setup with the policy held. Signed capabilities also bind the secret-pattern document by digest.
 [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 [Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
 

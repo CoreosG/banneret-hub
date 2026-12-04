@@ -1236,7 +1236,7 @@ The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesP
 padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
 The relay holds the private key separately from device credentials and keeps it across restarts. A token
 reissue repeats the key and member ID; while setup has not finished, the latest approved poll's pair
-replaces an earlier one. The loopback fake uses HTTP for testing.
+replaces an earlier one (or removes it, which a replacement of a pinned join refuses; see Rollout 3). The loopback fake uses HTTP for testing.
 
 **Rollout.** Signing is turned on per enrolment, in this order:
 
@@ -1255,13 +1255,20 @@ replaces an earlier one. The loopback fake uses HTTP for testing.
    machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
    while the replacement is approved and set up, and after a cancelled or refused replacement until the
    person forgets the join. That covers feature locks, the pool rule and the automatic-work hold of a
-   join in repair. The new pin replaces it only when its first answer verifies.
+   join in repair. The new pin replaces it only when its first answer verifies. A replacement of a
+   pinned join requires signing: an approval (or token reissue) without a key stays in setup as
+   `invalid_capabilities` and keeps the hold, and never enrols the machine unpinned. Only Join again
+   with a keyed approval, or forgetting the join, ends that.
 
 **Unsigned refusals on a pinned enrolment.** HTTP errors are not signed. So a 401 `token_revoked` sent to
-a pinned enrolment never deletes the machine key or token. The Hub shows the machine as refused, keeps
-its last verified policy, and keeps checking; the next successful call clears the state. A person
-confirms a real revocation by forgetting the machine or joining again. Unpinned enrolments still move to
-revoked on `token_revoked`.
+a pinned enrolment, or to a replacement of one that is still in setup, never deletes the machine key,
+token or kept policy. The Hub shows the machine as refused. While the Hub shows a set-up machine as
+refused, for any reason, it sends no data: no facts, activity, usage, chat, memory or other calls. The
+only calls are a body-free signed `GET /relay/v1/capabilities`, repeated on a backoff at most a minute
+apart, and the person's own Leave (`DELETE /relay/v1/machines/{id}`). Data calls resume once that read succeeds with a full answer, which must
+verify on a pinned enrolment. The refused state is kept in memory, so after a restart the first heartbeat
+is sent before the relay can refuse again. A person confirms a real revocation by forgetting the machine
+or joining again. Unpinned enrolments still move to revoked on `token_revoked`.
 
 Every enrolled 200 and 304 supplies a strong `ETag` and these headers:
 
