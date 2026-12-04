@@ -27,7 +27,7 @@ export const templates: Record<string, RoleWrite> = {
     forOutside: false,
     permissions: {
       ...staff,
-      ...enabled(namedPermissions.join(" ")),
+      ...enabled(namedPermissions.filter((key) => !key.startsWith("persona.")).join(" ")),
       ...enabled(
         "channels.manageAll channels.openToOutside channels.directoryAll hub.machinesAll relay.admin",
       ),

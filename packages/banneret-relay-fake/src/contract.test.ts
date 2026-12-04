@@ -229,13 +229,13 @@ describe("default company template pack", () => {
         pr_approval: 2,
         waiting_for_approver: 2,
         promotion: 2,
-        founder_question: 2,
+        review_question: 2,
         health: 2,
         agent_inbox: 3,
         mention: 3,
         agent_message: 3,
-        persona_ask: 3,
-        suggestion: 4,
+        agent_question: 3,
+        recommendation: 4,
       },
       defaultClass: 5,
     });
@@ -385,6 +385,11 @@ describe("relay v1 contract", () => {
     "usage.seeShared",
     "chat.deleteOthers",
     "board.signOff",
+    "persona.use",
+    "persona.assume",
+    "persona.approve",
+    "persona.reports",
+    "persona.manage",
   ])("accepts %s only as a true flag on a member role", (key) => {
     const check = (permissions: Record<string, unknown>, forOutside: boolean, valid: boolean) => {
       const write = { name: "Delegated", forOutside, permissions };

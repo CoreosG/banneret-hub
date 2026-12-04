@@ -332,10 +332,10 @@ const KNOWN_NEEDS_KINDS: Readonly<Record<string, string>> = {
   thread_approval: "Approval for an agent",
   pull_request: "Pull request",
   promotion: "Promotion",
-  founder_question: "Question for a founder",
+  review_question: "Question for review",
   health: "Health",
   mention: "Mention",
-  suggestion: "Suggestion",
+  recommendation: "Recommendation",
 };
 
 /** A needs-you item kind; an unknown kind is a generic row, never an error. */

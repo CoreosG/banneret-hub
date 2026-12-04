@@ -6,6 +6,7 @@ import {
   type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
+  type PersonaCommand,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
 import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
@@ -103,6 +104,7 @@ import type {
   PoolStateUpdate,
   PoolCurrent,
 } from "@t3tools/contracts";
+import { createPersonas, type FakePersonaOptions } from "./personas.ts";
 import { createPool, queueSettings, withQueueDefaults } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
@@ -139,6 +141,11 @@ type ErrorCode =
   | "capacity"
   | "malformed"
   | "secret_detected"
+  | "persona_bundle_outdated"
+  | "persona_model_not_allowed"
+  | "persona_duty_held"
+  | "persona_decision_closed"
+  | "persona_grant_condition_failed"
   | "approval_already_decided"
   | "approval_binding_changed"
   | "approval_head_changed"
@@ -262,6 +269,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
   }>;
   readonly roles?: { default?: string; outsideDefault?: string };
   readonly pauseResource?: boolean;
+  /** Omit to keep the catalog and persona operations unavailable. */
+  readonly personas?: FakePersonaOptions;
   readonly approvalRequests?: {
     enabled?: boolean;
     types?: ReadonlyArray<
@@ -696,6 +705,11 @@ const STATUS: Record<ErrorCode, number> = {
   capacity: 409,
   malformed: 400,
   secret_detected: 400,
+  persona_bundle_outdated: 409,
+  persona_model_not_allowed: 403,
+  persona_duty_held: 409,
+  persona_decision_closed: 409,
+  persona_grant_condition_failed: 409,
   approval_already_decided: 409,
   approval_binding_changed: 409,
   approval_head_changed: 409,
@@ -894,13 +908,13 @@ const NEEDS_CLASS: Readonly<Record<string, number>> = {
   [APPROVAL_REQUEST_NEEDS_KIND]: 2,
   waiting_for_approver: 2,
   promotion: 2,
-  founder_question: 2,
+  review_question: 2,
   health: 2,
   mention: 3,
   agent_message: 3,
-  persona_ask: 3,
+  agent_question: 3,
   other: 5,
-  suggestion: 4,
+  recommendation: 4,
 };
 const UNKNOWN_KIND_CLASS = 5;
 const needsClass = (kind: string) => NEEDS_CLASS[kind] ?? UNKNOWN_KIND_CLASS;
@@ -1248,7 +1262,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const roleTemplates = reviewPolicy ? chatPolicyTemplates() : templates;
   const roles = new Map(Object.entries(roleTemplates));
   const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
-  const roleCatalog = catalog.filter(({ id }) => reviewPolicy || id !== "agents.autoAccepted");
+  const personaPermissionVisible = (permission: string) =>
+    !!options.personas || !permission.startsWith("persona.");
+  const roleCatalog = catalog.filter(
+    ({ id }) => (reviewPolicy || id !== "agents.autoAccepted") && personaPermissionVisible(id),
+  );
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -1303,6 +1321,75 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     roleOf(p).permissions["scope.boards"] === "all" && !p.repoKeys && p.admission !== "outside";
   const repoAllowed = (p: Person, key: string | null) =>
     (!p.repoKeys && p.admission !== "outside") || (!!key && !!p.repoKeys?.includes(key));
+  const personas =
+    options.personas &&
+    createPersonas(options.personas, {
+      fail: (code, message) => {
+        throw new RelayError(code, message);
+      },
+      has: (id, permission) => {
+        const person = people.get(id);
+        return !!person && !person.removed && has(person, permission);
+      },
+      role: (id) => people.get(id)?.role,
+      repo: (id, repository) => {
+        const person = people.get(id);
+        return (
+          !!person &&
+          !person.removed &&
+          repoAllowed(person, "sha256:" + sha256Hex(Buffer.from(repository)))
+        );
+      },
+      channel: (id, channelId) => {
+        const person = people.get(id);
+        const channel = channels.get(channelId);
+        if (!person || person.removed || !channel || !visible(channel, id)) return undefined;
+        if (channel.dmKey) return "dm";
+        return !channel.archived && rights(channel, person).post ? "channel" : undefined;
+      },
+      ownsAgent: (id, agentId, environmentId) => {
+        const handle = handles.get(agentId)?.view;
+        const machine = handle && machines.get(handle.machine.id);
+        return (
+          handle?.owner.id === id &&
+          !!machine &&
+          machine.revokedAt === null &&
+          (environmentId === undefined || machine.facts.environmentId === environmentId)
+        );
+      },
+      canReadSource: (id, source) => {
+        const c = channels.get(source.channelId);
+        const m = messages.get(source.messageId);
+        return (
+          !!c &&
+          !c.dmKey &&
+          !!m &&
+          !m.deleted &&
+          m.conversationId === c.id &&
+          visible(c, id) &&
+          !hidden(m, id)
+        );
+      },
+      canUseAgent: (id, machineId, agentId, environmentId) => {
+        const handle = handles.get(agentId)?.view;
+        return (
+          handle?.owner.id === id &&
+          handle.machine.id === machineId &&
+          (environmentId === undefined ||
+            machines.get(machineId)?.facts.environmentId === environmentId)
+        );
+      },
+      machineActive: (id) => machines.get(id)?.revokedAt === null,
+      scan: scanSecrets,
+    });
+  const personaNeeds = (person: Person): NeedsItem[] =>
+    (personas?.approvals(person.id) ?? []).map(({ id, createdAt }, seq) => ({
+      id,
+      seq,
+      kind: "review_question",
+      title: "A request needs your decision",
+      createdAt,
+    }));
   const boardInScope = (p: Person, board: string | undefined) => {
     const scope = roleOf(p).permissions["scope.boards"];
     return !!board && (scope === "all" || (Array.isArray(scope) && scope.includes(board)));
@@ -1885,6 +1972,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...requestNeeds(person),
       ...approvalNeeds(person),
       ...approvalRequestNeeds(person),
+      ...personaNeeds(person),
       ...(has(person, "pool.manage") ? pool.needs().map((need, seq) => ({ ...need, seq })) : []),
       ...critical.map((a, seq) => ({
         seq,
@@ -1905,14 +1993,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           (person) =>
             [
               person,
-              JSON.stringify([...approvalNeeds(person), ...approvalRequestNeeds(person)]),
+              JSON.stringify([
+                ...approvalNeeds(person),
+                ...approvalRequestNeeds(person),
+                ...personaNeeds(person),
+              ]),
             ] as const,
         ),
     );
   const notifyApprovalChanges = (before: Map<Person, string>) => {
     for (const [person, previous] of before) {
       if (
-        previous !== JSON.stringify([...approvalNeeds(person), ...approvalRequestNeeds(person)])
+        previous !==
+        JSON.stringify([
+          ...approvalNeeds(person),
+          ...approvalRequestNeeds(person),
+          ...personaNeeds(person),
+        ])
       ) {
         emit(
           "needs.changed",
@@ -2098,6 +2195,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     canSeeApproval(viewer, record) && has(viewer, approvalTypes.get(record.type)!.permission);
 
   const settleApprovals = () => {
+    if (personas) {
+      for (const task of boardTasks) {
+        const host = boards.find(({ id }) => id === task.board)?.project?.host ?? "github.com";
+        const repository = (
+          host +
+          "/" +
+          (task.repository ?? "example-org/example-app")
+        ).toLowerCase();
+        for (const { number, headSha } of task.prs) {
+          if (headSha) personas.observeHead(repository, number, headSha.toLowerCase());
+        }
+      }
+    }
     for (const [id, record] of approvalRecords) {
       if (record.staleAt || record.decision?.outcome === "declined" || boardPartial) continue;
       const task = approvalTask(record);
@@ -4239,7 +4349,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const person = peopleByLogin.get(login);
     if (!person || person.removed) throw new RelayError("not_found", "No such person.");
     presence.delete(person.id);
-    const before = approvalRecords.size ? approvalViews() : new Map<Person, string>();
+    const before = approvalRecords.size || personas ? approvalViews() : new Map<Person, string>();
     before.delete(person);
     person.removed = true;
     settleApprovals();
@@ -4270,6 +4380,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       // Keep the author label for participants reading archived DM history.
       if ([...channels.values()].some((c) => c.dmKey && c.members.has(id)))
         retiredHandles.set(id, h.view);
+      personas?.endAgentSession(id);
       handles.delete(id);
     }
     settleRequests();
@@ -4448,6 +4559,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ...(poolConfig?.sandboxes.required === "on" && {
             pool: { sandboxes: { required: "on" } },
           }),
+          ...(personas && { personas: personas.capability }),
           ...(options.skills && { skills: { registry: true } }),
           me: {
             id: caller.person.id,
@@ -4457,7 +4569,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             permissions: Object.entries(roleOf(caller.person).permissions).flatMap(([k, v]) =>
               v === true ? [k] : [v].flat().map((x) => k + ":" + x),
             ),
-            namedPermissions,
+            namedPermissions: namedPermissions.filter(personaPermissionVisible),
             machineId: caller.machine.id,
           },
           ...(chatEnabled
@@ -4716,6 +4828,28 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       body,
       isPool && (route.startsWith("/pool/hosts/") || !!statePath),
     );
+    if (route === "/personas" || route.startsWith("/personas/")) {
+      if (!personas) throw new RelayError("not_found", "Personas are disabled.");
+      if (query.size)
+        throw new RelayError("malformed", "Persona operations take no query parameters.");
+      if (route === "/personas" && method === "GET")
+        return sendJson(response, 200, "PersonaCatalog", personas.catalog());
+      const match = /^\/personas\/([a-z][a-z0-9-]{0,39})$/.exec(route);
+      if (method !== "POST" || !match)
+        throw new RelayError("not_found", "Unknown persona operation.");
+      const command = parseJson(body, "PersonaCommand", true) as PersonaCommand;
+      const before = approvalViews();
+      const result = personas.run(match[1]!, personRef(caller.person), caller.machine.id, command);
+      notifyApprovalChanges(before);
+      refreshAllHeads();
+      return sendJson(
+        response,
+        200,
+        "PersonaResult",
+        result,
+        result.op === "agent_session" ? { "cache-control": "no-store" } : {},
+      );
+    }
     if (method === "POST" && route === "/leases/takeover") {
       requireFeatures("tasksAndLeases", "providerIntegrations", "leaseTakeover");
       const { ref, requestId } = parseJson(body, "LeaseTakeoverRequest") as {
@@ -4954,7 +5088,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           { account: account(p), rule: "relay.admin" },
         );
       const [, resource, id, action] = route.split("/");
-      const before = approvalRecords.size ? approvalViews() : new Map<Person, string>();
+      const before = approvalRecords.size || personas ? approvalViews() : new Map<Person, string>();
       const holders = (id: string) =>
         [...people.values()].filter((person) => !person.removed && person.role === id);
       const detail = (id: string) => ({
@@ -5714,6 +5848,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "DELETE" && id && !action) {
           const handle = owned(id);
           retiredHandles.set(id, handle.view);
+          personas?.endAgentSession(id);
           handles.delete(id);
           for (const channel of channels.values())
             if (channel.members.delete(id) && channel.dmKey) channel.archived = true;
@@ -6705,6 +6840,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "POST") {
           const input = parseJson(body, "ChatCreate") as ChatCreate;
           if (input.kind === "dm") {
+            if (input.members.some((id) => personas?.has(id)))
+              deny("chat_dm_restricted", "Personas cannot use direct messages.");
             const members = new Set([person.id, ...input.members]);
             if (
               members.size < 2 ||
@@ -7327,6 +7464,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           deleted: false,
         };
         messages.set(m.id, m);
+        if (personas && !c.dmKey && !h) {
+          const mentions = new Set(
+            post.text.match(/(?<![\w@])@persona\/[a-z][a-z0-9-]{0,39}(?![\w-])/g),
+          );
+          if (mentions.size) {
+            const before = approvalViews();
+            for (const mention of mentions)
+              personas.mention(mention.slice("@persona/".length), personRef(person), post.text, {
+                channelId: c.id,
+                messageId: m.id,
+              });
+            notifyApprovalChanges(before);
+            refreshAllHeads();
+          }
+        }
         const answered = new Set<string>();
         const edits: ChatMessage[] = [];
         if (!h && root) {

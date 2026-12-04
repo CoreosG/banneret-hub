@@ -15,7 +15,7 @@ import {
 describe("relay feed words", () => {
   it("labels class-3 kinds and treats other and unknown kinds as generic items", () => {
     expect(needsKindLabel("agent_message")).toBe("Message from an agent");
-    expect(needsKindLabel("persona_ask")).toBe("A persona asks");
+    expect(needsKindLabel("agent_question")).toBe("An agent asks");
     expect(needsKindLabel("handoff_offer")).toBe("Hand-off offer");
     expect(needsKindLabel("handoff_stalled")).toBe("Hand-off is waiting");
     expect(needsKindLabel("other")).toBe("Item");

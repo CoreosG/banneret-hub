@@ -316,7 +316,7 @@ guards keep chat text out of an agent's hands:
    They hold no message text, review question or hand-off goal [relay-v1/README.md:307-340].
 2. `banneret_needs` passes title, recommendation, sender and link to an agent only for an item with no
    `chatRead` and one of nine kinds: `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
-   `waiting_for_approver`, `founder_question`, `promotion`, `health`, `suggestion`. Every other item, including
+   `waiting_for_approver`, `review_question`, `promotion`, `health`, `recommendation`. Every other item, including
    an unknown kind, gets the title `Not shown to agents. Your person can open it in Needs you.` and only its
    id, kind and time [agents/handlers.ts:70-100].
 

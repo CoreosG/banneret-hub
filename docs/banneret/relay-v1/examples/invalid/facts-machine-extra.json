@@ -22,7 +22,6 @@
       "provider": "claude",
       "providerVersion": "2.1.0",
       "model": "claude-opus-5-5",
-      "persona": "kb-steward",
       "state": "working",
       "tool": {
         "name": "Bash",

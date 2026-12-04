@@ -196,13 +196,13 @@ Only opening Today (the page mount for that workspace's relay) counts as an open
 [relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract
 [relay internal/hub/contract/relay-v1/types.go:474-486]:
 
-| Class                               | Kinds                                                                                                                                                                                                         |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1, an agent is blocked on you       | `chat_ask`, `thread_question`, `thread_approval`                                                                                                                                                              |
-| 2, waits on your review or decision | `agent_ask`, `review_request`, `handoff_offer`, `handoff_stalled`, `chat_join_requests`, `pull_request`, `pr_approval`, `approval_request`, `waiting_for_approver`, `promotion`, `founder_question`, `health` |
-| 3, you were mentioned or written to | `agent_inbox`, `mention`, `agent_message`, `persona_ask`                                                                                                                                                      |
-| 4, a suggestion                     | `suggestion`                                                                                                                                                                                                  |
-| 5, anything else                    | `other` and unknown kinds                                                                                                                                                                                     |
+| Class                               | Kinds                                                                                                                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1, an agent is blocked on you       | `chat_ask`, `thread_question`, `thread_approval`                                                                                                                                                             |
+| 2, waits on your review or decision | `agent_ask`, `review_request`, `handoff_offer`, `handoff_stalled`, `chat_join_requests`, `pull_request`, `pr_approval`, `approval_request`, `waiting_for_approver`, `promotion`, `review_question`, `health` |
+| 3, you were mentioned or written to | `agent_inbox`, `mention`, `agent_message`, `agent_question`                                                                                                                                                  |
+| 4, a recommendation                 | `recommendation`                                                                                                                                                                                             |
+| 5, anything else                    | `other` and unknown kinds                                                                                                                                                                                    |
 
 **Sources the relay merges, per person** [relay internal/hub/enrolment/needs.go:144-264]:
 

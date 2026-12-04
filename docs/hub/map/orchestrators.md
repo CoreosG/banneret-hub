@@ -34,8 +34,8 @@ a setup card asks. See "Setting up the main orchestrator".
 A thread can also move to another project or workspace, keeping its id and history, or be copied there when a move
 would leave its own folder behind. See "Moving a thread".
 
-Company personas (company-wide agents assumed by one person at a time) do not exist; see
-[PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+Company persona discovery and commands are defined in the [signed relay contract](../../banneret/relay-v1/README.md#personas).
+The Hub offers no persona screen or execution loop. [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes those behaviours.
 
 ## Parts
 

@@ -133,7 +133,9 @@ const role = (permissions: Record<string, unknown> = {}) => ({
   memberCount: 0,
 });
 
-const exampleCatalog: readonly PermissionKey[] = rolesExample.catalog;
+const exampleCatalog: readonly PermissionKey[] = rolesExample.catalog.filter(
+  ({ id }) => !id.startsWith("persona."),
+);
 
 /** A relay that lists one role, with the given catalog or none, and records what is saved. */
 function mockedRelay({

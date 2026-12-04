@@ -26,10 +26,51 @@ tags:
   - name: feed
   - name: events
   - name: chat
+  - name: personas
   - name: approval-requests
   - name: snapshot
   - name: pool
 paths:
+  /personas:
+    parameters: &personaSigned
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+    get:
+      tags: [personas]
+      operationId: listPersonas
+      summary: List company personas and their current duty holders.
+      responses:
+        '200':
+          description: The company persona catalog.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonaCatalog' }
+        default: { $ref: '#/components/responses/Error' }
+  /personas/{personaId}:
+    parameters: *personaSigned
+    post:
+      tags: [personas]
+      operationId: personaCommand
+      summary: Perform one signed company persona operation.
+      parameters:
+        - name: personaId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/PersonaId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PersonaCommand' }
+      responses:
+        '200':
+          description: The operation result. See the Personas section of the relay README for the mapping and admission rules.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonaResult' }
+        default: { $ref: '#/components/responses/Error' }
   /approval-requests:
     parameters: &approvalSigned
       - $ref: '#/components/parameters/Device'
@@ -2797,16 +2838,16 @@ paths:
       operationId: listNeeds
       summary: Needs-you items for the caller.
       description: |
-        Pending questions and approvals in the caller's threads, pull requests waiting on a human, questions for a
-        founder, mentions and dispatcher suggestions. Most urgent first: ordered by class, then oldest `createdAt`
+        Pending questions and approvals in the caller's threads, pull requests waiting on a human, questions for review,
+        mentions and recommendations. Most urgent first: ordered by class, then oldest `createdAt`
         first within a class (ties in the order the relay recorded them). The classes, most urgent first, and the
         kinds in each:
           1. an agent blocked on the caller: `chat_ask`, `thread_question`, `thread_approval`;
-          2. something waiting on the caller's review or decision: `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `founder_question`,
+          2. something waiting on the caller's review or decision: `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion`, `review_question`,
              `health`;
           3. a mention, or an agent or persona writing to the caller: `mention`, `agent_message` (an agent's message
-             in the person's inbox), `persona_ask` (a persona asking the person something);
-          4. a dispatcher suggestion: `suggestion`;
+             in the person's inbox), `agent_question` (a question from an agent);
+          4. a recommendation: `recommendation`;
           5. any kind not listed here, including `other`, the explicit catch-all.
         Today's needs-you block uses the same order, so its `nextCursor` continues it here.
 
@@ -4009,6 +4050,11 @@ components:
           const: true
         requests.approve:
           const: true
+        persona.use: { const: true }
+        persona.assume: { const: true }
+        persona.approve: { const: true }
+        persona.reports: { const: true }
+        persona.manage: { const: true }
         board.signOff:
           const: true
         dm.start:
@@ -4116,6 +4162,11 @@ components:
                 - requests.approve
               - required:
                 - board.signOff
+              - required: [persona.use]
+              - required: [persona.assume]
+              - required: [persona.approve]
+              - required: [persona.reports]
+              - required: [persona.manage]
     PermissionChoice:
       type: object
       additionalProperties: false
@@ -6393,6 +6444,8 @@ components:
                 Open set. Known values: `malformed`, `search_query_too_long`, `too_large`, `unauthenticated`, `token_revoked`,
                 `bad_signature`, `signature_invalid`, `clock_skew`, `counter_reused`, `forbidden`,
                 `network_identity_mismatch`, `feature_unavailable`, `not_offered`, `not_found`, `rate_limited`, `capacity`, `unavailable`, `internal`.
+                Persona codes: persona_model_not_allowed (403); persona_bundle_outdated, persona_duty_held,
+                persona_decision_closed and persona_grant_condition_failed (409).
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
                 Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
@@ -6553,7 +6606,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -6587,6 +6640,7 @@ components:
       type: object
       required: [displayName, iconUrl, enrolment]
       properties:
+        personas: { $ref: "#/components/schemas/PersonaCapability" }
         pool:
           type: object
           additionalProperties: false
@@ -7008,6 +7062,592 @@ components:
       description: Open set of provider driver kinds. Known values are claudeAgent, codex, and cursor.
       type: string
       pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+    PersonaModel:
+      type: object
+      properties:
+        provider: {type: string, minLength: 1}
+        id: {type: string, minLength: 1}
+      required: [provider, id]
+      additionalProperties: false
+    PersonaRepository: {type: string, pattern: '^[a-z0-9.-]+/[a-z0-9_.-]+/[a-z0-9_.-]+$'}
+    PersonaId: {type: string, pattern: '^[a-z][a-z0-9-]{0,39}$'}
+    PersonaConfig:
+      type: object
+      properties:
+        name: {type: string, minLength: 1}
+        models: {type: array, items: {$ref: '#/components/schemas/PersonaModel'}}
+        minimumTier: {type: integer, minimum: 1, maximum: 9007199254740991}
+        repositories:
+          type: array
+          items: {$ref: '#/components/schemas/PersonaRepository'}
+        requestPolicies:
+          type: array
+          items:
+            type: object
+            properties:
+              requestType: {$ref: '#/components/schemas/PersonaId'}
+              role: {$ref: '#/components/schemas/Id'}
+              handling: {type: string, enum: [approval, judge, auto]}
+            required: [requestType, role, handling]
+            additionalProperties: false
+        bufferWhileHeld: {type: boolean}
+        showUsage: {type: boolean}
+        delegatePermissions:
+          type: object
+          propertyNames: {minLength: 1}
+          additionalProperties: {type: array, items: {$ref: '#/components/schemas/PersonaGrantCondition'}}
+      required: [name, models, repositories, requestPolicies, bufferWhileHeld, showUsage, delegatePermissions]
+      additionalProperties: false
+    PersonaBundle:
+      type: object
+      properties:
+        instructions: {type: string, minLength: 1}
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string, minLength: 1}
+              text: {type: string, minLength: 1}
+            required: [name, text]
+            additionalProperties: false
+        tools:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string, minLength: 1}
+              repositoryAccess: {type: boolean}
+              permission: {type: string, minLength: 1}
+            required: [name, repositoryAccess]
+            additionalProperties: false
+        settings: {type: object, additionalProperties: true}
+      required: [instructions, skills, tools, settings]
+      additionalProperties: false
+    PersonaHash: {type: string, pattern: '^[0-9a-f]{64}$'}
+    PersonaProof:
+      type: object
+      properties:
+        sessionId: {$ref: '#/components/schemas/Id'}
+        bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+        model: {$ref: '#/components/schemas/PersonaModel'}
+      required: [sessionId, bundleHash, model]
+      additionalProperties: false
+    PersonaNote:
+      type: object
+      properties:
+        goal: {type: string}
+        done: {type: string}
+        next: {type: string}
+      required: [goal, done, next]
+      additionalProperties: false
+    PersonaRequestInput:
+      type: object
+      properties:
+        kind: {type: string, enum: [mention, request]}
+        requestType: {$ref: '#/components/schemas/PersonaId'}
+        text: {type: string, minLength: 1}
+        source:
+          type: object
+          properties:
+            channelId: {$ref: '#/components/schemas/Id'}
+            messageId: {$ref: '#/components/schemas/Id'}
+          required: [channelId, messageId]
+          additionalProperties: false
+        repository: {$ref: '#/components/schemas/PersonaRepository'}
+      required: [kind, requestType, text]
+      additionalProperties: false
+    PersonaTarget:
+      anyOf:
+      - type: object
+        properties:
+          kind: {type: string, enum: [tool]}
+          name: {type: string, minLength: 1}
+          repository: {$ref: '#/components/schemas/PersonaRepository'}
+        required: [kind, name]
+        additionalProperties: false
+      - type: object
+        properties:
+          kind: {type: string, enum: [comment]}
+          repository: {$ref: '#/components/schemas/PersonaRepository'}
+          number: {type: integer, maximum: 9007199254740991, exclusiveMinimum: 0}
+          head: {type: string, pattern: '^[0-9a-f]{40}$'}
+        required: [kind, repository, number, head]
+        additionalProperties: false
+      - type: object
+        properties:
+          kind: {type: string, enum: [post]}
+          channelId: {$ref: '#/components/schemas/Id'}
+        required: [kind, channelId]
+        additionalProperties: false
+    PersonaGrantScope:
+      anyOf:
+      - type: object
+        properties:
+          kind: {type: string, enum: [environment]}
+          environmentId: {$ref: '#/components/schemas/EnvironmentId'}
+        required: [kind, environmentId]
+        additionalProperties: false
+      - type: object
+        properties:
+          kind: {type: string, enum: [pull_request]}
+          repository: {$ref: '#/components/schemas/PersonaRepository'}
+          number: {type: integer, maximum: 9007199254740991, exclusiveMinimum: 0}
+          head: {type: string, pattern: '^[0-9a-f]{40}$'}
+        required: [kind, repository, number, head]
+        additionalProperties: false
+    PersonaGrantCondition:
+      anyOf:
+      - type: object
+        properties:
+          kind: {type: string, enum: [checks_passed, review_clear, up_to_date]}
+        required: [kind]
+        additionalProperties: false
+      - type: object
+        properties:
+          kind: {type: string, enum: [requester_role]}
+          role: {$ref: '#/components/schemas/Id'}
+        required: [kind, role]
+        additionalProperties: false
+    PersonaAgentProof:
+      type: object
+      properties:
+        sessionId: {$ref: '#/components/schemas/PersonaHash'}
+        secret: {$ref: '#/components/schemas/PersonaHash'}
+      required: [sessionId, secret]
+      additionalProperties: false
+    PersonaGrantInput:
+      type: object
+      properties:
+        permission: {type: string, minLength: 1}
+        agentId: {$ref: '#/components/schemas/Id'}
+        agentSessionId: {$ref: '#/components/schemas/PersonaHash'}
+        requestId: {$ref: '#/components/schemas/Id'}
+        scope: {$ref: '#/components/schemas/PersonaGrantScope'}
+        conditions:
+          type: array
+          items: {$ref: '#/components/schemas/PersonaGrantCondition'}
+        expiresAt: {$ref: '#/components/schemas/Timestamp'}
+      required: [permission, agentId, agentSessionId, requestId, scope, conditions, expiresAt]
+      additionalProperties: false
+    PersonaCommand:
+      anyOf:
+      - type: object
+        properties:
+          config: {$ref: '#/components/schemas/PersonaConfig'}
+          op: {type: string, enum: [configure]}
+        required: [config, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          bundle: {$ref: '#/components/schemas/PersonaBundle'}
+          op: {type: string, enum: [put_bundle]}
+        required: [bundle, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+          op: {type: string, enum: [approve_bundle]}
+        required: [bundleHash, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+          op: {type: string, enum: [read_bundle]}
+        required: [bundleHash, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          mode: {type: string, enum: [personal, duty]}
+          bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+          model: {$ref: '#/components/schemas/PersonaModel'}
+          op: {type: string, enum: [start]}
+        required: [mode, bundleHash, model, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [session_state]}
+        required: [proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [assume]}
+        required: [proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          note: {$ref: '#/components/schemas/PersonaNote'}
+          exhausted: {type: boolean}
+          usagePercent: {type: integer, minimum: 0, maximum: 100}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [heartbeat]}
+        required: [exhausted, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          note: {$ref: '#/components/schemas/PersonaNote'}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [release]}
+        required: [proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          request: {$ref: '#/components/schemas/PersonaRequestInput'}
+          op: {type: string, enum: [request]}
+        required: [request, op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [approvals]}}
+        required: [op]
+        additionalProperties: false
+      - type: object
+        properties:
+          requestId: {$ref: '#/components/schemas/Id'}
+          decision: {type: string, enum: [accept, refuse]}
+          reason: {type: string, minLength: 1}
+          op: {type: string, enum: [decide_request]}
+        required: [requestId, decision, reason, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [queue]}
+        required: [proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          requestId: {$ref: '#/components/schemas/Id'}
+          decision: {type: string, enum: [accept, refuse]}
+          reason: {type: string, minLength: 1}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [judge]}
+        required: [requestId, decision, reason, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          requestId: {$ref: '#/components/schemas/Id'}
+          target: {$ref: '#/components/schemas/PersonaTarget'}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          text: {type: string, minLength: 1}
+          arguments: {type: object}
+          op: {type: string, enum: [act]}
+        required: [target, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          requestId: {$ref: '#/components/schemas/Id'}
+          text: {type: string, minLength: 1}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [report]}
+        required: [text, proof, op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [reports]}}
+        required: [op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [audit]}}
+        required: [op]
+        additionalProperties: false
+      - type: object
+        properties:
+          text: {type: string, minLength: 1}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [propose_memory]}
+        required: [text, proof, op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [memory_proposals]}}
+        required: [op]
+        additionalProperties: false
+      - type: object
+        properties:
+          memoryId: {$ref: '#/components/schemas/Id'}
+          decision: {type: string, enum: [accept, refuse]}
+          reason: {type: string, minLength: 1}
+          op: {type: string, enum: [decide_memory]}
+        required: [memoryId, decision, reason, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          grant: {$ref: '#/components/schemas/PersonaGrantInput'}
+          proof: {$ref: '#/components/schemas/PersonaProof'}
+          op: {type: string, enum: [propose_grant]}
+        required: [grant, proof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          grantId: {$ref: '#/components/schemas/Id'}
+          decision: {type: string, enum: [accept, refuse]}
+          reason: {type: string, minLength: 1}
+          op: {type: string, enum: [decide_grant]}
+        required: [grantId, decision, reason, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          agentId: {$ref: '#/components/schemas/Id'}
+          op: {type: string, enum: [start_agent_session]}
+        required: [agentId, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          grantId: {$ref: '#/components/schemas/Id'}
+          agentProof: {$ref: '#/components/schemas/PersonaAgentProof'}
+          permission: {type: string, minLength: 1}
+          scope: {$ref: '#/components/schemas/PersonaGrantScope'}
+          op: {type: string, enum: [use_grant]}
+        required: [grantId, agentProof, permission, scope, op]
+        additionalProperties: false
+      - type: object
+        properties: {op: {type: string, enum: [settings]}}
+        required: [op]
+        additionalProperties: false
+    PersonaHolder:
+      type: object
+      properties:
+        operator: {$ref: '#/components/schemas/PersonRef'}
+        expiresAt: {$ref: '#/components/schemas/Timestamp'}
+        stale: {type: boolean}
+        usagePercent: {type: integer, minimum: 0, maximum: 100}
+      required: [operator, expiresAt, stale]
+      additionalProperties: false
+    PersonaCatalogEntry:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/PersonaId'}
+        name: {type: string, minLength: 1}
+        approvedHash: {anyOf: [{$ref: '#/components/schemas/PersonaHash'}, {type: 'null'}]}
+        identity:
+          type: object
+          properties:
+            provider: {type: string, minLength: 1}
+            id: {type: string, minLength: 1}
+          required: [provider, id]
+          additionalProperties: false
+        duty:
+          anyOf:
+          - {$ref: '#/components/schemas/PersonaHolder'}
+          - {type: 'null'}
+      required: [id, name, approvedHash, identity, duty]
+      additionalProperties: false
+    PersonaSession:
+      type: object
+      properties:
+        sessionId: {$ref: '#/components/schemas/Id'}
+        bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+        model: {$ref: '#/components/schemas/PersonaModel'}
+        mode: {type: string, enum: [personal, duty]}
+        operator: {$ref: '#/components/schemas/PersonRef'}
+      required: [sessionId, bundleHash, model, mode, operator]
+      additionalProperties: false
+    PersonaMemory:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        operator: {$ref: '#/components/schemas/PersonRef'}
+        requester: {$ref: '#/components/schemas/PersonRef'}
+        text: {type: string, minLength: 1}
+        state: {type: string, enum: [proposed, shared, private]}
+      required: [id, operator, requester, text, state]
+      additionalProperties: false
+    PersonaRequest:
+      type: object
+      properties:
+        kind: {type: string, enum: [mention, request]}
+        requestType: {$ref: '#/components/schemas/PersonaId'}
+        text: {type: string, minLength: 1}
+        source:
+          type: object
+          properties:
+            channelId: {$ref: '#/components/schemas/Id'}
+            messageId: {$ref: '#/components/schemas/Id'}
+          required: [channelId, messageId]
+          additionalProperties: false
+        repository: {$ref: '#/components/schemas/PersonaRepository'}
+        id: {$ref: '#/components/schemas/Id'}
+        requester: {$ref: '#/components/schemas/PersonRef'}
+        createdAt: {$ref: '#/components/schemas/Timestamp'}
+        state:
+          type: string
+          enum: [queued, awaiting_approval, judging, accepted, refused, done]
+        decision:
+          type: object
+          properties:
+            by: {$ref: '#/components/schemas/PersonRef'}
+            reason: {type: string, minLength: 1}
+          required: [by, reason]
+          additionalProperties: false
+      required: [kind, requestType, text, id, requester, createdAt, state]
+      additionalProperties: false
+    PersonaReport:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        operator: {$ref: '#/components/schemas/PersonRef'}
+        requester: {$ref: '#/components/schemas/PersonRef'}
+        text: {type: string, minLength: 1}
+        at: {$ref: '#/components/schemas/Timestamp'}
+      required: [id, operator, requester, text, at]
+      additionalProperties: false
+    PersonaAudit:
+      type: object
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        action: {type: string, minLength: 1}
+        operator: {$ref: '#/components/schemas/PersonRef'}
+        requester: {$ref: '#/components/schemas/PersonRef'}
+        at: {$ref: '#/components/schemas/Timestamp'}
+        requestId: {$ref: '#/components/schemas/Id'}
+        target: {$ref: '#/components/schemas/PersonaTarget'}
+      required: [id, action, operator, requester, at]
+      additionalProperties: false
+    PersonaGrant:
+      type: object
+      properties:
+        permission: {type: string, minLength: 1}
+        agentId: {$ref: '#/components/schemas/Id'}
+        agentSessionId: {$ref: '#/components/schemas/PersonaHash'}
+        requestId: {$ref: '#/components/schemas/Id'}
+        scope: {$ref: '#/components/schemas/PersonaGrantScope'}
+        conditions:
+          type: array
+          items: {$ref: '#/components/schemas/PersonaGrantCondition'}
+        expiresAt: {$ref: '#/components/schemas/Timestamp'}
+        id: {$ref: '#/components/schemas/Id'}
+        operator: {$ref: '#/components/schemas/PersonRef'}
+        requester: {$ref: '#/components/schemas/PersonRef'}
+        state: {type: string, enum: [proposed, active, refused, void]}
+      required: [permission, agentId, agentSessionId, requestId, scope, conditions, expiresAt, id, operator, requester, state]
+      additionalProperties: false
+    PersonaResult:
+      anyOf:
+      - type: object
+        properties:
+          persona: {$ref: '#/components/schemas/PersonaCatalogEntry'}
+          op: {type: string, enum: [configured]}
+        required: [persona, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          config: {$ref: '#/components/schemas/PersonaConfig'}
+          op: {type: string, enum: [settings]}
+        required: [config, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+          op: {type: string, enum: [bundle]}
+        required: [bundleHash, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          bundleHash: {$ref: '#/components/schemas/PersonaHash'}
+          bundle: {$ref: '#/components/schemas/PersonaBundle'}
+          op: {type: string, enum: [bundle_content]}
+        required: [bundleHash, bundle, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          session: {$ref: '#/components/schemas/PersonaSession'}
+          bundle: {$ref: '#/components/schemas/PersonaBundle'}
+          note: {$ref: '#/components/schemas/PersonaNote'}
+          memory: {type: array, items: {$ref: '#/components/schemas/PersonaMemory'}}
+          op: {type: string, enum: [session]}
+        required: [session, bundle, memory, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          duty:
+            anyOf:
+            - {$ref: '#/components/schemas/PersonaHolder'}
+            - {type: 'null'}
+          op: {type: string, enum: [duty]}
+        required: [duty, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          request: {$ref: '#/components/schemas/PersonaRequest'}
+          op: {type: string, enum: [request]}
+        required: [request, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          items: {type: array, items: {$ref: '#/components/schemas/PersonaRequest'}}
+          op: {type: string, enum: [queue]}
+        required: [items, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          report: {$ref: '#/components/schemas/PersonaReport'}
+          op: {type: string, enum: [report]}
+        required: [report, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          items: {type: array, items: {$ref: '#/components/schemas/PersonaReport'}}
+          op: {type: string, enum: [reports]}
+        required: [items, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          items: {type: array, items: {$ref: '#/components/schemas/PersonaAudit'}}
+          op: {type: string, enum: [audit]}
+        required: [items, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          audit: {$ref: '#/components/schemas/PersonaAudit'}
+          op: {type: string, enum: [recorded]}
+        required: [audit, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          memory: {$ref: '#/components/schemas/PersonaMemory'}
+          op: {type: string, enum: [memory]}
+        required: [memory, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          items: {type: array, items: {$ref: '#/components/schemas/PersonaMemory'}}
+          op: {type: string, enum: [memory_proposals]}
+        required: [items, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          grant: {$ref: '#/components/schemas/PersonaGrant'}
+          op: {type: string, enum: [grant]}
+        required: [grant, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          agentProof: {$ref: '#/components/schemas/PersonaAgentProof'}
+          op: {type: string, enum: [agent_session]}
+        required: [agentProof, op]
+        additionalProperties: false
+      - type: object
+        properties:
+          requests: {type: array, items: {$ref: '#/components/schemas/PersonaRequest'}}
+          grants: {type: array, items: {$ref: '#/components/schemas/PersonaGrant'}}
+          op: {type: string, enum: [approvals]}
+        required: [requests, grants, op]
+        additionalProperties: false
+    PersonaCapability:
+      type: object
+      properties:
+        version: {type: number, enum: [1]}
+        dutyTimeoutSeconds: {type: integer, maximum: 9007199254740991, exclusiveMinimum: 0}
+      required: [version, dutyTimeoutSeconds]
+      additionalProperties: false
+    PersonaCatalog:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/PersonaCatalogEntry'}
+      required: [items]
+      additionalProperties: false
     ActivityFact:
       description: One agent session, reduced to facts (company hub plan §7.4). Closed; no content of any kind.
       type: object
@@ -7040,7 +7680,6 @@ components:
         provider: { $ref: "#/components/schemas/ProviderDriverKind" }
         providerVersion: { type: string, pattern: "^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$" }
         model: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$" }
-        persona: { type: string, pattern: "^[a-z][a-z0-9-]{0,39}$" }
         state: { type: string, enum: [working, waiting, idle, stopped] }
         waiting:
           description: What the session waits on when `state` is `waiting`.
@@ -7298,9 +7937,9 @@ components:
           $ref: '#/components/schemas/Id'
         kind:
           description: 'Open set. Known values: `chat_ask`, `thread_question`, `thread_approval`, `pull_request`, `pr_approval`,
-            `waiting_for_approver`, `founder_question`, `approval_request`, `workspace_request`,
+            `waiting_for_approver`, `review_question`, `approval_request`, `workspace_request`,
 
-            `promotion`, `health`, `mention`, `agent_message`, `persona_ask`, `suggestion`, `other` (class 5, the explicit
+            `promotion`, `health`, `mention`, `agent_message`, `agent_question`, `recommendation`, `other` (class 5, the explicit
 
             catch-all). Not a closed enum:
 

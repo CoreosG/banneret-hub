@@ -2,15 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built.
 
 ## Current behaviour
 
-- **Fork:** no persona code. The contract still names persona items: Needs kinds `persona_ask`, `suggestion` (described as a
-  dispatcher suggestion), `founder_question` (named after a role), and `ActivityFact.persona`
-  [docs/banneret/relay-v1/openapi.yaml:2528-2536, 6272, 6435-6437].
-- **Relay:** the shipped persona catalogue is empty, so the relay reports personas as unconfigured
-  [relay cmd/hub/phase3.go:189-190].
+- The [signed persona contract](../../banneret/relay-v1/README.md#personas) is optional and disabled by default.
+- The legacy Needs kinds have neutral names and activity facts omit persona identity.
+- The Hub offers no company persona execution loop or screens.
 
 ## Requirements
 

@@ -24,7 +24,7 @@ import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 
 const groups = {
-  Questions: ["agent_ask", "chat_ask", "thread_question", "founder_question", "persona_ask"],
+  Questions: ["agent_ask", "chat_ask", "thread_question", "review_question", "agent_question"],
   Mentions: ["mention", "agent_message"],
   Approvals: [APPROVAL_REQUEST_NEEDS_KIND],
   Reviews: [
