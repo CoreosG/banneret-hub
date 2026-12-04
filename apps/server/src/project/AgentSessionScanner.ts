@@ -2178,9 +2178,8 @@ export const make = Effect.gen(function* () {
     completedSources: ReadonlyArray<AgentSessionImportSource>,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
-    if (isExcludedProjectPath(root)) return Stream.empty;
-    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    if (isExcludedProjectPath(realRoot, realT3Dirs)) {
+    const realRoot = yield* realPathOf(root);
+    if (isExcludedProjectPath(root) || isExcludedProjectPath(realRoot, realT3Dirs)) {
       return Stream.empty;
     }
     const rootIdentity = yield* directoryIdentity(root);
