@@ -3,10 +3,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  EventId,
   ProjectId,
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,8 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy, move, plan } from "./ThreadMove.ts";
+import { makeScratchCreation } from "./scratchCreation.ts";
+import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
@@ -148,10 +152,27 @@ function world(options: Options = {}) {
             });
           } else if (command.type === "thread.fork") {
             const source = threads.get(command["sourceThreadId"] as string);
-            threads.set(command["targetThreadId"] as string, {
-              ...(source as OrchestrationV2ThreadShell),
+            const target = {
+              ...source!,
               id: command["targetThreadId"] as ThreadId,
-            });
+              lineage: {
+                rootThreadId: source!.id,
+                parentThreadId: source!.id,
+                relationshipToParent: "fork" as const,
+              },
+            };
+            const beforeCreation = yield* makeScratchCreation;
+            yield* beforeCreation([
+              {
+                id: EventId.make(`event:${target.id}`),
+                type: "thread.created",
+                threadId: target.id,
+                providerInstanceId: target.providerInstanceId,
+                occurredAt: target.createdAt,
+                payload: { ...target, snoozedUntil: null, snoozedAt: null, lastVisitedAt: null },
+              } satisfies OrchestrationV2DomainEvent,
+            ]);
+            threads.set(target.id, target);
           } else if (command.type === "thread.settle")
             patch(command.threadId, { settledAt: SETTLED_AT });
           else if (command.type === "thread.delete")
@@ -369,6 +390,19 @@ it.effect("a copy is a new thread in the project and leaves the original in plac
         worktreePath: null,
         branch: null,
       });
+    }),
+  );
+});
+
+it.effect("a transfer copy to Personal No project ignores the source's stale company owner", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const source = id("in-personal");
+      yield* recordScratchOwner(source, "company");
+      const result = yield* copy({ threadId: source, projectId: null });
+      expect(w.threads.get(result.threadId)?.projectId).toBe(scratch);
+      expect(yield* readScratchOwners).toEqual({ [source]: "company" });
     }),
   );
 });
@@ -652,6 +686,11 @@ it.effect("an agent works in its own workspace and No project only", () => {
       expect(w.threads.get("in-scratch")?.projectId).toBe(personal);
       const outside = yield* Effect.flip(into("in-personal", company));
       expect(outside.message).toContain("own workspace (Personal)");
+      const crossWorkspace = yield* Effect.flip(into("in-personal", null, "in-company"));
+      const missing = yield* Effect.flip(into("in-personal", null, "unknown"));
+      expect(crossWorkspace).toEqual(missing);
+      expect(crossWorkspace._tag).toBe("OrchestratorMcpFailure");
+      expect(crossWorkspace).toMatchObject({ code: "thread_not_found" });
     }),
   );
 });

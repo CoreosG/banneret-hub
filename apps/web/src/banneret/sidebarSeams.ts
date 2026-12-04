@@ -17,3 +17,5 @@ export function useStartFolderThread(handleNewThread: NewThreadHandler) {
   return (group: SidebarProjectSnapshot, target: Parameters<NewThreadHandler>[0]) =>
     group.isScratch ? startScratchThread(group.environmentId) : handleNewThread(target);
 }
+
+export { useSidebarDraftWorkspaceFilter } from "./useWorkspaceScopedThreads";

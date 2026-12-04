@@ -1,3 +1,5 @@
+import { withScratchWorkspace } from "./scratchCreation.ts";
+import { readScratchWorkspaceId, recordScratchOwner } from "./ScratchOwnership.ts";
 import { featureEnabled } from "./Features.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -317,6 +319,7 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
  */
 export const moveLocked = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   input: ThreadMoveInput,
+  workspaceId?: string,
 ) {
   const result = yield* plan(input);
   if (result.mode === "copy")
@@ -328,14 +331,32 @@ export const moveLocked = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   yield* requireTransfer(thread, input.projectId);
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");
+  if (
+    target.scratch &&
+    !(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId))
+  ) {
+    const source = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+    const owner =
+      workspaceId ??
+      (Option.isSome(source)
+        ? (yield* threadWorkspace(
+            thread.id,
+            thread.projectId,
+            yield* source.value.getEnvironmentId,
+          ))?.owner?.id
+        : undefined);
+    if (owner && owner !== "personal") yield* recordScratchOwner(thread.id, owner);
+  }
   yield* relocate(thread, target, yield* progressOf(thread, target));
   const scopes = yield* loadScopes();
   const projects = yield* (yield* ProjectService).listShells();
   const shell = projects.find((project) => project.id === target.projectId);
+  const scratchOwner = target.scratch ? yield* readScratchWorkspaceId(thread.id) : null;
   yield* dropThreadRoles(thread.id, (workspace, role) =>
     role === "main"
-      ? target.scratch ||
-        (shell !== undefined &&
+      ? (target.scratch && (scratchOwner ?? "personal") === workspace) ||
+        (!target.scratch &&
+          shell !== undefined &&
           scopes.find((scope) => scope.key === workspace)?.contains(shell) === true)
       : role.project === target.projectId,
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
@@ -371,6 +392,15 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const commandId = CommandId.make(`thread-copy:${yield* random.uuidV4()}`);
   const copyId = ThreadId.make(`${commandId}:copy`);
+  const identity = yield* Effect.serviceOption(ServerEnvironmentIdentity);
+  const owner =
+    target.scratch && Option.isSome(identity)
+      ? (yield* threadWorkspace(
+          thread.id,
+          thread.projectId,
+          yield* identity.value.getEnvironmentId,
+        ))?.owner?.id
+      : undefined;
   yield* (yield* ThreadManagementService)
     .dispatch({
       type: "thread.fork",
@@ -382,7 +412,10 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
       createdBy: asker === "agent" ? "agent" : "user",
       creationSource: asker === "agent" ? "mcp" : "web",
     })
-    .pipe(Effect.mapError(failed("Could not copy the thread.")));
+    .pipe(
+      withScratchWorkspace(target.scratch ? (owner ?? "personal") : null),
+      Effect.mapError(failed("Could not copy the thread.")),
+    );
   const created = yield* readThread(copyId);
   yield* relocate(created, target, "start").pipe(
     // A copy that stays in the old project would be a stray duplicate, so remove it.

@@ -1,3 +1,7 @@
+import {
+  notificationDescription,
+  WorkspaceNotificationDescription,
+} from "../banneret/workspaceNotifications";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 import {
@@ -171,7 +175,9 @@ export function startThreadNotifications(
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
-        description: thread.title,
+        description: (
+          <WorkspaceNotificationDescription thread={thread} completion={kind === "completion"} />
+        ),
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -210,7 +216,7 @@ export function startThreadNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body: notificationDescription(thread, kind === "completion"),
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
       });

@@ -1,3 +1,5 @@
+import { useScratchOwners } from "./scratchOwnership";
+import { workspaceIdForThread } from "./workspaces.logic";
 // Banneret Hub: what the thread menu adds to T3's: Move to…, and the orchestrator roles. The sidebar,
 // the chat header and the command palette all build their menu from here, so each shows the same
 // items. An orchestrator is designated per person in each workspace, Personal included.
@@ -113,7 +115,12 @@ export function pickableThreads(
     if (!candidate) continue;
     if (
       only === null
-        ? !sameScope(scope, candidate, workspaceIdForProject(candidate, workspaces))
+        ? workspaceIdForThread(
+            shell,
+            candidate,
+            workspaces,
+            useScratchOwners.getState().byEnvironment,
+          ) !== scope.workspaceId
         : candidate.id !== only
     )
       continue;
@@ -131,12 +138,6 @@ export interface BanneretThreadMenu {
   readonly handles: (id: string | null) => id is MenuId;
   readonly run: (id: MenuId) => Promise<void>;
 }
-
-const sameScope = (
-  scope: Scope,
-  project: { readonly isScratch?: true | undefined } | null,
-  workspaceId: string | null,
-) => project?.isScratch === true || workspaceId === scope.workspaceId;
 
 export function banneretThreadMenu(
   ref: ScopedThreadRef,
@@ -159,7 +160,13 @@ export function banneretThreadMenu(
   const items: ContextMenuItem<MenuId>[] = [];
   let holdsRole = false;
 
-  const groups = !readFeature(ref.environmentId, workspaceOf(project), "threadTransfer")
+  const sourceWorkspace = workspaceIdForThread(
+    thread,
+    project,
+    workspaces,
+    useScratchOwners.getState().byEnvironment,
+  );
+  const groups = !readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")
     ? []
     : moveGroups({
         source: ref.environmentId,
@@ -185,7 +192,7 @@ export function banneretThreadMenu(
       if (
         !readFeature(
           group.environmentId,
-          projectTarget ? workspaceOf(projectTarget) : null,
+          projectTarget ? workspaceOf(projectTarget) : sourceWorkspace,
           "threadTransfer",
         )
       )

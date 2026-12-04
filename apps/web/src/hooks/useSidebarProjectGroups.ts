@@ -5,15 +5,14 @@ import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { buildSidebarProjectSnapshots } from "../banneret/sidebarProjectSnapshots";
+import { buildSidebarProjectSnapshots, useScope } from "../banneret/sidebarProjectSnapshots";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../state/environments";
 import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../state/entities";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
-import { useWorkspaceScopedProjects } from "../banneret/useWorkspaceScopedProjects";
 
 export function useSidebarProjectGroups() {
-  const projects = useWorkspaceScopedProjects(useProjects());
+  const projects = useScope(useProjects());
   // Activity order lags a running thread's streaming ticks until its next
   // real change; reading every tick re-rendered the whole sidebar with it.
   const threads = useQuietThreadShells();

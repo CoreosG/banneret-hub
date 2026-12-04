@@ -1,5 +1,5 @@
 // Banneret Hub: the sidebar brand mark doubles as the workspace switcher.
-import { useNavigate } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import type { BanneretEnrolmentView, BanneretWorkspace } from "@t3tools/contracts";
 import {
   ChevronsUpDownIcon,
@@ -27,7 +27,7 @@ import {
   MenuTrigger,
 } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import {
   canJoinAgain,
   enrolmentLine,
@@ -38,6 +38,10 @@ import {
 import { useEnrolmentStore, useEnrolmentViews } from "./enrolmentStore";
 import { useTrackerLogins, accountMatch } from "./accountIdentity";
 import { effectiveWorkspaceId } from "./workspaces.logic";
+import { selectWorkspaceTab } from "./tabs/workspaceTabsActions";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { useThreadTargetProject } from "./useRouteProject";
+import { useWorkspaceRouteDecision } from "./WorkspacesHost";
 import {
   openWorkspaceDialog,
   setActiveWorkspace,
@@ -57,7 +61,25 @@ export function WorkspaceSwitcher(props: {
   readonly children?: ReactNode;
 }) {
   const [presenceOpen, showPresence] = useState(false);
-  const navigate = useNavigate();
+  const router = useRouter();
+  const navigate = router.navigate;
+  const connected = useConnectedEnvironmentIds();
+  const environment = usePrimaryEnvironmentId();
+  const { shownTarget } = useShownThreadRouteTarget();
+  const { targetId } = useWorkspaceRouteDecision(useThreadTargetProject(shownTarget));
+  const selectWorkspace = (value: string) => {
+    const next = value === PERSONAL_VALUE ? null : value;
+    if (shownTarget && targetId !== next) {
+      void selectWorkspaceTab(
+        router,
+        next,
+        { primary: environment, connected },
+        { homeFallback: true },
+      ).catch((error: unknown) => console.error("Could not switch workspace", error));
+      return;
+    }
+    setActiveWorkspace(next);
+  };
   const workspaces = useWorkspaces();
   const activeId = effectiveWorkspaceId(
     useWorkspacesStore((state) => state.activeId),
@@ -66,7 +88,6 @@ export function WorkspaceSwitcher(props: {
   const active = workspaces.find((workspace) => workspace.id === activeId) ?? null;
   const activeName = active?.name ?? "Personal";
   // Each Enterprise workspace has its own relay, so its own enrolment on this machine.
-  const environment = usePrimaryEnvironmentId();
   const views = useEnrolmentViews(environment);
   const unreadable = useEnrolmentStore((state) => environment && state.unreadable[environment]);
   const viewOf = (workspace: BanneretWorkspace) =>
@@ -133,10 +154,7 @@ export function WorkspaceSwitcher(props: {
           />
         </SharedTooltipTrigger>
         <MenuPopup align="start" sideOffset={6} className="min-w-56">
-          <MenuRadioGroup
-            value={activeId ?? PERSONAL_VALUE}
-            onValueChange={(value) => setActiveWorkspace(value === PERSONAL_VALUE ? null : value)}
-          >
+          <MenuRadioGroup value={activeId ?? PERSONAL_VALUE} onValueChange={selectWorkspace}>
             <WorkspaceRadioItem value={PERSONAL_VALUE} name="Personal" />
             {workspaces.map((workspace) => (
               <WorkspaceRadioItem

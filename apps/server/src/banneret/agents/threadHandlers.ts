@@ -9,13 +9,15 @@ import * as Schema from "effect/Schema";
 
 import { featureEnabled } from "../Features.ts";
 import { selection, threadDesignation } from "../Orchestrator.ts";
-import { readDesignations } from "../OrchestratorState.ts";
+import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
 
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -53,11 +55,8 @@ const ownScope = Effect.fn("BanneretAgents.ownScope")(function* (caller: ThreadI
     );
     return project && scopes.find((scope) => scope.contains(project));
   }
-  const designations = yield* readDesignations;
-  return (
-    scopes.find((scope) => designations[scope.key]?.main === caller) ??
-    scopes.find((scope) => scope.key === PERSONAL_KEY)
-  );
+  const owner = (yield* readScratchWorkspaceId(caller)) ?? PERSONAL_KEY;
+  return scopes.find((scope) => scope.key === owner);
 });
 
 const outside = (scope: DesignationScope | undefined) =>
@@ -77,6 +76,19 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
 ) {
   yield* assertOwnCaller(caller);
   const move = { threadId: input.threadId ?? caller, projectId: input.projectId };
+  const threads = yield* ThreadManagementService;
+  const thread = yield* threads.getThreadShell(move.threadId);
+  const notFound = () =>
+    new OrchestratorMcpFailure({ code: "thread_not_found", message: "The thread was not found." });
+  if (!thread) return yield* notFound();
+  if (move.threadId !== caller) {
+    const filter = yield* makeWorkspaceThreadListFilter;
+    const projects = yield* ProjectService;
+    const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const source = yield* threads.getThreadShell(caller);
+    if ((yield* filter(projects, environment, source, [thread])).length === 0)
+      return yield* notFound();
+  }
   if (move.projectId !== null) {
     const target = (yield* (yield* ProjectService).listShells()).find(
       (candidate) => candidate.id === move.projectId,
@@ -140,6 +152,11 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     if (holder !== target) return current;
     return yield* selection({ ...base, ...slot, action: "set", threadId: null });
   }
+  if (!(yield* (yield* ThreadManagementService).getThreadShell(target)))
+    return yield* new OrchestratorMcpFailure({
+      code: "thread_not_found",
+      message: "The thread was not found.",
+    });
   if (!input.projectId) yield* declined();
   return yield* selection({
     ...base,

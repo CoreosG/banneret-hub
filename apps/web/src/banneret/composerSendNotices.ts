@@ -1,3 +1,4 @@
+export { scratchOwnedStart as scratchStart } from "./scratchOwnership";
 import { msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,

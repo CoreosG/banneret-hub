@@ -1,3 +1,4 @@
+import { deriveDraftProjectKey as deriveLogicalProjectKeyFromSettings } from "../banneret/scratchOwnership";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -21,7 +22,6 @@ import {
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
-  deriveLogicalProjectKeyFromSettings,
   getProjectOrderKey,
   resolveGroupDefaultProject,
   selectProjectGroupingSettings,

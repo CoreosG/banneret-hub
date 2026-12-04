@@ -3,6 +3,7 @@
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
+import { ThreadId } from "./baseSchemas.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 
 export {
@@ -15,6 +16,7 @@ export {
 export const BANNERET_WORKSPACES_WS_METHODS = {
   list: "banneretWorkspaces.list",
   put: "banneretWorkspaces.put",
+  scratchOwners: "banneretWorkspaces.scratchOwners",
 } as const;
 
 /** "enterprise" workspaces are made by the server when this environment joins a relay. */
@@ -74,4 +76,26 @@ export function mergeBanneretWorkspaces(
     }
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export const ScratchOwners = Schema.Record(ThreadId, Schema.String);
+export type ScratchOwners = typeof ScratchOwners.Type;
+
+export const WsScratchOwnersRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratchOwners, {
+  payload: Schema.Struct({}),
+  success: ScratchOwners,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+/** Each machine supplies its own owners. Personal is implicit, including for a deleted workspace. */
+export function scratchThreadWorkspaceId(
+  owners: ScratchOwners,
+  threadId: string,
+  workspaces: ReadonlyArray<BanneretWorkspace>,
+): string | null {
+  const owner = Object.hasOwn(owners, threadId) ? owners[threadId as ThreadId] : undefined;
+  return workspaces.some((workspace) => workspace.id === owner && !workspace.deleted)
+    ? (owner ?? null)
+    : null;
 }

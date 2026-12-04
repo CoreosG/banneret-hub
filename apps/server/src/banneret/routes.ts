@@ -1,4 +1,5 @@
 import { handoffRecovery } from "./sources/providerLeases.ts";
+import * as ScratchShellViews from "./scratchShellViews.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Layer from "effect/Layer";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
@@ -30,6 +31,7 @@ export const services = Layer.mergeAll(
   Pause.layer,
   SetupSync.layer.pipe(Layer.provide(ProjectStore.layer)),
   ProjectShellViews.layer,
+  ScratchShellViews.layer,
   DirectoryProjects.layer.pipe(
     Layer.provide(ProjectStore.layer),
     Layer.provide(GitVcsDriver.layer),

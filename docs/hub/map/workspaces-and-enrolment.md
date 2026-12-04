@@ -102,16 +102,29 @@ Rules:
   [workspaces.logic.ts:135-157]. When two copies disagree, the newest workspace keeps the project
   [workspaces.logic.ts:38-57].
 - Deleting a workspace leaves a tombstone; its projects go back to Personal [workspaces.logic.ts:159-162].
-- Scratch threads have no project; every workspace shows them [workspaces.logic.ts:79-90].
+- **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
+  The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
+  within that machine. New No project threads take the workspace of their draft. The first read records any
+  unambiguous main orchestrator designation for an existing thread. A thread with no known owner, or whose
+  workspace has been deleted, belongs to Personal. Ownership leaves the thread and its folder in place.
+  [apps/server/src/banneret/ScratchOwnership.ts] [packages/contracts/src/banneretWorkspaces.ts]
 - The active workspace is this device's choice, kept in browser storage under `banneret:active-workspace`. An
   id that no longer names a live workspace falls back to Personal [workspacesStore.ts:61-69, 106-114;
   workspaces.logic.ts:71-77].
-- Opening a thread of another workspace's project switches the active workspace to it
-  [workspaces.logic.ts:164-178].
+- A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
+  the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- A client with environment maintenance authority can name a workspace when launching a new No project thread.
+  An Enterprise destination also requires a configured join on that machine. The server stores ownership before
+  publishing the creation. An existing thread keeps
+  its ownership. A local agent's new scratch thread inherits the workspace of its creator or source thread.
+  Unreadable ownership files are quarantined. Threads fall back to Personal until ownership can be recorded
+  again [apps/server/src/banneret/scratchCreation.ts] [apps/server/src/banneret/ScratchOwnership.ts].
 - Any project can be put in an Enterprise workspace. The join wizard pre-ticks the projects whose git remote
   matches the relay's repository list; the person may change the selection [EnterpriseWizard.tsx:414-442;
   WorkspaceDialog.tsx:171-186]. The relay is never told which projects a workspace holds. It hears only the
   hashed `projectKey` of a thread's repository in activity facts [relay-v1/README.md:185-188, 287-290].
+  Copies choose their destination before creating the thread. An explicit Personal destination prevents any
+  previous company ownership on the source from being inherited.
 
 ### Joining: the relay's pairing record
 

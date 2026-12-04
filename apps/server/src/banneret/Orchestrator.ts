@@ -1,3 +1,7 @@
+import { withScratchWorkspace } from "./scratchCreation.ts";
+import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
+import { scratchThreadWorkspaceId } from "@t3tools/contracts";
+import { readForMemory } from "./Workspaces.ts";
 import { registerWorkflow } from "./memory/workflowHandlers.ts";
 import { setupWatcher } from "./memory/watcher.ts";
 import { nudge } from "./memory/nudge.ts";
@@ -70,6 +74,7 @@ export const lifecycle = Layer.effectDiscard(
     const orchestrator = yield* OrchestratorV2;
     const afterTool = yield* setupWatcher;
     const capture = yield* setupCapture;
+    yield* readScratchOwners.pipe(Effect.ignoreCause({ log: true }));
     yield* setupMemoryMode;
     yield* registerWorkflow;
     yield* orchestrator.streamDomainEvents.pipe(
@@ -109,6 +114,7 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   chosen?: ModelSelection,
   /** Who asked: the person in the app, or an agent through its tool. */
   asker: "person" | "agent" = "person",
+  scratchWorkspace?: string,
 ) {
   const settings = yield* (yield* ServerSettingsService).getSettings;
   const modelSelection =
@@ -125,17 +131,19 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
       reason: "no_model",
       detail: "No model is available on this machine.",
     });
-  const thread = yield* (yield* ThreadLaunchService).launch({
-    commandId,
-    projectId,
-    title,
-    modelSelection,
-    runtimeMode: settings.defaultRuntimeMode,
-    interactionMode: "default",
-    workspaceStrategy: { type: "root" },
-    createdBy: asker === "agent" ? "agent" : "user",
-    creationSource: asker === "agent" ? "mcp" : "web",
-  });
+  const thread = yield* (yield* ThreadLaunchService)
+    .launch({
+      commandId,
+      projectId,
+      title,
+      modelSelection,
+      runtimeMode: settings.defaultRuntimeMode,
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      createdBy: asker === "agent" ? "agent" : "user",
+      creationSource: asker === "agent" ? "mcp" : "web",
+    })
+    .pipe(withScratchWorkspace(scratchWorkspace ?? null));
   return thread;
 });
 /** Removes a thread made a moment ago whose setup failed; a failure here is only logged. */
@@ -255,17 +263,19 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   const threads = yield* ThreadManagementService;
   const projects = yield* (yield* ProjectService).listShells();
   const folders = yield* ManagedProjectFolders;
-  // The place a thread is: No project, or a project of this workspace.
-  const inside = Effect.fn(function* (projectId: ProjectId) {
-    if (yield* folders.isScratchProject(projectId)) return true;
+  const owners = yield* readScratchOwners;
+  const workspaces = yield* readForMemory;
+  const inside = Effect.fn(function* (projectId: ProjectId, threadId: ThreadId) {
+    if (yield* folders.isScratchProject(projectId))
+      return (scratchThreadWorkspaceId(owners, threadId, workspaces) ?? PERSONAL_KEY) === scope.key;
     const project = projects.find((candidate) => candidate.id === projectId);
     return project !== undefined && scope.contains(project);
   });
   const valid = Effect.fn(function* (id: ThreadId, projectId?: string) {
     const thread = yield* activeThread(id);
     if (!thread) return false;
-    if (!projectId) return yield* inside(thread.projectId);
-    return thread.projectId === projectId && (yield* inside(thread.projectId));
+    if (!projectId) return yield* inside(thread.projectId, thread.id);
+    return thread.projectId === projectId && (yield* inside(thread.projectId, thread.id));
   });
   const read = Effect.fn(function* () {
     const all = yield* readDesignations;
@@ -290,8 +300,9 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     const slotHolder = input.projectId ? currentProjects[input.projectId] : main;
     old = slotHolder && slotHolder !== id ? slotHolder : null;
     if (!(yield* valid(id, input.projectId))) {
-      const movable = thread && !input.projectId && !(yield* inside(thread.projectId));
-      if (!movable) return yield* unavailable("Choose an active thread in this workspace.");
+      const movable = thread && !input.projectId && !(yield* inside(thread.projectId, thread.id));
+      if (!movable || (yield* folders.isScratchProject(thread.projectId)))
+        return yield* unavailable("Choose an active thread in this workspace.");
       if (!input.moveIn) return yield* unavailable(`Move this thread into ${scope.name} first.`);
     }
     const heldElsewhere = Object.entries(all).find(
@@ -317,7 +328,8 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
           );
       }
     }
-    if (!(yield* valid(id, input.projectId))) yield* moveLocked({ threadId: id, projectId: null });
+    if (!(yield* valid(id, input.projectId)))
+      yield* moveLocked({ threadId: id, projectId: null }, scope.key);
     ({ currentProjects, main } = yield* read());
   }
   if (input.action === "set") {
@@ -339,6 +351,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       commandId,
       input.model,
       asker,
+      scope.key,
     );
     // The level is part of the setup: when it cannot be applied, the thread is removed rather
     // than left behind undesignated.
@@ -466,6 +479,11 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
         parent.projectId,
         task.title,
         CommandId.make("handoff-thread-" + key),
+        undefined,
+        "person",
+        (yield* (yield* ManagedProjectFolders).isScratchProject(parent.projectId))
+          ? ((yield* readScratchWorkspaceId(parent.id)) ?? "personal")
+          : undefined,
       ).pipe(
         Effect.map((t) => ({ id: t.threadId, title: task.title, projectId: parent.projectId })),
       )

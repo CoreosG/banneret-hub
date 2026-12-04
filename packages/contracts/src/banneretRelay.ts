@@ -2,6 +2,7 @@ import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
   | "banneretRelay.feed"
+  | "banneretWorkspaces.scratchOwners"
   | "leases.orchestratorChanges"
   | "plugins.approvals"
   | "plugins.signIns";
@@ -372,6 +373,7 @@ export const BANNERET_RELAY_RPC_SCOPES = {
 
 /** Spread into the server's `RPC_AGGREGATES`. */
 export const BANNERET_RELAY_RPC_AGGREGATES = {
+  "banneretWorkspaces.scratchOwners": "workspaces",
   [BANNERET_RELAY_WS_METHODS.tailscaleLogin]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.resources]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.folders]: "banneret-relay",

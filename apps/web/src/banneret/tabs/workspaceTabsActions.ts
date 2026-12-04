@@ -1,3 +1,4 @@
+import { scratchDraftOwner, useScratchOwners } from "../scratchOwnership";
 // Banneret Hub: what a click on a workspace tab and the "Tabs show" setting do to the router and
 // the stores.
 import {
@@ -28,6 +29,8 @@ import { offersSection } from "../relayFeed.logic";
 import { useRelayFeedStore } from "../relayFeedStore";
 import {
   resolveWorkspaces,
+  isWorkspaceScratch,
+  workspaceIdForThread,
   workspaceIdForProject,
   type ActiveWorkspaceId,
 } from "../workspaces.logic";
@@ -62,12 +65,26 @@ function liveWorkspaces(): BanneretWorkspace[] {
 const isLive = (id: ActiveWorkspaceId) =>
   id === null || liveWorkspaces().some((workspace) => workspace.id === id);
 
-/** Whether a chat of this project shows in this workspace without switching away from it. */
-function projectIsIn(environmentId: EnvironmentId, projectId: string, id: ActiveWorkspaceId) {
+/** Whether the workspace tab can resume this thread or draft. */
+function projectIsIn(
+  environmentId: EnvironmentId,
+  projectId: string,
+  threadId: string,
+  id: ActiveWorkspaceId,
+  draftKey?: string | null,
+) {
   const project = readProject(scopeProjectRef(environmentId, projectId as never));
-  // A project that has not loaded cannot be told apart; scratch chats show everywhere.
-  if (project === null || project.isScratch) return true;
-  return workspaceIdForProject(project, liveWorkspaces()) === id;
+  if (project === null) return true;
+  if (isWorkspaceScratch(project) && draftKey !== undefined)
+    return (scratchDraftOwner(draftKey) ?? null) === id;
+  return (
+    workspaceIdForThread(
+      { environmentId, id: threadId },
+      project,
+      liveWorkspaces(),
+      useScratchOwners.getState().byEnvironment,
+    ) === id
+  );
 }
 
 /**
@@ -81,11 +98,18 @@ async function threadStillThere(ref: ScopedThreadRef, id: ActiveWorkspaceId): Pr
     return (
       shell.deletedAt === null &&
       shell.archivedAt === null &&
-      projectIsIn(shell.environmentId, shell.projectId, id)
+      projectIsIn(shell.environmentId, shell.projectId, shell.id, id)
     );
   }
   const draft = useComposerDraftStore.getState().getDraftSessionByRef(ref);
-  if (draft !== null) return projectIsIn(draft.environmentId, draft.projectId, id);
+  if (draft !== null)
+    return projectIsIn(
+      draft.environmentId,
+      draft.projectId,
+      draft.threadId,
+      id,
+      draft.logicalProjectKey,
+    );
   let there = true;
   await waitForAtomValue({
     registry: appAtomRegistry,
@@ -102,7 +126,7 @@ async function threadStillThere(ref: ScopedThreadRef, id: ActiveWorkspaceId): Pr
         there =
           thread.deletedAt === null &&
           thread.archivedAt === null &&
-          projectIsIn(ref.environmentId, thread.projectId, id);
+          projectIsIn(ref.environmentId, thread.projectId, thread.id, id);
       }
       // Saved detail may predate an archive, so only the live one settles it.
       return (status === "live" && thread !== undefined) || Option.isSome(error);
@@ -129,7 +153,13 @@ async function canResume(
     if (session !== null) {
       return (
         connected(session.environmentId) &&
-        projectIsIn(session.environmentId, session.projectId, id)
+        projectIsIn(
+          session.environmentId,
+          session.projectId,
+          session.threadId,
+          id,
+          session.logicalProjectKey,
+        )
       );
     }
     // A sent draft's address leads to its thread.
@@ -164,13 +194,14 @@ function offersToday(workspace: BanneretWorkspace, primary: EnvironmentId | null
 /** The newest chat of the workspace's own projects on a connected machine. */
 function newestChat(id: ActiveWorkspaceId, machines: TabMachines): ScopedThreadRef | null {
   const workspaces = liveWorkspaces();
+  const owners = useScratchOwners.getState().byEnvironment;
   const delegated = readDelegatedUnderParent();
   const own = readThreadShells().filter((shell) => {
     if (shell.deletedAt !== null || shell.archivedAt !== null) return false;
     if (!machines.connected.includes(shell.environmentId)) return false;
     if (delegated.has(scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id)))) return false;
     const project = readProject(scopeProjectRef(shell.environmentId, shell.projectId));
-    return project !== null && workspaceIdForProject(project, workspaces) === id;
+    return project !== null && workspaceIdForThread(shell, project, workspaces, owners) === id;
   });
   const newest = sortThreads(own, "updated_at")[0];
   return newest === undefined ? null : scopeThreadRef(newest.environmentId, newest.id);
@@ -194,12 +225,14 @@ function draftProject(id: ActiveWorkspaceId, machines: TabMachines) {
 /**
  * A click on a workspace tab: the workspace becomes active, as in the switcher, and its last route
  * comes back. Without one that can be shown: Today for a company that offers it, else its newest
- * chat, else a new draft. A later click, switch or navigation made meanwhile wins.
+ * chat, else a new draft. The switcher uses Home as its fallback when leaving a foreign chat.
+ * A later click, switch or navigation made meanwhile wins.
  */
 export async function selectWorkspaceTab(
   router: AnyRouter,
   id: ActiveWorkspaceId,
   machines: TabMachines,
+  options?: { readonly homeFallback: true },
 ) {
   // A tab can still be on screen while its workspace is being deleted.
   if (!isLive(id)) return;
@@ -225,7 +258,11 @@ export async function selectWorkspaceTab(
     if (overtaken) return;
     ownNavigation = true;
     if (resumable) {
-      await router.navigate({ href: last.href });
+      await router.navigate({ href: last.href, replace: options?.homeFallback === true });
+      return;
+    }
+    if (options?.homeFallback) {
+      await router.navigate({ to: "/", replace: true });
       return;
     }
     const workspace = liveWorkspaces().find((candidate) => candidate.id === id);

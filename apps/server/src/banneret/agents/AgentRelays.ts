@@ -1,3 +1,4 @@
+import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { Features, toolsFeatureEnabled } from "../Features.ts";
 // Banneret Hub: which company an agent thread works for (docs/banneret/agents.md). A thread does when its
 // project belongs to an Enterprise workspace whose relay this machine has joined. Everything here is read from
@@ -138,9 +139,11 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
       !thread.deletedAt &&
       (yield* folders.isScratchProject(thread.projectId))
     ) {
-      const roles = yield* readDesignations.pipe(Effect.provideContext(context));
+      const workspaceId = yield* readScratchWorkspaceId(threadId).pipe(
+        Effect.provideContext(context),
+      );
       workspace = workspaces.find(
-        (w) => !w.deleted && w.kind === "enterprise" && roles[w.id]?.main === threadId,
+        (w) => !w.deleted && w.kind === "enterprise" && w.id === workspaceId,
       );
     }
     return workspace ? { workspace, projectId: thread.projectId } : undefined;

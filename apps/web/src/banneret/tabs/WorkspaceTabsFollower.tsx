@@ -8,7 +8,12 @@ import { isAppModalPage } from "../../components/sidebar/mainAppLocation";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { useRouteProject } from "../useRouteProject";
-import { effectiveWorkspaceId, workspaceIdForProject } from "../workspaces.logic";
+import { scratchDraftOwner, useScratchOwners } from "../scratchOwnership";
+import {
+  effectiveWorkspaceId,
+  isWorkspaceScratch,
+  workspaceIdForThread,
+} from "../workspaces.logic";
 import { useWorkspaces, useWorkspacesLoaded, useWorkspacesStore } from "../workspacesStore";
 import { isCompanyPath, tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
 import { remember, useWorkspaceTabsStore } from "./workspaceTabsStore";
@@ -38,7 +43,10 @@ export function WorkspaceTabsFollower() {
   const draft = useComposerDraftStore((store) =>
     target?.kind === "draft" ? store.getDraftSession(target.draftId) : null,
   );
-  const project = useRouteProject()?.project ?? null;
+  const routeProject = useRouteProject();
+  const project = routeProject?.project ?? null;
+  const owners = useScratchOwners((state) => state.byEnvironment);
+  const draftOwner = scratchDraftOwner(routeProject?.draftKey);
   // Before a machine's workspaces load, every project would look like Personal's.
   const loaded = useWorkspacesLoaded(project?.environmentId ?? null);
   const page = useLocation({
@@ -54,18 +62,22 @@ export function WorkspaceTabsFollower() {
         ? `/draft/${target.draftId}`
         : `/${target.threadRef.environmentId}/${target.threadRef.threadId}`;
   const href = chatHref ?? page;
-  // A company page or a scratch chat takes its owner from the active workspace, not a project.
-  const followsActive = chatHref === null || project?.isScratch === true;
+  const followsActive = chatHref === null;
   const owner =
     chatHref === null
       ? company
         ? activeId
         : undefined
-      : project === null || !loaded
+      : !routeProject || !project || !loaded
         ? undefined
-        : project.isScratch
-          ? activeId
-          : workspaceIdForProject(project, workspaces);
+        : isWorkspaceScratch(project) && routeProject.draftKey !== undefined
+          ? effectiveWorkspaceId(draftOwner ?? null, workspaces)
+          : isWorkspaceScratch(project) &&
+              routeProject.source?.scratchWorkspaceId === undefined &&
+              !Object.hasOwn(owners, routeProject.environmentId) &&
+              workspaces.length > 0
+            ? undefined
+            : workspaceIdForThread(routeProject, project, workspaces, owners);
   const ownerKey = owner === undefined ? null : tabKeyOf(owner);
 
   // Memory only: the address in front and the choice when it came up (none known for the one a

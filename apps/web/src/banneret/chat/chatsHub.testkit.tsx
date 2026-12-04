@@ -168,14 +168,16 @@ export async function mountHub(resources: AsyncDisposableStack, options: HubOpti
     isScratch: true,
   };
   vi.mocked(useProjects).mockReturnValue([project]);
-  const threads = THREADS.map((title, index) =>
-    makeThreadFixture({
+  const threads = THREADS.map((title, index) => {
+    const thread = makeThreadFixture({
       environmentId: ENVIRONMENT,
       id: ThreadId.make("thread-" + index),
       projectId: project.id,
       title,
-    }),
-  );
+    });
+    // The server annotates each company No-project thread's shell before sending it to the app.
+    return { ...thread, source: { ...thread.source, scratchWorkspaceId: WORKSPACE } };
+  });
   vi.mocked(useQuietThreadShells).mockReturnValue(threads);
   // Answered: a read with no answer would mark this machine unreachable.
   const answered = { joined: true, value: null, fetchedAt: null };

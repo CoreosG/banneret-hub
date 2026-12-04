@@ -5,14 +5,22 @@ import { PauseHost } from "./Pause";
 import "./nativeSelect.css";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { CompanySearchHost } from "./CompanySearch";
 import { ENROLMENT_POLL_MS, refreshEnrolment } from "./enrolmentStore";
 import { TaskDialogHost } from "./TaskDialog";
-import { useRouteProject } from "./useRouteProject";
+import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
-import { autoSwitchTarget } from "./workspaces.logic";
+import { requestConfirmDialog } from "../confirmDialog";
+import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
+import {
+  effectiveWorkspaceId,
+  isWorkspaceScratch,
+  workspaceIdForThread,
+  workspaceSwitchTarget,
+} from "./workspaces.logic";
 import {
   loadEnvironmentWorkspaces,
   setActiveWorkspace,
@@ -24,6 +32,11 @@ import {
 function useWorkspaceSync() {
   const connected = useConnectedEnvironmentIds();
   const loaded = useRef(new Set<EnvironmentId>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to workspace ownership on connected machines
+  useEffect(() => {
+    const releases = connected.map(subscribeScratchOwners);
+    return () => releases.forEach((release) => release());
+  }, [connected]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads each environment's server copy as it connects
   useEffect(() => {
     for (const environmentId of loaded.current) {
@@ -46,34 +59,89 @@ function useWorkspaceSync() {
   }, []);
 }
 
-/**
- * Opening a thread or a draft (palette, sidebar, link, notification) shows its workspace. It decides
- * once per routed thread, after the thread, its project and that environment's workspaces have
- * loaded, so a manual switch while the thread stays open is left alone.
- */
-function useWorkspaceAutoSwitch() {
-  const routed = useRouteProject();
-  const routeKey = routed?.key ?? null;
+export function useWorkspaceRouteDecision(routed: RouteProject | null) {
   const project = routed?.project ?? null;
-  const workspacesLoaded = useWorkspacesLoaded(project?.environmentId ?? null);
+  const workspacesLoaded = useWorkspacesLoaded(routed?.environmentId ?? null);
   const workspaces = useWorkspaces();
   const activeId = useWorkspacesStore((state) => state.activeId);
-  const decided = useRef<string | null>(null);
+  const owners = useScratchOwners((state) => state.byEnvironment);
+  const draftOwner = scratchDraftOwner(routed?.draftKey);
+  let targetId: string | null | undefined;
+  if (routed && workspacesLoaded) {
+    if (workspaces.length === 0) {
+      // A settled chat can load before its project shell. With only Personal there is no ambiguity.
+      targetId = null;
+    } else if (project) {
+      if (!isWorkspaceScratch(project)) {
+        targetId = workspaceIdForThread(routed, project, workspaces, owners);
+      } else if (draftOwner !== undefined) {
+        targetId = effectiveWorkspaceId(draftOwner, workspaces);
+      } else if (
+        routed.source?.scratchWorkspaceId !== undefined ||
+        Object.hasOwn(owners, routed.environmentId)
+      ) {
+        targetId = workspaceIdForThread(routed, project, workspaces, owners);
+      }
+    }
+  }
   const decision =
-    project === null || !workspacesLoaded
-      ? undefined
-      : autoSwitchTarget({ project, workspaces, activeId });
+    targetId === undefined ? undefined : workspaceSwitchTarget({ targetId, workspaces, activeId });
+  return { routed, targetId, decision, activeId };
+}
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the router: a newly opened thread or draft selects its workspace once
+/** Every thread route shares this confirmation, including links and widened palette searches. */
+function useWorkspaceSwitchConfirmation() {
+  const { routed, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
+  const routeKey = routed?.key ?? null;
+  const admitted = useRef<string | null>(null);
+  const previous = useRef("/");
+  const current = useRouterState({
+    select: (state) =>
+      state.status === "idle" &&
+      (state.resolvedLocation?.href ?? state.location.href) === state.location.href
+        ? state.location.href
+        : null,
+  });
+  const router = useRouter();
+  const name = decision?.name;
+  const nextId = decision?.id;
+  const inWorkspace = decision === null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a workspace confirmation tied to its pending route
   useEffect(() => {
+    if (current === null) return;
     if (routeKey === null) {
-      decided.current = null;
+      const match = router.state.matches.at(-1)?.params;
+      if (!match || (!("threadId" in match) && !("draftId" in match))) {
+        previous.current = current;
+        admitted.current = null;
+      }
       return;
     }
-    if (decided.current === routeKey || decision === undefined) return;
-    decided.current = routeKey;
-    if (decision !== null) setActiveWorkspace(decision.switchTo);
-  }, [routeKey, decision]);
+    if (inWorkspace) {
+      previous.current = current;
+      admitted.current = routeKey;
+      return;
+    }
+    if (admitted.current === routeKey || name === undefined || nextId === undefined) return;
+    const pending = new AbortController();
+    const confirmation = requestConfirmDialog(
+      `This thread is in ${name}. Switch workspace?`,
+      undefined,
+      pending.signal,
+    );
+    void confirmation?.then((accepted) => {
+      if (
+        pending.signal.aborted ||
+        router.state.location.href !== current ||
+        useWorkspacesStore.getState().activeId !== activeId
+      )
+        return;
+      if (accepted) setActiveWorkspace(nextId);
+      else void router.navigate({ href: previous.current, replace: true });
+    });
+    return () => pending.abort();
+  }, [activeId, current, inWorkspace, name, nextId, routeKey, router]);
 }
 
 /**
@@ -117,7 +185,7 @@ function useEnrolmentPolling() {
 export function WorkspacesHost() {
   useWorkspaceSync();
   useEnrolmentPolling();
-  useWorkspaceAutoSwitch();
+  useWorkspaceSwitchConfirmation();
   return (
     <>
       <FeaturesHost />

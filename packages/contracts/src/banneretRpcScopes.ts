@@ -23,6 +23,7 @@ export const banneretRpcScopes = {
   [BANNERET_PORTS_WS_METHODS.list]: AuthOrchestrationReadScope,
   [BANNERET_WORKSPACES_WS_METHODS.list]: AuthOrchestrationReadScope,
   [BANNERET_WORKSPACES_WS_METHODS.put]: AuthOrchestrationOperateScope,
+  [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]: AuthOrchestrationReadScope,
   ...BANNERET_RELAY_RPC_SCOPES,
   "server.banneretFeaturesWatch": AuthOrchestrationReadScope,
   "server.banneretFeaturesSet": AuthSettingsWriteScope,

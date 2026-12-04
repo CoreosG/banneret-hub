@@ -1581,7 +1581,7 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
-      const startPromise = startThreadTurn({
+      const startPromise = sendNotices.scratchStart(startThreadTurn, input, {
         environmentId,
         input: {
           threadId: threadIdForSend,

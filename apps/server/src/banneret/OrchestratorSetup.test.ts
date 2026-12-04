@@ -8,6 +8,7 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
   OrchestratorDesignations,
   ProjectId,
   ProviderInstanceId,
@@ -42,6 +43,8 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection, subscribeDesignations } from "./Orchestrator.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
+import { makeScratchCreation } from "./scratchCreation.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -50,6 +53,7 @@ import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 const { relayOrigin } = ref;
 const scratch = ProjectId.make("scratch");
 const mine = ThreadId.make("mine");
+const companyThread = ThreadId.make("company-mine");
 const created = ThreadId.make("created");
 const codex: ModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -104,7 +108,25 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
       Layer.mock(ServerSettingsService)({ getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) }),
       Layer.mock(ThreadLaunchService)({
         launch: (input) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            const shell = liveThreadShell(created);
+            const beforeCreation = yield* makeScratchCreation;
+            yield* beforeCreation([
+              {
+                id: EventId.make("event:created"),
+                threadId: created,
+                providerInstanceId: shell.providerInstanceId,
+                occurredAt: shell.createdAt,
+                type: "thread.created",
+                payload: {
+                  ...shell,
+                  projectId: input.projectId,
+                  snoozedUntil: null,
+                  snoozedAt: null,
+                  lastVisitedAt: null,
+                },
+              },
+            ]).pipe(Effect.orDie);
             launched.push({
               projectId: input.projectId,
               title: input.title ?? "",
@@ -149,7 +171,11 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
           relay: { origin: relayOrigin, displayName: "Guild" },
         },
       ],
-    }).pipe(Effect.andThen(effect), Effect.provide(layer(baseDir)));
+    }).pipe(
+      Effect.andThen(recordScratchOwner(companyThread, "company")),
+      Effect.andThen(effect),
+      Effect.provide(layer(baseDir)),
+    );
   const folder = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     return yield* fs.makeTempDirectory({ prefix: "orch-setup-" });
@@ -241,11 +267,11 @@ it.effect("Create is refused while the slot holds a thread someone else designat
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
-        yield* selection({ ...company, action: "set", threadId: mine });
+        yield* selection({ ...company, action: "set", threadId: companyThread });
         const error = yield* Effect.flip(selection({ ...company, action: "create" }));
         expect(error).toMatchObject({ reason: "unavailable" });
         expect(w.launched).toEqual([]);
-        expect((yield* get(company)).main).toBe(mine);
+        expect((yield* get(company)).main).toBe(companyThread);
       }),
       dir,
     );
@@ -325,8 +351,8 @@ it.effect("Unasked: Use existing designates the thread and makes no new one", ()
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
-        expect(yield* selection({ ...company, action: "set", threadId: mine })).toEqual({
-          main: mine,
+        expect(yield* selection({ ...company, action: "set", threadId: companyThread })).toEqual({
+          main: companyThread,
           projects: {},
         });
         expect(w.launched).toEqual([]);
@@ -360,8 +386,10 @@ it.effect("Deferred or Declined: Create and Use existing set up and clear the ch
     // The other row: Deferred, then Use existing.
     yield* w.run(selection({ ...company, action: "set", threadId: null }), dir);
     yield* w.run(choose(company, "deferred"), dir);
-    expect(yield* w.run(selection({ ...company, action: "set", threadId: mine }), dir)).toEqual({
-      main: mine,
+    expect(
+      yield* w.run(selection({ ...company, action: "set", threadId: companyThread }), dir),
+    ).toEqual({
+      main: companyThread,
       projects: {},
     });
   });
@@ -375,18 +403,18 @@ it.effect(
       const dir = yield* w.folder;
       yield* w.run(
         Effect.gen(function* () {
-          yield* selection({ ...company, action: "set", threadId: mine });
+          yield* selection({ ...company, action: "set", threadId: companyThread });
           expect(yield* selection({ ...company, action: "set", threadId: null })).toEqual({
             ...empty,
             choice: "deferred",
           });
           // Archived or settled by hand: the cleaner takes the role away.
-          yield* selection({ ...company, action: "set", threadId: mine });
-          yield* clearThreadDesignations(mine);
+          yield* selection({ ...company, action: "set", threadId: companyThread });
+          yield* clearThreadDesignations(companyThread);
           expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
           // A thread that went inactive without the cleaner: the next read finds out.
-          yield* selection({ ...company, action: "set", threadId: mine });
-          w.gone.add(mine);
+          yield* selection({ ...company, action: "set", threadId: companyThread });
+          w.gone.add(companyThread);
           expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
         }),
         dir,
@@ -403,10 +431,10 @@ it.effect("A choice does not touch project orchestrators, and a main is never as
       Effect.gen(function* () {
         yield* choose(company, "declined");
         expect(yield* get(company)).toEqual({ ...empty, choice: "declined" });
-        yield* selection({ ...company, action: "set", threadId: mine });
+        yield* selection({ ...company, action: "set", threadId: companyThread });
         const refused = yield* Effect.flip(choose(company, "deferred"));
         expect(refused.message).toBe("You already have a main orchestrator for Guild.");
-        expect((yield* get(company)).main).toBe(mine);
+        expect((yield* get(company)).main).toBe(companyThread);
       }),
       dir,
     );
@@ -420,7 +448,7 @@ it.effect("pushes a retirement refresh despite saves to other workspaces and on 
     yield* w.run(
       Effect.scoped(
         Effect.gen(function* () {
-          yield* selection({ ...company, action: "set", threadId: mine });
+          yield* selection({ ...company, action: "set", threadId: companyThread });
           const pull = yield* Stream.toPull(subscribeDesignations(relayOrigin));
           const [initial] = yield* pull;
           yield* selection({ ...company, action: "set", threadId: null });
@@ -471,11 +499,11 @@ it.effect("Configure changes the model and tool level of the main thread", () =>
           selection({ ...company, action: "configure", model: codex }),
         );
         expect(none.message).toBe("Set up a main orchestrator for Guild first.");
-        yield* selection({ ...company, action: "set", threadId: mine });
+        yield* selection({ ...company, action: "set", threadId: companyThread });
         yield* selection({ ...company, action: "configure", model: codex, toolLevel: "none" });
-        expect(yield* levelFor(mine, toolkitSource)).toBe("none");
+        expect(yield* levelFor(companyThread, toolkitSource)).toBe("none");
         expect(w.commands).toMatchObject([
-          { type: "thread.model-selection.set", threadId: mine, modelSelection: codex },
+          { type: "thread.model-selection.set", threadId: companyThread, modelSelection: codex },
         ]);
       }),
       dir,

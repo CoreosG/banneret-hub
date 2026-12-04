@@ -149,8 +149,9 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
   this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
-- **Sidebar thread list:** an Enterprise workspace shows only its own projects' threads plus scratch threads; the
-  tabs mode does not change this [apps/web/src/banneret/useWorkspaceScopedThreads.ts:1-2].
+- **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine has a separate
+  No project heading when several machines have scratch homes [apps/web/src/banneret/useWorkspaceScopedThreads.ts]
+  [apps/web/src/banneret/sidebarProjectSnapshots.ts].
 - **Tabs bar:** above every page, inside the area right of the sidebar; it is the window title bar on desktop
   [apps/web/src/banneret/tabs/tabsFrame.css:1-10, 20-38]. Below 48 rem (768 px), when hidden, and on `/welcome` it is
   not drawn and the page lays out as in T3 (below 48 rem the switcher moves into the page header; see Workspace
@@ -205,8 +206,14 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - Always: New workspace…, Manage workspaces, Home [apps/web/src/banneret/WorkspaceSwitcher.tsx:213-228].
 - The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:109-113].
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].
-- Opening a thread of another workspace's project switches to that workspace; a scratch thread does not
-  [apps/web/src/banneret/workspaces.logic.ts:164-178].
+- Sidebar rows keep the current workspace. A direct link, a notification or a widened palette search can open a
+  thread in another workspace after confirmation. The confirmation names the workspace, and cancelling returns
+  to the previous route [apps/web/src/banneret/WorkspacesHost.tsx]. Chat content is visible only while its
+  thread belongs to the active workspace, including behind a modal. If the chat belongs elsewhere, the switcher
+  restores the selected workspace's last available route, or opens Home [apps/web/src/banneret/useWorkspaceThreadRoute.ts]
+  [apps/web/src/banneret/WorkspaceSwitcher.tsx].
+- A notification for a thread outside the active workspace uses generic text. An existing in-app toast also
+  updates when the workspace changes [apps/web/src/banneret/workspaceNotifications.ts].
 - Switching workspaces switches the company pages, because each Enterprise workspace has its own relay
   [apps/web/src/banneret/useEnterpriseFeed.ts:1-3].
 
@@ -245,15 +252,16 @@ workspace in the switcher's order, named after it; long names use the middle cut
 [apps/web/src/banneret/tabs/workspaceTabs.logic.ts:67-73].
 
 - The tabs are not stored. The selected tab is the active workspace (`banneret:active-workspace`). Clicking a tab
-  sets it as the switcher does; a switcher pick, or opening another workspace's thread, selects that tab
+  sets it as the switcher does. Choosing a workspace in the switcher or confirming a switch selects its tab
   [apps/web/src/banneret/tabs/WorkspaceTabsBar.tsx:56-88].
 - Each workspace keeps the last chat or company page (with its search) shown in it, recorded in both modes. A
-  thread or draft belongs to its project's workspace. Scratch chats belong to the active one. Company pages,
+  thread or draft belongs to its own workspace, including No project. Company pages,
   channels and linked threads belong to the active one only when it has a relay
   [apps/web/src/banneret/tabs/WorkspaceTabsFollower.tsx:28-101].
-- A tab click returns to that route. A switcher pick leaves the view as it is and saves nothing: a company page or
-  scratch chat is saved only for the workspace chosen when its address came up, and the one found at start waits
-  for the next address.
+- A tab click returns to that route. A switcher pick also restores it when a chat belongs elsewhere and falls back
+  to Home when needed. A company page is
+  saved only for the workspace chosen when its address came up, and the one found at start waits for the next
+  address.
 
 | State                               | Kept   | Set by                                                                   | Reset by                                                                |
 | ----------------------------------- | ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |

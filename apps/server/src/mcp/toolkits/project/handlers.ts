@@ -1,4 +1,8 @@
 import {
+  scratchWorkspaceForMcpLaunch,
+  withScratchWorkspace,
+} from "../../../banneret/scratchCreation.ts";
+import {
   CommandId,
   MessageId,
   type ModelSelection,
@@ -469,6 +473,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
+        const scratchWorkspace = yield* scratchWorkspaceForMcpLaunch(
+          caller,
+          scope.environmentId,
+          projectId,
+        ).pipe(Effect.mapError(unavailable));
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
@@ -501,6 +510,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? {}
             : { workflowRun: input.workflowRun }),
         }).pipe(
+          withScratchWorkspace(scratchWorkspace),
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {
               return new OrchestratorMcpFailure({

@@ -142,7 +142,7 @@ __setClientSettingsForTests({
   ...DEFAULT_CLIENT_SETTINGS,
   onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
 });
-setActiveWorkspace(null);
+setActiveWorkspace(APP.id);
 useWorkspacesStore.setState({ byEnvironment: {}, local: [] });
 
 /** An unsent chat with text, which the sidebar lists. */
@@ -208,6 +208,14 @@ async function go(to: string) {
   );
 }
 
+async function confirmWorkspaceSwitch(name: string) {
+  const prompt = page.getByRole("alertdialog", {
+    name: `This thread is in ${name}. Switch workspace?`,
+  });
+  await expect.element(prompt).toBeVisible();
+  await prompt.getByRole("button", { name: "Confirm" }).click();
+}
+
 /** Clicks a tab and waits for its workspace and `to`. */
 async function selectTab(name: string, to: string | RegExp) {
   await userEvent.click(tabNamed(name));
@@ -264,13 +272,15 @@ describe("Tabs show", () => {
   });
 
   it("switches to Workspaces with Personal and the companies, moving nothing", async () => {
-    // Opening a company's thread shows its workspace, in Chats mode too.
+    // Crossing workspaces from an open chat asks first in Chats mode too.
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
     await userEvent.dblClick(tabNamed(THREAD.title));
     await go(apiDraft);
+    await confirmWorkspaceSwitch("Personal");
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBeNull());
     await userEvent.dblClick(tabs().at(-1)!);
     await go(threadPath(THREAD.id));
+    await confirmWorkspaceSwitch("Banneret App");
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
     const before = useTabsStore.getState();
 
@@ -341,10 +351,12 @@ describe("Workspaces tabs", () => {
     expect(lastRoute(null)).toBe(apiDraft);
   });
 
-  it("move to another company's tab with its thread, leaving Personal's last chat", async () => {
+  it("asks before switching to another company and keeps Personal's last chat", async () => {
     await selectTab("Personal", apiDraft);
     const webDraft = draftIn("web");
     await go(webDraft);
+    expect(activeTitle()).toBe("Personal");
+    await confirmWorkspaceSwitch("OSS Project");
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
     await vi.waitFor(() => expect(lastRoute(OSS.id)).toBe(webDraft));
     expect(lastRoute(null)).toBe(apiDraft);
@@ -458,6 +470,9 @@ describe("Workspaces tabs", () => {
     );
     await selectTab("Personal", apiDraft);
     await selectTab("Banneret App", threadPath(SETTLED.id));
+    await expect
+      .element(page.getByText(`Answer 0 for ${SETTLED.id}.`, { exact: true }))
+      .toBeVisible();
   });
 
   it("open Today when the last chat was archived", async () => {
@@ -515,7 +530,7 @@ describe("Workspaces tabs", () => {
     };
     await act(() => useWorkspacesStore.setState({ local: [empty] }));
     try {
-      // No project of its own: a No project draft, which every workspace shows.
+      // A workspace without projects starts its own No project draft.
       await selectTab("Side work", /^\/draft\//);
       const session = useComposerDraftStore
         .getState()
@@ -571,7 +586,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("keep the page under a tab click still deciding from taking input", async () => {
-    await go(apiDraft);
+    await selectTab("Personal", apiDraft);
     const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
     expect(body().inert).toBe(false);
     await act(() => useWorkspaceTabsStore.setState({ selecting: 1 }));
@@ -640,6 +655,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("put the cursor in the composer when a tab click lands on a chat", async () => {
+    await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
     await selectTab("Personal", apiDraft);
@@ -655,6 +671,7 @@ describe("Workspaces tabs", () => {
 
   // Keep last: it also leaves this browser storage as the next test file expects it.
   it("leaves the chats tabs when switched back to Chats", async () => {
+    await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await chooseTabsShow("Chats");
     await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());
@@ -667,6 +684,7 @@ describe("Workspaces tabs", () => {
 
 /** Drops every unsent chat. */
 async function discardDrafts() {
+  await act(() => setActiveWorkspace(APP.id));
   await go(threadPath(THREAD.id));
   await act(() => {
     const store = useComposerDraftStore.getState();
@@ -704,6 +722,7 @@ function ownTabs(): AsyncDisposable {
 async function workspacesFixture(extra: ReadonlyArray<BanneretWorkspace> = []) {
   const own = ownTabs();
   try {
+    await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await forgetTabs();
     await act(() => useWorkspacesStore.setState({ local: extra }));
@@ -776,6 +795,7 @@ async function appearanceSettings(): Promise<AsyncDisposable> {
   await go("/settings/appearance");
   return {
     async [Symbol.asyncDispose]() {
+      await act(() => setActiveWorkspace(APP.id));
       await go(threadPath(THREAD.id));
       await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     },

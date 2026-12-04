@@ -413,8 +413,8 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
-        redactToolActivity.events(events),
+      return redactToolActivity.normalizeEvents(
+        events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions
@@ -424,7 +424,6 @@ const layerBase: Layer.Layer<
                 )
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
-        { concurrency: 1 },
       );
     };
 

@@ -3,13 +3,14 @@ import {
   ProjectId,
   type BanneretWorkspace,
   type RepositoryIdentity,
+  ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Project } from "../types";
 import {
   assignProjects,
-  autoSwitchTarget,
+  workspaceSwitchTarget,
   deleteWorkspace,
   filterProjectsForWorkspace,
   filterThreadsForWorkspace,
@@ -87,17 +88,34 @@ describe("filterThreadsForWorkspace", () => {
     thread("a", "alpha"),
     thread("b", "beta"),
     thread("s", "scratch"),
+    thread("company", "scratch"),
     thread("n", "not-loaded-yet"),
   ];
   const client = workspace({ projectKeys: [workspaceProjectKey(beta)] });
 
-  it("lists only the active workspace's threads, plus scratch and not-yet-loaded ones", () => {
+  it("isolates both workspaces inside a shared No project home", () => {
     const ids = (activeId: string | null) =>
-      filterThreadsForWorkspace(threads, [alpha, beta, scratch], [client], activeId).map(
-        (entry) => entry.id,
-      );
+      filterThreadsForWorkspace(threads, [alpha, beta, scratch], [client], activeId, {
+        local: { [ThreadId.make("company")]: "w1" },
+      }).map((entry) => entry.id);
     expect(ids(null)).toEqual(["a", "s", "n"]);
-    expect(ids("w1")).toEqual(["b", "s", "n"]);
+    expect(ids("w1")).toEqual(["b", "company", "n"]);
+  });
+
+  it("keeps a company thread out of Personal while the workspace copy loads", () => {
+    const personal = thread("personal", "scratch");
+    const company = { ...thread("company", "scratch"), source: { scratchWorkspaceId: "w1" } };
+    expect(filterThreadsForWorkspace([personal, company], [scratch], [], null)).toEqual([personal]);
+    expect(
+      filterThreadsForWorkspace(
+        [personal, company],
+        [scratch],
+        [],
+        null,
+        {},
+        { [EnvironmentId.make("local")]: [] },
+      ),
+    ).toEqual([personal, company]);
   });
 
   it("leaves the list untouched without workspaces", () => {
@@ -193,23 +211,14 @@ describe("assignProjects and deleteWorkspace", () => {
   });
 });
 
-describe("autoSwitchTarget", () => {
-  const site = project("site", { repo: "github.com/acme/site" });
-  const client = workspace({ projectKeys: [workspaceProjectKey(site)] });
-  it.each([
-    { label: "into the thread's workspace", p: site, active: null, expected: { switchTo: "w1" } },
-    { label: "already there", p: site, active: "w1", expected: null },
-    { label: "back to Personal", p: project("notes"), active: "w1", expected: { switchTo: null } },
-    {
-      label: "never for a thread without a project",
-      p: project("s", { scratch: true }),
-      active: "w1",
-      expected: null,
-    },
-  ])("$label", ({ p, active, expected }) => {
-    expect(autoSwitchTarget({ project: p, workspaces: [client], activeId: active })).toEqual(
-      expected,
-    );
+describe("workspaceSwitchTarget", () => {
+  const company = workspace({ name: "Company" });
+  it("only asks to switch when a thread belongs to a different workspace", () => {
+    const target = (targetId: string | null, activeId: string | null) =>
+      workspaceSwitchTarget({ targetId, activeId, workspaces: [company] });
+    expect(target("w1", null)).toEqual({ id: "w1", name: "Company" });
+    expect(target(null, "w1")).toEqual({ id: null, name: "Personal" });
+    expect(target("w1", "w1")).toBeNull();
   });
 });
 

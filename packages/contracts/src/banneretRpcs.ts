@@ -6,7 +6,11 @@ import {
   WsWorkspaceFilesMoveRpc,
 } from "./workspaceFiles.ts";
 import { WsBanneretPortsListRpc } from "./banneretPorts.ts";
-import { WsBanneretWorkspacesListRpc, WsBanneretWorkspacesPutRpc } from "./banneretWorkspaces.ts";
+import {
+  WsBanneretWorkspacesListRpc,
+  WsBanneretWorkspacesPutRpc,
+  WsScratchOwnersRpc,
+} from "./banneretWorkspaces.ts";
 import { BANNERET_RELAY_RPCS } from "./banneretRelay.ts";
 import { pauseRpcs } from "./banneretPause.ts";
 import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
@@ -25,6 +29,7 @@ export const banneretRpcs = [
   WsBanneretPortsListRpc,
   WsBanneretWorkspacesListRpc,
   WsBanneretWorkspacesPutRpc,
+  WsScratchOwnersRpc,
   ...BANNERET_RELAY_RPCS,
   ...pauseRpcs,
   ...banneretFeatureRpcs,

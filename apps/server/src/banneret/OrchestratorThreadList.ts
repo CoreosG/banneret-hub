@@ -1,3 +1,4 @@
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,8 @@ import * as Orchestrators from "../mcp/OrchestratorMcpService.ts";
 import { Features } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import * as Workspaces from "./Workspaces.ts";
+
+export { scopedThreads } from "./agentWorkspaceThreads.ts";
 
 // Peer forwarding uses the same thread list as a local caller.
 export const layer = Layer.effect(
@@ -28,7 +31,9 @@ export const layer = Layer.effect(
     return {
       ...upstream,
       listThreads: Effect.fn(function* (scope, input) {
-        const page = yield* upstream.listThreads(scope, input);
+        const page = yield* upstream
+          .listThreads(scope, input)
+          .pipe(Effect.provideService(McpInvocationContext, scope));
         const markers = yield* Effect.gen(function* () {
           const all = yield* readDesignations;
           const { workspaces } = yield* Workspaces.list();
