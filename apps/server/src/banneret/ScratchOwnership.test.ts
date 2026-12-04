@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import {
   AuthEnvironmentMaintainScope,
+  BANNERET_WORKSPACES_WS_METHODS,
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
@@ -17,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
@@ -31,7 +33,11 @@ import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { authorizeScratchLaunch, flaggedScratch, makeScratchCreation } from "./scratchCreation.ts";
-import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
+import {
+  readScratchOwners,
+  recordScratchOwner,
+  scratchOwnershipRpcHandlers,
+} from "./ScratchOwnership.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { put, workspacesFilePath } from "./Workspaces.ts";
 
@@ -67,6 +73,29 @@ const writeOwnersFile = (contents: string) =>
     yield* fs.writeFileString(path.join(dir, "scratch-owners.json"), contents);
     return path.join(dir, "scratch-owners.json");
   });
+
+it.effect(
+  "an empty ownership file is Personal for every No project thread, like a missing one",
+  () =>
+    Effect.gen(function* () {
+      yield* writeOwnersFile("");
+      expect(yield* readScratchOwners).toEqual({});
+      yield* recordScratchOwner(companyThread, company.id);
+      expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "tells clients an unreadable ownership file is unreadable instead of ending the stream",
+  () =>
+    Effect.gen(function* () {
+      yield* writeOwnersFile("{broken");
+      const first = yield* Stream.runHead(
+        scratchOwnershipRpcHandlers[BANNERET_WORKSPACES_WS_METHODS.scratchOwners](),
+      );
+      expect(first).toEqual(Option.some({ unreadable: true }));
+    }).pipe(Effect.provide(testLayer)),
+);
 
 it.effect("keeps scratch ownership unknown until its unreadable file is repaired", () =>
   Effect.gen(function* () {

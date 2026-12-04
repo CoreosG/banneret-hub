@@ -64,7 +64,7 @@ import {
   loadEnvironmentWorkspaces,
   saveWorkspaces,
   setActiveWorkspace,
-  useWorkspaces,
+  useAllWorkspaces,
 } from "./workspacesStore";
 
 const MACHINE_KINDS: ReadonlyArray<{ readonly kind: BanneretMachineKind; readonly label: string }> =
@@ -409,7 +409,7 @@ function ProjectStep(props: {
   readonly view: BanneretEnrolmentView;
   readonly onClose: () => void;
 }) {
-  const workspaces = useWorkspaces();
+  const workspaces = useAllWorkspaces();
   const groups = usePickableProjectGroups();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const [matched, setMatched] = useState<ReadonlySet<string> | null>(null);
@@ -521,7 +521,7 @@ function RevokedStep(props: {
   readonly onClose: () => void;
 }) {
   const keepWorkspace = useJoinedElsewhere(props.target.environmentId, props.target.relayOrigin);
-  const workspaces = useWorkspaces();
+  const workspaces = useAllWorkspaces();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const remove = () => {
     if (workspace !== null) {
@@ -602,7 +602,7 @@ export function EnterpriseWizard(props: {
   const environmentId = selected !== null && connected.includes(selected) ? selected : null;
   const labelOf = (id: EnvironmentId) =>
     identities.find((entry) => entry.environmentId === id)?.label ?? id;
-  const workspaces = useWorkspaces();
+  const workspaces = useAllWorkspaces();
   // The relay this wizard follows: none until the address is checked, so a new join never lands on
   // a company this machine joined before.
   const [origin, setOrigin] = useState<string | undefined>(props.initialOrigin);

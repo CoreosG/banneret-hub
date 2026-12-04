@@ -9,11 +9,14 @@ import {
   type BanneretWorkspace,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { create } from "zustand";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useEnrolmentStore } from "./enrolmentStore";
 import {
+  joinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
   type ActiveWorkspaceId,
@@ -32,30 +35,44 @@ const putCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 // An environment that never answers must not hold the switcher up.
 const RPC_TIMEOUT_MS = 10_000;
+const LIST_RETRIES = 3;
+/** A machine whose server has no workspaces method: it answers, with no workspaces. */
+export const UNSUPPORTED = "unsupported";
 
-async function settle<T>(run: Promise<{ _tag: string; value?: T }>): Promise<T | null> {
+const unsupported = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause);
+  const message = typeof error === "object" && error !== null && "message" in error;
+  return String(message ? error.message : error).includes("Unknown request tag");
+};
+
+async function settle<T>(
+  run: Promise<{ _tag: string; value?: T; cause?: Cause.Cause<unknown> }>,
+): Promise<T | typeof UNSUPPORTED | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), RPC_TIMEOUT_MS);
   });
   try {
     const result = await Promise.race([run.catch(() => null), timeout]);
-    return result !== null && result._tag === "Success" ? (result.value as T) : null;
+    if (result === null) return null;
+    if (result._tag === "Success") return result.value as T;
+    return result.cause && unsupported(result.cause) ? UNSUPPORTED : null;
   } finally {
     clearTimeout(timer);
   }
 }
 
+type Listed = { readonly workspaces: ReadonlyArray<BanneretWorkspace> };
 export const workspacesRpc = {
-  /** null when the environment cannot answer. */
+  /** null when the environment cannot answer in time. */
   list: (environmentId: EnvironmentId) =>
-    settle<{ readonly workspaces: ReadonlyArray<BanneretWorkspace> }>(
-      runAtomCommand(appAtomRegistry, listCommand, { environmentId, input: {} }),
-    ),
-  put: (environmentId: EnvironmentId, workspaces: ReadonlyArray<BanneretWorkspace>) =>
-    settle<{ readonly workspaces: ReadonlyArray<BanneretWorkspace> }>(
+    settle<Listed>(runAtomCommand(appAtomRegistry, listCommand, { environmentId, input: {} })),
+  put: async (environmentId: EnvironmentId, workspaces: ReadonlyArray<BanneretWorkspace>) => {
+    const stored = await settle<Listed>(
       runAtomCommand(appAtomRegistry, putCommand, { environmentId, input: { workspaces } }),
-    ),
+    );
+    return stored === UNSUPPORTED ? null : stored;
+  },
 };
 
 const ACTIVE_KEY = "banneret:active-workspace";
@@ -121,14 +138,32 @@ function allCopies(state: WorkspacesState) {
   return [state.local, ...Object.values(state.byEnvironment)];
 }
 
-/** The live workspaces, merged across environments. */
-export function useWorkspaces(): BanneretWorkspace[] {
+/** Every live entry, merged across environments, including Enterprise ones never joined. */
+export function useAllWorkspaces(): BanneretWorkspace[] {
   const byEnvironment = useWorkspacesStore((state) => state.byEnvironment);
   const local = useWorkspacesStore((state) => state.local);
   return resolveWorkspaces(local, ...Object.values(byEnvironment));
 }
 
-/** Whether this environment has answered with its workspaces; a failed or timed-out read does not count. */
+/** The workspaces the person is in, merged across environments: what every scope reads. */
+export function useWorkspaces(): BanneretWorkspace[] {
+  return joinedWorkspaces(
+    useAllWorkspaces(),
+    useEnrolmentStore((state) => state.views),
+    useWorkspacesStore((state) => state.byEnvironment),
+  );
+}
+
+/** {@link useWorkspaces} outside React. */
+export function currentWorkspaces(state = useWorkspacesStore.getState()): BanneretWorkspace[] {
+  return joinedWorkspaces(
+    resolveWorkspaces(state.local, ...Object.values(state.byEnvironment)),
+    useEnrolmentStore.getState().views,
+    state.byEnvironment,
+  );
+}
+
+/** Whether this environment's workspaces have settled: an answer, or an empty list after a timeout. */
 export function useWorkspacesLoaded(environmentId: EnvironmentId | null): boolean {
   return useWorkspacesStore((state) =>
     environmentId === null ? false : Object.hasOwn(state.byEnvironment, environmentId),
@@ -144,11 +179,20 @@ function storeEnvironmentCopy(
   }));
 }
 
-/** Reads one environment's copy, then sends it whatever it is missing. */
-export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId) {
+/**
+ * Reads one environment's copy, then sends it whatever it is missing. A machine without the method
+ * has no workspaces. No answer keeps the last copy, or settles on none so its threads still show,
+ * and asks again a few times.
+ */
+export async function loadEnvironmentWorkspaces(environmentId: EnvironmentId, attempt = 0) {
   const listed = await workspacesRpc.list(environmentId);
-  // No answer keeps the last copy, or none: its threads wait rather than fall into Personal.
-  if (listed === null) return;
+  if (listed === null || listed === UNSUPPORTED) {
+    if (!Object.hasOwn(useWorkspacesStore.getState().byEnvironment, environmentId))
+      storeEnvironmentCopy(environmentId, []);
+    if (listed === null && attempt < LIST_RETRIES)
+      setTimeout(() => void loadEnvironmentWorkspaces(environmentId, attempt + 1), RPC_TIMEOUT_MS);
+    return;
+  }
   storeEnvironmentCopy(environmentId, listed.workspaces);
   const merged = mergeBanneretWorkspaces(...allCopies(useWorkspacesStore.getState()));
   const stale = staleOnEnvironment(merged, listed.workspaces);

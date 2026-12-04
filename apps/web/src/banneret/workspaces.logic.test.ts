@@ -15,6 +15,7 @@ import {
   deleteWorkspace,
   filterProjectsForWorkspace,
   filterThreadsForWorkspace,
+  joinedWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
   resolveWorkspaces,
@@ -142,7 +143,8 @@ describe("filterThreadsForWorkspace", () => {
       filterThreadsForWorkspace(threads, [alpha, beta, scratch], [client], activeId, {
         local: { [ThreadId.make("company")]: "w1" },
       }).map((entry) => entry.id);
-    expect(ids(null)).toEqual(["a", "s"]);
+    // "n"'s project has not loaded: it shows in Personal until it does.
+    expect(ids(null)).toEqual(["a", "s", "n"]);
     expect(ids("w1")).toEqual(["b", "company"]);
   });
 
@@ -192,7 +194,7 @@ describe("filterThreadsForWorkspace", () => {
     ).toEqual([moved]);
   });
 
-  it("lists a new company thread only in its workspace until its ownership arrives", () => {
+  it("lists a new company thread only in its workspace; an unlisted owner is Personal", () => {
     const owners = { local: {} };
     const company = { ...thread("new", "scratch"), source: { scratchWorkspaceId: client.id } };
     const unknown = { ...thread("unknown", "scratch"), source: {} };
@@ -205,27 +207,99 @@ describe("filterThreadsForWorkspace", () => {
         activeId,
         owners,
       );
-    expect(listed(null)).toEqual([personal]);
+    expect(listed(null)).toEqual([unknown, personal]);
     expect(listed(client.id)).toEqual([company]);
   });
 
-  it("holds a No project thread of no known owner until its machine's workspaces load", () => {
+  it("shows a No project thread of no known owner in Personal while its machine's workspaces load", () => {
     const unknown = { ...thread("unknown", "scratch"), source: {} };
     expect(filterThreadsForWorkspace([unknown, threads[0]!], [alpha, scratch], [], null)).toEqual([
+      unknown,
       threads[0],
     ]);
-    expect(
-      filterThreadsForWorkspace(
-        [unknown],
-        [scratch],
-        [],
-        null,
-        {},
-        {
-          [EnvironmentId.make("local")]: [],
-        },
+  });
+
+  describe("a Mac with deleted workspaces and one Enterprise entry it never joined", () => {
+    const local = EnvironmentId.make("local");
+    const enterprise = workspace({
+      id: "ent-0123456789abcdef",
+      name: "Company",
+      kind: "enterprise",
+      relay: { origin: "https://relay.example", displayName: "Company" },
+      projectKeys: ["alpha", "beta", "repo:c", "repo:d", "repo:e", "repo:f"].map((key) =>
+        key.startsWith("repo:") ? key : workspaceProjectKey(project(key)),
       ),
-    ).toEqual([unknown]);
+    });
+    const file = [
+      ...Array.from({ length: 8 }, (_, index) =>
+        workspace({ id: `solo-${index}`, name: `Old ${index}`, deleted: true }),
+      ),
+      enterprise,
+    ];
+    const noProject = (hint: string | null | undefined) => ({
+      ...thread(`np-${String(hint)}`, "scratch"),
+      source: hint === undefined ? {} : { scratchWorkspaceId: hint },
+    });
+    const personalNoProject = [noProject(null), noProject(undefined)];
+    const cases = [
+      { name: "list and ownership loaded", owners: { local: {} }, loaded: { [local]: file } },
+      { name: "ownership never arrived", owners: {}, loaded: { [local]: file } },
+      { name: "workspace list never answered", owners: { local: {} }, loaded: {} },
+      { name: "neither arrived", owners: {}, loaded: {} },
+    ];
+    it.each(cases)("shows its own No project threads in Personal: $name", ({ owners, loaded }) => {
+      const workspaces = joinedWorkspaces(resolveWorkspaces(file), { [local]: [] });
+      expect(workspaces).toEqual([]);
+      for (const activeId of [null, enterprise.id, "solo-3"]) {
+        expect(
+          filterThreadsForWorkspace(
+            [...personalNoProject, thread("a", "alpha"), thread("gone", "not-loaded")],
+            [alpha, beta, scratch],
+            workspaces,
+            activeId,
+            owners,
+            loaded,
+          ).map((entry) => entry.id),
+        ).toEqual(["np-null", "np-undefined", "a", "gone"]);
+      }
+    });
+
+    it("still scopes by the entry while it counts, and keeps No project threads visible", () => {
+      const workspaces = resolveWorkspaces(file);
+      expect(workspaces.map((entry) => entry.id)).toEqual([enterprise.id]);
+      const listed = (activeId: string | null, owners = {}, loaded = {}) =>
+        filterThreadsForWorkspace(
+          [...personalNoProject, thread("a", "alpha"), thread("gone", "not-loaded")],
+          [alpha, beta, scratch],
+          workspaces,
+          activeId,
+          owners,
+          loaded,
+        ).map((entry) => entry.id);
+      expect(listed(null)).toEqual(["np-null", "np-undefined", "gone"]);
+      expect(listed(null, { local: {} }, { [local]: file })).toEqual([
+        "np-null",
+        "np-undefined",
+        "gone",
+      ]);
+      expect(listed(enterprise.id)).toEqual(["a"]);
+    });
+
+    it("counts the entry once a machine starts a sign-in, or before any enrolment is read", () => {
+      const all = resolveWorkspaces(file);
+      const view = (state: string) => ({ workspaceId: enterprise.id, state });
+      expect(joinedWorkspaces(all, {})).toEqual(all);
+      expect(joinedWorkspaces(all, { [local]: [view("none")] })).toEqual([]);
+      expect(joinedWorkspaces(all, { [local]: [view("revoked")], other: [] })).toEqual(all);
+      expect(joinedWorkspaces(all, { [local]: [], other: [view("configured")] })).toEqual(all);
+      // A machine whose copy holds the entry and whose enrolments are not read yet keeps it.
+      const remote = EnvironmentId.make("remote");
+      const copies = { [local]: file, [remote]: [enterprise] };
+      expect(joinedWorkspaces(all, { [local]: [] }, copies)).toEqual(all);
+      expect(joinedWorkspaces(all, { [local]: [], [remote]: [] }, copies)).toEqual([]);
+      const solo = workspace({ id: "solo" });
+      expect(joinedWorkspaces([solo, ...all], { [local]: [] })).toEqual([solo]);
+    });
   });
 
   it("leaves the list untouched without workspaces", () => {

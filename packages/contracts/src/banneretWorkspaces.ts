@@ -172,9 +172,11 @@ export function mergeBanneretWorkspaces(
 export const ScratchOwners = Schema.Record(ThreadId, Schema.String);
 export type ScratchOwners = typeof ScratchOwners.Type;
 
+/** The machine's ownership store cannot be read: its No project threads show in Personal. */
+export const ScratchOwnersUnreadable = Schema.Struct({ unreadable: Schema.Literal(true) });
 export const WsScratchOwnersRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratchOwners, {
   payload: Schema.Struct({}),
-  success: ScratchOwners,
+  success: Schema.Union([ScratchOwnersUnreadable, ScratchOwners]),
   error: EnvironmentAuthorizationError,
   stream: true,
 });

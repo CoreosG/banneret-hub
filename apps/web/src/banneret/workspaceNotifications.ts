@@ -1,29 +1,20 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { readProject } from "../state/entities";
 import { useScratchOwners } from "./scratchOwnership";
-import {
-  effectiveWorkspaceId,
-  isWorkspaceScratch,
-  resolveWorkspaces,
-  workspaceIdForThread,
-} from "./workspaces.logic";
-import { useWorkspacesStore } from "./workspacesStore";
+import { effectiveWorkspaceId, workspaceIdForThread } from "./workspaces.logic";
+import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 const describeNotification = (
   thread: EnvironmentThreadShell,
   completion: boolean,
-  { activeId, byEnvironment, local }: ReturnType<typeof useWorkspacesStore.getState>,
+  state: ReturnType<typeof useWorkspacesStore.getState>,
   owners: ReturnType<typeof useScratchOwners.getState>["byEnvironment"],
 ) => {
-  const workspaces = resolveWorkspaces(local, ...Object.values(byEnvironment));
+  const workspaces = currentWorkspaces(state);
   const project = readProject({ environmentId: thread.environmentId, projectId: thread.projectId });
-  const ready = Object.hasOwn(byEnvironment, thread.environmentId);
   if (
-    project &&
-    ready &&
-    (!isWorkspaceScratch(project) || Object.hasOwn(owners, thread.environmentId)) &&
-    workspaceIdForThread(thread, project, workspaces, owners) ===
-      effectiveWorkspaceId(activeId, workspaces)
+    (project ? workspaceIdForThread(thread, project, workspaces, owners) : null) ===
+    effectiveWorkspaceId(state.activeId, workspaces)
   )
     return thread.title;
   return completion

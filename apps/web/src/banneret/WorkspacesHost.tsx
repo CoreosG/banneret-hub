@@ -24,6 +24,7 @@ import {
 import {
   loadEnvironmentWorkspaces,
   setActiveWorkspace,
+  useAllWorkspaces,
   useWorkspaces,
   useWorkspacesLoaded,
   useWorkspacesStore,
@@ -67,18 +68,15 @@ export function useWorkspaceRouteDecision(routed: RouteProject | null) {
   const owners = useScratchOwners((state) => state.byEnvironment);
   const draftOwner = scratchDraftOwner(routed?.draftKey);
   let targetId: string | null | undefined;
+  // The machine's workspace list always settles, so this wait is bounded. Ownership or a project
+  // shell that has not arrived opens the thread in Personal: the pane never stays blank.
   if (routed && workspacesLoaded) {
-    if (workspaces.length === 0) {
-      // A settled chat can load before its project shell. With only Personal there is no ambiguity.
+    if (workspaces.length === 0 || !project) {
       targetId = null;
-    } else if (project) {
-      if (!isWorkspaceScratch(project)) {
-        targetId = workspaceIdForThread(routed, project, workspaces, owners);
-      } else if (draftOwner !== undefined) {
-        targetId = effectiveWorkspaceId(draftOwner, workspaces);
-      } else if (Object.hasOwn(owners, routed.environmentId)) {
-        targetId = workspaceIdForThread(routed, project, workspaces, owners);
-      }
+    } else if (isWorkspaceScratch(project) && draftOwner !== undefined) {
+      targetId = effectiveWorkspaceId(draftOwner, workspaces);
+    } else {
+      targetId = workspaceIdForThread(routed, project, workspaces, owners);
     }
   }
   const decision =
@@ -154,7 +152,8 @@ function useEnrolmentPolling() {
   const wizardOpen = dialog?.kind === "enterprise";
   const selected = (wizardOpen ? dialog.environmentId : undefined) ?? primary;
   const environmentId = selected !== null && connected.includes(selected) ? selected : null;
-  const hasEnterprise = useWorkspaces().some((workspace) => workspace.relay !== undefined);
+  // Every entry, joined or not: reading enrolments is how an entry becomes joined.
+  const hasEnterprise = useAllWorkspaces().some((workspace) => workspace.relay !== undefined);
   const others = connected.filter((id) => id !== environmentId).join("\u0000");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the server's enrolment, which changes on the relay's schedule
   useEffect(() => {

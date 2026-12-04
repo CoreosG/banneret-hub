@@ -41,6 +41,7 @@ import { effectiveWorkspaceId } from "./workspaces.logic";
 import { selectWorkspaceTab } from "./tabs/workspaceTabsActions";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useThreadTargetProject } from "./useRouteProject";
+import { useScratchOwners } from "./scratchOwnership";
 import { useWorkspaceRouteDecision } from "./WorkspacesHost";
 import {
   openWorkspaceDialog,
@@ -104,6 +105,7 @@ export function WorkspaceSwitcher(props: {
     ? team?.people.find((p) => p.login === enrolment?.me?.login)
     : undefined;
   const pending = pendingJoins(views, workspaces);
+  const ownershipUnreadable = useScratchOwners((state) => Object.keys(state.unreadable).length > 0);
 
   return (
     <>
@@ -191,6 +193,12 @@ export function WorkspaceSwitcher(props: {
           {pending.map((view) => (
             <PendingJoinItem key={view.relayOrigin} view={view} />
           ))}
+          {ownershipUnreadable && (
+            <MenuItem disabled>
+              No project ownership (banneret/scratch-owners.json) could not be read · Its threads
+              show in Personal and cannot move until it is repaired
+            </MenuItem>
+          )}
           {active?.relay !== undefined ? (
             <>
               <MenuSeparator />

@@ -65,6 +65,33 @@ export function workspaceIdForProject(
   return matches.size > 1 ? undefined : ([...matches][0] ?? PERSONAL_WORKSPACE_ID);
 }
 
+/**
+ * The workspaces the person is in. An Enterprise entry no machine has ever started a relay sign-in for
+ * scopes nothing. It counts until every machine whose copy holds it has had its enrolments read, so a
+ * joined company never drops out while its machine's answer is still on the way.
+ */
+export function joinedWorkspaces(
+  workspaces: BanneretWorkspace[],
+  enrolments: Readonly<Record<string, ReadonlyArray<{ workspaceId: string; state: string }>>>,
+  copies: EnvironmentWorkspaces = {},
+): BanneretWorkspace[] {
+  const read = Object.keys(enrolments);
+  if (read.length === 0) return workspaces;
+  const joined = new Set(
+    Object.values(enrolments)
+      .flat()
+      .flatMap((view) => (view.state === "none" ? [] : [view.workspaceId])),
+  );
+  const unread = Object.entries(copies).filter(([environmentId]) => !read.includes(environmentId));
+  const kept = workspaces.filter(
+    (workspace) =>
+      !workspace.relay ||
+      joined.has(workspace.id) ||
+      unread.some(([, copy]) => copy.some((entry) => entry.id === workspace.id && !entry.deleted)),
+  );
+  return kept.length === workspaces.length ? workspaces : kept;
+}
+
 /** An active id that no longer names a live workspace falls back to Personal. */
 export function effectiveWorkspaceId(
   activeId: ActiveWorkspaceId,
@@ -86,13 +113,13 @@ export const isWorkspaceScratch = (project: ScratchProject) =>
 
 /**
  * A scratch thread's workspace: the ownership map once it names the thread, else the shell's own hint.
- * The server records a named owner before it creates the thread, so a shell can arrive first; its
- * hint is null for Personal. Undefined is not known yet.
+ * The server records a named owner before it creates the thread, so a shell can arrive first.
+ * An owner nobody knows yet shows in Personal: the person's own UI never hides their thread.
  */
 const scratchOwnerOf = (thread: ScratchThread, owners: Readonly<Record<string, ScratchOwners>>) => {
   const owner =
     owners[thread.environmentId]?.[thread.id as ThreadId] ?? thread.source?.scratchWorkspaceId;
-  return owner === "personal" ? null : owner;
+  return owner === "personal" || owner === undefined ? null : owner;
 };
 
 export function workspaceIdForThread(
@@ -102,8 +129,7 @@ export function workspaceIdForThread(
   owners: Readonly<Record<string, ScratchOwners>>,
 ): ActiveWorkspaceId | undefined {
   if (!isWorkspaceScratch(project)) return workspaceIdForProject(project, workspaces);
-  const owner = scratchOwnerOf(thread, owners);
-  return owner === undefined ? undefined : effectiveWorkspaceId(owner, workspaces);
+  return effectiveWorkspaceId(scratchOwnerOf(thread, owners), workspaces);
 }
 
 /** Every workspace can start a thread at each machine's scratch project. */
@@ -135,22 +161,22 @@ export function filterThreadsForWorkspace<
   const byKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
+  // A thread named for a workspace its machine has not listed yet waits for that list, which always
+  // settles (an empty list on a timeout); every other thread shows.
   const available = threads.filter((thread) => {
     const owner = scratchOwnerOf(thread, owners);
-    if (owner === null || Object.hasOwn(loadedWorkspaces, thread.environmentId)) return true;
-    if (owner !== undefined) return workspaces.some((workspace) => workspace.id === owner);
-    // A No project thread of no known owner waits for its machine's workspaces.
-    const project = byKey.get(`${thread.environmentId}:${thread.projectId}`);
-    return project !== undefined && !isWorkspaceScratch(project);
+    return (
+      owner === null ||
+      Object.hasOwn(loadedWorkspaces, thread.environmentId) ||
+      workspaces.some((workspace) => workspace.id === owner)
+    );
   });
-  // Without workspaces everything is Personal; a thread named for an unloaded one is held above.
   if (workspaces.length === 0) return available.length === threads.length ? threads : available;
   const active = effectiveWorkspaceId(activeId, workspaces);
+  // A thread whose project has not loaded yet shows in Personal until it does.
   const visible = available.filter((thread) => {
     const project = byKey.get(`${thread.environmentId}:${thread.projectId}`);
-    if (!project) return false;
-    if (isWorkspaceScratch(project) && !Object.hasOwn(owners, thread.environmentId)) return false;
-    return workspaceIdForThread(thread, project, workspaces, owners) === active;
+    return (project ? workspaceIdForThread(thread, project, workspaces, owners) : null) === active;
   });
   return visible.length === threads.length ? threads : visible;
 }

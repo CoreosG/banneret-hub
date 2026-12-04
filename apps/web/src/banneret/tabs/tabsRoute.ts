@@ -8,8 +8,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { isAppModalPage } from "../../components/sidebar/mainAppLocation";
 import { readThreadShell } from "../../state/entities";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
-import { resolveWorkspaces } from "../workspaces.logic";
-import { useWorkspacesStore } from "../workspacesStore";
+import { currentWorkspaces, useWorkspacesStore } from "../workspacesStore";
 import {
   isPagePath,
   pageTitle,
@@ -137,10 +136,7 @@ function workspacePruner() {
   const listed = new Set<string>();
   const gone = new Set<string>();
   return () => {
-    const { local, byEnvironment } = useWorkspacesStore.getState();
-    const live = new Set(
-      resolveWorkspaces(local, ...Object.values(byEnvironment)).map((w) => w.id),
-    );
+    const live = new Set(currentWorkspaces().map((w) => w.id));
     for (const id of live) {
       listed.add(id);
       gone.delete(id);

@@ -28,14 +28,13 @@ import { relayKey, useEnrolmentStore } from "../enrolmentStore";
 import { offersSection } from "../relayFeed.logic";
 import { useRelayFeedStore } from "../relayFeedStore";
 import {
-  resolveWorkspaces,
   isWorkspaceScratch,
   workspaceIdForThread,
   workspaceIdForProject,
   type ActiveWorkspaceId,
 } from "../workspaces.logic";
 import { featureForPage, readFeature } from "../featuresStore";
-import { setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
+import { currentWorkspaces, setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
 import { toScopedRef } from "./tabActions";
 import { resumeChatTabs } from "./tabsRoute";
 import { tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
@@ -57,8 +56,7 @@ export interface TabMachines {
 const THREAD_READ_TIMEOUT_MS = 5_000;
 
 function liveWorkspaces(): BanneretWorkspace[] {
-  const { local, byEnvironment } = useWorkspacesStore.getState();
-  return resolveWorkspaces(local, ...Object.values(byEnvironment));
+  return currentWorkspaces();
 }
 
 /** Personal, or a workspace that has not been deleted. */

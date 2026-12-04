@@ -1164,7 +1164,8 @@ it.effect("refuses to move a No project thread while its ownership cannot be rea
         (yield* Workspaces.workspacesFilePath).replace(/workspaces\.json$/, "scratch-owners.json"),
         "{broken",
       );
-      const reason = "This session cannot move threads between those workspaces.";
+      const reason =
+        "This machine's workspace records (workspaces.json or scratch-owners.json) could not be read. Repair them before moving threads.";
       expect(yield* plan(destination("in-scratch"))).toMatchObject({ mode: "refused", reason });
       expect(yield* Effect.flip(move(destination("in-scratch")))).toHaveProperty("message", reason);
       expect(w.commands).toEqual([]);
@@ -1238,3 +1239,46 @@ it.effect("scratch promotion cannot move a named workspace's thread into Persona
     }),
   );
 });
+
+it.live(
+  "an agent's move to No project answers promptly on a machine with an Enterprise entry it never joined",
+  () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const deleted = Array.from({ length: 8 }, (_, index) => ({
+          id: `solo-${index}`,
+          name: `Old ${index}`,
+          kind: "solo" as const,
+          deleted: true,
+          projectKeys: [],
+          updatedAt: "2026-11-20T00:00:00Z",
+        }));
+        const neverJoined = {
+          id: "ent-1111111111111111",
+          name: "Never joined",
+          kind: "enterprise" as const,
+          updatedAt: "2026-11-21T00:00:00Z",
+          projectKeys: ["a", "b", "c", "d", "e", "f"].map((key) => `repo:example/${key}`),
+          relay: { origin: "https://never-joined.example", displayName: "Never joined" },
+        };
+        yield* fs.writeFileString(
+          yield* Workspaces.workspacesFilePath,
+          JSON.stringify({ workspaces: [...deleted, neverJoined] }),
+        );
+        const own = (caller: string) =>
+          moveHandler(id(caller), { action: "move", projectId: null }).pipe(
+            Effect.timeout("2 seconds"),
+            Effect.flip,
+          );
+        expect(yield* own("in-scratch")).toHaveProperty("message", "This thread is already there.");
+        expect(w.commands).toEqual([]);
+        yield* moveHandler(id("in-personal"), { action: "move", projectId: null }).pipe(
+          Effect.timeout("2 seconds"),
+        );
+        expect(w.threads.get("in-personal")?.projectId).toBe(scratch);
+      }),
+    );
+  },
+);
