@@ -4,6 +4,10 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ThreadId, EnvironmentId } from "@t3tools/contracts";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryAccess, unavailable } from "../memory/access.ts";
@@ -67,8 +71,20 @@ const companyCatalog = Schema.Struct({
 const advertised = Schema.is(
   Schema.Struct({ skills: Schema.Struct({ registry: Schema.Literal(true) }) }),
 );
+/** The skills this thread switches off: upstream's settings, project and thread switches. */
+const disabledSkills = Effect.fn("BanneretSkills.disabled")(function* (thread: ThreadId) {
+  const shell = yield* (yield* ThreadManagementService).getThreadShell(thread);
+  if (!shell) return [];
+  const settings = yield* (yield* ServerSettingsService).getSettings;
+  return applyThreadToolOverrides(
+    resolveProjectSettings(settings, shell.projectId).settings,
+    shell.toolOverrides,
+  ).disabledSkills;
+});
+
 /**
- * The skills a thread's agent sees. Stored skill notes follow the thread's Memory value like any note
+ * The skills a thread's agent sees. A skill the thread's tool switches turn off is left out, as the
+ * provider leaves out its own. Stored skill notes follow the thread's Memory value like any note
  * (docs/hub/map/memory.md#memory-scope): none under Off or This chat only. `person` is the person's
  * own screen, which sees the whole store.
  */
@@ -132,6 +148,10 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       stored.filter((s) => s.layer === "project"),
       stored.filter((s) => s.layer === "personal"),
     );
+    if (!options?.person) {
+      const disabled = yield* disabledSkills(thread);
+      for (const name of skills.keys()) if (isSkillDisabled(disabled, name)) skills.delete(name);
+    }
     /** Opens the store under the same scope the catalog was read with. */
     const open = <T>(run: Parameters<typeof access.open<T>>[0]) =>
       notes === undefined

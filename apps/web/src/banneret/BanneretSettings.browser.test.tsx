@@ -78,6 +78,8 @@ interface World {
   role?: MemoryRole;
   /** The server could not read the local settings file. */
   warning?: string;
+  /** The built-in tool rows the server sends for the thread; unset, every one. */
+  threadTools?: ReadonlyArray<string>;
 }
 
 const roles: ReadonlyArray<MemoryRole> = ["ordinary", "projectOrchestrator", "globalOrchestrator"];
@@ -141,11 +143,16 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
     };
   };
   const relay = row("relay", "Relay", "relay", "relay");
+  const sent = (id: string) => !forThread || !world.threadTools || world.threadTools.includes(id);
   return {
     rows: [
       relay,
-      ...TOOLS.map(([id, name]) => row(id, name, "banneret", "tool", false, relay.value)),
-      row("banneret_skill_delete", "Delete a skill", "banneret", "tool", true, relay.value),
+      ...TOOLS.filter(([id]) => sent(id)).map(([id, name]) =>
+        row(id, name, "banneret", "tool", false, relay.value),
+      ),
+      ...(sent("banneret_skill_delete")
+        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", true, relay.value)]
+        : []),
       row("tracker_issue_create", "Issue create", "plugin:tracker", "plugin"),
     ],
     groups: forThread
@@ -299,6 +306,28 @@ it("switches sections from the rail, with a dot on a section this thread changed
   await expect.element(plugin.getByRole("radio", { name: "Auto" })).not.toBeInTheDocument();
   await expect.element(plugin.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Tracker in this thread" })).toBeChecked();
+});
+
+it("lists only the tool rows the server sends for the thread", async () => {
+  using resources = new DisposableStack();
+  // A Personal No project chat whose agent is offered one built-in write tool.
+  const { app } = await start(resources, {
+    thread: {},
+    personal: {},
+    threadTools: ["banneret_lease_take"],
+  });
+  await using _app = app;
+  await userEvent.click(chip());
+  await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
+  await expect.element(page.getByRole("radiogroup", { name: "Take a task lease" })).toBeVisible();
+  const shown = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-banneret-group="banneret"] [data-banneret-setting]',
+    ),
+  ].map((element) => element.dataset.banneretSetting);
+  expect(shown).toEqual(["banneret_lease_take"]);
+  for (const [id] of TOOLS) if (id !== "banneret_lease_take") expect(row(id)).toBeNull();
+  expect(row("banneret_skill_delete")).toBeNull();
 });
 
 it("reopens on the section and scroll position the person left", async () => {

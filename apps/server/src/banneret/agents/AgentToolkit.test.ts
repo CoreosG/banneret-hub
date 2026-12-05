@@ -48,6 +48,8 @@ import {
   toolCapability,
   type ElsewhereOwners,
   BANNERET_POOL_TOOLS,
+  BANNERET_SETTINGS_WS_METHODS,
+  type BanneretSettingsState,
   PROVIDER_TASK_TOOLS,
   type BanneretBoardCard,
   type BanneretEnrolmentView,
@@ -148,6 +150,7 @@ import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
+import * as BanneretRpc from "../rpc.ts";
 import type { MemoryScope } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
@@ -822,6 +825,28 @@ describe("agent toolkit listing", () => {
       const turns = new Map<ThreadId, Effect.Effect<void>>();
       for (const scope of scopes.values())
         turns.set(scope.thread.threadId, yield* activity.begin(scope.thread.threadId));
+      /**
+       * Runs a settings call as a person's WebSocket session does: it sees only the host services
+       * `sessionServices` captured, as ws.ts builds it, so a service it misses falls back to its default.
+       */
+      const asPerson = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof local>>) =>
+        Effect.gen(function* () {
+          const session = yield* BanneretRpc.sessionServices.pipe(
+            Effect.provide(
+              ThreadSettings.offeredLayer.pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    local,
+                    enrolmentStub,
+                    feedStub,
+                    Layer.succeedContext(featureServices),
+                  ),
+                ),
+              ),
+            ),
+          );
+          return yield* effect.pipe(Effect.provide(Layer.merge(local, session)));
+        });
       const clock = options.clock ?? (yield* Clock.Clock);
       yield* HttpRouter.serve(
         serverLayer.pipe(Layer.provide(Layer.succeed(Activity.PreviewAgentActivity, activity))),
@@ -839,11 +864,20 @@ describe("agent toolkit listing", () => {
           ),
         ).pipe(Effect.provide(local)),
         setSetting: (thread: string, id: string, value: "auto" | "ask" | "off" | null) =>
-          personSettings["server.banneretSettingsSet"]({
-            target: { threadId: ThreadId.make(thread) },
-            id,
-            value,
-          }).pipe(Effect.provide(local)),
+          asPerson(
+            personSettings["server.banneretSettingsSet"]({
+              target: { threadId: ThreadId.make(thread) },
+              id,
+              value,
+            }),
+          ),
+        /** The settings feed a person's session reads for a thread, or Personal defaults (null). */
+        settingsFeed: (thread: string | null) =>
+          asPerson(
+            personSettings[BANNERET_SETTINGS_WS_METHODS.watch]({
+              target: thread === null ? null : { threadId: ThreadId.make(thread) },
+            }).pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
+          ),
         setPersonalDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("personal", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
@@ -1192,6 +1226,39 @@ describe("agent toolkit listing", () => {
       Effect.map((rows) => Option.getOrThrow(rows)[0]!),
       Effect.timeout("2 seconds"),
     );
+
+  it.live(
+    "the settings feed lists the built-in tools a Personal No project thread's agent is offered",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // The machine's workspaces.json also holds `ent-unjoined`: an Enterprise entry with a relay
+          // origin whose enrolment never started.
+          const { settingsFeed } = yield* serveAgents({});
+          const listed = (yield* (yield* (yield* mcpSessions)("scratch-solo")).tools).filter(
+            (name) => name !== "upstream_tool",
+          );
+          expect(listed).toEqual([
+            "banneret_orchestrator",
+            "banneret_skills_get",
+            "banneret_skills_list",
+            "banneret_thread_move",
+          ]);
+
+          const builtinRows = (feed: BanneretSettingsState) =>
+            feed.rows.filter((row) => row.group === toolkitSource);
+          // Personal defaults list every built-in tool that has a row.
+          const everyRow = builtinRows(yield* settingsFeed(null)).map((row) => row.id);
+          expect(everyRow.length).toBeGreaterThan(1);
+          const rows = builtinRows(yield* settingsFeed("scratch-solo"));
+          // The thread's rows are the tools its agent is offered that have a row, plus company locks.
+          expect(rows.filter((row) => row.source !== "lock").map((row) => row.id)).toEqual(
+            listed.filter((name) => everyRow.includes(name)),
+          );
+          expect(rows.map((row) => row.id)).toEqual(["banneret_orchestrator"]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
 
   it.live("a tool row on Auto runs without a card, Ask holds and Off refuses", () =>
     Effect.scoped(

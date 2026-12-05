@@ -48,8 +48,8 @@ import {
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { dispatchingTurn } from "../dispatchingTurns.ts";
 import * as AgentRelays from "../agents/AgentRelays.ts";
-import { toolOffered } from "../agents/mcp.ts";
-import { Features, toolFeatures, toolsFeatureEnabled } from "../Features.ts";
+import { toolFeatureAvailable, toolOffered } from "../agents/mcp.ts";
+import { Features } from "../Features.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
 import { pluginsForThread } from "./session.ts";
@@ -463,7 +463,7 @@ const rowFor = (
 const rowsFor = (
   context: Context,
   pluginGroups: ReadonlyArray<string>,
-  /** The built-in tools this thread is offered; undefined lists every one that exists. */
+  /** The built-in tools this thread is offered; undefined (Personal defaults) lists every one. */
   offered?: ReadonlySet<string>,
 ): SettingRow[] => {
   const relay = rowFor(context, relaySettingId, "relay", false);
@@ -519,13 +519,12 @@ const groupsFor = Effect.fn("ThreadSettings.groups")(function* (threadId: Thread
 const offeredBuiltins = Effect.fn("ThreadSettings.offered")(function* (threadId: ThreadId) {
   const env = yield* environment;
   if (env === null) return new Set<string>();
-  const relays = yield* AgentRelays.BanneretAgentRelays;
+  // The MCP listing's own two checks: who offers the tool, then the workspace's features.
   const available = Effect.fn("ThreadSettings.toolOffered")(function* (name: string) {
-    if (!(yield* toolOffered({ environmentId: env }, { threadId }, name, "tools/list")))
-      return false;
-    if (toolFeatures(name).length === 0) return true;
-    const { origin, workspaceId } = yield* relays.workspaceScope(threadId);
-    return yield* toolsFeatureEnabled(name, origin, workspaceId);
+    return (
+      (yield* toolOffered({ environmentId: env }, { threadId }, name, "tools/list")) &&
+      (yield* toolFeatureAvailable(threadId, name))
+    );
   });
   const names = [...builtinTools.keys()];
   const flags = yield* Effect.forEach(names, (name) =>
@@ -534,10 +533,15 @@ const offeredBuiltins = Effect.fn("ThreadSettings.offered")(function* (threadId:
   return new Set(names.filter((_, index) => flags[index]));
 });
 
-/** What a thread's agent is offered, set once by the server; unset (tests, bare layers) lists every tool. */
+/**
+ * What a thread's agent is offered, set once by the server and captured into each WebSocket session.
+ * Unset, a thread is offered nothing, so its feed lists only company locks and never the whole catalog.
+ */
 export class OfferedBuiltins extends Context.Reference<
-  ((threadId: ThreadId) => Effect.Effect<ReadonlySet<string>>) | undefined
->("t3/banneret/ThreadSettings/OfferedBuiltins", { defaultValue: () => undefined }) {}
+  (threadId: ThreadId) => Effect.Effect<ReadonlySet<string>>
+>("t3/banneret/ThreadSettings/OfferedBuiltins", {
+  defaultValue: () => () => Effect.succeed(new Set<string>()),
+}) {}
 
 // Suspended: the relay layer's module imports this one, so it is not readable while this one loads.
 export const offeredLayer = Layer.suspend(() =>
@@ -561,8 +565,7 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     target === null
       ? [...pluginTools.keys()]
       : groups.filter((group) => group.id !== toolkitSource).map((group) => group.id);
-  const offer = yield* OfferedBuiltins;
-  const offered = target === null || !offer ? undefined : yield* offer(target.threadId);
+  const offered = target === null ? undefined : yield* (yield* OfferedBuiltins)(target.threadId);
   return {
     rows: rowsFor(context, pluginGroups, offered),
     groups,

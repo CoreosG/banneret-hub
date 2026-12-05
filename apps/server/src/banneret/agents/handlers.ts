@@ -340,7 +340,11 @@ const make = Effect.gen(function* () {
   const pauseDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
   const memoryContext =
     yield* Effect.context<
-      Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentAccess>>
+      Effect.Services<
+        | ReturnType<typeof memoryAccess>
+        | ReturnType<typeof agentAccess>
+        | ReturnType<typeof skillCatalog>
+      >
     >();
   const accessForCaller = Effect.fn("BanneretMemory.caller")(function* (
     capability: "memory" | "search" = "memory",

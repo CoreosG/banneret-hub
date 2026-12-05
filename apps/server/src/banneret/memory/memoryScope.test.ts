@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { idleThreadProjection, liveThreadShell } from "../../mcp/McpToolAccess.testkit.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -90,10 +91,19 @@ const started = (done: OrchestrationV2DomainEvent) =>
     payload: { ...(done as { payload: object }).payload, status: "running" },
   }) as unknown as OrchestrationV2DomainEvent;
 
+/** The thread's own tool switches (upstream's per-thread skills). */
+let skillSwitches: Readonly<Record<string, boolean>> | undefined;
+
 const layers = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
+  ServerSettings.layerTest(),
   Layer.mock(ThreadManagementService)({
-    getThreadShell: () => Effect.succeed(shell),
+    getThreadShell: () =>
+      Effect.succeed(
+        skillSwitches === undefined
+          ? shell
+          : { ...shell, toolOverrides: { skills: skillSwitches } },
+      ),
     getThreadRecords: () =>
       Effect.succeed({
         ...idleThreadProjection(shell),
@@ -392,6 +402,30 @@ it.effect.each([
         .toSorted(),
     ).toEqual(["home-routine", "team-release"]);
   }).pipe(Effect.provide(layers)),
+);
+
+it.effect("leaves out a skill the thread's tool switches turn off", () =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    yield* (yield* memoryAccess(threadId, environmentId)).open((store) => {
+      const { key } = store.proposeSkill(skill("home-routine"), "personal", "test");
+      store.review(String(key), store.list(true).find((n) => n.key === key)!.version, {
+        kind: "confirm",
+      });
+    });
+    yield* saveThreadMemory(threadId, "global");
+    skillSwitches = { "Home-Routine": false };
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        skillSwitches = undefined;
+      }),
+    );
+    const catalog = yield* skillCatalog(threadId, environmentId);
+    expect([...catalog.skills.keys()]).not.toContain("home-routine");
+    // The person's own screen still lists it.
+    const person = yield* skillCatalog(threadId, environmentId, { person: true });
+    expect([...person.skills.keys()]).toContain("home-routine");
+  }).pipe(Effect.scoped, Effect.provide(layers)),
 );
 
 it.effect("builds on a summary only from the same provider, or one delivered to it", () =>
