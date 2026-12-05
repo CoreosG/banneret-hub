@@ -20,7 +20,7 @@ import { Label } from "../components/ui/label";
 import { EnterpriseWizard } from "./EnterpriseWizard";
 import { LeavePanel, MachinesPanel } from "./MachinesDialog";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import { deleteWorkspace } from "./workspaces.logic";
+import { deleteWorkspace, notSignedInWorkspaces } from "./workspaces.logic";
 import {
   ownerOfGroup,
   ProjectChecklist,
@@ -32,12 +32,93 @@ import {
   openWorkspaceDialog,
   saveWorkspaces,
   setActiveWorkspace,
+  useAllWorkspaces,
   useWorkspaces,
   useWorkspacesStore,
   type WorkspaceDialogState,
 } from "./workspacesStore";
 
 const MAX_NAME_LENGTH = 60;
+
+/**
+ * Enterprise entries in workspaces.json that no machine has started a sign-in for. Nothing else
+ * shows them, so each gets one row here: sign in, or remove it after a confirm. Never automatic.
+ */
+function NotSignedInRows() {
+  const stale = notSignedInWorkspaces(useAllWorkspaces(), useWorkspaces());
+  const [confirming, setConfirming] = useState<string | null>(null);
+  if (stale.length === 0) return null;
+  return (
+    <ul aria-label="Not signed in" className="flex flex-col divide-y rounded-md border text-sm">
+      {stale.map((workspace) => {
+        const asking = confirming === workspace.id;
+        return (
+          <li
+            key={workspace.id}
+            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {asking
+                ? `Remove ${workspace.name} from your workspaces?`
+                : `${workspace.name} · Not signed in`}
+            </span>
+            <span className="flex shrink-0 gap-1.5">
+              {asking ? (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setConfirming(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirming(null);
+                      void saveWorkspaces([deleteWorkspace(workspace, new Date().toISOString())]);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      openWorkspaceDialog(
+                        workspace.relay
+                          ? { kind: "enterprise", origin: workspace.relay.origin }
+                          : { kind: "enterprise" },
+                      )
+                    }
+                  >
+                    Sign in
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="destructive-outline"
+                    onClick={() => setConfirming(workspace.id)}
+                  >
+                    Remove
+                  </Button>
+                </>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function WorkspaceEditor(props: {
   readonly dialog: Extract<WorkspaceDialogState, { kind: "create" | "manage" }>;
   readonly onClose: () => void;
@@ -79,9 +160,12 @@ function WorkspaceEditor(props: {
           <DialogTitle>Manage workspaces</DialogTitle>
         </DialogHeader>
         <DialogPanel>
-          <p className="text-muted-foreground text-sm">
-            You have no workspaces yet. Every project is in Personal.
-          </p>
+          <div className="flex flex-col gap-4">
+            <p className="text-muted-foreground text-sm">
+              You have no workspaces yet. Every project is in Personal.
+            </p>
+            <NotSignedInRows />
+          </div>
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" onClick={props.onClose}>
@@ -142,6 +226,7 @@ function WorkspaceEditor(props: {
         <div className="flex flex-col gap-4">
           {editing === null ? <WorkspaceKindChoice kind="solo" /> : null}
           {editing?.kind === "solo" && <SoloPlugins workspaceId={editing.id} />}
+          {editing !== null && <NotSignedInRows />}
           {editing !== null && workspaces.length > 1 ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspaces">
               {workspaces.map((workspace) => (

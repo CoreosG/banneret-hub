@@ -16,6 +16,7 @@ import {
   filterProjectsForWorkspace,
   filterThreadsForWorkspace,
   joinedWorkspaces,
+  notSignedInWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
   resolveWorkspaces,
@@ -247,6 +248,14 @@ describe("filterThreadsForWorkspace", () => {
       { name: "workspace list never answered", owners: { local: {} }, loaded: {} },
       { name: "neither arrived", owners: {}, loaded: {} },
     ];
+    it("offers the entry once to sign in or remove, and only after enrolments are read", () => {
+      const all = resolveWorkspaces(file);
+      expect(notSignedInWorkspaces(all, joinedWorkspaces(all, { [local]: [] }))).toEqual([
+        enterprise,
+      ]);
+      expect(notSignedInWorkspaces(all, joinedWorkspaces(all, {}))).toEqual([]);
+    });
+
     it.each(cases)("shows its own No project threads in Personal: $name", ({ owners, loaded }) => {
       const workspaces = joinedWorkspaces(resolveWorkspaces(file), { [local]: [] });
       expect(workspaces).toEqual([]);

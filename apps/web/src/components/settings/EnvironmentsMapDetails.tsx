@@ -252,6 +252,7 @@ function FleetSummary({
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
+  if (summary.loading) return <p className={SECTION}>{gt("Loading…")}</p>;
   return (
     <div className={SECTION}>
       <Heading

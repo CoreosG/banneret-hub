@@ -92,6 +92,10 @@ export function joinedWorkspaces(
   return kept.length === workspaces.length ? workspaces : kept;
 }
 
+/** Enterprise entries left out of {@link joinedWorkspaces}: shown once each, to sign in or remove. */
+export const notSignedInWorkspaces = (all: BanneretWorkspace[], joined: BanneretWorkspace[]) =>
+  all.filter((workspace) => workspace.relay && !joined.some((entry) => entry.id === workspace.id));
+
 /** An active id that no longer names a live workspace falls back to Personal. */
 export function effectiveWorkspaceId(
   activeId: ActiveWorkspaceId,
