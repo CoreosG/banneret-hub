@@ -321,7 +321,11 @@ These work in every workspace, Solo included.
   over signed HTTP links, so they work on every connection: local, LAN or Tailscale. If a file already exists
   you choose Replace, Keep both or Skip.
 - **Save As.** A download asks where to save it. The desktop app shows the system's Save As dialog. A browser
-  uses its file picker when it has one.
+  uses its file picker when it has one. Download from the Files panel, Save in a file preview and Download on a
+  chat file link all use this transfer. A folder downloads as a .zip.
+- **Who a company's lock covers.** Your own switch in **Settings → Banneret** hides file transfer. A company's
+  lock applies only on machines the company provides (its pool hosts), which refuse the transfer. It never
+  applies on your own computers, even in a company project.
 
 ## Per-machine updates
 

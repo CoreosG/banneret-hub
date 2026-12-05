@@ -8,11 +8,13 @@ import { m } from "~/i18n/messages";
 import { assetEnvironment } from "~/state/assets";
 import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { useTransferDownload } from "~/banneret/fileDownload";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
+  const transfer = useTransferDownload(environmentId);
   const gt = useGT();
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -20,6 +22,7 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
     refresh: true,
   });
   if (!canReadFiles || environmentId === null) return null;
+  if (transfer !== undefined) return transfer;
   return (cwd: string, filePath: string | Promise<string>) =>
     void (async () => {
       const path = await filePath;

@@ -153,6 +153,13 @@ capability is advertised, keep the last valid snapshot on a failed refresh or du
 snapshot is available for that supported workspace, suspend feature work there until the policy can be read. Clear a
 lock only after a successful authoritative read or removal of that workspace's membership. Personal is independent.
 
+**Workspace file transfer is locked only on company machines.** A company's `workspaceFileTransfer` lock covers
+only machines the company provides. The relay contract marks those as pool hosts: a Hub started with
+`BANNERET_POOL_HOST_ID`. On the person's own machines (their PC, Mac or own development box) the lock never
+applies, even to a company project; there, as in Personal and Solo, only the person's own switch counts. The
+company machine refuses at signing and at use; the person's own switch hides the actions. A company does not
+control what a person does with their own devices, as with thread moves.
+
 The relay must ship configuration validation, the enrolled capabilities flag and fields, member-scoped delivery,
 and a policy refresh when the configuration changes. Lock changes must bump the capabilities version and ETag
 and send `capabilities.changed`. The relay also enforces company-locked off features on its member-facing

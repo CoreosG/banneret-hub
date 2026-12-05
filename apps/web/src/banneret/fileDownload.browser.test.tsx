@@ -1,0 +1,154 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { useFileDownload } from "../components/files/useFileDownload";
+import { useFileOps } from "../components/files/useWorkspaceFileOperations";
+import { render } from "../../test/render";
+import { workspaceRelativePath } from "./fileDownload";
+
+const state = vi.hoisted(() => ({
+  /** The person's own switch (Personal's choice). */
+  transfer: true,
+  /** The company's choice for its workspace, with its lock folded in. */
+  companyTransfer: true,
+  activeWorkspace: null as string | null,
+  downloadEntry: vi.fn(async (_options: unknown) => undefined),
+  createUrl: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock(import("./featuresStore"), async (original) => ({
+  ...(await original()),
+  useActiveWorkspaceId: () => state.activeWorkspace,
+  useFeature: (_environment, workspace, feature) =>
+    feature !== "workspaceFileTransfer" ||
+    (workspace === "company" ? state.companyTransfer : state.transfer),
+}));
+vi.mock(import("./workspacesStore"), async (original) => ({
+  ...(await original()),
+  useWorkspaces: () => [
+    { id: "company", name: "Company", kind: "enterprise", projectKeys: [], updatedAt: "" },
+  ],
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("~/components/files/workspaceFileTransfers"), async (original) => ({
+  ...(await original()),
+  downloadEntry: state.downloadEntry,
+}));
+// Upstream's direct path signs an asset URL; it must never run.
+vi.mock(import("~/state/use-atom-query-runner"), async (original) => ({
+  ...(await original()),
+  useAtomQueryRunner: () => state.createUrl,
+}));
+vi.mock(import("~/components/ui/toast"), async (original) => ({
+  ...(await original()),
+  toastManager: { ...(await original()).toastManager, add: state.toast },
+}));
+
+const ENVIRONMENT = EnvironmentId.make("environment-1");
+const CWD = "/home/me/repo";
+
+type Download = ReturnType<typeof useFileDownload>;
+
+/** Fresh switches and spies for one test. */
+function reset(
+  switches: Partial<Pick<typeof state, "transfer" | "companyTransfer" | "activeWorkspace">> = {},
+) {
+  Object.assign(state, { transfer: true, companyTransfer: true, activeWorkspace: null }, switches);
+  state.downloadEntry.mockClear();
+  state.createUrl.mockClear();
+  state.toast.mockClear();
+}
+
+async function mountDownload(
+  switches?: Parameters<typeof reset>[0],
+): Promise<{ download: Download } & AsyncDisposable> {
+  reset(switches);
+  const seen: { download: Download } = { download: null };
+  function Probe() {
+    seen.download = useFileDownload(ENVIRONMENT);
+    return null;
+  }
+  const screen = await render(<Probe />, { router: false });
+  return Object.assign(seen, { [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() });
+}
+
+describe("upstream download entry points", () => {
+  it("save a chat file link through the signed workspace transfer", async () => {
+    await using mounted = await mountDownload();
+    mounted.download!(CWD, Promise.resolve(`${CWD}/src/a.ts`));
+    await vi.waitFor(() => expect(state.downloadEntry).toHaveBeenCalledTimes(1));
+    expect(state.downloadEntry).toHaveBeenCalledWith({
+      environmentId: ENVIRONMENT,
+      cwd: CWD,
+      relativePath: "src/a.ts",
+      isDirectory: false,
+    });
+    expect(state.createUrl).not.toHaveBeenCalled();
+  });
+
+  it("are hidden by the person's own switch", async () => {
+    await using mounted = await mountDownload({ transfer: false });
+    expect(mounted.download).toBeNull();
+  });
+
+  it("stay in a company project when the company's lock is off; its machines refuse", async () => {
+    await using mounted = await mountDownload({
+      activeWorkspace: "company",
+      companyTransfer: false,
+    });
+    expect(mounted.download).not.toBeNull();
+  });
+
+  it("refuse a file outside the workspace without signing anything", async () => {
+    await using mounted = await mountDownload();
+    mounted.download!(CWD, "/etc/passwd");
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+    expect(state.downloadEntry).not.toHaveBeenCalled();
+    expect(state.createUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe("Files panel menu", () => {
+  async function menuLabels(isDirectory: boolean) {
+    reset();
+    const seen: { labels: string[] } = { labels: [] };
+    function Probe() {
+      const ops = useFileOps({
+        environmentId: ENVIRONMENT,
+        cwd: CWD,
+        hostFolder: false,
+        entryKinds: new Set<string>(),
+        load: async () => undefined,
+        tree: () => ({}) as never,
+      });
+      seen.labels = ops.menuItems(isDirectory).map((item) => item.label);
+      return null;
+    }
+    await using _screen = await render(<Probe />, { router: false });
+    return seen.labels;
+  }
+
+  it("leaves a file's download to the one upstream Download item", async () => {
+    expect((await menuLabels(false)).filter((label) => /download|save/i.test(label))).toEqual([]);
+  });
+
+  it("offers one folder download, as a .zip", async () => {
+    expect((await menuLabels(true)).filter((label) => /download|save/i.test(label))).toEqual([
+      "Download as .zip",
+    ]);
+  });
+});
+
+describe("workspaceRelativePath", () => {
+  it("keeps paths inside the workspace and refuses the rest", () => {
+    expect(workspaceRelativePath(CWD, `${CWD}/src/a.ts`)).toBe("src/a.ts");
+    expect(workspaceRelativePath(`${CWD}/`, CWD)).toBe("");
+    expect(workspaceRelativePath(CWD, "src/a.ts")).toBe("src/a.ts");
+    expect(workspaceRelativePath(CWD, "/home/me/repository/a.ts")).toBeNull();
+    expect(workspaceRelativePath("C:\\work\\repo", "C:\\work\\repo\\src\\a.ts")).toBe("src/a.ts");
+  });
+});

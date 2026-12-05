@@ -410,11 +410,18 @@ const sanitize = (
   return pattern.test(cleaned) ? cleaned : fallback;
 };
 
+/**
+ * This machine's pool host ID, when it is a company pool host. It is the relay contract's only mark
+ * of a machine a company provides; every other machine is the person's own.
+ */
+export const configuredPoolHostId = () => {
+  const id = process.env.BANNERET_POOL_HOST_ID ?? "";
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : undefined;
+};
+
 /** The hostname and Hub version this machine reports, as the relay's `pairings list` shows them. */
 const hostFacts = () => ({
-  ...(/^[A-Za-z0-9_-]{1,64}$/.test(process.env.BANNERET_POOL_HOST_ID ?? "")
-    ? { poolHostId: process.env.BANNERET_POOL_HOST_ID }
-    : {}),
+  ...(configuredPoolHostId() === undefined ? {} : { poolHostId: configuredPoolHostId() }),
   hostname: sanitize(
     NodeOS.hostname(),
     /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/,
