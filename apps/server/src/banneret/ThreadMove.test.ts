@@ -425,6 +425,21 @@ it.effect("a move of the caller's own thread waits for its turn to end", () => {
   );
 });
 
+it.effect("an agent's plan answers while a turn runs; its move still waits", () => {
+  const w = world({ running: ["in-company"] });
+  return w.run(
+    Effect.gen(function* () {
+      const ask = (action: "plan" | "move") =>
+        moveHandler(id("in-company"), { action, projectId: other });
+      expect(yield* ask("plan")).toMatchObject({ mode: "move" });
+      expect((yield* Effect.flip(ask("move"))).message).toBe(
+        "Finish or stop the current turn first.",
+      );
+      expect(w.commands).toEqual([]);
+    }),
+  );
+});
+
 it.effect("a failed project change puts the folder back", () => {
   const w = world({ failAdopt: true });
   return w.run(
@@ -926,6 +941,78 @@ it.effect(
         yield* move({ threadId, projectId: null }, moveSession);
         expect(yield* readScratchOwners).toMatchObject({ "in-scratch": "personal" });
         expect(w.threads.get(threadId)?.projectId).toBe(scratch);
+      }),
+    );
+  },
+);
+
+const legacy = ProjectId.make("legacy-scratch");
+const earlierRoots = [
+  { name: "a POSIX earlier root", root: "/home/user-a/.t3/scratch", sep: "/", flagged: true },
+  {
+    name: "a Windows earlier root",
+    root: "C:\\Users\\user-a\\.t3\\scratch",
+    sep: "\\",
+    flagged: true,
+  },
+  {
+    name: "an earlier root the flag missed",
+    root: "C:\\Users\\user-a\\.t3\\scratch",
+    sep: "\\",
+    flagged: false,
+  },
+] as const;
+/** A thread in an earlier No project root, in the folder No project made for it there. */
+const earlierWorld = (sample: (typeof earlierRoots)[number]) => {
+  const w = world();
+  w.projects.push({
+    ...shellOf(legacy, sample.root),
+    ...(sample.flagged ? { legacyScratch: true as const } : {}),
+  });
+  const folder = `${sample.root}${sample.sep}2026-11-25-notes-oldnotes`;
+  w.threads.set("old-notes", {
+    ...liveThreadShell(id("old-notes")),
+    projectId: legacy,
+    worktreePath: folder,
+    status: "idle",
+  });
+  const landed = () => {
+    expect(w.projects).toHaveLength(5);
+    expect(w.threads.get("old-notes")).toMatchObject({ projectId: scratch, worktreePath: folder });
+    expect(w.commands).toEqual([
+      expect.objectContaining({ type: "thread.project.adopt-folder", projectId: scratch, folder }),
+    ]);
+  };
+  return { w, landed };
+};
+
+it.effect.each(earlierRoots)(
+  "a No project thread in $name moves to another workspace's No project",
+  (sample) => {
+    const { w, landed } = earlierWorld(sample);
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        const input = destination("old-notes");
+        expect(yield* plan(input, moveSession)).toMatchObject({ mode: "move" });
+        yield* move(input, moveSession);
+        expect(yield* readScratchOwners).toMatchObject({ "old-notes": "studio" });
+        landed();
+      }),
+    );
+  },
+);
+
+it.effect.each(earlierRoots)(
+  "a No project thread in $name moves into this workspace's No project with its folder",
+  (sample) => {
+    const { w, landed } = earlierWorld(sample);
+    return w.run(
+      Effect.gen(function* () {
+        const input = { threadId: id("old-notes"), projectId: null };
+        expect(yield* plan(input)).toMatchObject({ mode: "move" });
+        yield* move(input);
+        landed();
       }),
     );
   },

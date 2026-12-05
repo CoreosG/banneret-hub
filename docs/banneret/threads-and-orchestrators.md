@@ -9,7 +9,8 @@ confirmation names any orchestrator roles the thread will lose. Other machines a
 When the list is long, search by workspace, project, folder, or machine.
 
 A workspace move keeps the thread's history and working folder. The thread appears under **No project** in
-the destination if it started without a project. Otherwise it appears in the destination's project for that
+the destination if it started without a project, including one from T3 Code's or an earlier install's No project
+folder, which it keeps. Otherwise it appears in the destination's project for that
 folder. If the folder already belongs to a different workspace, move the project to change its workspace.
 
 When you choose a project with a different folder, **Copy into project** is offered if the thread has a worktree

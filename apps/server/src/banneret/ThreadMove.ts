@@ -2,6 +2,7 @@ import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOw
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
 import { clearScratchOwner, moveScratchOwner, readScratchWorkspaceId } from "./ScratchOwnership.ts";
+import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
 // project, then the thread's scheduled tasks. A failure of the project step puts the folder back.
@@ -147,8 +148,7 @@ const ownFolderReason = Effect.fn("BanneretThreadMove.ownFolderReason")(function
   thread: OrchestrationV2ThreadShell,
 ) {
   if (thread.worktreePath === null) return null;
-  if (!(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId)))
-    return "This thread works in a worktree.";
+  if (!(yield* isScratchThread(thread))) return "This thread works in a worktree.";
   const fs = yield* FileSystem.FileSystem;
   const folder = thread.worktreePath;
   if (!(yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => true)))) return null;
@@ -180,6 +180,8 @@ const progressOf = Effect.fn("BanneretThreadMove.progressOf")(function* (
   if (folder === null) return "start";
   if (target !== null && !target.scratch)
     return folder === target.workspaceRoot ? "folder" : "start";
+  // A No project thread in an earlier root keeps its own folder.
+  if (yield* isScratchThread(thread)) return "folder";
   const root = Option.getOrUndefined(yield* folders.scratchRoot);
   if (root === undefined) return "start";
   const path = yield* Path.Path;
@@ -229,6 +231,8 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
   scratchWorkspace?: string,
   /** The calling turn, planned as if it had ended: a move of its own thread waits for it. */
   ownRunId?: string,
+  /** An agent asking what a move would do: a turn in progress does not refuse the answer. */
+  ignoreTurns = false,
 ) {
   const thread = yield* readThread(input.threadId);
   if (input.destinationWorkspace) {
@@ -264,6 +268,7 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
     .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
     .pipe(Effect.mapError(failed("Could not read the thread.")));
   if (
+    !ignoreTurns &&
     threadHasUnfinishedWork({
       runs: records.runs.filter((run) => run.id !== ownRunId),
       runtimeRequests: records.runtimeRequests,
@@ -282,6 +287,31 @@ const moveTasks = (threadId: ThreadId, projectId: ProjectId) =>
     tasks.moveThreadTasks({ threadIds: [threadId], projectId }),
   ).pipe(Effect.mapError(failed("The thread moved, but its scheduled tasks did not.")));
 
+/**
+ * A No project thread in an earlier root joins the home's No project and keeps its own folder.
+ * Without a home on this machine it stays where it is. Returns the project it is in.
+ */
+const joinHomeScratch = Effect.fn("BanneretThreadMove.joinHomeScratch")(function* (
+  thread: OrchestrationV2ThreadShell,
+) {
+  const folders = yield* ManagedProjectFolders;
+  if (thread.worktreePath === null || (yield* folders.isScratchProject(thread.projectId)))
+    return thread.projectId;
+  const home = yield* folders.ensureScratchProject.pipe(Effect.option);
+  if (Option.isNone(home)) return thread.projectId;
+  const random = yield* SecureRandom.SecureRandom;
+  yield* (yield* ThreadManagementService)
+    .dispatch({
+      type: "thread.project.adopt-folder",
+      commandId: CommandId.make(`thread-workspace-move:${yield* random.uuidV4()}`),
+      threadId: thread.id,
+      projectId: home.value.projectId,
+      folder: thread.worktreePath,
+    })
+    .pipe(Effect.mapError(failed("Could not move the thread.")));
+  return home.value.projectId;
+});
+
 const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(function* (
   input: ThreadMoveInput,
   session?: MoveSession,
@@ -293,6 +323,7 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
   let projectId = target.projectId ?? thread.projectId;
   if (target.kind === "scratch") {
     yield* moveScratchOwner(thread.id, target.workspaceId);
+    projectId = yield* joinHomeScratch(thread);
   } else if (target.kind !== "current") {
     if (target.kind === "create") projectId = (yield* target.create).id;
     const random = yield* SecureRandom.SecureRandom;
@@ -312,7 +343,8 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
     (workspace, role) =>
       workspace === target.workspaceId && (role === "main" || role.project === projectId),
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
-  if (target.kind !== "scratch") yield* moveTasks(thread.id, projectId);
+  if (target.kind !== "scratch" || projectId !== thread.projectId)
+    yield* moveTasks(thread.id, projectId);
   return { threadId: thread.id };
 });
 
