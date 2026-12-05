@@ -294,11 +294,12 @@ export function useFileOps({
             { id: "banneret:rename" as const, label: "Rename…" },
           ]
         : []),
-      ...(canRead
+      // Files use upstream's Download item; a folder downloads as a .zip.
+      ...(canRead && isDirectory
         ? [
             {
               id: "banneret:download" as const,
-              label: isDirectory ? "Download as .zip" : "Download",
+              label: "Download as .zip",
               separatorBefore: !canWrite,
             },
           ]

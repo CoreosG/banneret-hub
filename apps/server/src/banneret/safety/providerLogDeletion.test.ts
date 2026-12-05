@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -25,7 +26,7 @@ const layer = EventSink.layer.pipe(
   Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer)),
   Layer.provide(Sqlite.layerMemory),
   Layer.provideMerge(ProviderLogCleanup.layer),
-  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const trackDeletion = Effect.fnUntraced(function* (

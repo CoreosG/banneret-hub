@@ -196,6 +196,7 @@ function DetailsToggle({
       rightPanelOpen={false}
       animationsActive={false}
       maximized={false}
+      maximizeShortcutLabel={null}
       onToggleMaximized={() => {}}
     >
       <PanelLayoutControls

@@ -36,6 +36,7 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import { ServerActivation } from "../../serverActivation.ts";
 import * as Settings from "../../serverSettings.ts";
 import * as StorageCleanup from "../../storageCleanup.ts";
+import * as PendingSettleScripts from "../../orchestration-v2/PendingSettleScripts.ts";
 import * as TerminalManager from "../../terminal/Manager.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
@@ -46,6 +47,15 @@ const DAY_MS = 86_400_000;
 /** Cleanup reads the real clock, so thread times are set relative to it. */
 export const ago = (ms: number) => DateTime.makeUnsafe(Date.now() - ms);
 export const daysAgo = (days: number) => ago(days * DAY_MS);
+
+/** No settle script is queued or running. */
+export const noPendingSettleScripts = PendingSettleScripts.PendingSettleScripts.of({
+  has: () => false,
+  track: () => (effect) => effect,
+  unstarted: [],
+  enqueue: () => Effect.void,
+  settle: () => Effect.void,
+});
 
 export const worktreeTestLayer = GitVcsDriver.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "worktree-janitor-" })),
@@ -275,6 +285,7 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
             ),
           ),
       } as unknown as TaskFolders.TaskFolders["Service"]),
+      Effect.provideService(PendingSettleScripts.PendingSettleScripts, noPendingSettleScripts),
     );
 
   const cleanup = Context.get(

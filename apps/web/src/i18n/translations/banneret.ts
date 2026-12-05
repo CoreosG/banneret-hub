@@ -16,8 +16,8 @@ const loadingSettings: Readonly<Record<string, string | undefined>> & { readonly
 };
 
 export function loadingSettingsMessage() {
-  const { locale, translations } = getI18nSnapshot();
-  return (translations[locale] && loadingSettings[locale]) ?? loadingSettings.en;
+  const { locale } = getI18nSnapshot();
+  return loadingSettings[locale] ?? loadingSettings.en;
 }
 
 const heldComposerEnglish = {
@@ -196,8 +196,8 @@ const heldComposerTranslations: Readonly<Record<string, Partial<typeof heldCompo
 };
 
 export function heldComposerCopy() {
-  const { locale, translations } = getI18nSnapshot();
-  const translation = translations[locale] ? heldComposerTranslations[locale] : undefined;
+  const { locale } = getI18nSnapshot();
+  const translation = heldComposerTranslations[locale];
   return {
     ...heldComposerEnglish,
     connecting: m(msg("Waiting for the environment to connect")),

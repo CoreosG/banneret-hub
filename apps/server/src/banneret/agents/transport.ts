@@ -1,5 +1,6 @@
 import * as Layer from "effect/Layer";
 import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as ToolFailures from "../../mcp/ToolFailures.ts";
 import { scopedThreads } from "../OrchestratorThreadList.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
@@ -23,5 +24,5 @@ export const withAgentTools =
         search,
         milestones.pipe(Layer.provide(scopedMilestoneHub)),
         layer(register),
-      ),
+      ).pipe(Layer.provide(ToolFailures.layer)),
     ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));

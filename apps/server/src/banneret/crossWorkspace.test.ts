@@ -671,7 +671,8 @@ it.effect(
           },
           steps,
           references: [],
-        }) as unknown as WorkflowRunDetail;
+          questions: [],
+        }) as unknown as WorkflowRunDetail & { readonly questions: readonly [] };
       const runs = [
         run("company", [step(companyThread)]),
         run("peer", [step(peerThread)]),

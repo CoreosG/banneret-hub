@@ -7,10 +7,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import {
-  ScratchThreadPromotion,
-  ScratchThreadPromotionError,
-} from "../project/ScratchThreadPromotion.ts";
+import { ThreadWorkspaceError, ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { clearScratchOwner } from "./ScratchOwnership.ts";
@@ -18,7 +15,7 @@ import { authorizeWorkspaceTransfer } from "./workspaceThreadMove.ts";
 import { readForMemory } from "./Workspaces.ts";
 
 const guard = Effect.fn("Banneret.guardScratchPromotion")(function* (
-  input: Parameters<ScratchThreadPromotion["Service"]["promote"]>[0],
+  input: Parameters<ThreadWorkspaceService["Service"]["promote"]>[0],
 ) {
   const threads = yield* ThreadManagementService;
   const folders = yield* ManagedProjectFolders;
@@ -63,14 +60,15 @@ const guard = Effect.fn("Banneret.guardScratchPromotion")(function* (
 });
 
 export const layer = Layer.effect(
-  ScratchThreadPromotion,
+  ThreadWorkspaceService,
   Effect.gen(function* () {
-    const promotion = yield* ScratchThreadPromotion;
+    const promotion = yield* ThreadWorkspaceService;
     const state =
       yield* Effect.context<
         Effect.Services<ReturnType<typeof guard> | ReturnType<typeof clearScratchOwner>>
       >();
-    return ScratchThreadPromotion.of({
+    return ThreadWorkspaceService.of({
+      ...promotion,
       promote: Effect.fn("Banneret.promoteScratchThread")(
         function* (input) {
           const adopted = yield* guard(input);
@@ -81,9 +79,7 @@ export const layer = Layer.effect(
         (effect) =>
           withThreadLeaseLock(effect).pipe(
             Effect.provideContext(state),
-            Effect.mapError(
-              (cause) => new ScratchThreadPromotionError({ reason: cause.message, cause }),
-            ),
+            Effect.mapError((cause) => new ThreadWorkspaceError({ reason: cause.message, cause })),
           ),
       ),
     });

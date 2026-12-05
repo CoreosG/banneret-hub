@@ -30,7 +30,7 @@ import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import { ScratchThreadPromotion } from "../project/ScratchThreadPromotion.ts";
+import { ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { layer as promotionGuard } from "./scratchPromotionGuard.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -170,7 +170,7 @@ function world(options: Options = {}) {
           return Option.some(`/scratch/2026-01-01-${threadId.replace(/[^a-z0-9]/g, "")}`);
         }),
     }),
-    Layer.mock(ScratchThreadPromotion)({
+    Layer.mock(ThreadWorkspaceService)({
       promote: () =>
         Effect.sync(() => {
           control.promoted = true;
@@ -1278,7 +1278,7 @@ it.effect("scratch promotion cannot move a named workspace's thread into Persona
     Effect.gen(function* () {
       yield* Workspaces.put({ workspaces: [studio] });
       yield* recordScratchOwner(id("in-scratch"), studio.id);
-      const promotion = Effect.flatMap(ScratchThreadPromotion, (service) =>
+      const promotion = Effect.flatMap(ThreadWorkspaceService, (service) =>
         service.promote({ threadId: id("in-scratch") }),
       ).pipe(Effect.provide(promotionGuard));
       expect(yield* Effect.flip(promotion)).toHaveProperty(

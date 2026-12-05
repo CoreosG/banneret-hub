@@ -7,14 +7,15 @@ import type { RightPanelSurface } from "../rightPanelStore";
 import { TaskPanel } from "./TaskPanel";
 
 export const rightPanelContent = (
-  surface: Extract<RightPanelSurface, { kind: "ports" | "task" | "person" }>,
+  // Also reached by upstream kinds rendered elsewhere, such as a workflow run.
+  surface: RightPanelSurface,
   threadRef: ScopedThreadRef,
   environmentId: EnvironmentId,
   visible: boolean,
 ) =>
   // A person tab opens only on the Team page, which renders its body itself.
-  surface.kind === "person" ? null : surface.kind === "task" ? (
+  surface.kind === "task" ? (
     <TaskPanel surface={surface} threadRef={threadRef} />
-  ) : (
+  ) : surface.kind === "ports" ? (
     <PortsPanel environmentId={environmentId} visible={visible} />
-  );
+  ) : null;

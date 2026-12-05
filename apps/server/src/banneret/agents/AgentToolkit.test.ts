@@ -1604,7 +1604,9 @@ describe("agent toolkit listing", () => {
         }),
       ).pipe(
         Effect.provide(
-          Layer.mergeAll(stores, replay, importer, threadManagement, NodeHttpServer.layerTest),
+          Layer.mergeAll(stores, replay, importer, threadManagement, NodeHttpServer.layerTest).pipe(
+            Layer.provide(NodeCrypto.layer),
+          ),
         ),
       );
     },

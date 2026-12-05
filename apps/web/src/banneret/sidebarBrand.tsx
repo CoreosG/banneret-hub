@@ -21,7 +21,7 @@ export function useSidebarBrand(
 function Brand({ onBackdrop, Mark }: BrandSlotProps) {
   const gt = useGT();
   return (
-    <WorkspaceSwitcher homeLabel={gt("T3 Code home")} onBackdrop={onBackdrop}>
+    <WorkspaceSwitcher homeLabel={gt`T3 Code home`} onBackdrop={onBackdrop}>
       <Mark onBackdrop={onBackdrop} />
     </WorkspaceSwitcher>
   );
