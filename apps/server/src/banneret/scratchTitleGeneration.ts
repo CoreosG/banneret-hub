@@ -66,6 +66,21 @@ export function stripFolderNames(
   return kept.length > 0 ? kept : NO_TITLE;
 }
 
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * A short label before the first colon of the person's message ("UITEST 1346 W1: reply with OK") is
+ * how they tell threads apart, so a title that dropped it gets it back at the front.
+ */
+export function keepMessageLabel(title: string, message: string): string {
+  if (title === NO_TITLE) return title;
+  const label = /^\s*([^:\n]{1,40}):/.exec(message)?.[1]?.trim();
+  const labelWords = label ? wordsOf(label) : [];
+  if (!label || labelWords.length === 0 || label.split(/\s+/).length > 5) return title;
+  const head = wordsOf(title).slice(0, labelWords.length);
+  return head.join(" ") === labelWords.join(" ") ? title : `${label} ${title}`;
+}
+
 /**
  * A title CLI copies its cwd's name into the title. No project folders are named after the first
  * message, so their titles run in a plainly named empty folder. Project threads keep their folder
@@ -111,11 +126,14 @@ export const scratchTitleCwd = Layer.effect(
         ];
         return {
           ...result,
-          title: stripFolderNames(result.title, {
-            message: input.message,
-            projectTitle: input.projectTitle,
-            folderNames,
-          }),
+          title: keepMessageLabel(
+            stripFolderNames(result.title, {
+              message: input.message,
+              projectTitle: input.projectTitle,
+              folderNames,
+            }),
+            input.message,
+          ),
         };
       }, Effect.scoped),
     });

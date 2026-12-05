@@ -14,6 +14,7 @@ import { TextGeneration } from "../textGeneration/TextGeneration.ts";
 import {
   NEUTRAL_TITLE_FOLDER,
   scratchTitleCwd,
+  keepMessageLabel,
   stripFolderNames,
 } from "./scratchTitleGeneration.ts";
 
@@ -68,7 +69,7 @@ it.layer(testLayer)("No project thread titles", (it) => {
       const w = yield* world();
       const folder = w.path.join(w.root, FOLDER);
       const result = yield* w.generate(folder);
-      expect(result.title).toBe("OK Reply");
+      expect(result.title).toBe("UITEST X1 OK Reply");
       const [call] = w.seen;
       expect(call?.cwdExisted).toBe(true);
       expect(call?.input.cwd).not.toBe(folder);
@@ -140,7 +141,7 @@ it.layer(testLayer)("Generated titles", (it) => {
       const worktree = w.path.join(w.baseDir, "worktrees", "fix-login-7c41e9");
       yield* w.fs.makeDirectory(worktree, { recursive: true });
       const { title } = yield* w.generate(worktree, "Acme");
-      expect(title).toBe("Acme login fix");
+      expect(title).toBe("UITEST X1 Acme login fix");
     }).pipe(Effect.scoped),
   );
 });
@@ -189,5 +190,31 @@ describe("stripFolderNames", () => {
     expect(stripFolderNames("api", { message: "speed it up", folderNames: ["api"] })).toBe(
       "New thread",
     );
+  });
+});
+
+describe("keepMessageLabel", () => {
+  const message = "UITEST 1346 W1: reply with OK only.";
+
+  it("puts back a short label the generated title dropped", () => {
+    expect(keepMessageLabel("Reply with OK", message)).toBe("UITEST 1346 W1 Reply with OK");
+    expect(keepMessageLabel("Uitest Reply", "UITEST: reply")).toBe("Uitest Reply");
+  });
+
+  it("leaves a title that already starts with the label, and labels that are too long", () => {
+    expect(keepMessageLabel("UITEST 1346 W1 Reply", message)).toBe("UITEST 1346 W1 Reply");
+    expect(keepMessageLabel("Fix", "one two three four five six: fix")).toBe("Fix");
+    expect(keepMessageLabel("Fix", `${"a".repeat(41)}: fix`)).toBe("Fix");
+    expect(keepMessageLabel("Fix", "no colon here")).toBe("Fix");
+    expect(keepMessageLabel("New thread", message)).toBe("New thread");
+  });
+
+  it("keeps the label through the folder stripping", () => {
+    const folderNames = [
+      NEUTRAL_TITLE_FOLDER,
+      "2026-12-04-uitest-1346-w1-reply-with-ok-only-eaa5139f",
+    ];
+    const stripped = stripFolderNames("Reply with OK eaa5139f", { message, folderNames });
+    expect(keepMessageLabel(stripped, message)).toBe("UITEST 1346 W1 Reply with OK");
   });
 });

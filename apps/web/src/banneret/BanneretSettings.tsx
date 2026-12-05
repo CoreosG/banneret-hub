@@ -589,8 +589,18 @@ const sections: ReadonlyArray<{ id: SectionId; label: string; icon: LucideIcon }
   { id: "memory", label: "Memory", icon: BrainIcon },
 ];
 
+/** Where the person last was in the popover, kept for this window so a reopen lands there. */
+const lastView: { section: SectionId; scroll: number } = { section: "relay", scroll: 0 };
+export const forgetPopoverViewForTests = () => {
+  lastView.section = "relay";
+  lastView.scroll = 0;
+};
+const restoreScroll = (element: HTMLDivElement | null) => {
+  if (element) element.scrollTop = lastView.scroll;
+};
+
 function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
-  const [section, setSection] = useState<SectionId>("relay");
+  const [section, setSection] = useState<SectionId>(lastView.section);
   const [query, setQuery] = useState("");
   const changed = new Set<SectionId>(
     threadChanges(props.state.rows).map((row) => (row.id === "relay" ? "relay" : "tools")),
@@ -630,6 +640,8 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
                     onClick={() => {
                       setQuery("");
                       setSection(id);
+                      lastView.section = id;
+                      lastView.scroll = 0;
                     }}
                   />
                 }
@@ -668,7 +680,13 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
               </div>
             </label>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 ps-2 pe-3">
+          <div
+            ref={restoreScroll}
+            onScroll={(event) => {
+              if (!searching) lastView.scroll = event.currentTarget.scrollTop;
+            }}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 ps-2 pe-3"
+          >
             <SettingsWarning state={props.state} />
             {searching ? (
               <ToolsSection {...props} query={query.trim()} />
