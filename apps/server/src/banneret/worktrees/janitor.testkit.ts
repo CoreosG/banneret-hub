@@ -270,6 +270,7 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
         subscribeMetadata: (
           listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
         ) => listener({ type: "snapshot", terminals }).pipe(Effect.as(() => {})),
+        listMetadata: Effect.sync(() => terminals),
       } as unknown as TerminalManager.TerminalManager["Service"]),
       // Never activated: only the sweeps a test asks for run.
       Effect.provideService(ServerActivation, Deferred.await(activated)),

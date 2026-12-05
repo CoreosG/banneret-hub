@@ -141,7 +141,7 @@ function UpdateEverythingDialogContent({
     <>
       <AlertDialogHeader className="shrink-0">
         <AlertDialogTitle>
-          {title ??
+          {selection.title(title) ??
             (updating.length === 0
               ? checking
                 ? gt`Checking for updates…`
@@ -149,10 +149,10 @@ function UpdateEverythingDialogContent({
                   ? gt`Nothing to update`
                   : gt`Up to date`
               : gt`${plural(
-                  { count: selection.count },
+                  { count: updating.length },
                   {
-                    one: part`Update ${{ count: selection.count }} machine?`,
-                    other: part`Update ${{ count: selection.count }} machines?`,
+                    one: part`Update ${{ count: updating.length }} machine?`,
+                    other: part`Update ${{ count: updating.length }} machines?`,
                   },
                 )}`)}
         </AlertDialogTitle>

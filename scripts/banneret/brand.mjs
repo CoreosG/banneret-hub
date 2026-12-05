@@ -91,6 +91,10 @@ const CLI_RULES = [
   // The installed launcher, looked up on PATH and in the install bin dir.
   [/\bresolveCommandPath\("t3"\)/g, `resolveCommandPath("${CLI_NAME}")`],
   [/(path\.join\((?:installBinDir|directory \|\| cwd), )"t3"\)/g, `$1"${CLI_NAME}")`],
+  // The Windows launcher shim, looked up on PATH, in the install bin dir and in the recorded shims.
+  [/"t3\.cmd"/g, `"${CLI_NAME}.cmd"`],
+  // The update command the server tells the person to run.
+  [/\["t3", "update"\]/g, `["${CLI_NAME}", "update"]`],
   // `t3 ...` and `t3` in messages, also as \`t3 ...\` inside template literals.
   [/(\\?`)t3(?= |\\?`)(?! checkpoint|\\?` npm)/g, `$1${CLI_NAME}`],
   [/(["'])t3(?= [a-z./-])/g, `$1${CLI_NAME}`],

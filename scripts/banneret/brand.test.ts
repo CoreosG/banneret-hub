@@ -128,8 +128,8 @@ describe("copy the 0.1.1217 check found", () => {
     );
     const row = rebrandText(read("apps/web/src/components/settings/CliCommandSettingsRow.tsx"));
     expect(row).toContain("Run Banneret Hub's CLI as `banneret` from any terminal.");
-    expect(row).toContain('$context: "verb, installs the t3 command"');
-    expect(row).toContain('$context: "verb, uninstalls the t3 command"');
+    expect(row).toContain('context: "verb, installs the t3 command"');
+    expect(row).toContain('context: "verb, uninstalls the t3 command"');
     expect(rebrandText(read("apps/web/src/state/desktopCliCommand.ts"))).not.toContain(
       "t3 command",
     );
