@@ -114,7 +114,9 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
       if (!scope?.contains(target)) return yield* outside(scope);
     }
   }
-  if (input.action === "plan") return yield* ThreadMove.plan(move);
+  // Planning reads only, so a turn in progress (the caller's own, too) does not refuse it.
+  if (input.action === "plan")
+    return yield* ThreadMove.plan(move, undefined, undefined, undefined, true);
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (
     keepForTurnEnd &&
