@@ -1,4 +1,4 @@
-import { useOwnTransferSwitch } from "../../banneret/fileDownload";
+import { useOwnTransferSwitch } from "../../banneret/transferSwitch";
 // Banneret Hub: VS Code-style file operations for the workspace file tree. Drop files from the OS
 // onto a folder to upload, drag rows to move, rename inline, delete, new folder, download.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";

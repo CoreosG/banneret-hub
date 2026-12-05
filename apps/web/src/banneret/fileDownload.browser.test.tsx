@@ -5,6 +5,7 @@ import { useFileDownload } from "../components/files/useFileDownload";
 import { useFileOps } from "../components/files/useWorkspaceFileOperations";
 import { render } from "../../test/render";
 import { workspaceRelativePath } from "./fileDownload";
+import { readOwnTransferSwitch } from "./transferSwitch";
 
 const state = vi.hoisted(() => ({
   /** The person's own switch (Personal's choice). */
@@ -20,15 +21,21 @@ const state = vi.hoisted(() => ({
 vi.mock(import("./featuresStore"), async (original) => ({
   ...(await original()),
   useActiveWorkspaceId: () => state.activeWorkspace,
-  useFeature: (_environment, workspace, feature) =>
-    feature !== "workspaceFileTransfer" ||
-    (workspace === "company" ? state.companyTransfer : state.transfer),
+  readActiveWorkspaceId: () => state.activeWorkspace,
+  useFeature: (_environment, workspace, feature) => featureOn(workspace, feature),
+  readFeature: (_environment, workspace, feature) => featureOn(workspace, feature),
 }));
+const companyWorkspace = {
+  id: "company",
+  name: "Company",
+  kind: "enterprise",
+  projectKeys: [],
+  updatedAt: "",
+} as const;
 vi.mock(import("./workspacesStore"), async (original) => ({
   ...(await original()),
-  useWorkspaces: () => [
-    { id: "company", name: "Company", kind: "enterprise", projectKeys: [], updatedAt: "" },
-  ],
+  useWorkspaces: () => [companyWorkspace],
+  currentWorkspaces: () => [companyWorkspace],
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -47,6 +54,11 @@ vi.mock(import("~/components/ui/toast"), async (original) => ({
   ...(await original()),
   toastManager: { ...(await original()).toastManager, add: state.toast },
 }));
+
+function featureOn(workspace: string | null, feature: string) {
+  if (feature !== "workspaceFileTransfer") return true;
+  return workspace === "company" ? state.companyTransfer : state.transfer;
+}
 
 const ENVIRONMENT = EnvironmentId.make("environment-1");
 const CWD = "/home/me/repo";
@@ -140,6 +152,15 @@ describe("Files panel menu", () => {
     expect((await menuLabels(true)).filter((label) => /download|save/i.test(label))).toEqual([
       "Download as .zip",
     ]);
+  });
+});
+
+describe("readOwnTransferSwitch", () => {
+  it("lets the transfer run in a company project when only the company's lock is off", () => {
+    reset({ activeWorkspace: "company", companyTransfer: false });
+    expect(readOwnTransferSwitch(ENVIRONMENT)).toBe(true);
+    reset({ activeWorkspace: "company", transfer: false });
+    expect(readOwnTransferSwitch(ENVIRONMENT)).toBe(false);
   });
 });
 

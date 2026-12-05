@@ -10,8 +10,7 @@ import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { useEnvironmentScope } from "~/state/session";
 
-import { useActiveWorkspaceId, useFeature } from "./featuresStore";
-import { useWorkspaces } from "./workspacesStore";
+import { useOwnTransferSwitch } from "./transferSwitch";
 
 const isAbsolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 const trimSlashes = (path: string) => path.replace(/[\\/]+$/, "");
@@ -24,18 +23,6 @@ export function workspaceRelativePath(cwd: string, path: string): string | null 
   if (target === root) return "";
   const prefix = root + (root.includes("\\") && !root.includes("/") ? "\\" : "/");
   return target.startsWith(prefix) ? target.slice(prefix.length).replaceAll("\\", "/") : null;
-}
-
-/**
- * The person's own file transfer switch. A company workspace reads Personal's: the company's lock
- * applies only on a machine it provides, which refuses at signing and at use.
- */
-export function useOwnTransferSwitch(environmentId: EnvironmentId | null) {
-  const workspaceId = useActiveWorkspaceId();
-  const company = useWorkspaces().some(
-    (workspace) => workspace.id === workspaceId && workspace.kind === "enterprise",
-  );
-  return useFeature(environmentId, company ? null : workspaceId, "workspaceFileTransfer");
 }
 
 type Download = (cwd: string, filePath: string | Promise<string>) => void;
