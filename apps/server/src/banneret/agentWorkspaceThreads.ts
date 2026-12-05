@@ -19,7 +19,7 @@ import {
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
-import { makePeerReachAudit, type PeerReachOp } from "./crossWorkspacePeers.ts";
+import { makePeerReach, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { makeThreadWorkspace, makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
@@ -49,7 +49,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
-  const auditPeerReach = yield* makePeerReachAudit;
+  const peerReach = yield* makePeerReach;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const callerShell = (caller: McpInvocationScope) =>
@@ -100,7 +100,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           );
     });
 
-  /** A thread named by ID. A linked peer's reach is logged for the coming grant rule. */
+  /** A thread named by ID. A linked peer outside its own link's threads needs a grant. */
   const visibleThread = Effect.fn("Banneret.agentThreadVisible")(function* (
     caller: McpInvocationScope,
     threadId: ThreadId,
@@ -110,13 +110,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
     const link = linkOf(caller);
-    if (visible !== undefined && link !== undefined) {
-      const workspace = threadWorkspace(projects, caller.environmentId, visible).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      yield* auditPeerReach(link, visible, op, workspace);
-    }
-    return visible ?? null;
+    if (visible === undefined || link === undefined) return visible ?? null;
+    const workspace = threadWorkspace(projects, caller.environmentId, visible).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    return (yield* peerReach(link, visible, op, workspace)) ? visible : null;
   });
 
   /** The ids among `threadIds` that `caller` may discover. */

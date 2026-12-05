@@ -101,7 +101,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
       ) : loaded.grants.length === 0 ? (
         <SettingsRow
           title="No thread on another machine has cross-workspace access here"
-          description="Grant one with: t3 thread cross-workspace grant --from <environment> <thread>. From the next release, a linked thread needs a grant to reach threads outside its own link's work."
+          description="Grant one with: t3 thread cross-workspace grant --from <environment> <thread>. Without one, a linked thread reaches only its own link's work. Older links must link again."
         />
       ) : (
         loaded.grants.map((grant) => {

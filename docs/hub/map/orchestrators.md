@@ -441,17 +441,24 @@ itself; the boundary is that agents get no MCP tool for it.
 **Grants for linked threads.** `thread cross-workspace grant --from <environmentId> <thread>` grants a thread on a
 linked environment, keyed by that environment and thread on the target machine; `revoke --from` takes it back and
 `list` shows local and linked grants. The linked thread is the one its machine names on each call
-(`T3-Sender-Thread`). Settings → Environments → Cross-workspace access lists the linked grants with Revoke; the
+(`T3-Sender-Thread`); the environment is the one the link was made from. Settings → Environments → Cross-workspace access lists the linked grants with Revoke; the
 list and revoke calls need access read and write, revoke also needs a person's session at a device (a session the
-CLI issued is refused), and nothing in the app or MCP grants. The approved rule, enforced from the next release: a linked peer at any access may read, send to or
-wait on a thread its own link did not start only when this machine holds a grant for the calling thread; otherwise
-it gets the same not-found result as discovery. **This release does not enforce it.** Every direct-ID call a Full
-access peer makes outside its own link's threads logs `Would deny cross-workspace access` (caller environment and
-thread, target thread and workspace, operation) or, with a grant, `Granted cross-workspace access`. A peer below
-Full access already reaches only its own link's threads. **Agent decision.** "Outside the caller's workspace" for a
-linked peer means a thread its own link did not start, the same line discovery draws; a linked grant does not yet
-widen discovery. A grant matches the environment and thread the peer names in its header; the link's session does
-not record the linking environment's id yet, so enforcement needs that binding first.
+CLI issued is refused), and nothing in the app or MCP grants. The approved rule, enforced: a linked peer at any
+access may read, send to, wait on, interrupt or command a thread its own link did not start only when this machine
+holds a grant for the calling thread; otherwise it gets the same not-found result as discovery. Each such call logs
+`Granted cross-workspace access` or `Denied cross-workspace access` (caller environment and thread, target thread
+and workspace, operation). A peer below Full access already reaches only its own link's threads, and a grant does
+not widen that. **Agent decision.** "Outside the caller's workspace" for a linked peer means a thread its own link
+did not start, the same line discovery draws; a linked grant does not widen discovery.
+
+**Link environment binding.** A grant matches the environment the link was made from, never the one a request's
+header claims. The linking side names its environment in the redirect URI it registers when it links; the client
+id signs that URI, and the token exchange records the environment against the new session. A request whose
+`T3-Sender-Thread` names another environment reaches no thread by ID, not even its own link's. A link made before
+this binding matches no grant until it is made again. **Agent decision.** The environment is what the linking side
+declares when a person pairs it, so a link cannot switch environments per request; a linking machine that lies at
+pairing time already holds the access the person gave it.
+[apps/server/src/banneret/peerLinkEnvironment.ts]
 [apps/server/src/banneret/crossWorkspacePeers.ts]
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]

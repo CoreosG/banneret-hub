@@ -1,0 +1,87 @@
+import { NodeHttpServer } from "@effect/platform-node";
+import { expect, it } from "@effect/vitest";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Tool, Toolkit } from "effect/ai";
+
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import { descriptorOf, layerLinkingEnvironment, servePeer } from "../peer/PeerLinks.testkit.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { linkEnvironmentOf, peerLinkEnvironments } from "./peerLinkEnvironment.ts";
+
+const Bound = Schema.Struct({ environment: Schema.NullOr(Schema.String) });
+
+const BoundToolkit = Toolkit.make(
+  Tool.make("bound", {
+    description: "Reports the environment the calling link session is bound to.",
+    success: Bound,
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [McpInvocationContext.McpInvocationContext],
+  }),
+);
+
+const boundHandlers = McpToolAccess.toLayer(BoundToolkit, {
+  bound: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      // The server's database, as the token exchange that bound the session saw it.
+      const sql = yield* Effect.serviceOption(SqlClient.SqlClient).pipe(
+        Effect.flatMap(Effect.fromOption),
+      );
+      const environments = yield* peerLinkEnvironments.pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      const environment = yield* environments.of(scope.client?.sessionId ?? "");
+      return { environment: environment ?? null };
+    }).pipe(Effect.orDie),
+  ),
+});
+
+const laptop = descriptorOf("environment-laptop", "Laptop");
+const box = descriptorOf("environment-box", "Box");
+
+it.effect("binds a link's session on the linked side to the environment that linked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // As on a running server, its handlers see the server's database.
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(BoundToolkit, boundHandlers),
+      ).pipe(Effect.provideContext(yield* Layer.build(Sqlite.layerMemory)));
+      const a = yield* Layer.build(layerLinkingEnvironment(laptop));
+      const pairing = yield* b.auth.issuePairingCredential({
+        access: "full-access",
+        purpose: "peer-link",
+      });
+      yield* Context.get(a, PeerLinks.PeerLinks).link({
+        url: b.url,
+        pairingCode: pairing.credential,
+        access: "full-access",
+      });
+      const answer = yield* Context.get(a, PeerMcpClient.PeerMcpClient).call({
+        environmentId: box.environmentId,
+        tool: "bound",
+        arguments: {},
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: Bound,
+      });
+      expect(answer).toEqual({ environment: laptop.environmentId });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it("reads the environment only from a link's own redirect", () => {
+  expect(linkEnvironmentOf("http://127.0.0.1/t3code-peer-link?environment=laptop")).toBe("laptop");
+  expect(linkEnvironmentOf("http://127.0.0.1/t3code-peer-link")).toBeUndefined();
+  expect(linkEnvironmentOf("http://127.0.0.1/elsewhere?environment=laptop")).toBeUndefined();
+  expect(linkEnvironmentOf("https://example.com/t3code-peer-link?environment=x")).toBeUndefined();
+});

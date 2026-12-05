@@ -65,6 +65,7 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
+import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "./scopedTasksAndWorkflows.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
@@ -131,8 +132,10 @@ const threadMocks = Layer.mergeAll(
     listProjectThreads: () => Effect.succeed(shells),
     sendToThread: () => Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
     waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
+    interruptThread: () => Effect.succeed({ type: "no_active_run" as const }),
+    dispatch: () => Effect.succeed({ sequence: 0 } as never),
   }),
-  Layer.mock(OrchestratorV2)({}),
+  Layer.mock(OrchestratorV2)({ dispatch: () => Effect.succeed({ sequence: 0 } as never) }),
 );
 const ownWorkspaces = Effect.gen(function* () {
   yield* put({ workspaces: [company] });
@@ -347,8 +350,8 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
     const own = { search: [peerThread], messages: [peerThread], listed: [peerThread] };
     expect(yield* discovered(peer("full-access"))).toEqual(own);
     expect(yield* discovered(peer("approval-required"))).toEqual(own);
-    // A Full access link still reaches a thread it names, as before.
-    expect(yield* reach(peer("full-access"))).toEqual({ ...all, company: false });
+    // Without a grant, naming a thread outside its own link reaches nothing either.
+    expect(yield* reach(peer("full-access"))).toEqual(none);
     expect(yield* reach(peer("approval-required"))).toEqual(none);
     // Local callers keep their workspace; a granted orchestrator and the CLI reach every one.
     expect((yield* discovered(orchestratorCaller)).search).toEqual([personalThread, peerThread]);
@@ -377,7 +380,7 @@ const peerFrom = (environment: EnvironmentId, access: "full-access" | "approval-
       senderThread: { environmentId: environment, threadId: remoteOrchestrator, title: "Plan" },
     },
   });
-/** The audit lines a caller's reach writes, as `message op targetThread`. */
+/** The cross-workspace lines a caller's reach writes, as `message op targetThread workspace`. */
 const audited = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const lines: Array<string> = [];
@@ -388,10 +391,7 @@ const audited = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Logger.make(({ message }) => {
               const [text, fields] = message as [string, Record<string, unknown> | undefined];
               if (!text.includes("cross-workspace access")) return;
-              expect(fields).toMatchObject({
-                callerEnvironment: expect.any(String),
-                callerThread: remoteOrchestrator,
-              });
+              expect(fields).toMatchObject({ callerThread: remoteOrchestrator });
               lines.push(
                 `${text} ${fields?.op} ${fields?.targetThread} ${fields?.targetWorkspace}`,
               );
@@ -404,46 +404,133 @@ const audited = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, lines };
   });
 
-it.effect("logs what the coming peer grant rule would decide, and changes no access", () =>
+/** Binds the test peer's link session to `environment`, as its token exchange would. */
+const bindPeer = (environment: EnvironmentId) =>
+  bindPeerLinkEnvironment("peer", {
+    peerLink: true,
+    redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+  });
+
+/** Each ID-named operation on `threadId`: "ok", or the error it failed with. */
+const peerOps = Effect.gen(function* () {
+  const mocks = yield* Layer.build(threadMocks);
+  const [threads, engine] = yield* makeAgentWorkspaceThreads(
+    Context.get(mocks, ThreadManagementService),
+    Context.get(mocks, OrchestratorV2),
+    { listShells: () => Effect.succeed([]) },
+  );
+  return (scope: McpInvocationScope, threadId: ThreadId) => {
+    const target = { threadId, projectId: scratch };
+    const outcome = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+      effect.pipe(
+        Effect.as("ok"),
+        Effect.catch((error) => Effect.succeed(error._tag)),
+      );
+    return Effect.all({
+      read: threads
+        .getThreadShell(threadId)
+        .pipe(Effect.map((shell) => (shell === null ? "missing" : "ok"))),
+      send: outcome(
+        threads.sendToThread({
+          ...target,
+          commandId: CommandId.make("send"),
+          messageId: MessageId.make("hello"),
+          text: "Hello",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      ),
+      wait: outcome(threads.waitForThread({ ...target, timeoutMs: 1 })),
+      interrupt: outcome(
+        threads.interruptThread({ ...target, commandId: CommandId.make("interrupt") }),
+      ),
+      command: outcome(
+        engine.dispatch({ type: "thread.archive", commandId: CommandId.make("archive"), threadId }),
+      ),
+    }).pipe(Effect.provideService(McpInvocationContext, scope));
+  };
+});
+const reached = {
+  read: "ok",
+  send: "ok",
+  wait: "ok",
+  interrupt: "ok",
+  command: "ok",
+};
+const notFound = {
+  read: "missing",
+  send: "ThreadManagementThreadNotFoundError",
+  wait: "ThreadManagementThreadNotFoundError",
+  interrupt: "ThreadManagementThreadNotFoundError",
+  command: "OrchestratorProjectionError",
+};
+
+it.effect("reaches another workspace's thread from a Full access link only with a grant", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    yield* ownWorkspaces;
+    const ops = yield* peerOps;
     const grants = yield* crossWorkspaceGrants;
-    const wouldDeny = ["read", "send", "wait"].map(
-      (op) => `Would deny cross-workspace access ${op} company company`,
+    const full = peerFrom(laptop, "full-access");
+    const denied = ["read", "send", "wait", "interrupt", "command"].map(
+      (op) => `Denied cross-workspace access ${op} company company`,
     );
-    const before = yield* audited(reach(peerFrom(laptop, "full-access")));
-    expect(before.result).toEqual({ ...all, company: false });
-    expect(before.lines).toEqual(wouldDeny);
+    // An unbound link (made before this release) matches no grant at all.
+    yield* grants.grant(remoteOrchestrator, laptop);
+    expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
+    yield* grants.revoke(remoteOrchestrator, laptop);
+
+    yield* bindPeer(laptop);
+    expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
     // A grant names the environment as well as the thread, and a local grant is no peer grant.
     yield* grants.grant(remoteOrchestrator, EnvironmentId.make("desktop"));
     yield* grants.grant(remoteOrchestrator);
-    expect((yield* audited(reach(peerFrom(laptop, "full-access")))).lines).toEqual(wouldDeny);
+    expect((yield* ops(full, companyThread)).send).toBe("ThreadManagementThreadNotFoundError");
     yield* grants.grant(remoteOrchestrator, laptop);
-    const granted = yield* audited(reach(peerFrom(laptop, "full-access")));
-    expect(granted.result).toEqual(before.result);
-    expect(granted.lines).toEqual(
-      ["read", "send", "wait"].map((op) => `Granted cross-workspace access ${op} company company`),
-    );
+    const granted = yield* audited(ops(full, companyThread));
+    expect(granted.result).toEqual(reached);
+    expect(granted.lines).toEqual(denied.map((line) => line.replace("Denied", "Granted")));
     expect((yield* grants.listPeers).find((row) => row.environmentId === laptop)?.title).toBe(
       "Plan",
     );
-    // Below Full access, and on the link's own threads, today's rule already decides: no line.
-    const limited = yield* audited(reach(peerFrom(laptop, "approval-required")));
-    expect(limited).toEqual({ result: none, lines: [] });
-    const [threads] = yield* makeAgentWorkspaceThreads(
-      Context.get(yield* Layer.build(threadMocks), ThreadManagementService),
-      Context.get(yield* Layer.build(threadMocks), OrchestratorV2),
-      { listShells: () => Effect.succeed([]) },
-    );
-    const own = yield* audited(
-      threads
-        .getThreadShell(peerThread)
-        .pipe(Effect.provideService(McpInvocationContext, peerFrom(laptop, "full-access"))),
-    );
-    expect(own.result?.id).toBe(peerThread);
-    expect(own.lines).toEqual([]);
+    // A call made for no thread of the linking side matches no grant.
+    const noSender = peer("full-access");
+    expect(yield* ops(noSender, companyThread)).toEqual(notFound);
+    // Discovery is unchanged: a grant reaches threads by ID, it does not list them.
+    expect(yield* ops(full, peerThread)).toEqual(reached);
+    // Below Full access a grant widens nothing.
+    expect(yield* ops(peerFrom(laptop, "approval-required"), companyThread)).toEqual(notFound);
     yield* grants.revoke(remoteOrchestrator, laptop);
-    expect((yield* audited(reach(peerFrom(laptop, "full-access")))).lines).toEqual(wouldDeny);
+    expect(yield* ops(full, companyThread)).toEqual(notFound);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses a linked request whose sender names another environment than its link", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const ops = yield* peerOps;
+    const grants = yield* crossWorkspaceGrants;
+    const desktop = EnvironmentId.make("desktop");
+    yield* bindPeer(laptop);
+    yield* grants.grant(remoteOrchestrator, desktop);
+    // The header claims the desktop's granted thread; the link was made from the laptop.
+    const spoofed = peerFrom(desktop, "full-access");
+    expect(yield* ops(spoofed, companyThread)).toEqual(notFound);
+    // Even the link's own threads refuse it, so the claim never reaches a message's sender.
+    expect(yield* ops(spoofed, peerThread)).toEqual(notFound);
+    expect(yield* ops(peerFrom(laptop, "full-access"), peerThread)).toEqual(reached);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("leaves local callers' reach to the local rules", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const ops = yield* peerOps;
+    yield* bindPeer(laptop);
+    expect(yield* ops(cli, companyThread)).toEqual(reached);
+    expect(yield* ops(orchestratorCaller, companyThread)).toEqual(notFound);
+    expect(yield* ops(orchestratorCaller, personalThread)).toEqual(reached);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

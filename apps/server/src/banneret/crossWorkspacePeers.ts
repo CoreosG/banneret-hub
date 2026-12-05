@@ -1,6 +1,6 @@
-// Banneret Hub: cross-workspace grants for linked environments' threads. A linked peer's direct
-// thread ID outside the threads its own link started will need a grant here. This release only
-// logs what that rule would decide, so operators can confirm their grants before it is enforced.
+// Banneret Hub: cross-workspace grants for linked environments' threads. A linked peer reaches a
+// thread by ID outside the threads its own link started only with a grant here, at any access.
+// Grants match the environment the link was established from (peerLinkEnvironment.ts).
 import {
   BanneretCrossWorkspaceError,
   type BanneretPeerGrant,
@@ -14,49 +14,61 @@ import * as Option from "effect/Option";
 import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { peerLinkEnvironments } from "./peerLinkEnvironment.ts";
 
 /** What a linked peer did with a thread it named by ID. */
 export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
 
 /**
- * Logs whether the coming rule would let `link` reach `target`. Behaviour does not change: the
- * caller already passed today's check. A thread the link started itself needs no grant.
+ * Whether `link` may reach `target`, which the caller named by ID. A thread the link started
+ * itself needs no grant. A request whose sender header names another environment than the one
+ * its link was established from reaches nothing.
  */
-export const makePeerReachAudit = Effect.gen(function* () {
+export const makePeerReach = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  return Effect.fn("Banneret.peerReachAudit")(function* (
+  const environments = yield* peerLinkEnvironments;
+  const unreadable = (what: string) => (cause: unknown) =>
+    Effect.logWarning(`Could not read ${what}.`, cause).pipe(Effect.as(undefined));
+  return Effect.fn("Banneret.peerReach")(function* (
     link: McpClientCaller,
     target: ThreadShell,
     op: PeerReachOp,
     targetWorkspace: Effect.Effect<string | null>,
   ) {
-    if (target.linkOrigin?.sessionId === link.sessionId) return;
     const sender = link.senderThread;
+    const bound = yield* environments
+      .of(link.sessionId)
+      .pipe(Effect.catch(unreadable("a peer link's environment")));
+    if (sender !== undefined && bound !== undefined && sender.environmentId !== bound) {
+      yield* Effect.logWarning("Refused a linked request naming another environment", {
+        linkEnvironment: bound,
+        claimedEnvironment: sender.environmentId,
+        targetThread: target.id,
+        op,
+      });
+      return false;
+    }
+    if (target.linkOrigin?.sessionId === link.sessionId) return true;
     const granted =
-      sender === undefined
-        ? false
-        : yield* grants
-            .hasPeer(sender.environmentId, sender.threadId)
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Could not read cross-workspace grants.", cause).pipe(
-                  Effect.as(false),
-                ),
-              ),
-            );
+      sender !== undefined &&
+      bound !== undefined &&
+      (yield* grants
+        .hasPeer(bound, sender.threadId)
+        .pipe(Effect.catch(unreadable("cross-workspace grants")))) === true;
     const fields = {
-      callerEnvironment: sender?.environmentId ?? null,
+      callerEnvironment: bound ?? null,
       callerThread: sender?.threadId ?? null,
       targetThread: target.id,
       targetWorkspace: yield* targetWorkspace,
       op,
     };
-    if (!granted) return yield* Effect.logInfo("Would deny cross-workspace access", fields);
+    if (!granted) {
+      yield* Effect.logInfo("Denied cross-workspace access", fields);
+      return false;
+    }
     yield* Effect.logInfo("Granted cross-workspace access", fields);
-    if (sender !== undefined)
-      yield* grants
-        .notePeerTitle(sender.environmentId, sender.threadId, sender.title)
-        .pipe(Effect.ignore);
+    yield* grants.notePeerTitle(bound, sender.threadId, sender.title).pipe(Effect.ignore);
+    return true;
   });
 });
 

@@ -1,7 +1,7 @@
 // Banneret Hub: who may reach threads in every workspace here: a signed local CLI session, and a
 // thread a person granted with `thread cross-workspace`. Grants are database rows, so no file an
-// agent can place grants anything. A `--from` grant names a linked environment's thread; it is only
-// audited for now (crossWorkspacePeers.ts).
+// agent can place grants anything. A `--from` grant names a linked environment's thread
+// (crossWorkspacePeers.ts).
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

@@ -62,7 +62,8 @@ that machine: `t3 thread cross-workspace grant <thread>`. For a thread on a link
 **Settings → Environments → Cross-workspace access** lists the linked environments' threads that hold a grant here,
 with **Revoke**. The list names a thread once it has called this machine.
 
-A thread on a linked environment can still read, message and wait on a thread here by its ID without a grant. From
-the next release it will need one, unless its own link started that thread. Until then the server logs each such
-call as `Would deny cross-workspace access`, or `Granted cross-workspace access`, so you can check which threads to
-grant first.
+A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
+To let it read, message, wait on, interrupt or change another thread here by ID, grant it with `--from`; without a
+grant the thread reads as not found. A grant works only for links made after this release, so if a granted thread
+is still refused, link that environment again. The server logs each such call as `Granted cross-workspace access`
+or `Denied cross-workspace access`.
