@@ -4,7 +4,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import type { ElsewhereOwner } from "./banneretCapabilityOwners.ts";
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { CompanyToolPolicy } from "./banneretThreadSettings.ts";
+import { CompanyMemoryPolicy, CompanyToolPolicy } from "./banneretThreadSettings.ts";
 
 const secondaryFeatures = [
   "boards",
@@ -51,11 +51,15 @@ export const BanneretFeatureLocks = Schema.Struct(
   ) as Record<BanneretFeature, Schema.optionalKey<typeof FeatureLock>>,
 );
 export type BanneretFeatureLocks = typeof BanneretFeatureLocks.Type;
-/** The locks plus the company's per-tool rules (`workflow.toolPolicy`), kept together as one policy. */
+/**
+ * The locks plus the company's per-tool rules (`workflow.toolPolicy`) and per-role Memory rules
+ * (`workflow.memoryPolicy`), kept together as one policy.
+ */
 export const BanneretFeaturePolicy = Schema.NullOr(
   BanneretFeatureLocks.mapFields((fields) => ({
     ...fields,
     tools: Schema.optionalKey(CompanyToolPolicy),
+    memoryScopes: Schema.optionalKey(CompanyMemoryPolicy),
   })),
 );
 export type BanneretFeaturePolicy = typeof BanneretFeaturePolicy.Type;
@@ -67,6 +71,7 @@ const LockAdvertisement = Schema.Struct({
   workflow: Schema.Struct({
     featureLocks: BanneretFeatureLocks,
     toolPolicy: Schema.optionalKey(CompanyToolPolicy),
+    memoryPolicy: Schema.optionalKey(CompanyMemoryPolicy),
   }),
 });
 const lockSupport = Schema.decodeUnknownOption(
@@ -113,7 +118,11 @@ export function readBanneretFeaturePolicy(
   const tools: CompanyToolPolicy | undefined = legacyRelayLocked(body)
     ? { ...workflow.toolPolicy, relay: { value: "ask", locked: true } }
     : workflow.toolPolicy;
-  return { ...workflow.featureLocks, ...(tools !== undefined && { tools }) };
+  return {
+    ...workflow.featureLocks,
+    ...(tools !== undefined && { tools }),
+    ...(workflow.memoryPolicy !== undefined && { memoryScopes: workflow.memoryPolicy }),
+  };
 }
 
 export function banneretFeatureValue(

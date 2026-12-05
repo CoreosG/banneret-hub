@@ -7,9 +7,13 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  memoryChanged,
   threadChanges,
   type BanneretSettingsState,
   type EnvironmentId,
+  type MemoryRole,
+  type MemoryScope,
+  type MemorySetting,
   type ProjectId,
   type ScopedThreadRef,
   type SettingGroup,
@@ -19,6 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import {
+  BrainIcon,
   CheckIcon,
   CircleCheckIcon,
   HandIcon,
@@ -57,7 +62,7 @@ async function save(
   environmentId: EnvironmentId,
   target: Target,
   id: string,
-  value: ToolSettingValue | null,
+  value: ToolSettingValue | MemoryScope | null,
 ) {
   const reply = await runAtomCommand(appAtomRegistry, saveCommand, {
     environmentId,
@@ -95,12 +100,210 @@ const relayLabel = (value: ToolSettingValue) => (value === "auto" ? "Allow" : "A
 const lockTooltip = "Ask a workspace admin to change it.";
 
 /** The chip's suffix: only what this thread changed. */
-function chipSuffix(rows: ReadonlyArray<SettingRow>) {
-  const changes = threadChanges(rows);
-  if (changes.length === 0) return undefined;
-  if (changes.length === 1 && changes[0]!.id === "relay" && changes[0]!.value === "auto")
-    return "Allow";
-  return `${changes.length} ${changes.length === 1 ? "change" : "changes"}`;
+function chipSuffix(state: BanneretSettingsState) {
+  const changes = threadChanges(state.rows);
+  const count = changes.length + (memoryChanged(state) ? 1 : 0);
+  if (count === 0) return undefined;
+  if (count === 1 && changes[0]?.id === "relay" && changes[0].value === "auto") return "Allow";
+  return `${count} ${count === 1 ? "change" : "changes"}`;
+}
+
+const memoryOptions: Record<MemoryScope, { label: string; short: string; description: string }> = {
+  off: {
+    label: "Off",
+    short: "Off",
+    description: "No notes and no chat summary.",
+  },
+  chat: {
+    label: "This chat only",
+    short: "Chat",
+    description: "A summary of this chat, kept on this machine.",
+  },
+  project: {
+    label: "This chat + project",
+    short: "+ Project",
+    description: "Adds project notes; your standing rules read-only.",
+  },
+  global: {
+    label: "This chat + global",
+    short: "+ Global",
+    description: "Adds your notes from this workspace.",
+  },
+};
+const memoryRoles: Record<MemoryRole, string> = {
+  ordinary: "Ordinary chats",
+  projectOrchestrator: "Project orchestrators",
+  globalOrchestrator: "Main orchestrators",
+};
+const memoryRole: Record<MemoryRole, string> = {
+  ordinary: "an ordinary chat",
+  projectOrchestrator: "a project orchestrator",
+  globalOrchestrator: "the main orchestrator",
+};
+const memoryOrder = ["off", "chat", "project", "global"] as const;
+
+/** Where the Memory value came from, with Reset when this level set it. */
+function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string }) {
+  const { row } = props;
+  const reset = (label: string) => (
+    <button
+      type="button"
+      disabled={!props.writable}
+      className="cursor-pointer text-primary hover:underline disabled:cursor-default disabled:no-underline"
+      onClick={() => void save(props.environmentId, props.target, props.id, null)}
+    >
+      {label}
+    </button>
+  );
+  switch (row.source) {
+    case "lock":
+      return (
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="inline-flex items-center gap-1 text-foreground" />}
+          >
+            <LockIcon aria-hidden="true" className="size-3" />
+            {`Capped by ${props.state.company ?? "your company"}`}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{lockTooltip}</TooltipPopup>
+        </Tooltip>
+      );
+    case "unavailable":
+      return props.state.warning ? (
+        <span>Your settings could not be read · This chat only at most</span>
+      ) : (
+        <span>Company settings unavailable · This chat only at most</span>
+      );
+    case "thread":
+      return (
+        <span className="inline-flex items-center gap-1 text-foreground">
+          This thread<span aria-hidden="true">·</span>
+          {reset(row.resetTo ? `Reset to ${memoryOptions[row.resetTo].label}` : "Reset")}
+        </span>
+      );
+    case "personal":
+      return props.target === null ? (
+        <span className="inline-flex items-center gap-1 text-foreground">
+          Your default<span aria-hidden="true">·</span>
+          {reset("Reset")}
+        </span>
+      ) : (
+        <span>Your default</span>
+      );
+    case "company":
+      return <span>Company default</span>;
+    case "builtin":
+      return (
+        <span>
+          {props.target === null ? "Built-in default" : `Built-in for ${memoryRole[row.role]}`}
+        </span>
+      );
+  }
+}
+
+/** Why a Memory value cannot be picked here. */
+function memoryBlocked(row: MemorySetting, value: MemoryScope, unreadable: boolean) {
+  if (row.choices.includes(value)) return undefined;
+  if (unreadable) return "Your settings could not be read.";
+  if (value === "project" && memoryOrder.indexOf(row.ceiling ?? "global") >= 2)
+    return "This chat has no project.";
+  return row.source === "unavailable"
+    ? "Company settings are unavailable."
+    : "Your company does not allow this here.";
+}
+
+function MemorySection(props: PaneProps) {
+  const row = props.state.memory?.[0];
+  if (!row) return null;
+  return (
+    <div data-banneret-section="memory" data-memory-value={row.value} data-source={row.source}>
+      <div role="radiogroup" aria-label="Memory" className="grid">
+        {memoryOrder.map((value) => {
+          const option = memoryOptions[value];
+          const blocked = memoryBlocked(row, value, !!props.state.warning);
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={row.value === value}
+              disabled={!props.writable || blocked !== undefined}
+              className="grid cursor-pointer grid-cols-[1fr_1rem] items-start gap-x-2 rounded-sm p-1.5 text-start hover:bg-accent disabled:cursor-default disabled:opacity-64 disabled:hover:bg-transparent"
+              onClick={() => {
+                if (row.value !== value)
+                  void save(props.environmentId, props.target, "memory", value);
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 text-sm">
+                {option.label}
+                {blocked && <LockIcon aria-hidden="true" className="size-3" />}
+              </span>
+              {row.value === value ? (
+                <CheckIcon aria-hidden="true" className="mt-0.5 size-3.5" />
+              ) : (
+                <span />
+              )}
+              <span className="text-muted-foreground text-xs leading-4">
+                {blocked ?? option.description}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex items-center gap-1 px-1.5 py-1 text-muted-foreground text-xs">
+        <MemorySourceLine {...props} row={row} id="memory" />
+      </div>
+      <p className="px-1.5 text-muted-foreground text-xs leading-4">
+        Off never changes the provider's own memory. Corrections still go to your review.
+      </p>
+    </div>
+  );
+}
+
+/** Settings → Banneret: the Memory value each kind of thread starts with. */
+function MemoryDefaults(props: PaneProps) {
+  return (
+    <div data-banneret-section="memory" className="grid gap-1">
+      {(props.state.memory ?? []).map((row) => (
+        <div
+          key={row.role}
+          data-banneret-memory-role={row.role}
+          className="grid grid-cols-[1fr_auto] items-center gap-x-2.5 gap-y-px rounded-sm p-1.5"
+        >
+          <span className="truncate text-sm">{memoryRoles[row.role]}</span>
+          <span
+            role="radiogroup"
+            aria-label={`Memory for ${memoryRoles[row.role].toLowerCase()}`}
+            className="inline-flex rounded-lg bg-input/40 p-0.5"
+          >
+            {memoryOrder.map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={row.value === value}
+                disabled={!props.writable}
+                className={cn(
+                  "inline-flex h-5.5 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-1.5 font-medium text-muted-foreground text-xs disabled:cursor-default",
+                  row.value === value &&
+                    "bg-background text-foreground shadow-xs dark:bg-input/72 dark:shadow-none",
+                )}
+                onClick={() => {
+                  if (row.value !== value)
+                    void save(props.environmentId, null, `memory:${row.role}`, value);
+                }}
+              >
+                {memoryOptions[value].short}
+              </button>
+            ))}
+          </span>
+          <span className="col-span-2 text-muted-foreground text-xs">
+            <MemorySourceLine {...props} row={row} id={`memory:${row.role}`} />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 interface PaneProps {
@@ -379,17 +582,20 @@ function ToolsSection(props: PaneProps & { query: string; header?: boolean }) {
   );
 }
 
-const sections: ReadonlyArray<{ id: "relay" | "tools"; label: string; icon: LucideIcon }> = [
+type SectionId = "relay" | "tools" | "memory";
+const sections: ReadonlyArray<{ id: SectionId; label: string; icon: LucideIcon }> = [
   { id: "relay", label: "Relay", icon: RadioTowerIcon },
   { id: "tools", label: "Tools", icon: WrenchIcon },
+  { id: "memory", label: "Memory", icon: BrainIcon },
 ];
 
 function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
-  const [section, setSection] = useState<"relay" | "tools">("relay");
+  const [section, setSection] = useState<SectionId>("relay");
   const [query, setQuery] = useState("");
-  const changed = new Set(
+  const changed = new Set<SectionId>(
     threadChanges(props.state.rows).map((row) => (row.id === "relay" ? "relay" : "tools")),
   );
+  if (memoryChanged(props.state)) changed.add("memory");
   const searchable = props.state.rows.length > 8;
   const searching = searchable && query.trim() !== "";
   const index = sections.findIndex((candidate) => candidate.id === section);
@@ -463,15 +669,18 @@ function SettingsPopoverContent(props: PaneProps & { onClose: () => void }) {
             </label>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 ps-2 pe-3">
+            <SettingsWarning state={props.state} />
             {searching ? (
               <ToolsSection {...props} query={query.trim()} />
             ) : (
               <>
                 <div className={sectionHeader}>
-                  {section === "relay" ? sections[index]!.label : toolsLegend}
+                  {section === "tools" ? toolsLegend : sections[index]!.label}
                 </div>
                 {section === "relay" ? (
                   <RelaySection {...props} />
+                ) : section === "memory" ? (
+                  <MemorySection {...props} />
                 ) : (
                   <ToolsSection {...props} query="" header={false} />
                 )}
@@ -501,11 +710,8 @@ function useThreadSettings(thread: ScopedThreadRef) {
     banneretSettingsFeed({ environmentId: thread.environmentId, input: { target } }),
   );
   const writable = useAtomValue(saveCommand.permissionAtom(thread.environmentId));
-  return {
-    target,
-    writable,
-    state: result._tag === "Success" ? result.value : undefined,
-  };
+  const state = result._tag === "Success" ? result.value : undefined;
+  return { target, writable: writable && !state?.warning, state };
 }
 
 /** The composer chip: the Banneret mark, and what this thread changed. */
@@ -517,7 +723,7 @@ export const BanneretChip = memo(function BanneretChip(props: {
   const menuProps = useComposerMenuProps();
   const [open, setOpen] = useState(false);
   if (!state) return null;
-  const suffix = chipSuffix(state.rows);
+  const suffix = chipSuffix(state);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -554,6 +760,20 @@ export const BanneretChip = memo(function BanneretChip(props: {
   );
 });
 
+/** Unreadable local settings: every row has failed closed and nothing can be changed. */
+function SettingsWarning(props: { state: BanneretSettingsState }) {
+  if (!props.state.warning) return null;
+  return (
+    <p
+      role="alert"
+      data-banneret-settings-warning
+      className="mx-1.5 mb-1.5 rounded-sm bg-warning/15 p-1.5 text-warning-foreground text-xs leading-4"
+    >
+      {props.state.warning}
+    </p>
+  );
+}
+
 /** Settings → Banneret: the same sections, as the person's own defaults. */
 export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }) {
   const result = useAtomValue(
@@ -565,7 +785,7 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
     state: result.value,
     environmentId: props.environmentId,
     target: null,
-    writable,
+    writable: writable && !result.value.warning,
   };
   const wrap = (children: ReactNode) => (
     <div className="grid gap-1 px-2 py-2 sm:px-3">{children}</div>
@@ -575,6 +795,7 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
       <SettingsSection title="Relay">
         {wrap(
           <>
+            <SettingsWarning state={result.value} />
             <p className="px-1.5 text-muted-foreground text-xs">
               What your own threads start with.
             </p>
@@ -583,6 +804,17 @@ export function BanneretSettingsDefaults(props: { environmentId: EnvironmentId }
         )}
       </SettingsSection>
       <SettingsSection title="Tools">{wrap(<ToolsSection {...pane} query="" />)}</SettingsSection>
+      <SettingsSection title="Memory per thread">
+        {wrap(
+          <>
+            <p className="px-1.5 text-muted-foreground text-xs">
+              What each kind of thread remembers, unless a thread sets its own. A company may cap
+              it.
+            </p>
+            <MemoryDefaults {...pane} />
+          </>,
+        )}
+      </SettingsSection>
     </>
   );
 }

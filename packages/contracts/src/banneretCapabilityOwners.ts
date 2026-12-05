@@ -1,5 +1,5 @@
 import type { BanneretFeatureLocks } from "./banneretFeatures.ts";
-import type { CompanyToolPolicy } from "./banneretThreadSettings.ts";
+import type { CompanyMemoryPolicy, CompanyToolPolicy } from "./banneretThreadSettings.ts";
 import * as Schema from "effect/Schema";
 
 import type { PoolQueuePolicy, PoolRequirement } from "./banneretPool.ts";
@@ -66,6 +66,8 @@ export interface RelayWorkflow {
   featureLocks?: BanneretFeatureLocks;
   /** Rules for the Hub's per-thread Banneret settings; sent only with `featureLocks`. */
   toolPolicy?: CompanyToolPolicy;
+  /** Per-role Memory defaults and ceilings; sent only with `featureLocks`. */
+  memoryPolicy?: CompanyMemoryPolicy;
   pool?: { sandboxes: PoolQueuePolicy };
   [key: string]: unknown;
 }

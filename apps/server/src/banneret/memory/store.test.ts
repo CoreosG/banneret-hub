@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, expect, it } from "vite-plus/test";
-import { withNotes, type Proposal } from "./store.ts";
+import { standingRulesLabel, withNotes, type NoteScope, type Proposal } from "./store.ts";
 import { maxPointerBytes, readPointer } from "./pointer.ts";
 import { makeMemoryScan, scanMemory } from "./files.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
@@ -186,10 +186,31 @@ it("keeps model output pending and checks the reviewing thread", () => {
     expect(store.index().parts.join()).not.toContain("focused tests");
     const batch = notes[0]!.captureBatch!;
     expect(notes[1]!.captureBatch).toBe(batch);
+    // Captured proposals queue to the main orchestrator's review, not to the chat they came from.
     expect(() => store.confirmProposals("other", false, false, notes)).toThrow();
-    store.confirmProposals("source", false, false, notes);
+    expect(() => store.confirmProposals("source", false, false, notes)).toThrow();
+    expect(store.correctionKeys("source").size).toBe(0);
+    store.confirmProposals("main", true, true, notes);
     expect(store.index().parts.join()).toContain("Prefer focused tests.");
   });
+});
+
+it("shows the main orchestrator captured proposals from every project", () => {
+  const file = fixture();
+  withNotes(file, "app", 1, (store) =>
+    store.capture("source", [{ ...proposal, text: "Prefer focused tests." }]),
+  );
+  withNotes(file, "other", 2, (store) => {
+    expect(store.list(true)).toEqual([]);
+    const [note] = store.list(true, true);
+    expect(note).toMatchObject({ text: "Prefer focused tests.", trust: "proposed" });
+    store.confirmProposals("main", true, true, [note!]);
+  });
+  withNotes(file, "app", 3, (store) =>
+    expect(store.list(false)).toMatchObject([
+      { text: "Prefer focused tests.", trust: "confirmed" },
+    ]),
+  );
 });
 
 it("issues a five-second undo receipt for each atomic confirmation", () => {
@@ -413,4 +434,113 @@ it("drops historical approval duration and stores a new approval count", () => {
   expect(
     db.prepare("select name from pragma_table_info('workflow_reports') where name='waiting'").all(),
   ).toEqual([]);
+});
+
+/** One project fact, one personal fact and one standing rule, all confirmed. */
+function scopedFixture() {
+  const file = fixture();
+  withNotes(file, "app", 1, (store) => {
+    for (const note of [
+      { key: "deploy", text: "Deploy with the staging script.", kind: "project", scope: "project" },
+      {
+        key: "dotfiles",
+        text: "Dotfiles live in the home repo.",
+        kind: "reference",
+        scope: "personal",
+      },
+      { key: "plain", text: "Answer in plain language.", kind: "feedback", scope: "personal" },
+    ] as const) {
+      store.propose({ ...note, source: "chat" });
+      store.review(note.key, store.list(true).find((n) => n.key === note.key)!.version, {
+        kind: "confirm",
+      });
+    }
+  });
+  return file;
+}
+const scoped = <T>(
+  file: string,
+  scope: NoteScope | undefined,
+  run: Parameters<typeof withNotes<T>>[3],
+) => withNotes(file, "app", 2, run, undefined, true, scanMemory, scope);
+
+it.each([
+  { scope: "project", sees: ["deploy", "plain"], hides: ["dotfiles"], label: true },
+  { scope: "global", sees: ["dotfiles", "plain"], hides: ["deploy"], label: false },
+  { scope: undefined, sees: ["deploy", "dotfiles", "plain"], hides: [], label: false },
+] as const)(
+  "reads only what $scope allows, in the index, search and reads",
+  ({ scope, sees, hides, label }) => {
+    const file = scopedFixture();
+    scoped(file, scope, (store) => {
+      const index = store.index().parts.join("\n");
+      for (const key of sees) {
+        expect(index).toContain(`"key":"${key}"`);
+        expect(store.modelNote(key, {})).toBeDefined();
+      }
+      for (const key of hides) {
+        expect(index).not.toContain(`"key":"${key}"`);
+        expect(() => store.read(key)).toThrow("Unknown note.");
+        expect(store.search(key === "deploy" ? "staging" : "home repo")).toEqual([]);
+      }
+      expect(index.includes(standingRulesLabel)).toBe(label);
+      if (label) expect(index.indexOf(standingRulesLabel)).toBeGreaterThan(index.indexOf("deploy"));
+    });
+  },
+);
+
+it("keeps standing rules read-only under + project", () => {
+  const file = scopedFixture();
+  scoped(file, "project", (store) => {
+    expect(() => store.flag("plain", "Outdated.", "agent")).toThrow("read-only");
+    expect(store.flag("deploy", "Outdated.", "agent").trust).toBe("disputed");
+  });
+  scoped(file, "global", (store) =>
+    expect(store.flag("plain", "Outdated.", "agent").trust).toBe("disputed"),
+  );
+});
+
+it("treats only confirmed personal rules as standing rules under + project", () => {
+  const file = scopedFixture();
+  withNotes(file, "app", 1, (store) => {
+    store.propose({
+      key: "pending-rule",
+      text: "Never use tabs anywhere.",
+      kind: "feedback",
+      scope: "personal",
+      source: "chat",
+    });
+  });
+  scoped(file, "project", (store) => {
+    expect(store.index().parts.join("\n")).not.toContain("pending-rule");
+    expect(store.search("tabs")).toEqual([]);
+    expect(() => store.read("pending-rule")).toThrow("Unknown note.");
+    expect(store.modelNote("plain", {})).toBeDefined();
+  });
+});
+
+it("refuses to record a use of a read-only standing rule", () => {
+  const file = scopedFixture();
+  const before = scoped(file, undefined, (store) => store.read("plain"));
+  scoped(file, "project", (store) => {
+    expect(() => store.use("plain", "chat")).toThrow("read-only");
+    expect(store.use("deploy", "chat").useCount).toBe(1);
+  });
+  scoped(file, undefined, (store) => {
+    const after = store.read("plain");
+    expect([after.useCount, after.lastUsedAt]).toEqual([before.useCount, before.lastUsedAt]);
+  });
+});
+
+it("writes a repeated correction where the thread's Memory value says", () => {
+  const file = fixture();
+  scoped(file, "global", (store) => {
+    for (const id of ["m1", "m2"])
+      store.correction(
+        { thread: "t", id, sentence: "Always run the linter." },
+        undefined,
+        "personal",
+      );
+    expect(store.list(true)).toMatchObject([{ scope: "personal", text: "Always run the linter." }]);
+  });
 });

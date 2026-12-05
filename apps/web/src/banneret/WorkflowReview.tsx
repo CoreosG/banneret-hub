@@ -134,6 +134,11 @@ export function WorkflowResult({
     >
       <h3>Workflow review</h3>
       {report.reviewing && <p role="status">Reviewing your workflow in the main chat.</p>}
+      {report.paused === "memoryScope" && (
+        <p role="status">
+          Review paused: this chat's Memory setting does not cover the notes it would name.
+        </p>
+      )}
       {report.judgment && <p>{report.judgment.summary}</p>}
       <strong>Your agents and setup</strong>
       {report.judgment?.setup && (

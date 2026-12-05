@@ -1328,6 +1328,7 @@ counters, permission checks and safety limits, and never a company's value. Clie
 | `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
 | `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
 | `toolPolicy` | Auto, Ask or Off rules for the Hub's per-thread Banneret settings, keyed by tool id. | [Tool policy](#tool-policy) |
+| `memoryPolicy` | A default and a ceiling for the Hub's per-thread Memory setting, keyed by thread role. | [Memory policy](#memory-policy) |
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.
@@ -1378,6 +1379,20 @@ says.
 The map travels with `featureLocks` and follows the same rules for support, freshness, pinning and the last
 valid policy. A malformed map makes the whole policy unreadable, and the Hub then asks for every call in that
 workspace. Changing the map changes `capabilitiesVersion` and the `ETag`, and sends `capabilities.changed`.
+
+### Memory policy
+
+A relay that supports company locks may also send `workflow.memoryPolicy`. It sets the Hub's Memory setting per
+thread role: `ordinary`, `projectOrchestrator` and `globalOrchestrator`. Each role takes
+`{ "default"?: value, "ceiling"?: value }`, where a value is `off`, `chat`, `project` or `global`, in that order.
+See the [enrolled example](examples/capabilities-feature-locks.json).
+
+- `ceiling` is the highest value a thread of that role may use. A thread, personal or company value above it
+  is lowered to it, and the person can still choose anything at or below it.
+- `default` is a company default: the person's own thread or personal value wins over it, within the ceiling.
+
+The map travels with `featureLocks` and follows the same rules as the tool policy. A malformed map makes the
+whole policy unreadable, and the Hub then keeps every thread of that workspace at `chat` or below.
 
 ## Open sets
 

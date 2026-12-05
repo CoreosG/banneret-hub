@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - an isolated SQLite file for the scope check.
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -21,8 +22,19 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { memoryAccess } from "./access.ts";
+import { agentMemoryScope } from "./agentAccess.ts";
+import { saveThreadMemory } from "../plugins/threadSettings.ts";
 import { memorySettingsHandlers } from "./settings.ts";
-import { dispatchWorkflowReview, readWorkflowJudgment } from "./workflowModel.ts";
+import { workflowHandlers } from "./workflowHandlers.ts";
+import {
+  dispatchWorkflowReview,
+  readWorkflowJudgment,
+  reviewKeysInScope,
+} from "./workflowModel.ts";
+import { withNotes } from "./store.ts";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 const instance = ProviderInstanceId.make("own-provider");
 const threadId = ThreadId.make("main");
@@ -63,40 +75,55 @@ const report = {
 type Threads = ThreadManagementService["Service"];
 type Send = Parameters<Threads["sendToThread"]>[0];
 
-const dispatch = (evidence: typeof report, available = true) =>
+const worldLayers = (directory: string, sent: Send[], available: boolean) =>
+  Layer.mergeAll(
+    registry(available),
+    Layer.mock(ThreadManagementService)({
+      getThreadShell: () => Effect.succeed(shell),
+      getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sent.push(input);
+          return {} as Effect.Success<ReturnType<Threads["sendToThread"]>>;
+        }),
+    }),
+    Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
+    Layer.mock(ProjectService)({
+      getShell: () =>
+        Effect.succeedSome({
+          workspaceRoot: directory,
+          repositoryIdentity: null,
+        } as OrchestrationProjectShell),
+    }),
+    Layer.mock(BanneretEnrolment)({}),
+    ServerConfig.layerTest(directory, directory),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+/** Runs `body` with memory on and this thread as the main chat; records what it queued. */
+const inWorld = <A, E>(
+  body: Effect.Effect<A, E, Layer.Success<ReturnType<typeof worldLayers>>>,
+  available = true,
+) =>
   Effect.gen(function* () {
     const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const sent: Send[] = [];
-    const layers = Layer.mergeAll(
-      registry(available),
-      Layer.mock(ThreadManagementService)({
-        getThreadShell: () => Effect.succeed(shell),
-        getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
-        sendToThread: (input) =>
-          Effect.sync(() => {
-            sent.push(input);
-            return {} as Effect.Success<ReturnType<Threads["sendToThread"]>>;
-          }),
-      }),
-      Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
-      Layer.mock(ProjectService)({
-        getShell: () =>
-          Effect.succeedSome({
-            workspaceRoot: directory,
-            repositoryIdentity: null,
-          } as OrchestrationProjectShell),
-      }),
-      Layer.mock(BanneretEnrolment)({}),
-      ServerConfig.layerTest(directory, directory),
-    ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-    yield* Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
       yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
       yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
-      const { storeId } = yield* memoryAccess(threadId, environmentId);
-      yield* dispatchWorkflowReview(threadId, storeId, evidence);
-    }).pipe(Effect.provide(layers));
-    return sent;
+      return yield* body;
+    }).pipe(Effect.provide(worldLayers(directory, sent, available)));
+    return { sent, result };
   }).pipe(Effect.provide(NodeServices.layer));
+
+const dispatch = (evidence: typeof report, available = true) =>
+  inWorld(
+    Effect.gen(function* () {
+      const { storeId } = yield* memoryAccess(threadId, environmentId);
+      const { value } = yield* agentMemoryScope(threadId, environmentId);
+      yield* dispatchWorkflowReview(threadId, storeId, evidence, value);
+    }),
+    available,
+  ).pipe(Effect.map(({ sent }) => sent));
 
 it.effect("queues a schema-checked turn in the main chat with counts and local evidence keys", () =>
   Effect.gen(function* () {
@@ -161,5 +188,58 @@ it.effect("drops instructions promoted from thread text into cards for an empty 
     expect(model).toEqual({
       judgment: { summary: injected.summary, setup: null, rule: null, draft: null },
     });
+  }),
+);
+
+it("names a note to the main chat's provider only when its Memory value covers it", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "workflow-scope-"));
+  try {
+    const file = NodePath.join(dir, "notes.sqlite");
+    const seed = (project: string, key: string, scope: "project" | "personal") =>
+      withNotes(file, project, 1, (store) => {
+        store.propose({ key, text: `Note ${key}.`, kind: "feedback", scope, source: "chat" });
+      });
+    seed("main-project", "here", "project");
+    seed("main-project", "mine", "personal");
+    seed("other-project", "elsewhere", "project");
+    const check = (scope: Parameters<typeof reviewKeysInScope>[1], proposalKey: string | null) =>
+      withNotes(file, "main-project", 2, (store) =>
+        reviewKeysInScope(store, scope, { ...report, topRule: null, proposalKey }),
+      );
+    expect(check("global", "mine")).toBe(true);
+    expect(check("global", "here")).toBe(false);
+    expect(check("project", "here")).toBe(true);
+    expect(check("project", "mine")).toBe(false);
+    expect(check("project", "elsewhere")).toBe(false);
+    expect(check("global", "elsewhere")).toBe(false);
+    expect(check("chat", "mine")).toBe(false);
+    expect(check("off", "here")).toBe(false);
+    // Counts alone name no note.
+    expect(check("chat", null)).toBe(true);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.effect("pauses a review that would name a note outside the main chat's Memory value", () =>
+  Effect.gen(function* () {
+    const { sent, result } = yield* inWorld(
+      Effect.gen(function* () {
+        // Seed a pending proposal so the report names it, then make the main chat This chat only.
+        yield* (yield* memoryAccess(threadId, environmentId)).open((store) =>
+          store.propose({
+            key: "pending-fact",
+            text: "A fact.",
+            kind: "project",
+            scope: "project",
+            source: "chat",
+          }),
+        );
+        yield* saveThreadMemory(threadId, "chat");
+        return yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
+      }),
+    );
+    expect(result.report).toMatchObject({ proposalKey: "pending-fact", paused: "memoryScope" });
+    expect(sent).toEqual([]);
   }),
 );

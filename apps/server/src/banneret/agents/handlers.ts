@@ -23,8 +23,9 @@ import * as Schema from "effect/Schema";
 import { skillCatalog, describeSkill } from "../skills/catalog.ts";
 import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
 import { readPointer } from "../memory/pointer.ts";
+import { agentAccess } from "../memory/agentAccess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { ModelNoteScope, NoteStore } from "../memory/store.ts";
+import type { ModelNoteScope, NoteScope, NoteStore } from "../memory/store.ts";
 import { modelOutput } from "../memory/modelOutput.ts";
 // Banneret Hub: the agent toolkit's handlers. Every call first finds the company the calling thread works for;
 // a thread outside one is refused before anything is asked of a relay or a tracker. Lease calls run through
@@ -337,7 +338,10 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.provideService(BanneretEnrolment, enrolment), Effect.mapError(poolFailure));
   });
   const pauseDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
-  const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
+  const memoryContext =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentAccess>>
+    >();
   const accessForCaller = Effect.fn("BanneretMemory.caller")(function* (
     capability: "memory" | "search" = "memory",
   ) {
@@ -357,7 +361,7 @@ const make = Effect.gen(function* () {
   });
   const memoryModel = Effect.fn("BanneretMemory.callerOutput")(function* <A, E, R>(
     render: (
-      access: Effect.Success<ReturnType<typeof memoryAccess>>,
+      access: Effect.Success<ReturnType<typeof agentAccess>>,
       context: ModelNoteScope,
     ) => Effect.Effect<A, E, R>,
   ) {
@@ -413,7 +417,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_skills_get: McpToolAccess.readsAsCaller(({ name }) =>
       Effect.gen(function* () {
-        const { skills, access, thread } = yield* catalog;
+        const { skills, open, thread } = yield* catalog;
         const skill = skills.get(name);
         if (!skill)
           return yield* new OrchestratorMcpFailure({
@@ -421,16 +425,27 @@ const make = Effect.gen(function* () {
             message: "Unknown skill.",
           });
         const key = skill.key;
-        if (key) yield* access.open((s) => s.use(key, thread));
+        if (key) yield* open((s) => s.use(key, thread));
         return { ...describeSkill(skill), text: skill.text };
       }),
     ),
-    banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, scope, why }) =>
+    banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, why }) =>
       Effect.gen(function* () {
-        const { access, thread } = yield* accessForCaller();
+        const { thread } = yield* accessForCaller();
         yield* catalog;
         const origin = yield* proposalOrigin(thread);
-        const key = yield* access.open((s) => String(s.proposeSkill(text, scope, why, origin).key));
+        // A skill proposal is a note, so the thread's Memory value decides whether and where it goes.
+        const caller = yield* McpInvocationContext.McpInvocationContext;
+        const access = yield* agentAccess(thread, caller.environmentId).pipe(
+          Effect.provideContext(memoryContext),
+        );
+        if (!access.notes) return yield* unavailable();
+        const key = yield* access.open((s) =>
+          String(
+            s.proposeSkill(text, access.notes === "global" ? "personal" : "project", why, origin)
+              .key,
+          ),
+        );
         return { key, status: "proposed" as const };
       }),
     ),
@@ -548,8 +563,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         const origin = yield* proposalOrigin(thread);
+        // The thread's Memory value decides where a proposal goes, not the agent.
+        const forced = (notes: NoteScope | undefined) =>
+          notes === "global" ? ("personal" as const) : ("project" as const);
         if (!input.raisedAgain)
-          return yield* memory((s) => ({ key: s.propose({ ...input, origin }).key }));
+          return yield* memoryModel((access) =>
+            access.open((s) => ({
+              key: s.propose({ ...input, scope: forced(access.notes), origin }).key,
+            })),
+          );
         const records = yield* (yield* ThreadManagementService)
           .getThreadRecords(thread, ["messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(() => unavailable()));
@@ -566,7 +588,11 @@ const make = Effect.gen(function* () {
         );
         if (!evidence.some((row) => row.sentence === input.source))
           return yield* invalid("Quote the exact instruction sentence from your person's message.");
-        return yield* memory((store) => evidence.map((row) => store.correction(row, input.key)));
+        return yield* memoryModel((access) =>
+          access.open((store) =>
+            evidence.map((row) => store.correction(row, input.key, forced(access.notes))),
+          ),
+        );
       }),
     ),
     banneret_memory_flag: McpToolAccess.actsAsCaller(({ key, reason }) =>

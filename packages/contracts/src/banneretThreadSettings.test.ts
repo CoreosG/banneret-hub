@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { readBanneretFeaturePolicy } from "./banneretFeatures.ts";
 import {
+  memoryChoices,
+  resolveMemoryScope,
   resolveSetting,
   settingChoices,
   threadChanges,
@@ -148,6 +150,20 @@ describe("readBanneretFeaturePolicy", () => {
       ),
     ).toEqual({ tools: { relay: { value: "ask", locked: true } } });
   });
+  it("carries the company's Memory rules, and a malformed one makes the policy unreadable", () => {
+    expect(
+      readBanneretFeaturePolicy(
+        body({ featureLocks: {}, memoryPolicy: { ordinary: { ceiling: "chat" } } }),
+        0,
+      ),
+    ).toEqual({ memoryScopes: { ordinary: { ceiling: "chat" } } });
+    expect(
+      readBanneretFeaturePolicy(
+        body({ featureLocks: {}, memoryPolicy: { ordinary: { ceiling: "everything" } } }),
+        0,
+      ),
+    ).toBeNull();
+  });
   it("treats a malformed tool rule as an unreadable policy", () => {
     expect(
       readBanneretFeaturePolicy(body({ featureLocks: {}, toolPolicy: { x: { value: "yes" } } }), 0),
@@ -177,5 +193,97 @@ describe("readBanneretFeaturePolicy", () => {
         0,
       )?.tools,
     ).toBeUndefined();
+  });
+});
+
+describe("resolveMemoryScope", () => {
+  const ordinary = {
+    role: "ordinary" as const,
+    company: undefined,
+    takesDefaults: true,
+    hasProject: true,
+  };
+
+  it("starts each role at its built-in", () => {
+    expect(resolveMemoryScope(ordinary)).toEqual({ value: "chat", source: "builtin" });
+    expect(resolveMemoryScope({ ...ordinary, role: "projectOrchestrator" })).toEqual({
+      value: "project",
+      source: "builtin",
+    });
+    expect(resolveMemoryScope({ ...ordinary, role: "globalOrchestrator" })).toEqual({
+      value: "global",
+      source: "builtin",
+    });
+  });
+
+  it("takes the thread, then the personal default, then the company default", () => {
+    const company = { default: "project" as const };
+    expect(resolveMemoryScope({ ...ordinary, company })).toEqual({
+      value: "project",
+      source: "company",
+    });
+    expect(resolveMemoryScope({ ...ordinary, company, personal: "off" })).toEqual({
+      value: "off",
+      source: "personal",
+    });
+    expect(resolveMemoryScope({ ...ordinary, company, personal: "off", thread: "global" })).toEqual(
+      { value: "global", source: "thread" },
+    );
+    // Delegated, linked and agent-made threads skip both defaults.
+    expect(
+      resolveMemoryScope({ ...ordinary, company, personal: "off", takesDefaults: false }),
+    ).toEqual({ value: "chat", source: "builtin" });
+  });
+
+  it("caps every layer at the company ceiling, and anything at or below it stays", () => {
+    const company = { ceiling: "chat" as const };
+    expect(resolveMemoryScope({ ...ordinary, company, thread: "global" })).toEqual({
+      value: "chat",
+      source: "lock",
+    });
+    expect(
+      resolveMemoryScope({
+        ...ordinary,
+        role: "globalOrchestrator",
+        company: { ceiling: "project" },
+      }),
+    ).toEqual({ value: "project", source: "lock" });
+    expect(resolveMemoryScope({ ...ordinary, company, thread: "off" })).toEqual({
+      value: "off",
+      source: "thread",
+    });
+    expect(memoryChoices({ company, hasProject: true })).toEqual(["off", "chat"]);
+  });
+
+  it("applies the ceiling before project availability: no project never resolves to project", () => {
+    const noProject = { ...ordinary, hasProject: false, company: { ceiling: "project" as const } };
+    expect(resolveMemoryScope({ ...noProject, thread: "global" })).toEqual({
+      value: "chat",
+      source: "lock",
+    });
+    expect(resolveMemoryScope({ ...noProject, role: "globalOrchestrator" })).toEqual({
+      value: "chat",
+      source: "lock",
+    });
+  });
+
+  it("fails closed to This chat only when the company policy is unreadable", () => {
+    expect(resolveMemoryScope({ ...ordinary, company: null, personal: "global" })).toEqual({
+      value: "chat",
+      source: "unavailable",
+    });
+    expect(memoryChoices({ company: null, hasProject: true })).toEqual(["off", "chat"]);
+  });
+
+  it("never offers or falls back to project in a chat with no project", () => {
+    expect(resolveMemoryScope({ ...ordinary, hasProject: false, thread: "project" })).toEqual({
+      value: "chat",
+      source: "thread",
+    });
+    expect(memoryChoices({ company: undefined, hasProject: false })).toEqual([
+      "off",
+      "chat",
+      "global",
+    ]);
   });
 });

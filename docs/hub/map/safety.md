@@ -148,10 +148,11 @@ A person-level loosening of the exact-call approval, one value per tool, within 
 ([SAFE-04](../decisions/SAFE-04-workspace-relay-allow.md)).
 
 - **Where.** A composer chip, **Banneret**, after the model picker. It opens a popover built like the model
-  picker: a rail with **Relay** and **Tools**, a pane, search over every row, and a footer link to Settings →
-  Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the thread level.
-- **The chip** shows only what this thread changed: `Banneret · Allow` when the only change is Relay on Allow,
-  else `Banneret · N changes`. Company rules and defaults are not changes.
+  picker: a rail with **Relay**, **Tools** and **Memory**, a pane, search over every row, and a footer link to
+  Settings → Banneret. Settings → Banneret holds the same sections as the person's own defaults, without the
+  thread level. The Memory row is described on [memory](memory.md#memory-scope).
+- **The chip** shows only what this thread changed, the Memory row included: `Banneret · Allow` when the only
+  change is Relay on Allow, else `Banneret · N changes`. Company rules and defaults are not changes.
 - **Relay row.** **Ask first** (the built-in) or **Allow**. A tool row that is not set on its own follows it:
   Ask first means Ask, Allow means Auto.
 - **Tool rows.** One per built-in write tool and per plugin write tool an agent has listed, with **Auto**,
@@ -189,6 +190,8 @@ that applies wins:
 - An unreadable company policy, or a thread whose workspace is unknown, makes every row Ask
   (`Company settings unavailable`). The workspace is found from the project's repository identity, read
   directly as a workspace transfer reads it. In Personal there is no company layer.
+- An unreadable local settings file (not a missing one) drops the thread and personal layers: rows Ask unless
+  the company locks them, the screens show a warning, and no change is saved over the file.
 - **Company rules** come from `workflow.toolPolicy` in the relay's enrolled capabilities: a map from tool id,
   or `relay`, to `{value, locked}`. The relay ships no rules; a company sets them. A locked row shows a lock,
   a disabled control and the tooltip `Ask a workspace admin to change it.`

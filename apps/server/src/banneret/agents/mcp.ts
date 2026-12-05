@@ -1,3 +1,5 @@
+import { memorySettingChanges } from "../plugins/threadSettings.ts";
+import { agentMemoryScope, notesFor } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
@@ -153,7 +155,10 @@ const toolkitLevels = Layer.unwrap(
 const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
     const relays = yield* AgentRelays.BanneretAgentRelays;
-    const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
+    const memoryContext =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+      >();
     return ({ target, method }: McpServer.MiddlewareOptions) =>
       Effect.gen(function* () {
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
@@ -192,7 +197,12 @@ const offeredOnly = McpServer.visibility(
           if (
             !(yield* offersSkillProposals(thread.threadId, caller.environmentId).pipe(
               Effect.provideContext(memoryContext),
-            ))
+            )) ||
+            notesFor(
+              (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+                Effect.provideContext(memoryContext),
+              )).value,
+            ) === undefined
           )
             return false;
         }
@@ -212,7 +222,15 @@ const offeredOnly = McpServer.visibility(
               Effect.provideContext(memoryContext),
             ))
           );
-        if (memoryNames.includes(target)) return yield* serves("memory");
+        if (memoryNames.includes(target))
+          return (
+            (yield* serves("memory")) &&
+            notesFor(
+              (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+                Effect.provideContext(memoryContext),
+              )).value,
+            ) !== undefined
+          );
         const offered = yield* relays.offered(thread.threadId);
         if (target === JOIN_URI && offered.size === 0) {
           // A company that owns everything itself still tells its agents who owns what.
@@ -416,6 +434,10 @@ const relistOnOfferChange = (every: Duration.Input) =>
       );
       yield* features.changes.pipe(
         Stream.drop(1),
+        Stream.runForEach(() => notify),
+        Effect.forkScoped,
+      );
+      yield* memorySettingChanges.pipe(
         Stream.runForEach(() => notify),
         Effect.forkScoped,
       );

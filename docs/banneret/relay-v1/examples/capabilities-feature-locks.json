@@ -9,19 +9,40 @@
     "id": "p_member",
     "login": "member",
     "machineId": "m_device",
-    "role": { "id": "member", "name": "Member" },
+    "role": {
+      "id": "member",
+      "name": "Member"
+    },
     "admission": "member",
     "permissions": []
   },
   "featureSwitchLocks": true,
   "workflow": {
     "featureLocks": {
-      "orchestrators": { "enabled": true },
-      "teamChat": { "enabled": false }
+      "orchestrators": {
+        "enabled": true
+      },
+      "teamChat": {
+        "enabled": false
+      }
     },
     "toolPolicy": {
-      "relay": { "value": "ask", "locked": true },
-      "banneret_chat_post": { "value": "auto", "locked": false }
+      "relay": {
+        "value": "ask",
+        "locked": true
+      },
+      "banneret_chat_post": {
+        "value": "auto",
+        "locked": false
+      }
+    },
+    "memoryPolicy": {
+      "ordinary": {
+        "ceiling": "project"
+      },
+      "globalOrchestrator": {
+        "default": "global"
+      }
     }
   }
 }

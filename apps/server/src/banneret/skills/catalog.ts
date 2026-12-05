@@ -7,6 +7,8 @@ import type { ThreadId, EnvironmentId } from "@t3tools/contracts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryAccess, unavailable } from "../memory/access.ts";
+import { agentMemoryScope, notesFor } from "../memory/agentAccess.ts";
+import type { NoteScope } from "../memory/store.ts";
 import { defaultText } from "./defaults.ts";
 import { parseSkill, skillName } from "./format.ts";
 
@@ -65,9 +67,17 @@ const companyCatalog = Schema.Struct({
 const advertised = Schema.is(
   Schema.Struct({ skills: Schema.Struct({ registry: Schema.Literal(true) }) }),
 );
+/**
+ * The skills a thread's agent sees. Stored skill notes follow the thread's Memory value like any note
+ * (docs/hub/map/memory.md#memory-scope): none under Off or This chat only. `person` is the person's
+ * own screen, which sees the whole store.
+ */
 export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
-  function* (thread: ThreadId, environment: EnvironmentId) {
+  function* (thread: ThreadId, environment: EnvironmentId, options?: { readonly person: true }) {
     const access = yield* memoryAccess(thread, environment, "skills");
+    const notes: NoteScope | "all" | undefined = options?.person
+      ? "all"
+      : notesFor((yield* agentMemoryScope(thread, environment)).value);
     // Skills owned elsewhere leave only the person's own and the checkout's.
     const registry = !(
       access.origin && (yield* (yield* BanneretRelayFeed).elsewhere(access.origin))?.skills
@@ -98,7 +108,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       try: () => projectSkills(access.root),
       catch: unavailable,
     });
-    const notes = yield* access.open((s) =>
+    const listNotes = (s: Parameters<Parameters<typeof access.open>[0]>[0]) =>
       s
         .list(false)
         .filter(
@@ -110,16 +120,24 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
           layer: row.scope,
           trust: row.trust,
           key: row.key,
-        })),
-    );
+        }));
+    const stored =
+      notes === undefined
+        ? []
+        : yield* access.open(listNotes, undefined, notes === "all" ? undefined : notes);
     const skills = mergeSkills(
       registry ? defaults : [],
       company,
       project,
-      notes.filter((s) => s.layer === "project"),
-      notes.filter((s) => s.layer === "personal"),
+      stored.filter((s) => s.layer === "project"),
+      stored.filter((s) => s.layer === "personal"),
     );
-    return { access, skills };
+    /** Opens the store under the same scope the catalog was read with. */
+    const open = <T>(run: Parameters<typeof access.open<T>>[0]) =>
+      notes === undefined
+        ? Effect.fail(unavailable())
+        : access.open(run, undefined, notes === "all" ? undefined : notes);
+    return { access, skills, open };
   },
   Effect.mapError(() => unavailable()),
 );

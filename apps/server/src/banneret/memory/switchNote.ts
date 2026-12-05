@@ -5,6 +5,8 @@ export function switchNoteText(input: {
   readonly from: string;
   readonly resumed: boolean;
   readonly noteIndex: boolean;
+  /** A summary of this chat's working state goes with the note. */
+  readonly chatSummary?: boolean;
 }) {
   const history = input.resumed
     ? `Banneret Hub: since you last ran, this thread ran on ${input.from}. Those messages are history.`
@@ -12,5 +14,6 @@ export function switchNoteText(input: {
   const index = input.noteIndex
     ? " Use the accompanying private Banneret memory index for the person's confirmed rules and notes."
     : "";
-  return `${history} Your own instruction files apply.${index}`;
+  const summary = input.chatSummary ? " A summary of this chat's working state follows." : "";
+  return `${history} Your own instruction files apply.${index}${summary}`;
 }

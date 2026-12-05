@@ -17,6 +17,8 @@ import { safeMemoryPayload } from "./files.ts";
 import { allowsLearnedRules } from "./modeLaunch.ts";
 import { providerRules } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
+import { agentAccess, agentMemoryScope, notesFor } from "./agentAccess.ts";
+import { setupChatMemory } from "./chatSummary.ts";
 import { personalMessage } from "./corrections.ts";
 import {
   candidates,
@@ -85,8 +87,8 @@ export const setupWatcher = Effect.gen(function* () {
       )
         return [];
       if (!(yield* hubServes(thread, environment, "memory"))) return [];
-      const access = yield* memoryAccess(thread, environment);
-      if (!access.orchestrator) return [];
+      const access = yield* agentAccess(thread, environment);
+      if (!access.orchestrator || !access.notes) return [];
       const setting = yield* access.open((s) => s.reminders(thread).setting(), "watcher");
       if (!setting) return [];
       const content = yield* activity;
@@ -160,8 +162,13 @@ export const setupWatcher = Effect.gen(function* () {
         }),
         prompt: checkedPrompt.value,
       });
-      const authorized = yield* memoryAccess(thread, environment);
-      if (!authorized.orchestrator || !(yield* hubServes(thread, environment, "memory"))) return [];
+      const authorized = yield* agentAccess(thread, environment);
+      if (
+        !authorized.orchestrator ||
+        authorized.scope !== access.scope ||
+        !(yield* hubServes(thread, environment, "memory"))
+      )
+        return [];
       const deliveryScan = yield* authorized.secretScan;
       return yield* authorized.open((s) => {
         const watcher = s.reminders(thread);
@@ -234,9 +241,10 @@ export const setupWatcher = Effect.gen(function* () {
         }).pipe(Effect.provideContext(context), failOpen),
       ),
     );
-  const index = yield* setupIndexHook;
-  yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote, index), hook), index);
-  return Effect.fn("BanneretMemory.afterTool")(
+  const chat = yield* setupChatMemory;
+  const index = yield* setupIndexHook(chat);
+  yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote(chat), index), hook), index);
+  const afterTool = Effect.fn("BanneretMemory.afterTool")(
     function* (event: OrchestrationV2DomainEvent) {
       if (event.type !== "plan.updated" && event.type !== "turn-item.updated") return;
       const run = event.payload.runId;
@@ -260,7 +268,12 @@ export const setupWatcher = Effect.gen(function* () {
         return;
       if (!(yield* hubServes(event.threadId, environment, "memory"))) return;
       const access = yield* memoryAccess(event.threadId, environment);
-      const paths = access.root ? touchedPaths(event, access.root) : [];
+      const touched = access.root ? touchedPaths(event, access.root) : [];
+      // Path rules are notes, so they reach only a thread whose Memory value reads notes.
+      const noteScope = touched.length
+        ? notesFor((yield* agentMemoryScope(event.threadId, environment)).value)
+        : undefined;
+      const paths = noteScope ? touched : [];
       const scoped = [];
       let driver: string | undefined;
       if (paths.length) {
@@ -278,6 +291,7 @@ export const setupWatcher = Effect.gen(function* () {
             ...(yield* access.open(
               (store) => store.pathRules(event.threadId, driver!, paths),
               "watcher",
+              noteScope,
             )),
           );
       }
@@ -364,4 +378,6 @@ export const setupWatcher = Effect.gen(function* () {
     },
     (effect) => Effect.ignoreCause(effect),
   );
+  return (event: OrchestrationV2DomainEvent) =>
+    Effect.andThen(afterTool(event), chat.afterTurn(event));
 }).pipe(Effect.provide(TextGenerators.layer));

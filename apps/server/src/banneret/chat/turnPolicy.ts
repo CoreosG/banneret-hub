@@ -28,7 +28,10 @@ function withInlineMemoryIndex(
   const { providerThread, message } = turn;
   if (!inlineIndexDrivers.has(providerThread.driver) || message.text.trimStart().startsWith("/"))
     return message;
-  const index = context.filter(({ key }) => key.startsWith("banneret_memory_index_"));
+  const index = context.filter(
+    ({ key }) =>
+      key.startsWith("banneret_memory_index_") || key.startsWith("banneret_memory_chat_"),
+  );
   if (!index.length) {
     deliveredInline.delete(providerThread.id);
     return message;

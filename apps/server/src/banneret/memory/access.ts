@@ -25,7 +25,7 @@ import { memoryEnabled, soloSkillsEnabled } from "./settings.ts";
 import { repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
-import { withNotes } from "./store.ts";
+import { withNotes, type NoteScope } from "./store.ts";
 import { relayCopyCommands } from "./relayCopyService.ts";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 
@@ -218,7 +218,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       relayCopy.schedule();
     };
     const open = Effect.fn("BanneretMemory.open")(
-      function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher") {
+      function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher", scope?: NoteScope) {
         if (!(yield* available)) return yield* featureOff();
         yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
         const now = yield* Clock.currentTimeMillis;
@@ -233,6 +233,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               mode === "watcher" || capability !== "memory" ? undefined : scheduleCopies,
               mode !== "watcher",
               scan,
+              scope,
             ),
           catch: (error) =>
             isMcpFailure(error)

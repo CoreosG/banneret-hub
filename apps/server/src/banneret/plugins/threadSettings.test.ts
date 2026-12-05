@@ -12,6 +12,8 @@ import {
   type BanneretFeature,
   type BanneretFeaturePolicy,
   type ToolSettingValue,
+  type MemoryScope,
+  memoryChanged,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -34,10 +36,13 @@ import { Features, type FeatureService } from "../Features.ts";
 import * as Workspaces from "../Workspaces.ts";
 import {
   callSetting,
+  forgetThreadMemorySetting,
   personStartedTurn,
   registerBuiltinTool,
   rpcHandlers,
+  threadMemoryScope,
 } from "./threadSettings.ts";
+import { saveDesignations } from "../OrchestratorState.ts";
 
 const ENVIRONMENT = "env-relay-access";
 const ORIGIN = "https://relay.example.test";
@@ -144,6 +149,10 @@ const features = (policy: BanneretFeaturePolicy | undefined): FeatureService => 
   toolPolicy: (origin?: string) =>
     Effect.succeed(
       origin !== ORIGIN ? undefined : policy === null ? null : (policy?.tools ?? undefined),
+    ),
+  memoryPolicy: (origin?: string) =>
+    Effect.succeed(
+      origin !== ORIGIN ? undefined : policy === null ? null : (policy?.memoryScopes ?? undefined),
     ),
   set: () => Effect.void,
   watch: Stream.empty,
@@ -581,5 +590,146 @@ it.effect("an unreadable repository identity asks, even over a personal Auto", (
     }),
     { mine: { turn: {} }, broken: { projectId: unreadable, turn: {} } },
     { tools: {} },
+  ),
+);
+
+const memoryRow = (threadId: string | null, role?: string) =>
+  Effect.map(state(threadId), (s) => {
+    const found = s.memory?.find((r) => role === undefined || r.role === role);
+    if (!found) throw new Error("No Memory row");
+    return found;
+  });
+const setMemory = (threadId: string | null, id: string, value: MemoryScope | null) =>
+  person[BANNERET_SETTINGS_WS_METHODS.set]({ target: target(threadId), id, value });
+
+it.effect("Memory starts at each role's built-in, then follows the personal default by role", () =>
+  run(
+    Effect.gen(function* () {
+      yield* saveDesignations("solo-personal", { main: ThreadId.make("main"), projects: {} });
+      expect(yield* memoryRow("mine")).toMatchObject({
+        role: "ordinary",
+        value: "chat",
+        source: "builtin",
+        choices: ["off", "chat", "project", "global"],
+      });
+      expect(yield* memoryRow("main")).toMatchObject({
+        role: "globalOrchestrator",
+        value: "global",
+        source: "builtin",
+      });
+      yield* setMemory(null, "memory:ordinary", "project");
+      expect(yield* memoryRow(null, "ordinary")).toMatchObject({
+        value: "project",
+        source: "personal",
+        resetTo: "chat",
+      });
+      expect(yield* memoryRow("mine")).toMatchObject({ value: "project", source: "personal" });
+      expect((yield* memoryRow("main")).value).toBe("global");
+      yield* setMemory("mine", "memory", "off");
+      expect(yield* memoryRow("mine")).toMatchObject({
+        value: "off",
+        source: "thread",
+        resetTo: "project",
+      });
+      expect(memoryChanged(yield* state("mine"))).toBe(true);
+      expect(yield* threadMemoryScope(ThreadId.make("mine"))).toEqual({
+        value: "off",
+        role: "ordinary",
+      });
+      // A thread value survives the thread being designated.
+      yield* saveDesignations("solo-personal", { main: ThreadId.make("mine"), projects: {} });
+      expect(yield* memoryRow("mine")).toMatchObject({
+        role: "globalOrchestrator",
+        value: "off",
+        source: "thread",
+        resetTo: "global",
+      });
+      yield* setMemory("mine", "memory", null);
+      expect(yield* memoryRow("mine")).toMatchObject({ value: "global", source: "builtin" });
+      yield* forgetThreadMemorySetting(ThreadId.make("mine"));
+    }),
+    { mine: { turn: {} }, main: { turn: {} } },
+  ),
+);
+
+it.effect("a company Memory lock is a ceiling: the thread may choose at or below it", () =>
+  run(
+    Effect.gen(function* () {
+      yield* setMemory(null, "memory:ordinary", "global");
+      expect(yield* memoryRow("company")).toMatchObject({
+        value: "chat",
+        source: "lock",
+        ceiling: "chat",
+        choices: ["off", "chat"],
+      });
+      expect(yield* setMemory("company", "memory", "project").pipe(Effect.flip)).toMatchObject({
+        message: "Your company does not allow this Memory setting here.",
+      });
+      yield* setMemory("company", "memory", "off");
+      expect(yield* memoryRow("company")).toMatchObject({ value: "off", source: "thread" });
+      expect(yield* threadMemoryScope(ThreadId.make("company"))).toMatchObject({ value: "off" });
+      // Personal is under no company ceiling.
+      expect(yield* memoryRow("mine")).toMatchObject({ value: "global", source: "personal" });
+    }),
+    { company: { projectId: company, turn: {} }, mine: { turn: {} } },
+    { memoryScopes: { ordinary: { ceiling: "chat" } } },
+  ),
+);
+
+it.effect("an unreadable company policy keeps Memory at This chat only", () =>
+  run(
+    Effect.gen(function* () {
+      yield* setMemory(null, "memory:ordinary", "global");
+      expect(yield* memoryRow("company")).toMatchObject({
+        value: "chat",
+        source: "unavailable",
+        choices: ["off", "chat"],
+      });
+      expect(yield* threadMemoryScope(ThreadId.make("company"))).toMatchObject({ value: "chat" });
+    }),
+    { company: { projectId: company, turn: {} } },
+    null,
+  ),
+);
+
+it.effect("unreadable local settings fail closed to This chat only and Ask, and refuse saves", () =>
+  run(
+    Effect.gen(function* () {
+      yield* saveDesignations("solo-personal", { main: ThreadId.make("main"), projects: {} });
+      yield* set("main", "relay", "auto");
+      yield* setMemory("main", "memory", "off");
+      const fs = yield* FileSystem.FileSystem;
+      const file = (yield* Workspaces.workspacesFilePath).replace(
+        /[^/]+$/,
+        "banneret-settings.json",
+      );
+      yield* fs.writeFileString(file, "{not json");
+      // The main orchestrator's built-in is + global; an unreadable file must not widen to it.
+      expect(yield* threadMemoryScope(ThreadId.make("main"))).toEqual({
+        value: "chat",
+        role: "globalOrchestrator",
+      });
+      expect(yield* memoryRow("main")).toMatchObject({
+        value: "chat",
+        source: "unavailable",
+        choices: [],
+      });
+      expect(yield* row("main", "banneret_chat_post")).toEqual({
+        value: "ask",
+        source: "unavailable",
+      });
+      expect(yield* decided("main")).toBe("ask");
+      expect((yield* state("main")).warning).toContain("could not be read");
+      expect((yield* state(null)).warning).toContain("could not be read");
+      // A save would overwrite every value the file held, so it is refused and the file kept.
+      expect(yield* setMemory("main", "memory", "global").pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("could not be read"),
+      });
+      expect(yield* set("main", "relay", "ask").pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("could not be read"),
+      });
+      expect(yield* fs.readFileString(file)).toBe("{not json");
+    }),
+    { main: { turn: {} } },
   ),
 );

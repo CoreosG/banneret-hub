@@ -30,6 +30,8 @@ import { bothHooks, installHook, memorySteer, replayContextEntries } from "./pro
 import { setupSwitchNote, switchNotice, switchSide } from "./providerSwitch.ts";
 import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
+import { saveThreadMemory } from "../plugins/threadSettings.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 
 const environmentId = EnvironmentId.make("switch-test");
 const threadId = ThreadId.make("switch-chat");
@@ -85,6 +87,7 @@ function switched(input: {
   };
 }
 
+const noChatMemory = { hasSummary: () => false, deliver: () => Effect.succeed([]) };
 let records = switched({ runs: ["claudeAgent", "codex"] });
 const layers = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
@@ -108,6 +111,8 @@ const layers = Layer.mergeAll(
       } as OrchestrationProjectShell),
   }),
   Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
+  // No repository: the Memory row reads the identity strictly.
+  Layer.mock(ProjectEnrichmentService)({ readRepositoryIdentity: () => Effect.succeed(null) }),
   Layer.mock(BanneretRelayFeed)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "me13-" }),
 ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
@@ -115,7 +120,7 @@ const layers = Layer.mergeAll(
 const noteFor = (next: typeof records) =>
   Effect.gen(function* () {
     records = next;
-    const hook = yield* setupSwitchNote;
+    const hook = yield* setupSwitchNote(noChatMemory);
     return yield* hook(threadId, next.turnItems[0]!.runId!, MessageId.make("message"));
   });
 
@@ -211,7 +216,7 @@ it.effect.each([
 ])("says nothing for $name", ({ next }) =>
   Effect.gen(function* () {
     records = next;
-    const hook = yield* setupSwitchNote;
+    const hook = yield* setupSwitchNote(noChatMemory);
     expect(yield* hook(threadId, RunId.make("run-2"), MessageId.make("message"))).toEqual([]);
   }).pipe(Effect.provide(layers)),
 );
@@ -241,6 +246,10 @@ it.effect("offers a builder's confirmed notes when switching between Codex and C
       });
       store.review("style", store.list(true)[0]!.version, { kind: "confirm" });
     });
+    // An ordinary chat remembers only itself by default, so it gets no index.
+    expect((yield* ask).notes).toBeNull();
+    expect((yield* noteFor(records))[0]!.text).not.toContain("memory index");
+    yield* saveThreadMemory(threadId, "project");
     expect(yield* ask).toMatchObject({
       from: { name: "Claude Code" },
       to: { name: "Codex" },
@@ -250,7 +259,7 @@ it.effect("offers a builder's confirmed notes when switching between Codex and C
     expect((yield* noteFor(records))[0]!.text).toBe(
       "Banneret Hub: you continue a thread that ran on Claude Code. Earlier messages are history. Your own instruction files apply. Use the accompanying private Banneret memory index for the person's confirmed rules and notes.",
     );
-    const hook = yield* setupIndexHook;
+    const hook = yield* setupIndexHook(noChatMemory);
     for (const [driver, run] of [
       ["codex", "run-2"],
       ["claudeAgent", "run-3"],

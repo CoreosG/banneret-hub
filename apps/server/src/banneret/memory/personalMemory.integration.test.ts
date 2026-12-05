@@ -342,7 +342,14 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           nudges: false,
           watcher: { enabled: true, generator: "local", model: "test", muted: [] },
         });
-        yield* setupWatcher;
+        yield* setupWatcher.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              providerGateLayer,
+            ),
+          ),
+        );
         expect(yield* promptReminders(threadId, shell.activeRunId!, message.id)).toMatchObject([
           { key: "banneret_memory_index_0_0", text: expect.stringContaining(noteText) },
           { key: "banneret_memory_rule_" + key, text: expect.stringContaining(noteText) },
@@ -507,6 +514,9 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       ).toMatchObject({ code: "capability_denied" });
       yield* capture(event);
       expect(model).toHaveBeenCalledOnce();
+      // An ordinary chat's capture queues to the main orchestrator's review, not to the chat.
+      expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
       const notes = yield* rpcHandlers["memory.list"](input);
       expect(notes).toMatchObject([
         {

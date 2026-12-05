@@ -1026,6 +1026,41 @@ describe("capabilities", () => {
     ),
   );
 
+  it.skipIf(external)("publishes and changes the company's Memory rules with the locks", async () =>
+    onOwnFake(
+      {
+        workflow: {
+          featureLocks: {},
+          memoryPolicy: { ordinary: { ceiling: "chat" } },
+        },
+      },
+      async () => {
+        const device = await enrol();
+        const path = "/relay/v1/capabilities";
+        expect((await call(device, "GET", path)).body).toMatchObject({
+          workflow: { memoryPolicy: { ordinary: { ceiling: "chat" } } },
+        });
+        await expect(
+          client.control("/capabilities/feature-locks", {
+            featureLocks: {},
+            memoryPolicy: { ordinary: { ceiling: "everything" } },
+          }),
+        ).rejects.toThrow("Invalid feature lock configuration");
+        await client.control("/capabilities/feature-locks", {
+          featureLocks: {},
+          memoryPolicy: { projectOrchestrator: { default: "project", ceiling: "project" } },
+        });
+        expect((await call(device, "GET", path)).body).toMatchObject({
+          workflow: {
+            memoryPolicy: { projectOrchestrator: { default: "project", ceiling: "project" } },
+          },
+        });
+        await client.control("/capabilities/feature-locks", { featureLocks: {} });
+        expect((await call(device, "GET", path)).body).not.toHaveProperty("workflow.memoryPolicy");
+      },
+    ),
+  );
+
   it.skipIf(external)(
     "signs the enrolled capability policy and its conditional response",
     async () =>
