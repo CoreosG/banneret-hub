@@ -1948,9 +1948,9 @@ export const layerQueryRunner: Layer.Layer<
               launchChild,
             );
             if (unit === undefined) {
-              // Stopped by the child's one exit listener below.
               const track = (pid: number) => {
-                descendants = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+                descendants = tracker;
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
