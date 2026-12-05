@@ -30,8 +30,10 @@ import {
   resolveSetting,
   settingChoices,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -45,7 +47,9 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { dispatchingTurn } from "../dispatchingTurns.ts";
-import { Features } from "../Features.ts";
+import * as AgentRelays from "../agents/AgentRelays.ts";
+import { toolOffered } from "../agents/mcp.ts";
+import { Features, toolFeatures, toolsFeatureEnabled } from "../Features.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { levelFor, pluginSource, setLevel, toolkitSource } from "./levels.ts";
 import { pluginsForThread } from "./session.ts";
@@ -456,7 +460,12 @@ const rowFor = (
   };
 };
 
-const rowsFor = (context: Context, pluginGroups: ReadonlyArray<string>): SettingRow[] => {
+const rowsFor = (
+  context: Context,
+  pluginGroups: ReadonlyArray<string>,
+  /** The built-in tools this thread is offered; undefined lists every one that exists. */
+  offered?: ReadonlySet<string>,
+): SettingRow[] => {
   const relay = rowFor(context, relaySettingId, "relay", false);
   const rows: SettingRow[] = [
     {
@@ -467,14 +476,17 @@ const rowsFor = (context: Context, pluginGroups: ReadonlyArray<string>): Setting
       ...relay,
     },
   ];
-  for (const [name, sensitive] of [...builtinTools].toSorted(([a], [b]) => a.localeCompare(b)))
-    rows.push({
+  for (const [name, sensitive] of [...builtinTools].toSorted(([a], [b]) => a.localeCompare(b))) {
+    const row: SettingRow = {
       id: name,
       name: plainToolName(name),
       group: toolkitSource,
       choices: settingChoices("tool", sensitive),
       ...rowFor(context, name, "tool", sensitive, relay.value),
-    });
+    };
+    // A company lock stays listed so the person sees it, even for a tool this thread is not offered.
+    if (!offered || offered.has(name) || row.source === "lock") rows.push(row);
+  }
   for (const source of pluginGroups)
     for (const [name, sensitive] of pluginTools.get(source) ?? [])
       rows.push({
@@ -503,6 +515,41 @@ const groupsFor = Effect.fn("ThreadSettings.groups")(function* (threadId: Thread
   );
 });
 
+/** The built-in tools this thread's agent is offered: the MCP listing's own rules. Any failure hides a tool. */
+const offeredBuiltins = Effect.fn("ThreadSettings.offered")(function* (threadId: ThreadId) {
+  const env = yield* environment;
+  if (env === null) return new Set<string>();
+  const relays = yield* AgentRelays.BanneretAgentRelays;
+  const available = Effect.fn("ThreadSettings.toolOffered")(function* (name: string) {
+    if (!(yield* toolOffered({ environmentId: env }, { threadId }, name, "tools/list")))
+      return false;
+    if (toolFeatures(name).length === 0) return true;
+    const { origin, workspaceId } = yield* relays.workspaceScope(threadId);
+    return yield* toolsFeatureEnabled(name, origin, workspaceId);
+  });
+  const names = [...builtinTools.keys()];
+  const flags = yield* Effect.forEach(names, (name) =>
+    available(name).pipe(Effect.catchCause(() => Effect.succeed(false))),
+  );
+  return new Set(names.filter((_, index) => flags[index]));
+});
+
+/** What a thread's agent is offered, set once by the server; unset (tests, bare layers) lists every tool. */
+export class OfferedBuiltins extends Context.Reference<
+  ((threadId: ThreadId) => Effect.Effect<ReadonlySet<string>>) | undefined
+>("t3/banneret/ThreadSettings/OfferedBuiltins", { defaultValue: () => undefined }) {}
+
+// Suspended: the relay layer's module imports this one, so it is not readable while this one loads.
+export const offeredLayer = Layer.suspend(() =>
+  Layer.effect(
+    OfferedBuiltins,
+    Effect.gen(function* () {
+      const context = yield* Effect.context<Effect.Services<ReturnType<typeof offeredBuiltins>>>();
+      return (threadId: ThreadId) => offeredBuiltins(threadId).pipe(Effect.provideContext(context));
+    }),
+  ).pipe(Layer.provide(AgentRelays.layer)),
+);
+
 const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
   const threads = yield* ThreadManagementService;
   const context = yield* contextFor(threads, target);
@@ -514,8 +561,10 @@ const stateFor = Effect.fn("ThreadSettings.state")(function* (target: Target) {
     target === null
       ? [...pluginTools.keys()]
       : groups.filter((group) => group.id !== toolkitSource).map((group) => group.id);
+  const offer = yield* OfferedBuiltins;
+  const offered = target === null || !offer ? undefined : yield* offer(target.threadId);
   return {
-    rows: rowsFor(context, pluginGroups),
+    rows: rowsFor(context, pluginGroups, offered),
     groups,
     ...(context.company !== undefined && { company: context.company }),
     memory: memoryFor(context),

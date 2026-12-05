@@ -37,6 +37,7 @@ import * as Workspaces from "../Workspaces.ts";
 import {
   callSetting,
   forgetThreadMemorySetting,
+  OfferedBuiltins,
   personStartedTurn,
   registerBuiltinTool,
   rpcHandlers,
@@ -159,9 +160,18 @@ const features = (policy: BanneretFeaturePolicy | undefined): FeatureService => 
   changes: Stream.make(undefined),
 });
 
+/** The tools a thread's relay offers, by thread; every thread is offered the registered tools unless listed. */
+const offeredTo = new Map<string, ReadonlySet<string>>();
+const everyTool = new Set([
+  "banneret_chat_post",
+  "banneret_lease_release",
+  "banneret_skill_delete",
+]);
+
 const layer = (threads: Parameters<typeof world>[0], dir: string) =>
   Layer.mergeAll(
     world(threads),
+    Layer.succeed(OfferedBuiltins, (id) => Effect.succeed(offeredTo.get(id) ?? everyTool)),
     Layer.mock(ProjectService)({
       getShell: (id) => Effect.succeed(Option.fromNullishOr(projects.get(id))),
     }),
@@ -733,3 +743,37 @@ it.effect("unreadable local settings fail closed to This chat only and Ask, and 
     { main: { turn: {} } },
   ),
 );
+
+const toolIds = (threadId: string | null) =>
+  Effect.map(state(threadId), (s) => s.rows.filter((r) => r.id !== "relay").map((r) => r.id));
+
+it.effect(
+  "a thread lists only the tools it is offered; the personal defaults list them all",
+  () => {
+    offeredTo.set("solo-chat", new Set(["banneret_chat_post"]));
+    offeredTo.set("company-chat", everyTool);
+    return run(
+      Effect.gen(function* () {
+        expect(yield* toolIds("solo-chat")).toEqual(["banneret_chat_post"]);
+        expect(yield* toolIds("company-chat")).toEqual([...everyTool].toSorted());
+        expect(yield* toolIds(null)).toEqual([...everyTool].toSorted());
+      }),
+      { "solo-chat": { turn: {} }, "company-chat": { projectId: company, turn: {} } },
+    );
+  },
+);
+
+it.effect("a company-locked tool stays listed even when the thread is not offered it", () => {
+  offeredTo.set("locked-chat", new Set());
+  return run(
+    Effect.gen(function* () {
+      expect(yield* toolIds("locked-chat")).toEqual(["banneret_lease_release"]);
+      expect(yield* row("locked-chat", "banneret_lease_release")).toEqual({
+        value: "ask",
+        source: "lock",
+      });
+    }),
+    { "locked-chat": { projectId: company, turn: {} } },
+    { tools: { banneret_lease_release: { value: "ask", locked: true } } },
+  );
+});

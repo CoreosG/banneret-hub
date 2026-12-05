@@ -18,7 +18,7 @@ import {
 import { pauseRelayOrigin } from "./pause.ts";
 import { defaults, skillCatalog } from "../skills/catalog.ts";
 import * as Schema from "effect/Schema";
-import { BANNERET_CHAT_TOOLS } from "@t3tools/contracts";
+import { BANNERET_CHAT_TOOLS, type ThreadId } from "@t3tools/contracts";
 import { knowledgeRevision } from "../memory/KbIndex.ts";
 import { memoryEnabled, soloSkillsEnabled } from "../memory/settings.ts";
 import { hubServes, memoryAccess, offersSkillProposals } from "../memory/access.ts";
@@ -148,103 +148,118 @@ const toolkitLevels = Layer.unwrap(
     return offeredOnly.combine(visibility).combine(readAccess).combine(featureAccess).layer;
   }),
 );
+/** Whether the Hub offers a thread this tool: capability owners, workspace features and memory serving. */
+export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
+  caller: Pick<McpInvocationContext.McpInvocationScope, "environmentId">,
+  thread: { readonly threadId: ThreadId },
+  target: string,
+  method: McpServer.MiddlewareOptions["method"],
+) {
+  const relays = yield* AgentRelays.BanneretAgentRelays;
+  const memoryContext = yield* Effect.context<
+    Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+  >();
+  // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
+  if (target === "banneret_orchestrator") {
+    if (method === "tools/call") return true;
+    const origin = yield* Effect.suspend(() => relays.workspaceRelay(thread.threadId)).pipe(
+      Effect.catchCause(() => Effect.undefined),
+    );
+    return yield* featureEnabled("orchestrators", origin ?? undefined);
+  }
+  if (threadToolNames.includes(target)) return true;
+  if (target === "banneret_pause")
+    return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
+      Effect.provideContext(memoryContext),
+      Effect.flatMap((origin) =>
+        origin === undefined
+          ? Effect.succeed(false)
+          : method === "tools/call"
+            ? Effect.succeed(true)
+            : featureEnabled("pause", origin).pipe(Effect.provideContext(memoryContext)),
+      ),
+    );
+  if (target === "banneret_team" && method === "tools/call") {
+    const relay = yield* relays.forThread(thread.threadId);
+    if (relay && !(yield* featureEnabled("teamOffice", relay.relayOrigin))) return true;
+  }
+  const serves = (capability: "memory" | "skills" | "search") =>
+    hubServes(thread.threadId, caller.environmentId, capability).pipe(
+      Effect.provideContext(memoryContext),
+    );
+  if (target === "banneret_skills_propose") {
+    if (
+      !(yield* offersSkillProposals(thread.threadId, caller.environmentId).pipe(
+        Effect.provideContext(memoryContext),
+      )) ||
+      notesFor(
+        (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+          Effect.provideContext(memoryContext),
+        )).value,
+      ) === undefined
+    )
+      return false;
+  }
+  if (skillNames.includes(target) || target.startsWith("skill://"))
+    return (
+      (yield* serves("skills")) &&
+      (yield* memoryAccess(thread.threadId, caller.environmentId, "skills").pipe(
+        Effect.as(true),
+        Effect.provideContext(memoryContext),
+      ))
+    );
+  if (target === "banneret_kb_search")
+    return (
+      (yield* serves("search")) &&
+      (yield* memoryAccess(thread.threadId, caller.environmentId, "search").pipe(
+        Effect.flatMap((a) => a.open((s) => s.folders().length > 0, "watcher")),
+        Effect.provideContext(memoryContext),
+      ))
+    );
+  if (memoryNames.includes(target))
+    return (
+      (yield* serves("memory")) &&
+      notesFor(
+        (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+          Effect.provideContext(memoryContext),
+        )).value,
+      ) !== undefined
+    );
+  const offered = yield* relays.offered(thread.threadId);
+  if (target === JOIN_URI && offered.size === 0) {
+    // A company that owns everything itself still tells its agents who owns what.
+    if (yield* relays.elsewhere(thread.threadId)) return true;
+    return yield* memoryAccess(thread.threadId, caller.environmentId, "skills").pipe(
+      Effect.andThen(serves("skills")),
+      Effect.provideContext(memoryContext),
+    );
+  }
+  return taskPrompts.some((p) => p.name === target)
+    ? offered.has("banneret_lease_take")
+    : target === JOIN_URI
+      ? offered.size > 0
+      : offered.has(target);
+});
+
 /**
  * Visible when the calling thread is offered the tool, or, for the join resource, any tool. A check that
  * failed would fail the whole list request, so every failure reads as hidden.
  */
 const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
-    const relays = yield* AgentRelays.BanneretAgentRelays;
-    const memoryContext =
-      yield* Effect.context<
-        Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
-      >();
+    const context = yield* Effect.context<
+      | AgentRelays.BanneretAgentRelays
+      | Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+    >();
     return ({ target, method }: McpServer.MiddlewareOptions) =>
       Effect.gen(function* () {
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         const caller = Option.getOrUndefined(scope);
         const thread = caller?.thread;
         if (!caller || !thread) return false;
-        // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
-        if (target === "banneret_orchestrator") {
-          if (method === "tools/call") return true;
-          const origin = yield* Effect.suspend(() => relays.workspaceRelay(thread.threadId)).pipe(
-            Effect.catchCause(() => Effect.undefined),
-          );
-          return yield* featureEnabled("orchestrators", origin ?? undefined);
-        }
-        if (threadToolNames.includes(target)) return true;
-        if (target === "banneret_pause")
-          return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
-            Effect.provideContext(memoryContext),
-            Effect.flatMap((origin) =>
-              origin === undefined
-                ? Effect.succeed(false)
-                : method === "tools/call"
-                  ? Effect.succeed(true)
-                  : featureEnabled("pause", origin).pipe(Effect.provideContext(memoryContext)),
-            ),
-          );
-        if (target === "banneret_team" && method === "tools/call") {
-          const relay = yield* relays.forThread(thread.threadId);
-          if (relay && !(yield* featureEnabled("teamOffice", relay.relayOrigin))) return true;
-        }
-        const serves = (capability: "memory" | "skills" | "search") =>
-          hubServes(thread.threadId, caller.environmentId, capability).pipe(
-            Effect.provideContext(memoryContext),
-          );
-        if (target === "banneret_skills_propose") {
-          if (
-            !(yield* offersSkillProposals(thread.threadId, caller.environmentId).pipe(
-              Effect.provideContext(memoryContext),
-            )) ||
-            notesFor(
-              (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
-                Effect.provideContext(memoryContext),
-              )).value,
-            ) === undefined
-          )
-            return false;
-        }
-        if (skillNames.includes(target) || target.startsWith("skill://"))
-          return (
-            (yield* serves("skills")) &&
-            (yield* memoryAccess(thread.threadId, caller.environmentId, "skills").pipe(
-              Effect.as(true),
-              Effect.provideContext(memoryContext),
-            ))
-          );
-        if (target === "banneret_kb_search")
-          return (
-            (yield* serves("search")) &&
-            (yield* memoryAccess(thread.threadId, caller.environmentId, "search").pipe(
-              Effect.flatMap((a) => a.open((s) => s.folders().length > 0, "watcher")),
-              Effect.provideContext(memoryContext),
-            ))
-          );
-        if (memoryNames.includes(target))
-          return (
-            (yield* serves("memory")) &&
-            notesFor(
-              (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
-                Effect.provideContext(memoryContext),
-              )).value,
-            ) !== undefined
-          );
-        const offered = yield* relays.offered(thread.threadId);
-        if (target === JOIN_URI && offered.size === 0) {
-          // A company that owns everything itself still tells its agents who owns what.
-          if (yield* relays.elsewhere(thread.threadId)) return true;
-          return yield* memoryAccess(thread.threadId, caller.environmentId, "skills").pipe(
-            Effect.andThen(serves("skills")),
-            Effect.provideContext(memoryContext),
-          );
-        }
-        return taskPrompts.some((p) => p.name === target)
-          ? offered.has("banneret_lease_take")
-          : target === JOIN_URI
-            ? offered.size > 0
-            : offered.has(target);
+        return yield* toolOffered(caller, thread, target, method).pipe(
+          Effect.provideContext(context),
+        );
       }).pipe(Effect.catchCause(() => Effect.succeed(false)));
   }),
 );

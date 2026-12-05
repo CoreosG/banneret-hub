@@ -34,7 +34,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
-import { banneretSettingsFeed } from "./BanneretSettings";
+import { banneretSettingsFeed, forgetPopoverViewForTests } from "./BanneretSettings";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectNoOverlap, expectUnclipped, forEachViewport } from "./test/viewports";
 
@@ -198,6 +198,7 @@ function serve(resources: DisposableStack, world: World) {
 
 async function start(resources: DisposableStack, world: World, path?: string) {
   resources.use(keepBrowserStorage());
+  forgetPopoverViewForTests();
   const settings = getClientSettings();
   resources.defer(() => __setClientSettingsForTests(settings));
   __setClientSettingsForTests({
@@ -298,6 +299,32 @@ it("switches sections from the rail, with a dot on a section this thread changed
   await expect.element(plugin.getByRole("radio", { name: "Auto" })).not.toBeInTheDocument();
   await expect.element(plugin.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Tracker in this thread" })).toBeChecked();
+});
+
+it("reopens on the section and scroll position the person left", async () => {
+  using resources = new DisposableStack();
+  const { app } = await start(resources, companyWorld());
+  await using _app = app;
+  await userEvent.click(chip());
+  await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
+  const scroller = () => row("banneret_task")!.closest<HTMLElement>(".overflow-y-auto")!;
+  await expect.poll(() => scroller().scrollHeight > scroller().clientHeight).toBe(true);
+  scroller().scrollTop = 120;
+  await expect.poll(() => scroller().scrollTop).toBe(120);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(popover()).not.toBeInTheDocument();
+  await userEvent.click(chip());
+  await expect
+    .element(page.getByRole("button", { name: "Tools", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => scroller().scrollTop).toBe(120);
+  // Another section starts at its top, and is what the next reopen shows.
+  await userEvent.click(page.getByRole("button", { name: "Relay", exact: true }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(chip());
+  await expect
+    .element(page.getByRole("button", { name: "Relay", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
 });
 
 it("finds settings by name or tool id across sections", async () => {

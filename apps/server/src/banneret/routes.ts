@@ -18,6 +18,7 @@ import * as DirectoryProjects from "./files/DirectoryProjects.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
+import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 
 export const files = Layer.merge(
@@ -30,6 +31,7 @@ export const services = Layer.mergeAll(
   Orchestrator.lifecycle,
   handoffRecovery,
   Pause.layer,
+  offeredLayer,
   SetupSync.layer.pipe(Layer.provide(ProjectStore.layer)),
   ProjectShellViews.layer,
   ScratchShellViews.layer,
