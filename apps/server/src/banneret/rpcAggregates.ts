@@ -20,6 +20,7 @@ export const rpcAggregates = {
   "banneretWorkspaces.put": "orchestration",
   "server.banneretScratchOwnersRepair": "orchestration",
   "server.banneretScratchOwnersContinue": "orchestration",
+  "server.banneretScratchOwnersHeld": "orchestration",
   ...BANNERET_RELAY_RPC_AGGREGATES,
   ...ORCHESTRATOR_WATCH_RPC_AGGREGATES,
   ...PROJECT_ORCHESTRATOR_RPC_AGGREGATES,

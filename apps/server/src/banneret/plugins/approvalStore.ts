@@ -30,6 +30,15 @@ export type Choice = "once" | "always" | "refuse" | "dismiss";
 export type Authorized = "" | "person" | "rule" | "auto";
 /** What the agent reads when the person denies a call without giving a reason. */
 export const deniedWithoutReason = "The person denied this call.";
+/** Calls one thread may have waiting for a person at once; a newer one is refused until a decision frees a place. */
+export const HELD_CALLS_PER_THREAD = 20;
+export class HeldCallCapReached extends Error {
+  constructor() {
+    super(
+      `This thread already has ${HELD_CALLS_PER_THREAD} calls waiting for a person to decide. Stop asking and wait for a decision.`,
+    );
+  }
+}
 export interface Approval extends HeldCall {
   id: string;
   created: number;
@@ -99,7 +108,6 @@ export function approvalStore(
     allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
     actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
-    CREATE TABLE IF NOT EXISTS dismissed(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
@@ -136,7 +144,7 @@ export function approvalStore(
         thread
           ? db
               .prepare(
-                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
+                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) ORDER BY created",
               )
               .all(thread)
           : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
@@ -169,8 +177,18 @@ export function approvalStore(
         db
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
-      const id = NodeCrypto.randomUUID();
       const authorized: Authorized = rule ? "rule" : allowed ? "auto" : "";
+      // A call that waits for a person is bounded per thread; one a rule or Auto row runs is not held at all.
+      if (
+        !authorized &&
+        Number(
+          db
+            .prepare("SELECT COUNT(*) AS n FROM calls WHERE threadId=? AND state='pending'")
+            .get(threadId)?.n,
+        ) >= HELD_CALLS_PER_THREAD
+      )
+        throw new HeldCallCapReached();
+      const id = NodeCrypto.randomUUID();
       db.prepare(
         `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"})`,
       ).run(
@@ -195,8 +213,10 @@ export function approvalStore(
       if (choice === "dismiss") {
         const row = getRow(id);
         if (row.state !== "expired") throw new Error("Only an expired call can be dismissed.");
-        db.prepare("INSERT OR IGNORE INTO dismissed VALUES(?)").run(id);
-        return { call: get(id), won: true };
+        // A dismissed call is deleted: nothing keeps it.
+        const call = get(id);
+        db.prepare("DELETE FROM calls WHERE id=?").run(id);
+        return { call, won: true };
       }
       let won = false;
       db.exec("BEGIN IMMEDIATE");
@@ -236,6 +256,18 @@ export function approvalStore(
         maskRow({ reason }).reason,
         id,
       );
+    },
+    /** Every thread that still has a row. */
+    threads() {
+      return db
+        .prepare("SELECT DISTINCT threadId FROM calls")
+        .all()
+        .map((row) => String(row.threadId));
+    },
+    /** Deletes every call and rule of a thread that is archived or deleted. */
+    deleteThread(threadId: string) {
+      db.prepare("DELETE FROM calls WHERE threadId=?").run(threadId);
+      db.prepare("DELETE FROM rules WHERE threadId=?").run(threadId);
     },
     expire(id: string) {
       db.prepare("UPDATE calls SET state='expired' WHERE id=? AND state='pending'").run(id);

@@ -19,6 +19,7 @@ export const BANNERET_WORKSPACES_WS_METHODS = {
   scratchOwners: "banneretWorkspaces.scratchOwners",
   scratchOwnersRepair: "server.banneretScratchOwnersRepair",
   scratchOwnersContinue: "server.banneretScratchOwnersContinue",
+  scratchOwnersHeld: "server.banneretScratchOwnersHeld",
 } as const;
 
 /** "enterprise" workspaces are made by the server when this environment joins a relay. */
@@ -203,6 +204,12 @@ export const ScratchOwnersRepairThread = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
 });
+/** A hand-off's held message, shown quoted in full: it is another machine's text, not the person's. */
+export const ScratchOwnersHeld = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  prompt: Schema.String,
+});
 export const ScratchOwnersRepairTarget = Schema.Struct({ id: Schema.String, name: Schema.String });
 export const ScratchOwnersRepairResult = Schema.Struct({
   state: Schema.Literals(["readable", "preview", "repaired"]),
@@ -223,9 +230,7 @@ export const ScratchOwnersRepairResult = Schema.Struct({
    * Threads this repair assigned whose hand-off held back its continuation prompt: Continue sends it.
    * The prompt is shown to the person first; it came from another machine.
    */
-  continuable: Schema.Array(
-    Schema.Struct({ threadId: ThreadId, title: Schema.String, prompt: Schema.String }),
-  ),
+  continuable: Schema.Array(ScratchOwnersHeld),
 });
 export type ScratchOwnersRepairResult = typeof ScratchOwnersRepairResult.Type;
 export const ScratchOwnersRepairInput = Schema.Struct({
@@ -285,8 +290,16 @@ export function scratchThreadWorkspaceId(
     : null;
 }
 
-/** Sends the continuation prompt a hand-off held back, once, after the person assigned the thread. */
-export const ScratchOwnersContinueInput = Schema.Struct({ threadId: ThreadId });
+/**
+ * Sends the continuation prompt a hand-off held back, once, after the person assigned the thread and read
+ * it. `digest` is the SHA-256 (hex, of the text's UTF-8) of the message the person was shown; the Hub
+ * refuses when the held message is no longer that one. The message is sent as the sending machine's own
+ * text, never as the person's.
+ */
+export const ScratchOwnersContinueInput = Schema.Struct({
+  threadId: ThreadId,
+  digest: Schema.String,
+});
 export const WsScratchOwnersContinueRpc = Rpc.make(
   BANNERET_WORKSPACES_WS_METHODS.scratchOwnersContinue,
   {
@@ -295,3 +308,11 @@ export const WsScratchOwnersContinueRpc = Rpc.make(
     error: Schema.Union([ScratchOwnersRepairError, EnvironmentAuthorizationError]),
   },
 );
+
+/** The message a hand-off held back for an assigned thread, or null: what the thread's Continue card shows. */
+export const ScratchOwnersHeldInput = Schema.Struct({ threadId: ThreadId });
+export const WsScratchOwnersHeldRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratchOwnersHeld, {
+  payload: ScratchOwnersHeldInput,
+  success: Schema.Struct({ held: Schema.NullOr(ScratchOwnersHeld) }),
+  error: Schema.Union([ScratchOwnersRepairError, EnvironmentAuthorizationError]),
+});

@@ -12,6 +12,7 @@ import {
   WsScratchOwnersRpc,
   WsScratchOwnersRepairRpc,
   WsScratchOwnersContinueRpc,
+  WsScratchOwnersHeldRpc,
 } from "./banneretWorkspaces.ts";
 import { BANNERET_RELAY_RPCS } from "./banneretRelay.ts";
 import { pauseRpcs } from "./banneretPause.ts";
@@ -45,6 +46,7 @@ export const banneretRpcs = [
   WsScratchOwnersRpc,
   WsScratchOwnersRepairRpc,
   WsScratchOwnersContinueRpc,
+  WsScratchOwnersHeldRpc,
   ...BANNERET_RELAY_RPCS,
   ...pauseRpcs,
   ...banneretFeatureRpcs,

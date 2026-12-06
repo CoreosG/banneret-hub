@@ -28,7 +28,7 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
-import { approvalStore, type Approval, type Choice } from "./approvalStore.ts";
+import { approvalStore, type Approval, type Choice, HeldCallCapReached } from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import {
@@ -227,6 +227,18 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         const shell = yield* threads.getThreadShell(ThreadId.make(row.threadId));
         return shell?.activeRunId === row.turn && !shell.archivedAt && !shell.deletedAt;
       });
+      // Calls and rules of a thread that was archived or deleted are deleted with it, after their waiters hear.
+      const purgeGone = Effect.gen(function* () {
+        for (const id of store.threads()) {
+          const shell = yield* threads.getThreadShell(ThreadId.make(id));
+          if (shell && !shell.archivedAt && !shell.deletedAt) continue;
+          for (const row of store.list(id)) {
+            if (row.state === "pending") store.expire(row.id);
+            yield* wake(row.id, resultError("The original turn has ended."));
+          }
+          store.deleteThread(id);
+        }
+      }).pipe(Effect.orElseSucceed(() => undefined));
       const destination = Effect.fn(function* (id: ThreadId, endpoint?: string) {
         const shell = yield* threads.getThreadShell(id);
         if (!shell) return yield* error("Thread unavailable.");
@@ -444,31 +456,38 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
-            const row = store.hold(
-              {
-                threadId: thread,
-                threadTitle:
-                  messageId && answeringAsk(messageId)
-                    ? shell.title + " (answering an agent question)"
-                    : shell.title,
-                sensitive,
-                destination: bound.key,
-                turn: shell.activeRunId,
-                source,
-                name,
-                args: safe.args,
-                context: safe.context,
-                allowAlways:
-                  !card &&
-                  !safe.masked &&
-                  !sensitive &&
-                  own &&
-                  !(messageId && answeringAsk(messageId)),
-              },
-              original.args,
-              eligible && setting.value === "auto",
-              ruleEligible,
-            );
+            let row: Approval;
+            try {
+              row = store.hold(
+                {
+                  threadId: thread,
+                  threadTitle:
+                    messageId && answeringAsk(messageId)
+                      ? shell.title + " (answering an agent question)"
+                      : shell.title,
+                  sensitive,
+                  destination: bound.key,
+                  turn: shell.activeRunId,
+                  source,
+                  name,
+                  args: safe.args,
+                  context: safe.context,
+                  allowAlways:
+                    !card &&
+                    !safe.masked &&
+                    !sensitive &&
+                    own &&
+                    !(messageId && answeringAsk(messageId)),
+                },
+                original.args,
+                eligible && setting.value === "auto",
+                ruleEligible,
+              );
+            } catch (cause) {
+              // The agent reads why nothing was held, as for any refused call.
+              if (cause instanceof HeldCallCapReached) return resultError(cause.message);
+              throw cause;
+            }
             if (row.state === "refused") return resultError(row.reason);
 
             const waiter = Deferred.makeUnsafe<McpSchema.CallToolResult>();
@@ -492,6 +511,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         ),
         list: Effect.fn(
           function* (thread) {
+            yield* purgeGone;
             const rows = yield* Effect.forEach(store.list(thread), (row) =>
               row.state === "pending" ? expire(row) : Effect.succeed(row),
             );
@@ -535,6 +555,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           store.expire(row.id);
           yield* wake(row.id, resultError("The original turn has ended."));
         }
+        yield* purgeGone;
         yield* changed;
       }).pipe(Effect.forever, Effect.forkScoped);
       machines.set(env, machine);

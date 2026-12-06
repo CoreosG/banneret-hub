@@ -36,6 +36,7 @@ export const banneretRpcScopes = {
   // The handler also refuses any session that is not a person's.
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: AuthEnvironmentMaintainScope,
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersContinue]: AuthOrchestrationOperateScope,
+  [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersHeld]: AuthOrchestrationOperateScope,
   ...BANNERET_RELAY_RPC_SCOPES,
   ...PERSON_DEVICE_RPC_SCOPES,
   ...ORCHESTRATOR_SETUP_RPC_SCOPES,

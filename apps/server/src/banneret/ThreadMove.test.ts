@@ -1972,6 +1972,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
               prompt: "Carry on.",
               title: "Moved thread",
               from: { environmentId: "environment:laptop", threadId: "thread:on-the-laptop" },
+              state: "held",
             },
           ]);
           expect(rig.seenAtImport.at(-1)).toBe("unassigned");

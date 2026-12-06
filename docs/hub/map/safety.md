@@ -266,7 +266,8 @@ Auto) and a decision number that grows with each one (`decided`).
 | `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
 | `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
 | `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
-| `expired` | Dismiss                                                                         | `expired`, hidden from its thread and **Needs you**                | final                                                                             |
+| `expired` | Dismiss                                                                         | deleted                                                            | final                                                                             |
+| any       | Its thread is archived or deleted                                               | all the thread's calls and Always rules are deleted                | final                                                                             |
 | `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
 | `running` | The process stops                                                               | `unknown` (set when the store opens)                               | final; the card says `The call may or may not have run.` The Hub never re-runs it |
 
@@ -275,7 +276,7 @@ A secret match that blocks the call leaves no approval row. A call that can run 
 its original data only in the live request. It can be approved once and expires when the request is lost, including
 on process restart. See [Secret scans](safety-limits.md#secret-scans).
 
-No clock expires a held call: it waits for a person until its turn ends. A waiting card reads `Waiting for you`;
+No clock expires a held call: it waits for a person until its turn ends. A thread holds at most 20 calls waiting for a person; a newer one is refused, and the agent reads why, until a decision makes room. A waiting card reads `Waiting for you`;
 `created` says when it was held. Once its turn ends it reads `Expired, ask again`, with only **Dismiss**.
 
 **Where cards appear:** the composer's **Review** banner holds calls awaiting a decision. A call

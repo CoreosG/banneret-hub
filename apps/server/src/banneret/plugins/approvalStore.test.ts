@@ -4,7 +4,12 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
-import { approvalStore, deniedWithoutReason } from "./approvalStore.ts";
+import {
+  approvalStore,
+  deniedWithoutReason,
+  HELD_CALLS_PER_THREAD,
+  HeldCallCapReached,
+} from "./approvalStore.ts";
 
 const call = {
   threadId: "thread",
@@ -249,4 +254,37 @@ test("opens a store written before calls recorded what let them run", () => {
   const store = approvalStore(db);
   expect(store.get("old")).toMatchObject({ state: "pending", authorized: "", decided: 0 });
   expect(store.decide("old", "once", "Ana", "").call).toMatchObject({ authorized: "person" });
+});
+
+test("a thread holds a bounded number of calls for a person, and a decision makes room", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const held = Array.from({ length: HELD_CALLS_PER_THREAD }, (_, n) =>
+    store.hold({ ...call, args: JSON.stringify({ n }) }),
+  );
+  expect(() => store.hold({ ...call, args: '{"n":"over"}' })).toThrow(HeldCallCapReached);
+  expect(() => store.hold({ ...call, args: '{"n":"over"}' })).toThrow(/20 calls waiting/);
+  // Another thread has its own room, and a call a rule or Auto row runs is not held at all.
+  expect(store.hold({ ...call, threadId: "other" }).state).toBe("pending");
+  expect(store.hold({ ...call, args: '{"n":"auto"}' }, '{"n":"auto"}', true).state).toBe("running");
+  store.decide(held[0]!.id, "refuse", "Ana", "No");
+  expect(store.hold({ ...call, args: '{"n":"over"}' }).state).toBe("pending");
+});
+
+test("a dismissed call, and every call and rule of an archived or deleted thread, are deleted", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const ended = store.hold({ ...call, name: "ended" });
+  store.expire(ended.id);
+  expect(store.decide(ended.id, "dismiss", "Ana", "").call.id).toBe(ended.id);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM calls").get()).toEqual({ n: 0 });
+  expect(() => store.get(ended.id)).toThrow();
+
+  const first = store.hold(call);
+  store.decide(first.id, "always", "Ana", "");
+  store.hold({ ...call, threadId: "kept" });
+  expect(store.threads().toSorted()).toEqual(["kept", "thread"]);
+  store.deleteThread("thread");
+  expect(store.threads()).toEqual(["kept"]);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM rules").get()).toEqual({ n: 0 });
 });

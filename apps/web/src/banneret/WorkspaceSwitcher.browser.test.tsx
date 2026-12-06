@@ -48,6 +48,7 @@ import {
   scratchOwnersRepairRpc,
   useScratchOwnersRepair,
 } from "./ScratchOwnersRepair";
+import { heldContinueRpc, messageDigest } from "./HeldContinue";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { WorkspacesHost } from "./WorkspacesHost";
 import { useWorkspaceThreadRoute } from "./useWorkspaceThreadRoute";
@@ -569,7 +570,7 @@ describe("WorkspaceSwitcher", () => {
               },
       }));
     const sent = stack
-      .use(vi.spyOn(scratchOwnersRepairRpc, "continueThread"))
+      .use(vi.spyOn(heldContinueRpc, "continueThread"))
       .mockResolvedValueOnce({ message: "The thread could not take the message." })
       .mockResolvedValue({ sent: true });
     const router = createThreadRouter();
@@ -586,8 +587,8 @@ describe("WorkspaceSwitcher", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Apply" }));
     // The message the other machine wrote is shown before anything is sent.
     await expect
-      .element(dialog.getByText("Pick up the retry work where it stopped."))
-      .toBeVisible();
+      .element(dialog.getByLabelText("The held message"))
+      .toHaveTextContent("Pick up the retry work where it stopped.");
     expect(sent).not.toHaveBeenCalled();
     await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
     await expect
@@ -596,9 +597,11 @@ describe("WorkspaceSwitcher", () => {
     // A refused send can be tried again.
     await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
     await expect.element(dialog.getByRole("button", { name: "Sent" })).toBeDisabled();
+    // What goes back is the digest of the text on the screen.
+    const digest = await messageDigest("Pick up the retry work where it stopped.");
     expect(sent.mock.calls).toEqual([
-      [LOCAL, "t1"],
-      [LOCAL, "t1"],
+      [LOCAL, "t1", digest],
+      [LOCAL, "t1", digest],
     ]);
   });
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {
