@@ -14,13 +14,14 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  useSearch,
 } from "@tanstack/react-router";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { ToastProvider, toastManager } from "../components/ui/toast";
-import { PairedDevicesSection } from "./PairedDevices";
+import { PairedDevices, PairedDevicesSection } from "./PairedDevices";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
 import { UNCONFIRMED_NOTICE_KEY, UnconfirmedDevicesNotice } from "./UnconfirmedDevicesNotice";
@@ -41,9 +42,18 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     runAtomCommand: respond,
   };
 });
-vi.mock("../state/environments", async (load) => ({
-  ...(await load<typeof import("../state/environments")>()),
-  usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
+const access = vi.hoisted(() => ({ connected: true }));
+vi.mock("../components/settings/useAccessEnvironment", () => ({
+  useAccessEnvironment: () => ({
+    candidates: [
+      {
+        environmentId: "local",
+        connection: { phase: access.connected ? "connected" : "connecting" },
+      },
+    ],
+    environment: null,
+    label: null,
+  }),
 }));
 
 const environmentId = EnvironmentId.make("local");
@@ -64,11 +74,16 @@ const device = (
 });
 
 /** The machine's devices, which a test may change. */
-type State = { canConfirm: boolean; devices: Array<PersonDeviceStates["devices"][number]> };
+type State = {
+  canConfirm: boolean;
+  unconfirmed: number;
+  devices: Array<PersonDeviceStates["devices"][number]>;
+};
 
 function machine(canConfirm: boolean) {
   const state: State = {
     canConfirm,
+    unconfirmed: 2,
     devices: [
       device("desk", "Desktop app", "Desktop · macOS", {
         counts: true,
@@ -87,7 +102,16 @@ function machine(canConfirm: boolean) {
         const target = state.devices.find((row) => row.sessionId === request.sessionId);
         if (target) Object.assign(target, { counts: true, confirmable: false });
       }
-      return { _tag: "Success", value: structuredClone(state) };
+      const waiting = state.devices.filter((row) => row.confirmable).length;
+      // A device that does not count is told how many wait, not who.
+      return {
+        _tag: "Success",
+        value: structuredClone({
+          ...state,
+          unconfirmed: waiting,
+          devices: state.canConfirm ? state.devices : [],
+        }),
+      };
     }
     // Revoke: the device leaves the list.
     state.devices = state.devices.filter((row) => row.sessionId !== input.sessionId);
@@ -135,16 +159,19 @@ it("revokes a device that has not been confirmed", async () => {
   await expect.element(page.getByText("Studio iPad")).toBeVisible();
 });
 
-it("a device that is not confirmed itself cannot confirm another, and says where to do it", async () => {
+it("a device that is not confirmed itself is told how many wait, with no names or buttons", async () => {
   machine(false);
   canRead.value = true;
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
-  await expect.element(page.getByText("Pixel 9")).toBeVisible();
-  expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
-  await expect.element(page.getByRole("button", { name: "Revoke" }).first()).toBeVisible();
+  await expect.element(page.getByText("2 paired devices aren't confirmed.")).toBeVisible();
   await expect
-    .element(page.getByText("This device isn't confirmed either. Confirm from one that is."))
+    .element(
+      page.getByText("Confirm them from a device that is already confirmed.", { exact: false }),
+    )
     .toBeVisible();
+  expect(document.body.textContent).not.toContain("Pixel 9");
+  expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
+  expect(page.getByRole("button", { name: "Revoke" }).elements()).toHaveLength(0);
 });
 
 it("shows nothing when every device counts or the person may not read access", async () => {
@@ -175,7 +202,18 @@ function appWithNotice() {
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/", component: () => null }),
-      createRoute({ getParentRoute: () => root, path: "/settings/access", component: () => null }),
+      createRoute({
+        getParentRoute: () => root,
+        path: "/settings/access",
+        validateSearch: (search: Record<string, unknown>) => ({
+          machine: typeof search.machine === "string" ? search.machine : undefined,
+        }),
+        // What Settings → Access mounts for the environment it shows.
+        component: function AccessPage() {
+          const machineId = useSearch({ strict: false, select: (search) => search.machine });
+          return <PairedDevices environmentId={machineId ? EnvironmentId.make(machineId) : null} />;
+        },
+      }),
     ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
@@ -197,6 +235,24 @@ it("tells a person once, after an update, and links to the devices", async () =>
   await userEvent.click(page.getByRole("button", { name: "Review devices" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/settings/access"));
   expect(router.state.location.hash).toBe("paired-devices-to-confirm");
+  // The link lands on the environment that has the devices, where Confirm is there to press.
+  expect(router.state.location.search).toMatchObject({ machine: "local" });
+  await expect.element(page.getByRole("button", { name: "Confirm" }).first()).toBeVisible();
+  await expect.element(page.getByText("Pixel 9")).toBeVisible();
+});
+
+it("raises no notice while no environment is connected", async () => {
+  using _storage = keepBrowserStorage();
+  using _toasts = closeToasts();
+  machine(true);
+  access.connected = false;
+  try {
+    await using _screen = await render(appWithNotice().view);
+    expect(respond).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Some paired devices aren't confirmed");
+  } finally {
+    access.connected = true;
+  }
 });
 
 it("raises no notice again once seen, and none when every device counts", async () => {

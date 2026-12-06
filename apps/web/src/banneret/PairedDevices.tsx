@@ -9,7 +9,6 @@ import {
   type PersonDeviceRequest,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
-import { useRouterState } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { useEffect, useState } from "react";
 
@@ -18,7 +17,6 @@ import { SettingsRow, SettingsSection } from "../components/settings/settingsLay
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { usePrimaryEnvironmentId } from "../state/environments";
 import { authEnvironment } from "~/state/auth";
 
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -40,15 +38,9 @@ const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
   return error instanceof Error && error.message !== "" ? error.message : fallback;
 };
 
-/** On the Access page only: the devices to confirm, then the cross-workspace grants that follow it. */
-export function PairedDevices() {
-  const environmentId = usePrimaryEnvironmentId();
-  const onAccess = useRouterState({
-    select: (state) => state.location.pathname === "/settings/access",
-  });
-  return environmentId !== null && onAccess ? (
-    <PairedDevicesSection environmentId={environmentId} />
-  ) : null;
+/** The Access page's list of devices to confirm, for the environment the page shows. */
+export function PairedDevices({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
+  return environmentId === null ? null : <PairedDevicesSection environmentId={environmentId} />;
 }
 
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
@@ -68,7 +60,21 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     };
   }, [canRead, environmentId]);
   const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
-  if (!canRead || waiting.length === 0) return null;
+  if (!canRead || states === null || states.unconfirmed === 0) return null;
+  // A device that does not count itself is told how many wait, not who they are.
+  if (!states.canConfirm)
+    return (
+      <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+        <SettingsRow
+          title={
+            states.unconfirmed === 1
+              ? "1 paired device isn't confirmed."
+              : `${states.unconfirmed} paired devices aren't confirmed.`
+          }
+          description="Confirm them from a device that is already confirmed. Until then they can't approve or change settings."
+        />
+      </SettingsSection>
+    );
 
   const confirm = async (sessionId: PersonDeviceStates["devices"][number]["sessionId"]) => {
     setBusy(sessionId);
@@ -101,11 +107,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
       <SettingsRow
         title="Confirm a device only if it is yours."
-        description={
-          states?.canConfirm
-            ? "Until you do, it can't approve or change settings."
-            : "This device isn't confirmed either. Confirm from one that is."
-        }
+        description="Until you do, it can't approve or change settings."
       />
       {waiting.map((device) => (
         <div key={device.sessionId} className={ITEM_ROW_CLASSNAME}>
@@ -123,7 +125,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
               </p>
             </div>
             <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-              {states?.canConfirm && !device.current ? (
+              {!device.current ? (
                 <Button
                   size="xs"
                   disabled={busy !== null}
