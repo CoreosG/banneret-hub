@@ -2,6 +2,7 @@
 // feed as already held in memory, the person's own machines, the person's own needs. Machine and task
 // state only; nothing here records what a person did.
 import {
+  BanneretFeature,
   banneretNeedVisible,
   type BanneretFeedNeedsItem,
   type OrchestratorWatchTrigger,
@@ -34,17 +35,20 @@ export interface WatchScope {
 }
 
 export interface WatchSourcesShape {
-  /** The items now, or undefined when this check cannot be read here (kept as it was, never cleared). */
+  /**
+   * Each asked check's items now, in one read. A check mapped to undefined cannot be read here (it
+   * keeps its old state and is never cleared).
+   */
   readonly read: (
     scope: WatchScope,
-    trigger: OrchestratorWatchTrigger,
-  ) => Effect.Effect<ReadonlyArray<WatchItem> | undefined>;
+    triggers: ReadonlyArray<OrchestratorWatchTrigger>,
+  ) => Effect.Effect<ReadonlyMap<OrchestratorWatchTrigger, ReadonlyArray<WatchItem> | undefined>>;
 }
 
 /** Reads nothing: a workspace with no source reports every check as unavailable. */
 export class WatchSources extends Context.Reference<WatchSourcesShape>(
   "t3/banneret/OrchestratorWatchSources",
-  { defaultValue: () => ({ read: () => Effect.undefined }) },
+  { defaultValue: () => ({ read: () => Effect.succeed(new Map()) }) },
 ) {}
 
 const APPROVAL_KINDS = new Set([
@@ -93,98 +97,134 @@ export const classifyNeeds = (
     ];
   });
 
+/** What each check needs on, besides orchestrators: a company that turns one off is not asked for it. */
+const FEATURES: Record<OrchestratorWatchTrigger, ReadonlyArray<BanneretFeature>> = {
+  mentions: ["needsYou", "teamChat"],
+  asks: ["needsYou", "asks"],
+  approvals: ["needsYou"],
+  stuckTasks: ["today"],
+  failingChecks: ["boards", "tasksAndLeases"],
+  machineState: ["sharedMachines"],
+};
+
 export const makeLiveSources = Effect.gen(function* () {
   const feed = yield* BanneretRelayFeed;
   const enrolment = yield* BanneretEnrolment;
-  const read: WatchSourcesShape["read"] = Effect.fn("BanneretWatch.read")(
-    function* (scope, trigger) {
-      const origin = scope.relayOrigin;
-      if (origin === undefined) return undefined;
-      const relay = yield* enrolment.relay(origin);
-      if (relay === undefined) return undefined;
-      const me = (yield* relay.status).me?.login;
-      if (me === undefined) return undefined;
-      switch (trigger) {
-        case "mentions":
-        case "asks":
-        case "approvals": {
-          const needs = yield* feed.needs(origin, undefined);
-          if (!needs.joined || needs.value === null || needs.problem !== undefined)
-            return undefined;
-          const enabled = yield* Effect.forEach(
-            ["teamChat", "asks", "reviewRequests", "handoffs", "tasksAndLeases"] as const,
-            (key) => Effect.map(featureEnabled(key, origin), (on) => [key, on] as const),
-          );
-          const on = new Map(enabled);
-          return classifyNeeds(
-            needs.value.items.filter((item) =>
-              banneretNeedVisible(item, (key) => on.get(key as never) ?? true),
-            ),
-            trigger,
-            me,
-          );
-        }
-        case "stuckTasks": {
-          const today = yield* feed.today(origin);
-          if (!today.joined || today.value === null || today.problem !== undefined)
-            return undefined;
-          return today.value.stuck.items
-            .filter((item) => item.owner === undefined || same(item.owner.login, me))
-            .map((item) => ({
-              id: item.task?.id ?? item.rules.join(",") + "@" + item.since,
-              label: clip(
-                "stuck: " +
-                  (item.task?.title ??
-                    item.subject?.repo ??
-                    item.subject?.job?.name ??
-                    item.subject?.run?.name ??
-                    "a job"),
-              ),
-              wakes: true,
-            }));
-        }
-        case "failingChecks": {
-          const state = yield* Stream.runHead(feed.events(origin)).pipe(
-            Effect.map(Option.getOrUndefined),
-          );
-          const board = state?.board;
-          if (board === undefined || board === null || board.value === null) return undefined;
-          const seen = new Set<string>();
-          return board.value.boards.flatMap((entry) =>
-            (entry.board?.cards ?? []).flatMap((card) => {
-              const mine =
-                (card.lease !== undefined && same(card.lease.holder.login, me)) ||
-                card.assignees.some((person) => same(person.login, me));
-              if (!mine) return [];
-              return card.prs.flatMap((pr) => {
-                const id = `${card.task.id}#${pr.number}@${pr.headSha ?? ""}`;
-                if (pr.checks?.state !== "failing" || seen.has(id)) return [];
-                seen.add(id);
-                return [{ id, label: clip(`checks failing: ${card.task.title}`), wakes: true }];
-              });
-            }),
-          );
-        }
-        case "machineState": {
-          const page = yield* relay.machines(undefined).pipe(Effect.option);
-          if (Option.isNone(page)) return undefined;
-          return page.value.items
-            .filter(
-              (machine) =>
-                same(machine.ownerLogin, me) &&
-                machine.revokedAt === undefined &&
-                !machine.thisMachine &&
-                !machine.connected,
-            )
-            .map((machine) => ({
-              id: machine.id,
-              label: clip(`machine offline: ${machine.label}`),
-              wakes: true,
-            }));
-        }
+  type Items = ReadonlyArray<WatchItem> | undefined;
+
+  const readOne = Effect.fn("BanneretWatch.readOne")(function* (
+    origin: string,
+    me: string,
+    trigger: OrchestratorWatchTrigger,
+    needs: () => Effect.Effect<ReadonlyArray<BanneretFeedNeedsItem> | undefined>,
+    relay: NonNullable<Effect.Success<ReturnType<typeof enrolment.relay>>>,
+  ): Effect.fn.Return<Items> {
+    switch (trigger) {
+      case "mentions":
+      case "asks":
+      case "approvals": {
+        const items = yield* needs();
+        return items === undefined ? undefined : classifyNeeds(items, trigger, me);
       }
+      case "stuckTasks": {
+        const today = yield* feed.today(origin);
+        if (!today.joined || today.value === null || today.problem !== undefined) return undefined;
+        return today.value.stuck.items
+          .filter((item) => item.owner === undefined || same(item.owner.login, me))
+          .map((item) => ({
+            id: item.task?.id ?? item.rules.join(",") + "@" + item.since,
+            label: clip(
+              "stuck: " +
+                (item.task?.title ??
+                  item.subject?.repo ??
+                  item.subject?.job?.name ??
+                  item.subject?.run?.name ??
+                  "a job"),
+            ),
+            wakes: true,
+          }));
+      }
+      case "failingChecks": {
+        const state = yield* Stream.runHead(feed.events(origin)).pipe(
+          Effect.map(Option.getOrUndefined),
+        );
+        const board = state?.board;
+        if (board === undefined || board === null || board.value === null) return undefined;
+        const seen = new Set<string>();
+        return board.value.boards.flatMap((entry) =>
+          (entry.board?.cards ?? []).flatMap((card) => {
+            const mine =
+              (card.lease !== undefined && same(card.lease.holder.login, me)) ||
+              card.assignees.some((person) => same(person.login, me));
+            if (!mine) return [];
+            return card.prs.flatMap((pr) => {
+              const id = `${card.task.id}#${pr.number}@${pr.headSha ?? ""}`;
+              if (pr.checks?.state !== "failing" || seen.has(id)) return [];
+              seen.add(id);
+              return [{ id, label: clip(`checks failing: ${card.task.title}`), wakes: true }];
+            });
+          }),
+        );
+      }
+      case "machineState": {
+        const page = yield* relay.machines(undefined).pipe(Effect.option);
+        if (Option.isNone(page)) return undefined;
+        return page.value.items
+          .filter(
+            (machine) =>
+              same(machine.ownerLogin, me) &&
+              machine.revokedAt === undefined &&
+              !machine.thisMachine &&
+              !machine.connected,
+          )
+          .map((machine) => ({
+            id: machine.id,
+            label: clip(`machine offline: ${machine.label}`),
+            wakes: true,
+          }));
+      }
+    }
+  });
+
+  const read: WatchSourcesShape["read"] = Effect.fn("BanneretWatch.read")(
+    function* (scope, triggers) {
+      const result = new Map<OrchestratorWatchTrigger, Items>(
+        triggers.map((trigger) => [trigger, undefined]),
+      );
+      const origin = scope.relayOrigin;
+      if (origin === undefined) return result;
+      const relay = yield* enrolment.relay(origin);
+      const me = relay === undefined ? undefined : (yield* relay.status).me?.login;
+      if (relay === undefined || me === undefined) return result;
+      const on = new Map(
+        yield* Effect.forEach(BanneretFeature.literals, (key) =>
+          Effect.map(featureEnabled(key, origin), (value) => [key, value] as const),
+        ),
+      );
+      if (on.get("orchestrators") === false) return result;
+      let cache: ReadonlyArray<BanneretFeedNeedsItem> | undefined | null = null;
+      // The three Needs-based checks share one read of the feed.
+      const needs = Effect.fn("BanneretWatch.needs")(function* () {
+        if (cache !== null) return cache;
+        const page = yield* feed.needs(origin, undefined);
+        cache =
+          !page.joined || page.value === null || page.problem !== undefined
+            ? undefined
+            : page.value.items.filter((item) =>
+                banneretNeedVisible(item, (key) => on.get(key) ?? true),
+              );
+        return cache;
+      });
+      for (const trigger of triggers) {
+        if (!FEATURES[trigger].every((key) => on.get(key) !== false)) continue;
+        result.set(trigger, yield* readOne(origin, me, trigger, needs, relay));
+      }
+      return result;
     },
-    Effect.orElseSucceed(() => undefined),
+    Effect.orElseSucceed(
+      () =>
+        new Map<OrchestratorWatchTrigger, Items>() as ReadonlyMap<OrchestratorWatchTrigger, Items>,
+    ),
   );
   return { read } satisfies WatchSourcesShape;
 });

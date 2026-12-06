@@ -59,6 +59,8 @@ const State = Schema.Struct({
   lastWakeReason: Schema.NullOr(Schema.String),
   /** When the wakes of the last hour went out. */
   wakes: Schema.Array(Schema.Finite),
+  /** When this run of Proactive began: a reset must not reuse an earlier run's command ids. */
+  epoch: Schema.Finite,
   wakeSeq: Schema.Int,
   waiting: Schema.NullOr(Waiting),
   unavailable: Schema.Array(OrchestratorWatchTrigger),
@@ -83,6 +85,7 @@ export const freshState: WatchState = {
   lastWakeAt: null,
   lastWakeReason: null,
   wakes: [],
+  epoch: 0,
   wakeSeq: 0,
   waiting: null,
   unavailable: [],
@@ -263,9 +266,11 @@ export const statusOf = (entry: Entry | undefined, now: number): OrchestratorWat
 export const withSettings = (
   before: Entry | undefined,
   settings: OrchestratorWatchSettings,
+  now: number,
 ): Entry => {
-  if (settings.mode === "reactive" || before === undefined || before.settings.mode === "reactive")
-    return { settings, state: freshState };
+  if (settings.mode === "reactive") return { settings, state: freshState };
+  if (before === undefined || before.settings.mode === "reactive")
+    return { settings, state: { ...freshState, epoch: now } };
   const kept = (trigger: OrchestratorWatchTrigger) => settings.triggers.includes(trigger);
   const before_ = before.settings;
   const rescheduled =
@@ -294,8 +299,17 @@ export interface DesignatedOrchestrator {
 }
 
 export interface WatcherDeps {
-  /** Every thread that holds an orchestrator role now; undefined when that could not be read. */
-  readonly orchestrators: Effect.Effect<ReadonlyArray<DesignatedOrchestrator> | undefined>;
+  /**
+   * `targets`: the roles the watcher can act on now (their workspace resolves). `holders`: every
+   * `scope + "\0" + thread` that holds a role, resolved or not. Undefined when that could not be read.
+   */
+  readonly orchestrators: Effect.Effect<
+    | {
+        readonly targets: ReadonlyArray<DesignatedOrchestrator>;
+        readonly holders: ReadonlySet<string>;
+      }
+    | undefined
+  >;
   readonly sources: WatchSourcesShape;
   /** Only these three calls: nothing here can start a model turn except by sending a message. */
   readonly threads: Pick<
@@ -321,7 +335,7 @@ export const makeWatcher = (deps: WatcherDeps) => {
       if (!shell || shell.deletedAt || shell.archivedAt) return false;
       // One id per batch: a restart between the send and the save finds the receipt and sends nothing.
       const commandId = CommandId.make(
-        `orch-watch-${target.scopeKey}-${target.threadId}-${state.wakeSeq + 1}`,
+        `orch-watch-${target.scopeKey}-${target.threadId}-${state.epoch}-${state.wakeSeq + 1}`,
       );
       if (yield* deps.threads.hasReceipt(commandId)) return true;
       yield* deps.threads.sendToThread({
@@ -349,45 +363,43 @@ export const makeWatcher = (deps: WatcherDeps) => {
   ) {
     const { settings } = entry;
     const scope = target.relayOrigin ?? null;
-    const running = yield* deps.admit(Effect.succeed(true), Effect.succeed(false), scope);
-    let state = entry.state;
-    if (state.nextCheckAt === null || now >= state.nextCheckAt) {
+    let state: WatchState = {
+      ...entry.state,
+      wakes: entry.state.wakes.filter((at) => at > now - HOUR),
+    };
+    const due = state.nextCheckAt === null || now >= state.nextCheckAt;
+    let running = true;
+    if (due) {
+      running = yield* deps.admit(Effect.succeed(true), Effect.succeed(false), scope);
       if (running) {
-        const reads = new Map<OrchestratorWatchTrigger, ReadonlyArray<WatchItem> | undefined>();
-        for (const trigger of settings.triggers)
-          reads.set(
-            trigger,
-            yield* deps.sources
-              .read({ key: target.scopeKey, relayOrigin: target.relayOrigin }, trigger)
-              .pipe(Effect.orElseSucceed(() => undefined)),
-          );
+        const reads = yield* deps.sources
+          .read({ key: target.scopeKey, relayOrigin: target.relayOrigin }, settings.triggers)
+          .pipe(Effect.orElseSucceed(() => new Map<OrchestratorWatchTrigger, undefined>()));
         state = applyCheck(state, settings, reads, now);
       } else {
         // Paused: no check runs and nothing is lost; the first check after resume finds it all.
         state = { ...state, nextCheckAt: now + settings.intervalMinutes * MINUTE };
       }
     }
-    state = { ...state, wakes: state.wakes.filter((at) => at > now - HOUR) };
-    let waiting: WatchState["waiting"] = running ? null : "paused";
     // A mention from another owner never starts a wake alone: only a change that wakes does.
-    if (running && state.pending.some((item) => item.wakes)) {
-      if (inQuietHours(now, settings.quietHours)) waiting = "quiet_hours";
-      else if (state.wakes.length >= settings.maxWakesPerHour) waiting = "hourly_limit";
-      else {
-        const sent = yield* deps.admit(send(target, state, settings), Effect.succeed(false), scope);
-        if (sent)
-          state = {
-            ...state,
-            pending: [],
-            wakes: [...state.wakes, now],
-            lastWakeAt: now,
-            lastWakeReason: wakeReason(state.pending),
-            wakeSeq: state.wakeSeq + 1,
-          };
-        else waiting = "paused";
-      }
-    }
-    return { ...state, waiting };
+    if (!running) return { ...state, waiting: "paused" as const };
+    if (!state.pending.some((item) => item.wakes)) return due ? { ...state, waiting: null } : state;
+    if (inQuietHours(now, settings.quietHours))
+      return { ...state, waiting: "quiet_hours" as const };
+    if (state.wakes.length >= settings.maxWakesPerHour)
+      return { ...state, waiting: "hourly_limit" as const };
+    // Admission is asked only now: an idle tick makes no relay call.
+    const sent = yield* deps.admit(send(target, state, settings), Effect.succeed(false), scope);
+    if (!sent) return { ...state, waiting: due ? null : ("paused" as const) };
+    return {
+      ...state,
+      waiting: null,
+      pending: [],
+      wakes: [...state.wakes, now],
+      lastWakeAt: now,
+      lastWakeReason: wakeReason(state.pending),
+      wakeSeq: state.wakeSeq + 1,
+    };
   });
 
   /** One look at every Proactive orchestrator on this machine. */
@@ -396,20 +408,22 @@ export const makeWatcher = (deps: WatcherDeps) => {
     const live = yield* deps.orchestrators;
     const before = yield* readWatchFile;
     if (live !== undefined) {
-      const held = new Set(live.map((target) => target.scopeKey + "\0" + target.threadId));
-      // A thread that no longer holds a role keeps no settings: a replacement starts Reactive.
+      // A thread that no longer holds a role keeps no settings: a replacement starts Reactive. A role
+      // whose workspace cannot be resolved this moment (a company mid re-join) still holds it.
       for (const [scope, threads] of Object.entries(before))
         for (const threadId of Object.keys(threads))
-          if (!held.has(scope + "\0" + threadId))
+          if (!live.holders.has(scope + "\0" + threadId))
             yield* updateEntry(scope, threadId, () => undefined);
     }
-    for (const target of live ?? []) {
+    for (const target of live?.targets ?? []) {
       const entry = before[target.scopeKey]?.[target.threadId];
       if (entry === undefined || entry.settings.mode !== "proactive") continue;
       const state = yield* process(target, entry, now);
       // Settings changed while this pass ran: leave the new entry alone.
       yield* updateEntry(target.scopeKey, target.threadId, (current) =>
-        current !== undefined && JSON.stringify(current.settings) === JSON.stringify(entry.settings)
+        current !== undefined &&
+        current.state.epoch === entry.state.epoch &&
+        JSON.stringify(current.settings) === JSON.stringify(entry.settings)
           ? { settings: current.settings, state }
           : current,
       );
@@ -422,17 +436,24 @@ export const makeWatcher = (deps: WatcherDeps) => {
 const designated = Effect.gen(function* () {
   const all = yield* readDesignations;
   const scopes = yield* loadScopes();
-  return scopes.flatMap((scope) => {
-    const state = all[scope.key];
-    if (state === undefined) return [];
-    const ids = new Set<ThreadId>(state.main === null ? [] : [state.main]);
-    for (const id of Object.values(state.projects)) ids.add(id);
-    return [...ids].map((threadId): DesignatedOrchestrator => ({
-      scopeKey: scope.key,
-      relayOrigin: scope.relayOrigin,
-      threadId,
-    }));
-  });
+  const rolesOf = (key: string) => {
+    const state = all[key];
+    const ids = new Set<ThreadId>(state === undefined || state.main === null ? [] : [state.main]);
+    for (const id of Object.values(state?.projects ?? {})) ids.add(id);
+    return ids;
+  };
+  return {
+    holders: new Set(
+      Object.keys(all).flatMap((key) => [...rolesOf(key)].map((id) => key + "\0" + id)),
+    ),
+    targets: scopes.flatMap((scope) =>
+      [...rolesOf(scope.key)].map((threadId): DesignatedOrchestrator => ({
+        scopeKey: scope.key,
+        relayOrigin: scope.relayOrigin,
+        threadId,
+      })),
+    ),
+  };
 }).pipe(Effect.orElseSucceed(() => undefined));
 
 /** Runs the watcher on this machine. It needs no model service: a wake is one message to a thread. */
@@ -493,7 +514,9 @@ export const rpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
       if (problem !== undefined)
         return yield* new OrchestratorWatchError({ code: "invalid_settings", message: problem });
       const settings = input.settings;
-      yield* updateEntry(input.scope, input.threadId, (before) => withSettings(before, settings));
+      yield* updateEntry(input.scope, input.threadId, (before) =>
+        withSettings(before, settings, now),
+      );
       return statusOf((yield* readWatchFile)[input.scope]?.[input.threadId], now);
     },
     Effect.mapError((error) =>

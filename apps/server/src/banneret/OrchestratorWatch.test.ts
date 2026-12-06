@@ -52,7 +52,13 @@ const item = (id: string, wakes = true): WatchItem => ({ id, label: `item ${id}`
 /** The watcher's whole world: designations, what each check reads, and the pause state. */
 const world = () => {
   const reads = new Map<OrchestratorWatchTrigger, ReadonlyArray<WatchItem> | undefined>();
-  const state = { running: true, reads: 0, held: [THREAD] as ThreadId[] };
+  const state = {
+    running: true,
+    reads: 0,
+    admits: 0,
+    held: [THREAD] as ThreadId[],
+    unresolved: false,
+  };
   const sent: Array<{ text: string; commandId: string; createdBy: string }> = [];
   const receipts = new Set<string>();
   const target = (threadId: ThreadId): DesignatedOrchestrator => ({
@@ -61,12 +67,17 @@ const world = () => {
     threadId,
   });
   const watcher = makeWatcher({
-    orchestrators: Effect.sync(() => state.held.map(target)),
+    orchestrators: Effect.sync(() => ({
+      targets: state.unresolved ? [] : state.held.map(target),
+      holders: new Set(state.held.map((id) => `personal\0${id}`)),
+    })),
     sources: {
-      read: (_scope, trigger) =>
+      read: (_scope, triggers) =>
         Effect.sync(() => {
           state.reads += 1;
-          return reads.has(trigger) ? reads.get(trigger) : [];
+          return new Map(
+            triggers.map((trigger) => [trigger, reads.has(trigger) ? reads.get(trigger) : []]),
+          );
         }),
     },
     // Only these three calls exist: the watcher has no way to start a model turn but a message.
@@ -85,7 +96,10 @@ const world = () => {
           return undefined as never;
         }),
     },
-    admit: (work, skipped) => (state.running ? work : skipped),
+    admit: (work, skipped) => {
+      state.admits += 1;
+      return state.running ? work : skipped;
+    },
   });
   const person = rpcHandlers(Effect.succeed(true))[ORCHESTRATOR_WATCH_METHOD];
   const save = (settings: OrchestratorWatchSettings) =>
@@ -298,7 +312,7 @@ describe("orchestrator Proactive watcher", () => {
       yield* w.watcher.pass();
       w.reads.set("approvals", [item("a1")]);
       // The first batch's command already has a receipt, as after a crash before the save.
-      w.receipts.add("orch-watch-personal-orch-thread-1");
+      w.receipts.add("orch-watch-personal-orch-thread-0-1");
       yield* w.at(local(12, 5));
       yield* w.watcher.pass();
       expect(w.sent).toEqual([]);
@@ -366,6 +380,64 @@ describe("orchestrator Proactive watcher", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect(
+    "turning Proactive off and on again starts a new run: its first wake is delivered",
+    () =>
+      Effect.gen(function* () {
+        yield* claim;
+        const w = world();
+        const settings = proactive({ triggers: ["approvals"], intervalMinutes: 5 });
+        yield* w.at(local(12, 0));
+        yield* w.save(settings);
+        yield* w.watcher.pass();
+        w.reads.set("approvals", [item("a1")]);
+        yield* w.at(local(12, 5));
+        yield* w.watcher.pass();
+        expect(w.sent).toHaveLength(1);
+
+        yield* w.at(local(12, 6));
+        yield* w.save({ ...DEFAULT_ORCHESTRATOR_WATCH_SETTINGS });
+        yield* w.at(local(12, 7));
+        yield* w.save(settings);
+        w.reads.delete("approvals");
+        yield* w.at(local(12, 8));
+        yield* w.watcher.pass();
+        w.reads.set("approvals", [item("b1")]);
+        yield* w.at(local(12, 13));
+        yield* w.watcher.pass();
+        // The same receipts as the first run: the batch number repeats, the command id does not.
+        expect(w.sent).toHaveLength(2);
+        expect(new Set(w.sent.map((message) => message.commandId)).size).toBe(2);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("an idle tick asks nothing of the pause state or the relay", () =>
+    Effect.gen(function* () {
+      yield* claim;
+      const w = world();
+      yield* w.save(proactive({ triggers: ["approvals"], intervalMinutes: 30 }));
+      yield* w.at(local(12, 0));
+      yield* w.watcher.pass();
+      const before = { reads: w.state.reads, admits: w.state.admits };
+      yield* w.at(local(12, 10));
+      yield* w.watcher.pass();
+      yield* w.at(local(12, 20));
+      yield* w.watcher.pass();
+      expect({ reads: w.state.reads, admits: w.state.admits }).toEqual(before);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a role whose workspace cannot be resolved for a moment keeps its settings", () =>
+    Effect.gen(function* () {
+      yield* claim;
+      const w = world();
+      yield* w.save(proactive({ triggers: ["approvals"] }));
+      w.state.unresolved = true;
+      yield* w.watcher.pass();
+      expect((yield* w.status()).settings.mode).toBe("proactive");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("the watcher module has no way to reach a model", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -406,14 +478,14 @@ describe("watcher rules", () => {
         nextCheckAt: 5,
       },
     };
-    const narrowed = withSettings(entry, proactive({ triggers: ["approvals"] }));
+    const narrowed = withSettings(entry, proactive({ triggers: ["approvals"] }), 9);
     expect(narrowed.state.seen).toEqual({ approvals: ["a"] });
     expect(narrowed.state.pending).toEqual([]);
     expect(narrowed.state.nextCheckAt).toBeNull();
     expect(
-      withSettings(entry, proactive({ triggers: ["approvals", "asks"], notify: false })).state,
+      withSettings(entry, proactive({ triggers: ["approvals", "asks"], notify: false }), 9).state,
     ).toEqual(entry.state);
-    expect(withSettings(entry, { ...DEFAULT_ORCHESTRATOR_WATCH_SETTINGS }).state).toEqual(
+    expect(withSettings(entry, { ...DEFAULT_ORCHESTRATOR_WATCH_SETTINGS }, 9).state).toEqual(
       freshState,
     );
   });

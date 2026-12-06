@@ -773,7 +773,7 @@ Besides "Moving a thread", what ships:
 - Orchestrator modes, server side only (no screen yet): each orchestrator is Reactive (default, nothing runs) or
   Proactive, saved per thread and workspace in `orchestrator-watch.json` by a person's session only. Proactive runs a
   watcher with no model usage: on its interval it reads the chosen checks and sends one short note per change. The
-  first check sets a baseline. Quiet hours and the hourly cap keep changes for one later note, as Pause new work does.
+  first check sets a baseline. Quiet hours, the hourly cap and Pause new work keep changes for one later note.
   A mention from another owner never starts a wake. A thread that loses its role loses its settings. Personal reads
   no check yet; company checks come from the relay feed
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R12 to R16.
