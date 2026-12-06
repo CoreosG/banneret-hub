@@ -19,12 +19,14 @@ import * as DirectoryProjects from "./files/DirectoryProjects.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
+import { scratchOwnersRepairRoute } from "./scratchOwnersRoute.ts";
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 
-export const files = Layer.merge(
+export const files = Layer.mergeAll(
   WorkspaceFiles.layerUploadRoute,
   WorkspaceFiles.layerDownloadRoute,
+  scratchOwnersRepairRoute,
 );
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.

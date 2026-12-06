@@ -1395,6 +1395,26 @@ it.effect("refuses to move a No project thread while its ownership cannot be rea
   );
 });
 
+it.effect("refuses to move a No project thread whose owner was lost, until it is assigned", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* Workspaces.put({ workspaces: [studio] });
+      yield* (yield* FileSystem.FileSystem).writeFileString(
+        (yield* Workspaces.workspacesFilePath).replace(/workspaces\.json$/, "scratch-owners.json"),
+        JSON.stringify({ "in-scratch": "unassigned" }),
+      );
+      const denied = "This session cannot move threads between those workspaces.";
+      expect(yield* plan(destination("in-scratch"))).toMatchObject({
+        mode: "refused",
+        reason: denied,
+      });
+      expect(yield* Effect.flip(move(destination("in-scratch")))).toHaveProperty("message", denied);
+      expect(w.commands).toEqual([]);
+    }),
+  );
+});
+
 it.effect("a held company lease blocks the move until release", () => {
   const w = world();
   return w.run(

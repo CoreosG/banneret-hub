@@ -27,6 +27,8 @@ export const banneretRpcScopes = {
   [BANNERET_WORKSPACES_WS_METHODS.list]: AuthOrchestrationReadScope,
   [BANNERET_WORKSPACES_WS_METHODS.put]: AuthOrchestrationOperateScope,
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]: AuthOrchestrationReadScope,
+  // The handler also refuses any session that is not a person's.
+  [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: AuthEnvironmentMaintainScope,
   ...BANNERET_RELAY_RPC_SCOPES,
   "server.banneretFeaturesWatch": AuthOrchestrationReadScope,
   "server.banneretFeaturesSet": AuthSettingsWriteScope,
