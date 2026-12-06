@@ -6,6 +6,7 @@ export * from "./banneretPorts.ts";
 export * from "./banneretWorkspaces.ts";
 export * from "./banneretRelay.ts";
 export * from "./banneretThreadMove.ts";
+export * from "./banneretOpenItems.ts";
 export * from "./banneretFeatures.ts";
 export * from "./banneretUsageGuard.ts";
 export * from "./banneretThreadSettings.ts";

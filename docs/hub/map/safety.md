@@ -97,7 +97,7 @@ yes. The agent never re-sends it, so the call that runs is the call that was sho
 **Which calls are held:**
 
 - every built-in `banneret_*` tool declared as a write, in every thread, except `banneret_agent_ask`,
-  `banneret_agent_answer` and `banneret_thread_move`. The `get` action of `banneret_orchestrator` also runs without an approval.
+  `banneret_agent_answer`, `banneret_thread_move` and `banneret_open_item`. The `get` action of `banneret_orchestrator` also runs without an approval.
   This includes `banneret_chat_post`, `banneret_chat_inbox`, `banneret_lease_take`,
   `banneret_memory_use` and `banneret_pause` [plugins/approvals.ts:92-123; agents/tools.ts:85-96, 246-640;
   agents/AgentToolkit.test.ts:1101-1109];

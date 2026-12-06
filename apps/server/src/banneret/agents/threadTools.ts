@@ -16,6 +16,7 @@ import { McpSchema, Tool } from "effect/ai";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { OpenItemTool } from "./openItemTool.ts";
 
 const failure = OrchestratorMcpFailure;
 const dependencies = [
@@ -79,6 +80,7 @@ export const isOrchestratorRead = (name: string, args: unknown) =>
 const readActions: Record<string, readonly unknown[]> = {
   [ThreadMoveTool.name]: ["plan"],
   [OrchestratorTool.name]: ["get"],
+  [OpenItemTool.name]: ["list", "get"],
 };
 export const isReadAction = (name: string, args: unknown) =>
   typeof args === "object" &&
@@ -93,4 +95,8 @@ export const orchestratorReadAccess = Context.Reference<
   Effect.Effect<boolean, McpSchema.InvalidParams>
 >("banneret/OrchestratorReadAccess", { defaultValue: () => Effect.succeed(false) });
 
-export const threadToolNames: ReadonlyArray<string> = [ThreadMoveTool.name, OrchestratorTool.name];
+export const threadToolNames: ReadonlyArray<string> = [
+  ThreadMoveTool.name,
+  OrchestratorTool.name,
+  OpenItemTool.name,
+];

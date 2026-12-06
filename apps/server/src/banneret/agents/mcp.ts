@@ -175,7 +175,7 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
       Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryBoxes>>
     >();
   // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
-  if (target === "banneret_orchestrator") {
+  if (target === "banneret_orchestrator" || target === "banneret_open_item") {
     if (method === "tools/call") return true;
     const origin = yield* Effect.suspend(() => relays.workspaceRelay(thread.threadId)).pipe(
       Effect.catchCause(() => Effect.undefined),

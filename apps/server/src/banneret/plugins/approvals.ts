@@ -114,17 +114,18 @@ export const approvalMachine = (id: EnvironmentId) =>
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 
 /** A turn that answers another agent's question is not the person's, so it moves nothing. */
-const moveOutsideAnswers =
-  (handle: Registration["handle"]): Registration["handle"] =>
+const refusedInAnswers =
+  (handle: Registration["handle"], refusal: string): Registration["handle"] =>
   (args) =>
     Effect.gen(function* () {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
       if (!scope?.thread) return yield* error("A Hub thread is required.");
       const machine = machines.get(scope.environmentId);
-      if (machine && (yield* machine.answering(scope.thread.threadId)))
-        return resultError("A thread cannot be moved while answering another agent's question.");
+      if (machine && (yield* machine.answering(scope.thread.threadId))) return resultError(refusal);
       return yield* handle(args);
     });
+const moveOutsideAnswers = (handle: Registration["handle"]) =>
+  refusedInAnswers(handle, "A thread cannot be moved while answering another agent's question.");
 export function holdWrite(registration: Registration): Registration["handle"] {
   const options = withMemoryOption(registration);
   const tool = options.tool;
@@ -136,6 +137,13 @@ export function holdWrite(registration: Registration): Registration["handle"] {
     return options.handle;
   // A move runs without a card. Its own rules check the workspace, and a self-move waits for the turn.
   if (tool.name === "banneret_thread_move") return moveOutsideAnswers(options.handle);
+  // An open item only leaves a note for the person on this machine, so it needs no card. A turn that answers
+  // another agent's question is not the person's, so it gets no access to the person's items.
+  if (tool.name === "banneret_open_item")
+    return refusedInAnswers(
+      options.handle,
+      "Open items are not available while answering another agent's question.",
+    );
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
   if (normallyHeld) registerBuiltinTool(tool.name, classify(tool) === "sensitive");
   return (args) => {

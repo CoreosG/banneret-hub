@@ -118,6 +118,7 @@ import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { threadToolNames } from "./threadTools.ts";
+import { openItemRpcHandlers } from "../OpenItemsRpc.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -881,6 +882,30 @@ describe("agent toolkit listing", () => {
           ),
         setPersonalDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("personal", state).pipe(Effect.provide(local)),
+        /** A person's (or, with `person` false, any other session's) Open items calls, as ws.ts serves them. */
+        listOpenItems: (
+          workspaceId: string,
+          person = true,
+          show: "open" | "closed" | "all" = "open",
+        ) =>
+          asPerson(
+            Effect.flatMap(openItemRpcHandlers(Effect.succeed(person)), (rpc) =>
+              rpc["server.banneretOpenItems"]({ workspaceId, show }),
+            ),
+          ),
+        actOnOpenItem: (
+          input: Parameters<
+            Effect.Success<ReturnType<typeof openItemRpcHandlers>>["server.banneretOpenItemAct"]
+          >[0],
+          person = true,
+        ) =>
+          asPerson(
+            Effect.flatMap(openItemRpcHandlers(Effect.succeed(person)), (rpc) =>
+              rpc["server.banneretOpenItemAct"](input),
+            ),
+          ),
+        setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
+          saveDesignations("ent-company", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
           saveDesignations("personal", { main, projects: { scratch: main } }).pipe(
             Effect.provide(local),
@@ -1240,6 +1265,7 @@ describe("agent toolkit listing", () => {
             (name) => name !== "upstream_tool",
           );
           expect(listed).toEqual([
+            "banneret_open_item",
             "banneret_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
@@ -1680,6 +1706,347 @@ describe("agent toolkit listing", () => {
     },
   );
 
+  describe("open items", () => {
+    type Reply = { readonly result?: Record<string, unknown> | undefined };
+    const item = (reply: Reply) =>
+      reply.result?.structuredContent as {
+        id: string;
+        workspace: string;
+        project: string | null;
+        status: string;
+        revision: number;
+        updated: boolean;
+        briefing: ReadonlyArray<{ seq: number }>;
+        options: ReadonlyArray<{ label: string }>;
+        items: ReadonlyArray<{ id: string; title: string }>;
+      };
+    const refused = (reply: Reply, text: string) => {
+      expect(reply.result).toMatchObject({ isError: true });
+      expect(JSON.stringify(reply.result)).toContain(text);
+    };
+    const news = { happened: "The nightly run failed.", findings: ["Two suites time out."] };
+
+    it.live(
+      "keeps one item per report, scoped to its workspace, and delivers the person's choice",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            sandboxNotices.length = 0;
+            const { setPersonalDesignations, listOpenItems, actOnOpenItem } = yield* serveAgents(
+              {},
+            );
+            yield* setPersonalDesignations({ main: ThreadId.make("scratch-solo"), projects: {} });
+            const sessions = yield* mcpSessions;
+            const company = yield* sessions("scratch-main");
+            const personal = yield* sessions("scratch-solo");
+
+            const created = item(
+              yield* company.call("banneret_open_item", {
+                action: "create",
+                title: "Nightly run failed",
+                kind: "decide",
+                ...news,
+                options: [{ label: "Retry" }, { label: "Skip tonight", recommended: true }],
+              }),
+            );
+            expect(created).toMatchObject({
+              workspace: "ent-company",
+              status: "open",
+              updated: true,
+            });
+            yield* company.call("banneret_open_item", {
+              action: "update",
+              id: created.id,
+              done: ["Retried once."],
+            });
+            const updated = item(
+              yield* company.call("banneret_open_item", {
+                action: "update",
+                id: created.id,
+                options: [{ label: "Skip tonight", recommended: true }],
+              }),
+            );
+            expect(updated.briefing.map((entry) => entry.seq)).toEqual([1, 2, 3]);
+            expect(updated.options.map((option) => option.label)).toEqual(["Skip tonight"]);
+            expect(
+              item(yield* company.call("banneret_open_item", { action: "list" })).items,
+            ).toHaveLength(1);
+
+            // Personal never sees the company's item, in a list or by id, and the company never sees Personal's.
+            expect(
+              item(yield* personal.call("banneret_open_item", { action: "list" })).items,
+            ).toEqual([]);
+            refused(
+              yield* personal.call("banneret_open_item", {
+                action: "update",
+                id: created.id,
+                title: "x",
+              }),
+              "not found",
+            );
+            yield* personal.call("banneret_open_item", {
+              action: "create",
+              title: "Personal question",
+              kind: "answer",
+              ...news,
+            });
+            expect(
+              item(
+                yield* company.call("banneret_open_item", { action: "list", show: "all" }),
+              ).items.map((row) => row.title),
+            ).toEqual(["Nightly run failed"]);
+            expect((yield* listOpenItems("ent-company")).items.map((row) => row.id)).toEqual([
+              created.id,
+            ]);
+            expect((yield* listOpenItems("personal")).items.map((row) => row.title)).toEqual([
+              "Personal question",
+            ]);
+            expect((yield* listOpenItems("ent-unknown")).items).toEqual([]);
+
+            // The person's choice reaches the raising thread as a message. Another workspace cannot act on it.
+            const wrongWorkspace = yield* actOnOpenItem({
+              workspaceId: "personal",
+              id: created.id as never,
+              action: "approve",
+              revision: updated.revision,
+            }).pipe(Effect.flip);
+            expect(wrongWorkspace).toMatchObject({ code: "not_found" });
+            const approved = yield* actOnOpenItem({
+              workspaceId: "ent-company",
+              id: created.id as never,
+              action: "approve",
+              revision: updated.revision,
+            });
+            expect(approved).toMatchObject({
+              status: "approved",
+              resolution: { option: "Skip tonight" },
+            });
+            expect(sandboxNotices.filter((text) => text.includes("Nightly run failed"))).toEqual([
+              expect.stringContaining("Chosen option: Skip tonight"),
+            ]);
+            refused(
+              yield* company.call("banneret_open_item", {
+                action: "update",
+                id: created.id,
+                title: "x",
+              }),
+              "closed",
+            );
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("only a person's session answers, and no tool call can", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          sandboxNotices.length = 0;
+          const { listOpenItems, actOnOpenItem } = yield* serveAgents({});
+          const company = yield* (yield* mcpSessions)("scratch-main");
+          const created = item(
+            yield* company.call("banneret_open_item", {
+              action: "create",
+              title: "Pick one",
+              kind: "answer",
+              ...news,
+            }),
+          );
+          const input = {
+            workspaceId: "ent-company",
+            id: created.id as never,
+            action: "answer",
+            revision: created.revision,
+          } as const;
+          expect(
+            yield* actOnOpenItem({ ...input, text: "A" }, false).pipe(Effect.flip),
+          ).toMatchObject({
+            code: "not_person",
+          });
+          expect(yield* listOpenItems("ent-company", false).pipe(Effect.flip)).toMatchObject({
+            code: "not_person",
+          });
+          // The tool has no answer, approve or reopen action, and `close` is the orchestrator's own withdrawal.
+          for (const action of ["answer", "approve", "reopen", "dismiss"]) {
+            const reply = yield* company.call("banneret_open_item", { action, id: created.id });
+            expect(reply.error?.message ?? "").toContain("action");
+          }
+          const closed = item(
+            yield* company.call("banneret_open_item", { action: "close", id: created.id }),
+          );
+          expect(closed.status).toBe("dismissed");
+          expect(sandboxNotices).toEqual([]);
+          const [stored] = (yield* listOpenItems("ent-company", true, "all")).items;
+          expect(stored).toMatchObject({ status: "dismissed", resolution: { by: "orchestrator" } });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live(
+      "refuses threads that are not an orchestrator of the workspace, and read-only access",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { setPersonalDesignations, companyLevel } = yield* serveAgents({
+              projectShells: [PROJECTS.get("project-company")!],
+            });
+            const sessions = yield* mcpSessions;
+            const create = { action: "create", title: "T", kind: "answer", ...news } as const;
+            // A thread that holds no orchestrator role cannot raise items, in Personal or in a company.
+            yield* setPersonalDesignations({ main: ThreadId.make("archived-main"), projects: {} });
+            refused(
+              yield* (yield* sessions("scratch-solo")).call("banneret_open_item", create),
+              "Only the main orchestrator or a project orchestrator",
+            );
+            refused(
+              yield* (yield* sessions("company")).call("banneret_open_item", create),
+              "Only the main orchestrator or a project orchestrator",
+            );
+            // A project orchestrator reports under its own project, and cannot tag another's.
+            yield* setPersonalDesignations({
+              main: null,
+              projects: { [ProjectId.make("project-solo")]: ThreadId.make("scratch-solo") },
+            });
+            const project = yield* sessions("scratch-solo");
+            const own = item(yield* project.call("banneret_open_item", create));
+            expect(own.project).toBe("project-solo");
+            refused(
+              yield* project.call("banneret_open_item", { ...create, project: "project-other" }),
+              "its own project",
+            );
+            // Read-only access can neither create nor list.
+            yield* companyLevel("read");
+            const readOnly = yield* (yield* sessions("company")).call("banneret_open_item", create);
+            expect(readOnly.error?.message).toContain("banneret_open_item is unavailable");
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("a project orchestrator's items show to the main orchestrator of the workspace", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { setCompanyDesignations } = yield* serveAgents({
+            projectShells: [PROJECTS.get("project-company")!],
+          });
+          const sessions = yield* mcpSessions;
+          yield* setCompanyDesignations({
+            main: ThreadId.make("scratch-main"),
+            projects: { [ProjectId.make("project-company")]: COMPANY_THREAD },
+          });
+          const main = yield* sessions("scratch-main");
+          const project = yield* sessions("company");
+          const own = { action: "create", kind: "answer", ...news } as const;
+          // The project orchestrator reports under its project; the main sees it among the workspace's items.
+          const reported = item(
+            yield* project.call("banneret_open_item", { ...own, title: "Blocked on credentials" }),
+          );
+          expect(reported.project).toBe("project-company");
+          yield* main.call("banneret_open_item", { ...own, title: "Main's own" });
+          expect(
+            item(yield* main.call("banneret_open_item", { action: "list" })).items.map(
+              (row) => row.title,
+            ),
+          ).toEqual(["Main's own", "Blocked on credentials"]);
+          // The project orchestrator sees only its own, and cannot change the main's.
+          const projectItems = item(
+            yield* project.call("banneret_open_item", { action: "list" }),
+          ).items;
+          expect(projectItems.map((row) => row.title)).toEqual(["Blocked on credentials"]);
+          const mains = item(yield* main.call("banneret_open_item", { action: "list" })).items.find(
+            (row) => row.title === "Main's own",
+          )!;
+          refused(
+            yield* project.call("banneret_open_item", {
+              action: "update",
+              id: mains.id,
+              title: "x",
+            }),
+            "not found",
+          );
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+  });
+
+  describe("open items and roles", () => {
+    const project = PROJECTS.get("project-company")!;
+    const reply = (value: { readonly result?: Record<string, unknown> | undefined }) =>
+      value.result?.structuredContent as { id: string; items: ReadonlyArray<{ title: string }> };
+
+    it.live("gives a turn that answers another agent's question no access to open items", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { listOpenItems } = yield* serveAgents({ threadServices: answeringTurn });
+          const company = yield* (yield* mcpSessions)("scratch-main");
+          for (const args of [
+            { action: "list" },
+            { action: "get", id: "oi_000000000000000000000000" },
+            { action: "create", title: "T", kind: "answer", happened: "x" },
+          ]) {
+            const refused = yield* company.call("banneret_open_item", args);
+            expect(refused.result).toMatchObject({
+              isError: true,
+              content: [
+                {
+                  text: "Open items are not available while answering another agent's question.",
+                },
+              ],
+            });
+          }
+          expect((yield* listOpenItems("ent-company")).items).toEqual([]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live(
+      "a thread that loses its role, or whose role passes on, keeps no access to its items",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { setCompanyDesignations, listOpenItems, actOnOpenItem } = yield* serveAgents({
+              projectShells: [project],
+            });
+            const sessions = yield* mcpSessions;
+            const old = yield* sessions("scratch-main");
+            const created = reply(
+              yield* old.call("banneret_open_item", {
+                action: "create",
+                title: "Before the change",
+                kind: "answer",
+                happened: "A finding.",
+              }),
+            );
+            // Another thread becomes the main: the old one is refused, and the person's answer goes to the new one.
+            yield* setCompanyDesignations({ main: COMPANY_THREAD, projects: {} });
+            for (const args of [
+              { action: "list" },
+              { action: "get", id: created.id },
+              { action: "update", id: created.id, title: "x" },
+              { action: "close", id: created.id },
+            ]) {
+              const refused = yield* old.call("banneret_open_item", args);
+              expect(JSON.stringify(refused.result)).toContain("Only the main orchestrator");
+            }
+            const current = yield* sessions("company");
+            expect(
+              reply(yield* current.call("banneret_open_item", { action: "list" })).items.map(
+                (row) => row.title,
+              ),
+            ).toEqual(["Before the change"]);
+            const [row] = (yield* listOpenItems("ent-company")).items;
+            expect(row).not.toHaveProperty("briefing");
+            sandboxNotices.length = 0;
+            yield* actOnOpenItem({
+              workspaceId: "ent-company",
+              id: created.id as never,
+              action: "answer",
+              revision: row!.revision,
+              text: "Go ahead.",
+            });
+            expect(sandboxNotices).toEqual([expect.stringContaining("Go ahead.")]);
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+  });
+
   it.live("returns a plain error when the designation lock is busy", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1816,6 +2183,7 @@ describe("agent toolkit listing", () => {
             "banneret_memory_search",
             "banneret_memory_use",
             "banneret_needs",
+            "banneret_open_item",
             "banneret_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
@@ -1868,6 +2236,7 @@ describe("agent toolkit listing", () => {
             "banneret_lease_take",
             "banneret_lease_withdraw",
             "banneret_needs",
+            "banneret_open_item",
             "banneret_orchestrator",
             "banneret_task",
             "banneret_team",
@@ -1974,6 +2343,7 @@ describe("agent toolkit listing", () => {
             "banneret_memory_search",
             "banneret_memory_use",
             "banneret_needs",
+            "banneret_open_item",
             "banneret_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
@@ -2688,7 +3058,7 @@ describe("agent toolkit listing", () => {
             const offered = ["broken", "unjoined"].includes(token) ? [] : skillNames;
             const tools =
               token === "broken"
-                ? ["banneret_orchestrator", "upstream_tool"]
+                ? ["banneret_open_item", "banneret_orchestrator", "upstream_tool"]
                 : [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort();
             expect(yield* other.tools).toEqual(tools);
             expect(yield* other.prompts).toEqual([]);

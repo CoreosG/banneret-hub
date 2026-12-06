@@ -55,7 +55,7 @@ personal sessions are not built; [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md
 | Designation cleaner                  | app server, `OrchestratorState.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                                                                          |
 | Settlement skip                      | app server, `ThreadSettlementService.ts`                  | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                                                                               |
 | Thread move service                  | app server, `ThreadMove.ts`                               | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                                                                        |
-| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts`  | `banneret_thread_move` and `banneret_orchestrator`, offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts]                                                      |
+| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts`  | `banneret_thread_move`, `banneret_orchestrator` and `banneret_open_item`, offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts]                                |
 | Task sender                          | app server, `Orchestrator.ts`                             | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                                                                                                                                            |
 | Thread-list marker                   | app server, `OrchestratorThreadList.ts`                   | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50]                                                                                                                |
 | Company-thread check                 | app server, `agents/AgentRelays.ts`                       | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                                                                                                                                        |
@@ -453,7 +453,7 @@ The setup card has no wake row in Personal.
 
 ### Agent tools
 
-Every thread is offered two tools, whatever its workspace. Both write, so a thread's tool access level decides
+Every thread is offered three tools, whatever its workspace. All write, so a thread's tool access level decides
 whether it may use them: a read-only thread cannot. A thread that came from a linked environment or a guest link
 is refused. Each call also checks the thread it acts on, as `t3_thread_transfer` does, so a thread cannot act on
 one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts]
@@ -463,6 +463,7 @@ one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                           | `plan`, `move` and `copy` of "Moving a thread"; a move of this thread waits for its turn to end                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id: `personal` or a company workspace's id); `projectId`; `threadId` (this thread if omitted); `replace`; `moveIn` | `get` (with the person's `choice`); `set` of the designation slot; `clear`, which takes the role from the thread only if it holds it; `create` makes the main orchestrator thread with the defaults and is refused when a main is set; the thread is recorded as made by an agent. `create` and `set` of the main are refused after the person's "I don't want one" ("They said they don't want one; they can set one up from the Set up orchestrator row."). An agent never records the person's answer. Both only at the person's request. `replace` can only be keep: an agent never settles a thread, its person does |
+| `banneret_open_item`    | `action` create, update, list or close; `id`; `title`; `kind` answer, approve or decide; `project`; `show` open, closed or all; a briefing entry: `happened`, `findings`, `options`, `done`, `links`         | See [Open items](#open-items)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 The `get` action reads without approval or importing pending transcripts. Same-machine local threads receive
 the full designation view for their workspace. It returns `main: null` for an empty
@@ -564,6 +565,46 @@ granted link's calls match.
 [apps/server/src/banneret/crossWorkspacePeers.ts]
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
+
+### Open items
+
+An orchestrator keeps briefings for its person as open items ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md),
+part E), through `banneret_open_item`. The store is local SQLite on the machine, per workspace (Personal and each
+company), and never reaches a relay. This part is the server only; the panel and cards follow after the mockup is approved.
+
+- **Who.** Only the main orchestrator or a project orchestrator of the thread's own workspace creates, updates,
+  closes, reads or lists. A linked or guest thread is refused, and so is a thread without the role. Read-only access is
+  refused as for the other write tools, and so is a turn that answers another agent's question. The call runs without
+  an approval card.
+- **Bound to the role.** An item belongs to its workspace and to the role that raised it, the main or one project's
+  orchestrator, not to a thread. A thread that moved to another workspace or lost the role reads and changes nothing
+  of it. The main sees the whole workspace but changes only the main's items; a project orchestrator sees and changes
+  only its project's. The person's choice goes to the thread that holds the role now, and the item stays open when
+  none does.
+- **Briefing.** Entries only ever add: what happened, findings, options (at most one recommended; a later `options`
+  replaces the current set), actions taken, links. Option ids are stable: a label already offered keeps its id and a
+  number is never reused. An update bumps the item's revision, so it shows as Updated until the person opens it or acts.
+  Past 60 entries the middle folds into one summary entry; the first entry, the one holding the current options and
+  the latest 30 stay.
+- **Lists.** A list returns a page of summaries (no briefing), newest change first. The full briefing is read with
+  `get` (tool) or the `open` action (person, which also clears the marker). A closed item is removed with its briefing
+  30 days after it closed.
+- **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session, judged from
+  the subject the server gave the session (desktop, pairing link, startup link, T3 Connect), never from the device type
+  a client claims. A CLI, MCP or peer session never answers. Actions: open, answer, approve, decide later, dismiss,
+  reopen, seen. Every decision names the revision the person saw and is refused as stale when the item changed.
+  Answer, approve and dismiss reach the role's thread as a user message under the command id
+  `open-item-<id>-<round>-<thread>`, then save, so a crash leaves the item open and the retry de-duplicates.
+
+| State                         | Person acts                            | Orchestrator acts                          |
+| ----------------------------- | -------------------------------------- | ------------------------------------------ |
+| open                          | answer, approve, dismiss, decide later | update, close (becomes dismissed)          |
+| decided later                 | answer, approve, dismiss               | update (back to open), close               |
+| answered, approved, dismissed | reopen                                 | nothing; close of a dismissed item repeats |
+
+Agent decisions: `close` is the orchestrator withdrawing its own item and records `by: orchestrator`; it never
+produces answered or approved and does not message the thread. Decide later sends no message. An update to a closed
+item is refused until the person reopens it. Approve without a chosen option takes the recommended one.
 
 ### Header controls
 
