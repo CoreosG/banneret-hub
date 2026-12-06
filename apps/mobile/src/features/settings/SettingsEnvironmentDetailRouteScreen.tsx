@@ -439,9 +439,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       </View>
                     ))}
                 </SettingsSection>
-                <CrossWorkspaceAccess environmentId={environmentId} />
               </>
             ) : null}
+            {connected && !outdated && <CrossWorkspaceAccess environmentId={environmentId} />}
           </>
         )}
       </ScreenScrollView>

@@ -37,6 +37,57 @@ vi.mock("../features/settings/components/SettingsSection", () => ({
   ),
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+// The environment screen around the section, for where it sits.
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+vi.mock("../components/ui/ScreenScrollView", () => ({
+  ScreenScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../features/settings/components/SettingsScreen", () => ({
+  SettingsScreen: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../features/connection/ConnectionEnvironmentRow", () => ({
+  ConnectionEnvironmentRow: () => null,
+}));
+vi.mock("../features/settings/EnvironmentRoutesSection", () => ({
+  EnvironmentRoutesSection: () => null,
+}));
+vi.mock("../features/settings/OutdatedServerUpdateSection", () => ({
+  OutdatedServerUpdateSection: () => null,
+}));
+vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../state/presentation", () => ({
+  environmentPresentations: { presentationAtom: () => Atom.make(null) },
+}));
+vi.mock("../state/server", () => ({
+  serverEnvironment: {
+    configValueAtom: () => Atom.make(null),
+    updateStateAtom: () => Atom.make({ status: "idle" }),
+  },
+}));
+vi.mock("../state/session", () => ({
+  environmentSession: {
+    sessionStateValueAtom: () => Atom.make(null),
+    sessionStateAtom: () => Atom.make(AsyncResult.success(null)),
+  },
+  useEnvironmentScope: () => false,
+  readEnvironmentScope: () => false,
+}));
+vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../state/use-remote-environment-registry", () => ({
+  useRemoteConnections: () => ({
+    connectedEnvironments: [
+      {
+        environmentId: "environment",
+        environmentLabel: "Desk",
+        isEnabled: true,
+        connectionState: "connected",
+      },
+    ],
+  }),
+}));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   createEnvironmentRpcCommand: (_runtime: unknown, options: { tag: string }) => ({
@@ -50,6 +101,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { CrossWorkspaceAccess } from "./CrossWorkspaceAccess";
+import { SettingsEnvironmentDetailRouteScreen } from "../features/settings/SettingsEnvironmentDetailRouteScreen";
 
 const environmentId = EnvironmentId.make("environment");
 const grant: BanneretPeerGrant = {
@@ -147,5 +199,18 @@ describe("CrossWorkspaceAccess", () => {
     expect(container.textContent).toContain("Fix the build");
     expect(container.textContent).toContain(message);
     expect(revokeButton().disabled).toBe(false);
+  });
+
+  it("shows on the environment screen without orchestration read or server config", async () => {
+    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <SettingsEnvironmentDetailRouteScreen route={{ params: { environmentId } }} />
+        </RegistryContext.Provider>,
+      ),
+    );
+    expect(container.querySelector('section[aria-label="Cross-workspace access"]')).not.toBeNull();
+    expect(container.textContent).toContain("Fix the build");
   });
 });
