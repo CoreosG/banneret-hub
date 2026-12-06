@@ -9,8 +9,9 @@ and disabled reasons, is folded into “Moving a thread” on that page. Cross-m
 
 ## Current behaviour
 
-- A move lands in the target project's root, or in a new folder in No project. It never creates a worktree, even
-  when the project's settings ask for one for new threads [apps/server/src/banneret/ThreadMove.ts:175-235].
+- A move lands in the target project's root, or in No project in the folder the thread already works in. It never
+  creates a worktree or a new folder, even when the project's settings ask for one for new threads
+  [apps/server/src/banneret/ThreadMove.ts].
 - Designation is stored per machine, per workspace, in `orchestrators.json`
   [apps/server/src/banneret/OrchestratorState.ts:11-40]. A person with three machines can have three main
   orchestrators in one company workspace. Personal has no relay, so it is per machine by nature.

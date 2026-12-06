@@ -1,6 +1,6 @@
-// Banneret Hub: the question dialog behind Move to… and the orchestrator changes, and the router
-// the toasts of those actions use to open a copied thread.
-import { useNavigate } from "@tanstack/react-router";
+// Banneret Hub: the Move to… picker and its shortcut, the question dialog behind the orchestrator
+// changes, and the router the toasts of those actions use to open a copied thread.
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import {
@@ -13,19 +13,24 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
-import { appAtomRegistry } from "../rpc/atomRegistry";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { useConnectedEnvironmentIds } from "../state/environments";
-import { linkedMoveMachineNames, refreshDesignations } from "./threadMenu";
+import { resolveThreadRouteRef } from "../threadRoutes";
+import { refreshDesignations } from "./threadMenu";
+import { ThreadMovePicker } from "./ThreadMovePicker";
 import {
   answerQuestion,
   closeQuestion,
   lendThreadNavigation,
+  moveSource,
+  openMovePicker,
   useQuestion,
 } from "./threadMoveStore";
 
 export function ThreadMoveHost() {
   const navigate = useNavigate();
   const connected = useConnectedEnvironmentIds();
+  const router = useRouter();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the router to toasts raised from stores
   useEffect(() => {
     lendThreadNavigation(
@@ -39,15 +44,26 @@ export function ThreadMoveHost() {
   }, [navigate]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the command palette builds its menu from the designations this window has read
   useEffect(() => {
-    const unmount = connected.map((environmentId) => {
-      void refreshDesignations(environmentId);
-      return appAtomRegistry.mount(linkedMoveMachineNames(environmentId));
-    });
-    return () => {
-      for (const close of unmount) close();
-    };
+    for (const environmentId of connected) void refreshDesignations(environmentId);
   }, [connected]);
-  return <QuestionDialog />;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the shortcut with the app's key dispatcher
+  useEffect(
+    () =>
+      registerCommands({
+        "thread.move": () => {
+          const active = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+          if (!active || !moveSource(active)) return false;
+          void openMovePicker(active);
+        },
+      }),
+    [router],
+  );
+  return (
+    <>
+      <QuestionDialog />
+      <ThreadMovePicker />
+    </>
+  );
 }
 
 export function QuestionDialog() {

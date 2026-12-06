@@ -3,22 +3,14 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   BanneretThreadMoveError,
-  CommandId,
-  ProjectId,
-  type BanneretWorkspace,
   type OrchestrationV2ThreadShell,
   type ThreadMoveInput,
 } from "@t3tools/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Path from "effect/Path";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -27,59 +19,11 @@ import { PERSONAL_KEY } from "./OrchestratorScope.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
-import { ownerOf, ownersByKey, projectPathKey, type FactsProject } from "./relay/Facts.ts";
-import { readForMemory, withProjectFolderClaim, workspacesFilePath } from "./Workspaces.ts";
+import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { readForMemory } from "./Workspaces.ts";
 import { isScratchThread } from "./scratchThread.ts";
 
 export type MoveSession = Pick<AuthenticatedSession, "scopes">;
-
-/**
- * A folder project a move is creating, by thread. Each move makes a project id of its own and records
- * it before the project exists, so a later try adopts only the project this move made.
- */
-const PendingMoves = Schema.fromJsonString(
-  Schema.Record(
-    Schema.String,
-    Schema.Struct({ workspaceId: Schema.String, projectId: Schema.String }),
-  ),
-);
-const encodePendingMoves = Schema.encodeEffect(PendingMoves);
-const decodePendingMoves = Schema.decodeEffect(PendingMoves);
-const pendingFile = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  return path.join(path.dirname(yield* workspacesFilePath), "thread-workspace-moves.json");
-});
-const readPendingMoves = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(yield* pendingFile).pipe(
-    Effect.flatMap(decodePendingMoves),
-    Effect.catchReason("PlatformError", "NotFound", () =>
-      Effect.succeed({} as typeof PendingMoves.Type),
-    ),
-  );
-});
-const writePendingMoves = Effect.fn("BanneretThreadMove.writePending")(function* (
-  update: (moves: typeof PendingMoves.Type) => typeof PendingMoves.Type,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const file = yield* pendingFile;
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  yield* fs.writeFileString(
-    `${file}.new`,
-    yield* encodePendingMoves(update(yield* readPendingMoves)),
-  );
-  yield* fs.rename(`${file}.new`, file);
-}, Effect.uninterruptible);
-/** The move committed, or ended without its project: nothing is left to recover. */
-export const clearPendingMove = (threadId: string) =>
-  readPendingMoves.pipe(
-    Effect.flatMap((moves) =>
-      Object.hasOwn(moves, threadId)
-        ? writePendingMoves(({ [threadId]: _, ...rest }) => rest)
-        : Effect.void,
-    ),
-  );
 
 const refused = (message: string) => new BanneretThreadMoveError({ message });
 const denied = () => refused("This session cannot move threads between those workspaces.");
@@ -181,138 +125,19 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
   return { environmentId, source, target, workspaces, resolveIdentity };
 });
 
+/**
+ * Where a move into another workspace lands: always that workspace's No project. The thread keeps its
+ * folder and only its owner changes; a move never makes a project for the folder.
+ */
 export const workspaceDestination = Effect.fn("BanneretThreadMove.workspaceDestination")(function* (
   thread: OrchestrationV2ThreadShell,
   input: ThreadMoveInput,
   session?: MoveSession,
 ) {
-  const { environmentId, source, target, workspaces, resolveIdentity } =
-    yield* authorizeWorkspaceTransfer(thread, input, session);
-  const projects = yield* ProjectService;
+  const { source, target } = yield* authorizeWorkspaceTransfer(thread, input, session);
   const workspaceId = target?.id ?? PERSONAL_KEY;
-  if ((source.owner?.id ?? PERSONAL_KEY) === workspaceId) {
+  const scratch = source.scratch || (yield* isScratchThread(thread));
+  if (scratch && (source.owner?.id ?? PERSONAL_KEY) === workspaceId)
     return { kind: "current", workspaceId, projectId: thread.projectId } as const;
-  }
-  // A No project thread, in the home or an earlier root, changes owner only: never a project.
-  if (source.scratch || (yield* isScratchThread(thread))) {
-    return { kind: "scratch", workspaceId, projectId: thread.projectId } as const;
-  }
-  const folder = thread.worktreePath ?? source.root;
-  const existing = yield* projects.getByWorkspaceRoot(folder);
-  const scopeFolder = (
-    candidate: FactsProject,
-    all: readonly BanneretWorkspace[],
-    allowUnclaimed: boolean,
-  ) => {
-    const owner = ownerOf(ownersByKey(all), candidate, environmentId);
-    if (owner === null)
-      return Effect.fail(refused("This folder has conflicting workspace owners."));
-    if ((owner?.id ?? PERSONAL_KEY) === workspaceId || (!owner && allowUnclaimed))
-      return Effect.void;
-    return Effect.fail(
-      refused(`This folder belongs to ${owner?.name ?? "Personal"}; move the project instead.`),
-    );
-  };
-  const projectKey = projectPathKey(environmentId, folder);
-  const existingProject = Option.getOrUndefined(existing);
-  if (!resolveIdentity && !existingProject)
-    return yield* refused("Project creation is unavailable.");
-  const repositoryIdentity = resolveIdentity
-    ? yield* resolveIdentity(folder)
-    : (existingProject?.repositoryIdentity ?? null);
-  const pending = (yield* readPendingMoves.pipe(
-    Effect.orElseSucceed((): typeof PendingMoves.Type => ({})),
-  ))[thread.id];
-  const random = yield* SecureRandom.SecureRandom;
-  const projectId =
-    pending?.workspaceId === workspaceId
-      ? ProjectId.make(pending.projectId)
-      : ProjectId.make(`workspace-folder:${yield* random.uuidV4()}`);
-  const candidate = { id: projectId, workspaceRoot: folder, repositoryIdentity };
-  // Only the project this move made, still holding no other thread, is this move's to finish.
-  const recover =
-    existingProject?.id === projectId &&
-    (yield* Effect.serviceOption(OrchestratorV2).pipe(
-      Effect.flatMap(Effect.fromOption),
-      Effect.flatMap((engine) => engine.listActiveThreads(projectId)),
-      Effect.map((threads) => threads.every((entry) => entry.id === thread.id)),
-      Effect.orElseSucceed(() => false),
-    ));
-  if (pending && existingProject && !recover)
-    yield* clearPendingMove(thread.id).pipe(Effect.ignore);
-  yield* scopeFolder(candidate, workspaces, !existingProject || recover);
-  if (existingProject) {
-    const shell = yield* projects.getShell(existingProject.id);
-    if (
-      Option.isNone(shell) ||
-      shell.value.legacyScratch ||
-      (yield* (yield* ManagedProjectFolders).isScratchProject(existingProject.id))
-    ) {
-      return yield* refused("Choose a project folder.");
-    }
-    if (existingProject.workspaceRoot !== folder)
-      return yield* refused("Open the folder by its saved project path first.");
-    if (existingProject.archivedAt) return yield* refused("Archived project");
-    if (!recover || !target || ownerOf(ownersByKey(workspaces), candidate, environmentId)) {
-      return { kind: "project", workspaceId, projectId: existingProject.id } as const;
-    }
-  }
-
-  const path = yield* Path.Path;
-  if (path.resolve(folder.trim()) !== folder)
-    return yield* refused("Open the folder by its saved project path first.");
-  const readFolder = Effect.suspend(() => projects.getByWorkspaceRoot(folder));
-  return {
-    kind: "create",
-    workspaceId,
-    projectId: null,
-    create: withProjectFolderClaim(
-      workspaceId,
-      projectKey,
-      (all) =>
-        Effect.gen(function* () {
-          if (target && !all.some((workspace) => workspace.id === target.id && !workspace.deleted))
-            return yield* denied();
-          yield* scopeFolder(candidate, all, true);
-          const current = yield* readFolder.pipe(
-            Effect.mapError(() => refused("Could not read the project for this folder.")),
-          );
-          if (Option.isSome(current) && (current.value.id !== projectId || !recover))
-            return yield* refused(
-              "A project for this folder was just created. Try the move again.",
-            );
-          yield* writePendingMoves((moves) => ({
-            ...moves,
-            [thread.id]: { workspaceId, projectId },
-          })).pipe(Effect.mapError(() => refused("Could not record the move.")));
-        }),
-      Effect.gen(function* () {
-        const current = yield* readFolder.pipe(
-          Effect.mapError(() => refused("Could not read the project for this folder.")),
-        );
-        if (Option.isSome(current) && current.value.id === projectId) return current.value;
-        return yield* projects
-          .create({
-            commandId: CommandId.make(`thread-workspace-project:${yield* random.uuidV4()}`),
-            projectId,
-            title: path.basename(folder) || folder,
-            workspaceRoot: folder,
-          })
-          .pipe(Effect.mapError(() => refused("Could not create the project for this folder.")));
-      }),
-      Effect.suspend(() => projects.getById(projectId)).pipe(
-        Effect.map(Option.isNone),
-        Effect.orElseSucceed(() => false),
-      ),
-    ).pipe(
-      Effect.tapError(() =>
-        Effect.suspend(() => projects.getById(projectId)).pipe(
-          Effect.flatMap((project) =>
-            Option.isNone(project) ? clearPendingMove(thread.id) : Effect.void,
-          ),
-          Effect.ignore,
-        ),
-      ),
-    ),
-  } as const;
+  return { kind: "scratch", workspaceId, projectId: thread.projectId } as const;
 });

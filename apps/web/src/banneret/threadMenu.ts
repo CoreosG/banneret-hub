@@ -1,12 +1,10 @@
 import { useScratchOwners } from "./scratchOwnership";
 import { workspaceIdForThread } from "./workspaces.logic";
-// Banneret Hub: what the thread menu adds to T3's: Move to…, and the orchestrator roles. The sidebar,
-// the chat header and the command palette all build their menu from here, so each shows the same
-// items. An orchestrator is designated per person in each workspace, Personal included.
+// Banneret Hub: what the thread menu adds to T3's: Move to… (it opens the picker), and the
+// orchestrator roles. The sidebar, the chat header and the command palette all build their menu from
+// here, so each shows the same items. An orchestrator is designated per person in each workspace, Personal included.
 import {
-  AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   type ContextMenuItem,
   type ContextMenuSource,
   type EnvironmentId,
@@ -16,25 +14,16 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
-import type { Project } from "../types";
 import { toastManager } from "../components/ui/toast";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProject, readProjects, readThreadShell, readThreadShells } from "../state/entities";
-import { peerLinkEnvironment } from "../state/peerLinks";
-import { readEnvironment } from "../state/environments";
-import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { readProject, readThreadShell, readThreadShells } from "../state/entities";
 import { readEnvironmentScope } from "../state/session";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { readFeature } from "./featuresStore";
 import { openSetupCard } from "./orchestratorSetupStore";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
-import { moveGroups } from "./threadMove.logic";
-import { moveSubmenu, type MoveMenuEntry } from "./threadMoveMenu";
-import { askQuestion, planThreadMove, startThreadMove } from "./threadMoveStore";
+import { askQuestion, openMovePicker, planThreadMove } from "./threadMoveStore";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { currentWorkspaces } from "./workspacesStore";
 
@@ -135,10 +124,7 @@ export interface BanneretThreadMenu {
   readonly run: (id: MenuId) => Promise<void>;
 }
 
-export function banneretThreadMenu(
-  ref: ScopedThreadRef,
-  linkedMachines?: ReadonlyMap<EnvironmentId, string>,
-): BanneretThreadMenu | null {
+export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | null {
   if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return null;
   const thread = readThreadShell(ref);
   const project = thread
@@ -163,108 +149,10 @@ export function banneretThreadMenu(
     useScratchOwners.getState().byEnvironment,
   );
   if (sourceWorkspace === undefined) return null;
-  const groups = !readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")
-    ? []
-    : moveGroups({
-        source: ref.environmentId,
-        local: appAtomRegistry.get(localEnvironmentIdAtom),
-        projects: readProjects(),
-        workspaces,
-        ...(linkedMachines ? { linkedMachines } : {}),
-        machineName: (environmentId) => readEnvironment(environmentId)?.label,
-      });
-  const places: MoveMenuEntry<MenuId>[] = [];
-  for (const group of groups) {
-    const sameMachine = group.environmentId === ref.environmentId;
-    places.push({
-      id: `banneret-move-group:${group.environmentId}`,
-      label: group.isLocal ? `${group.name} · this machine` : group.name,
-      machine: group.name,
-      header: true,
-      disabled: true,
-    });
-    const sourceIsScratch = isWorkspaceScratch(project);
-    const addDestination = (target: Project | null) => {
-      const projectTarget = target && isWorkspaceScratch(target) ? null : target;
-      const destinationWorkspace = projectTarget ? workspaceOf(projectTarget) : sourceWorkspace;
-      if (
-        destinationWorkspace === undefined ||
-        !readFeature(group.environmentId, destinationWorkspace, "threadTransfer")
-      )
-        return;
-      const projectId = projectTarget?.id ?? null;
-      const name = projectTarget?.title ?? "No project";
-      const label = projectTarget && name === "No project" ? "No project (project)" : name;
-      // The thread's own root, so a thread in an earlier root can move to the home.
-      const here = sameMachine && (target ? target.id === project.id : sourceIsScratch);
-      const reason = !sameMachine
-        ? "Different machine"
-        : target?.archivedAt && projectId !== null
-          ? "Archived project"
-          : undefined;
-      const destination = projectId === null ? "none" : `project:${projectId}`;
-      const id = `banneret-move:${group.environmentId}:${destination}` as const;
-      if (!here && !reason) actions.set(id, () => startThreadMove(ref, { projectId, label }));
-      places.push({
-        id,
-        label,
-        machine: group.name,
-        disabled: here || reason !== undefined,
-        ...(here ? { checked: true } : {}),
-        ...(target ? { detail: target.workspaceRoot } : {}),
-        ...(reason ? { reason } : {}),
-      });
-    };
-    // A thread in an earlier scratch root can still move into the home.
-    if (
-      !sameMachine ||
-      !sourceIsScratch ||
-      workspaces.length === 0 ||
-      group.scratch?.id !== project.id
-    )
-      addDestination(group.scratch ?? null);
-    for (const workspace of group.workspaces) {
-      const id =
-        `banneret-move-workspace:${group.environmentId}:${workspace.id ?? "personal"}` as const;
-      const here = sameMachine && workspace.id === sourceWorkspace;
-      const reason = !sameMachine
-        ? "Different machine"
-        : (sourceWorkspace !== null || workspace.id !== null) &&
-            !readEnvironmentScope(ref.environmentId, AuthEnvironmentMaintainScope)
-          ? "Workspace access required"
-          : undefined;
-      const enabled = readFeature(group.environmentId, workspace.id, "threadTransfer");
-      if (enabled && !here && !reason) {
-        actions.set(id, () =>
-          startThreadMove(ref, {
-            projectId: null,
-            label: workspace.name,
-            destinationWorkspace: {
-              environmentId: group.environmentId,
-              workspaceId: workspace.id ?? "personal",
-            },
-          }),
-        );
-      }
-      places.push({
-        id,
-        label: workspace.name,
-        machine: group.name,
-        workspaceHeader: true,
-        ...(!enabled ? { header: true } : {}),
-        disabled: here || !enabled || reason !== undefined,
-        ...(here && sourceIsScratch ? { checked: true } : {}),
-        ...(reason ? { reason } : {}),
-      });
-      workspace.projects.forEach(addDestination);
-    }
+  if (readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")) {
+    actions.set("banneret-move", () => openMovePicker(ref));
+    items.push({ id: "banneret-move", label: "Move to…", separatorBefore: true });
   }
-  items.push({
-    id: "banneret-move",
-    label: "Move to…",
-    separatorBefore: true,
-    children: moveSubmenu(places),
-  });
 
   // Every orchestrator item lives in one submenu, so the thread menu grows by two items.
   const roles: ContextMenuItem<MenuId>[] = [];
@@ -487,24 +375,6 @@ async function designate(input: {
   });
 }
 
-export function linkedMoveMachineNames(environmentId: EnvironmentId) {
-  return peerLinkEnvironment.names({ environmentId, input: {} });
-}
-
-const linkNames = (links: ReadonlyArray<{ environmentId: EnvironmentId; label: string }>) =>
-  new Map(links.map((link) => [link.environmentId, link.label]));
-
-async function readLinkedMoveMachines(environmentId: EnvironmentId) {
-  if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) return undefined;
-  const links = await Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, linkedMoveMachineNames(environmentId)).pipe(
-      Effect.map(({ links }) => links),
-      Effect.orElseSucceed(() => []),
-    ),
-  );
-  return linkNames(links);
-}
-
 export const threadMenuFor =
   (api: LocalApi, ref: ScopedThreadRef, _projectId: ProjectId) =>
   async (
@@ -512,15 +382,9 @@ export const threadMenuFor =
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
-    const linkedMachines = readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-      ? (
-          await Promise.all([
-            readLinkedMoveMachines(ref.environmentId),
-            refreshDesignations(ref.environmentId),
-          ])
-        )[0]
-      : undefined;
-    const extra = banneretThreadMenu(ref, linkedMachines);
+    if (readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope))
+      await refreshDesignations(ref.environmentId);
+    const extra = banneretThreadMenu(ref);
     if (!extra) return api.contextMenu.show(items, position, source);
     const choice = await api.contextMenu.show(
       [...extra.decorate(items), ...extra.items],
@@ -550,11 +414,7 @@ export function withBanneretItems(
   run: (action: ThreadActionMenuId) => Promise<void>,
 ) {
   refreshWhenStale(ref.environmentId);
-  const links = AsyncResult.getOrElse(
-    appAtomRegistry.get(linkedMoveMachineNames(ref.environmentId)),
-    () => null,
-  );
-  const extra = banneretThreadMenu(ref, links ? linkNames(links.links) : undefined);
+  const extra = banneretThreadMenu(ref);
   if (!extra) return { items, run };
   return {
     // The menu's ids are T3's; the Banneret ids pass through the same runner and are told apart by `handles`.

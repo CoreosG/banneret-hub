@@ -222,30 +222,40 @@ Settle and Delete are T3's own thread actions. Settle, Archive and Delete end th
 
 ### Moving a thread
 
-The thread menu's **Move to…** groups destinations by machine display name. It reads linked machine names from the
-thread's machine and uses the projects this window can list. Each machine lists workspace destinations and the
-projects in each workspace. Personal comes first, followed by other workspaces in name order. A project thread
-also has a **No project** destination in its own workspace. The local machine appears first with “this machine.”
-The thread's current project or No project workspace is checked and disabled. Destinations on other machines are
-disabled with **Different machine**. Archived projects on the thread's machine show **Archived project**.
+The thread menu's **Move to…**, the `thread.move` shortcut (mod+alt+m) and the command palette's **Move thread to…**
+open one searchable picker in the command palette's shape. It lists only places on the thread's machine, grouped by
+workspace: Personal first, then the others in name order; in each, **No project** first, then its projects in name
+order. Archived projects and workspaces the person has not joined are left out. The current place is checked with
+**Current** and cannot be picked. Typing filters on place and workspace name; the arrow keys skip the current place
+and refused rows; Enter moves; Escape closes. There is no confirmation: the toast **Moved to `<workspace> · <place>`**
+offers **Undo**, which moves the thread back through the same move call and never copies: if going back would
+copy (the thread has files in its own folder), it says so and leaves the thread where it is. A copy's toast offers
+**Open the copy**. Enter waits for the server's answer for the row; a copy is made only on a second Enter, once the
+footer reads **Copy here**. Enter that confirms an IME candidate does not choose a row.
+
+When the picker opens it plans once per other workspace; a refusal there is shown once on the group label and the
+group's rows are dimmed and skipped. The highlighted row is planned when it is highlighted: a refusal shows at the
+end of that row, and a copy or an ended role shows as one muted line under it, with the footer reading **Copy
+here** for a copy. A workspace the person may not move into without the environment-maintain scope shows
+**Workspace access required**; one with thread moves turned off shows **Moving threads is off here**.
+
+**Agent decision.** The approved picker links **Continue on another machine…** to upstream's handoff dialog. That
+dialog arrived in upstream v0.1.14 and this fork is on v0.1.13, so the picker leaves the link out until the fork
+takes v0.1.14.
 
 **Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
 path exactly matches the `scratch` folder under the server account’s `.t3` directory. The server recognizes
 the directory by its home-relative path and its canonical path, even when `scratch` is missing. Discovery
 skips those roots and their descendants before probing them and uses the same exact comparison for resolved
 paths. Case differences preserve ordinary projects on every platform, including when a separate volume
-contains both spellings. The sidebar and **Move to…** show saved scratch threads under **No project**.
+contains both spellings. The sidebar and the Move to… picker show saved scratch threads under **No project**.
 The scratch service refuses to create a **No project** folder or record when its configured base is the
 account’s `.t3` directory or any of its descendants. This includes paths through symlinks and descendants
 that have yet to be created.
 
-An ordinary project named No project appears as **No project (project)** in the picker and in the confirmation.
-A destination shows its folder when available. The picker shortens long paths in the middle and abbreviates
-standard home-directory prefixes to `~`. The row's tooltip and accessible description give the full path.
-When there are more than eight destinations, the submenu opens with focus in **Search destinations**. It filters
-workspace, project name, full path and machine display name. Arrow keys move among available destinations, Enter selects,
-and Escape returns to the parent menu. [apps/web/src/banneret/threadMenu.ts]
-[apps/web/src/banneret/threadMove.logic.ts] [apps/web/src/banneret/threadMoveMenu.ts]
+An ordinary project named No project appears as **No project (project)**. The row's tooltip and accessible
+description give the project's full path, and only projects whose names collide within a workspace show their parent
+folder. [apps/web/src/banneret/ThreadMovePicker.tsx] [apps/web/src/banneret/threadMove.logic.ts]
 
 The move is also a service method with three WS calls and one agent tool (`banneret_thread_move`).
 
@@ -257,7 +267,7 @@ The move is also a service method with three WS calls and one agent tool (`banne
 | already in the target, and nothing of an earlier move is left                          | refused     | This thread is already there.                                                                                                             |
 | already in the target, but its scheduled tasks or a role did not follow                | move        | Asking again finishes the move: the tasks move, the roles end                                                                             |
 | in its old project, with the target's folder already its own (an earlier move stopped) | move        | Asking again skips the folder step and finishes. The target's folder is the project's root, or the No project folder made for this thread |
-| in a worktree, or in a No project folder that holds files                              | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count. Only files count, not a running process  |
+| in a worktree, or in a No project folder that holds files, and the target is a project | copy        | A move would leave its own folder behind. In a No project folder, `node_modules` does not count. Only files count, not a running process  |
 | in a project's own folder, or in an empty No project folder, and working               | refused     | Finish or stop the current turn first. (Unfinished runs, queued runs and open requests count)                                             |
 | in a project's own folder, or in an empty No project folder, and idle                  | move        | Keeps its id, history and provider session record                                                                                         |
 
@@ -280,22 +290,27 @@ The copy rule looks at the thread's **own** folder only. Uncommitted changes in 
 every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
 
 `plan` also lists the roles a move ends. A main role ends when the target is neither No project nor a project of
-that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The web asks before
-any move or copy, and the question names each ended role: "This thread stops being your main orchestrator for
-`<workspace>`." or "This thread stops being the orchestrator of `<project>`." [apps/web/src/banneret/threadMove.logic.ts:50-80].
+that workspace; a project role ends when the target is another project [ThreadMove.ts:84-117]. The picker names
+each ended role on the highlighted row: "This thread stops being your main orchestrator for `<workspace>`." or "This
+thread stops being the orchestrator of `<project>`." [apps/web/src/banneret/threadMove.logic.ts].
+
+**On one machine a move into No project never changes where the thread works.** It keeps its folder (a worktree,
+a No project folder in any root, or the old project's root), so provider state keyed by the working folder
+survives. Only the project and the workspace owner change, and no No project folder is made for it
+[apps/server/src/banneret/ThreadMove.ts].
 
 A **move** changes the thread's folder, then its project, then its scheduled tasks, under the designation lock
 [ThreadMove.ts]. Every state below is one that the same move, asked again, continues from:
 
-| State                                  | Event                                                                                                 | Next state                                                                                               |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| A: old project, old folder             | folder command (`thread.metadata.update`: folder = target root or a new No project folder, no branch) | B; live provider sessions end and the next turn continues from a summary of the conversation             |
-| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                                       | C: target project; the thread's folder is the project root, or its own No project folder                 |
-| A                                      | project command fails                                                                                 | A: the old folder and branch are written back, and the error is shown                                    |
-| B (a move that stopped here)           | project command fails                                                                                 | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
-| B                                      | the server stops before the project command                                                           | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
-| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                              | D: done                                                                                                  |
-| C                                      | the task move fails, or the server stops before it                                                    | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
+| State                                  | Event                                                                                           | Next state                                                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| A: old project, old folder             | folder command (`thread.metadata.update`: folder = target root, no branch); none for No project | B; live provider sessions end and the next turn continues from a summary of the conversation             |
+| B: old project, the target's folder    | project command (`thread.project.adopt-folder`)                                                 | C: target project; the thread's folder is the project root, or for No project the folder it already had  |
+| A                                      | project command fails                                                                           | A: the old folder and branch are written back, and the error is shown                                    |
+| B (a move that stopped here)           | project command fails                                                                           | B: the old folder is no longer known, so nothing is written back; asking again tries the project command |
+| B                                      | the server stops before the project command                                                     | B; asking again skips the folder command (and makes no second No project folder) and finishes            |
+| C: target project, tasks not yet moved | scheduled tasks of the thread move to the target project                                        | D: done                                                                                                  |
+| C                                      | the task move fails, or the server stops before it                                              | C; the error says the thread moved but its tasks did not. Asking again moves them, and ends the roles    |
 
 A thread in a worktree never takes this path. A **copy** forks the thread from its latest stable run (the original
 shows a "Conversation fork" divider that opens the copy), then moves the fork with the same steps; a fork that
@@ -312,8 +327,8 @@ project, under the lock it already holds, and refuses when `plan` says copy or r
 **Kind:** agent decision. **Basis:** stated intent, pending approval of this wording.
 
 The WS plan and move calls accept `destinationWorkspace` with `environmentId` and `workspaceId` (use
-`personal` for Personal), together with a null `projectId`. The workspace destination preserves the thread id,
-history, branch, and working folder. The server checks its machine id before looking up the destination.
+`personal` for Personal), together with a null `projectId`. The destination is that workspace's No project. It
+preserves the thread id, history, branch, and working folder. The server checks its machine id before looking up the destination.
 Moving across workspace scopes requires `environment:maintain` in the authenticated session, in addition to the
 RPC's orchestration scope. An Enterprise workspace requires configured enrolment and member admission on that
 machine. The server uses the same membership resolver as the agent thread list and checks both ends. The menu and
@@ -323,15 +338,13 @@ Scratch promotion also verifies the scope of each thread it would adopt. **Move 
 apply in both workspaces.
 [apps/server/src/banneret/workspaceThreadMove.ts]
 
-| Thread state                                                          | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No project                                                            | The machine replaces the thread id's scratch owner. When workspaces exist, the sidebar waits for the ownership snapshot before showing scratch threads; without any, it lists them as upstream does. The snapshot entry decides; a thread it does not name yet follows its shell hint, which the server sets when it creates a thread for a named workspace. A thread that leaves scratch loses its saved scratch owner and the server clears its shell hint. The same membership is used by thread and orchestrator guards. |
-| Project, folder has a project in the target workspace                 | The thread adopts that project and its scheduled tasks follow.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Project, folder has no active project and its assignment is available | The target workspace claims the folder by its machine and path, then the service creates and adopts its project. Personal needs no claim. Before the claim, the server records the thread and destination as a pending move, and clears the record once the thread moves. If creation fails and the project is absent, the claim and record are released. A retry adopts the created project and restores its claim only when the record names the same thread and destination.                                              |
-| Project, the folder is owned by a different workspace                 | The move is refused with “This folder belongs to <workspace>; move the project instead.” Each active project folder has one owner on the machine. A folder project in Personal counts as owned by Personal, so moving one of its threads to a named workspace is refused rather than taking the other threads along.                                                                                                                                                                                                         |
-| Holding a company task lease                                          | The move is refused with “Release the task first”. Agent takes and company-tool claims record the thread locally before the claim goes out, whether or not the chat links to the task. A confirmed release, a withdrawal, or the source saying the person no longer holds the task removes the record.                                                                                                                                                                                                                       |
-| Archived, or still working                                            | The move is refused. Restore the thread or finish or stop its turn before trying again.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Already in the target workspace with work left from the move          | Asking again clears obsolete orchestrator roles and catches up scheduled tasks. Otherwise the server says the thread is already there.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Thread state                                                  | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No project                                                    | The machine replaces the thread id's scratch owner. When workspaces exist, the sidebar waits for the ownership snapshot before showing scratch threads; without any, it lists them as upstream does. The snapshot entry decides; a thread it does not name yet follows its shell hint, which the server sets when it creates a thread for a named workspace. A thread that leaves scratch loses its saved scratch owner and the server clears its shell hint. The same membership is used by thread and orchestrator guards. |
+| A project thread, or a No project thread of another workspace | The thread joins this machine's No project home, keeps its working folder (its worktree, or its project's root), and the machine records the target workspace as its scratch owner. Scheduled tasks follow it into the home. A move never makes a project for the folder. Without a No project home on the machine the move is refused with "No project is not set up on this machine yet."; a move never makes the home. A No project thread in an earlier root only changes owner.                                         |
+| Holding a company task lease                                  | The move is refused with “Release the task first”. Agent takes and company-tool claims record the thread locally before the claim goes out, whether or not the chat links to the task. A confirmed release, a withdrawal, or the source saying the person no longer holds the task removes the record.                                                                                                                                                                                                                       |
+| Archived, or still working                                    | The move is refused. Restore the thread or finish or stop its turn before trying again.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Already in the target workspace with work left from the move  | Asking again clears obsolete orchestrator roles and catches up scheduled tasks. Otherwise the server says the thread is already there.                                                                                                                                                                                                                                                                                                                                                                                       |
 
 [apps/server/src/banneret/ThreadMove.ts] [apps/server/src/banneret/ScratchOwnership.ts]
 [apps/server/src/banneret/Workspaces.ts] [apps/web/src/banneret/threadMenu.ts]
@@ -663,7 +676,7 @@ Besides "Moving a thread", what ships:
 | Workspaces that can have orchestrators  | mechanism      | Personal, and company (Enterprise) workspaces with a joined relay                                                    | code                       | [OrchestratorScope.ts:21-50]                                                                                       |
 | Clear role on settle, archive, delete   | mechanism      | on                                                                                                                   | code                       | [Orchestrator.ts:67-83]                                                                                            |
 | Replacing a designated thread           | mechanism      | asks Settle, Keep both or Cancel; never settles without an answer                                                    | code                       | [Orchestrator.ts:186-200]                                                                                          |
-| A move lands in                         | mechanism      | the target project's root, or a new folder in No project                                                             | code                       | [ThreadMove.ts:175-235]                                                                                            |
+| A move lands in                         | mechanism      | the target project's root, or for No project the folder the thread already works in                                  | code                       | [ThreadMove.ts:175-235]                                                                                            |
 | T3 automatic settlement of idle threads | default (T3)   | after 7 days, except designated orchestrators, which it never settles                                                | Settings → Threads         | [packages/contracts/src/settings.ts:99] [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] |
 | Take sends the task to an orchestrator  | default        | on ("Just claim it" unchecked)                                                                                       | Take dialog                | [LeaseControls.tsx:336]                                                                                            |
 | Where an accepted hand-off continues    | default        | the project orchestrator                                                                                             | hand-off dialog            | [LeaseControls.tsx:335, 399]                                                                                       |
