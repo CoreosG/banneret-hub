@@ -54,12 +54,10 @@ export const makeLegacyScratchClassifier = Effect.gen(function* () {
       return key !== null && roots.has(key);
     });
     if (candidates.length === 0) return projects;
-    const owners = ownersByKey(
-      yield* readForMemory.pipe(
-        Effect.provideContext(state),
-        Effect.orElseSucceed(() => []),
-      ),
-    );
+    // Unreadable claims are unknown, not absent: flag nothing rather than hide a claimed project.
+    const claims = yield* readForMemory.pipe(Effect.provideContext(state), Effect.option);
+    if (Option.isNone(claims)) return projects;
+    const owners = ownersByKey(claims.value);
     const environmentId = yield* environment.getEnvironmentId;
     return projects.map((project) =>
       candidates.includes(project) && ownerOf(owners, project, environmentId) === undefined

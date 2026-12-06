@@ -33,6 +33,36 @@ describe("readWorkflow", () => {
   );
 
   it.effect.each([
+    { confirmed: "new", admitted: true },
+    { confirmed: "old", admitted: false },
+  ])(
+    "confirms a newer rule with one heartbeat before refusing ($confirmed: $admitted)",
+    ({ confirmed, admitted }) =>
+      Effect.gen(function* () {
+        let version = "old";
+        let confirms = 0;
+        const relay = {
+          capabilitiesVersion: Effect.sync(() => version),
+          confirmCapabilitiesVersion: Effect.sync(() => {
+            confirms++;
+            version = confirmed;
+            return version;
+          }),
+          signedGet: () =>
+            Effect.succeed({
+              status: 200,
+              etag: '"new"',
+              body: { sections: [] },
+              bytes: new Uint8Array(),
+            }),
+        };
+        const result = yield* Effect.result(readSandboxPolicy(relay));
+        expect(result._tag === "Success").toBe(admitted);
+        expect(confirms).toBe(1);
+      }),
+  );
+
+  it.effect.each([
     { arrived: "c-2", admitted: true },
     { arrived: "c-3", admitted: false },
   ])("admission when the first heartbeat names $arrived: $admitted", ({ arrived, admitted }) =>

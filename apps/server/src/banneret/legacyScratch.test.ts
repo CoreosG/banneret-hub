@@ -33,7 +33,7 @@ import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import * as ManagedScratch from "./managedScratch.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import { makeLegacyScratchClassifier } from "./projectShellViews.ts";
-import { put } from "./Workspaces.ts";
+import { put, workspacesFilePath } from "./Workspaces.ts";
 
 const project = (id: string, workspaceRoot: string): OrchestrationProjectShell => ({
   id: ProjectId.make(id),
@@ -125,6 +125,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("legacy scratch",
           claimed,
           { ...elsewhere, legacyScratch: true },
         ]);
+        // An unreadable workspaces file is unknown claims: nothing is flagged.
+        const claims = yield* workspacesFilePath.pipe(
+          Effect.provide(configured(temp, path.join(temp, "hub"))),
+        );
+        yield* fs.writeFileString(claims, "{not json");
+        expect(yield* classify([claimed, elsewhere])).toEqual([claimed, elsewhere]);
         expect(yield* fs.exists(legacy)).toBe(false);
       }),
   );

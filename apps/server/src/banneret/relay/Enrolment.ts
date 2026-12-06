@@ -35,7 +35,8 @@ import {
 // driver fiber, counter and heartbeat. The relays never share state, so one relay's crash window
 // cannot touch another's files.
 // The persisted state is one of six values (see the state table in the PR that added this file);
-// health is run-time only. Writes go secrets first, then the state file; removals go state file
+// health is run-time only, except a refusal, saved as `refused` so a restart sends no data before
+// a verified answer lifts it. Writes go secrets first, then the state file; removals go state file
 // first, then secrets, and start-up deletes secrets that no state matches. A relay's state file is
 // written (as `none`) before its first secret, so every secret has a state file to match.
 //
@@ -61,7 +62,9 @@ import {
 // | pinned configured            | 401 `token_revoked` (unsigned)                     | keep state and secrets; health `refused` |
 // | approved replacing a pin     | 401 `token_revoked` (unsigned)                     | keep state, secrets and hold; health `refused` |
 // | configured, health `refused` | heartbeat                                          | body-free capabilities check only, on backoff |
-// | configured, health `refused` | that check succeeds (verified when pinned)         | healthy; data calls resume       |
+// | configured, health `refused` | that check succeeds (verified when pinned)         | healthy, `refused` cleared; data calls resume |
+// | configured, facts refused    | capabilities verify before the facts hold ends     | stays `refused`; the hold doubles per refusal |
+// | configured, facts refused    | a facts call succeeds                              | hold reset                       |
 // | approved with offered key    | first capabilities answer verifies                 | configured, pin + stamp + policy in one write |
 // | approved replacing a pin     | approval offered no key                            | approved, `invalid_capabilities`; hold kept |
 // | approved, configured         | answers stop verifying, then Join again            | requested, last policy held until set up |
@@ -249,6 +252,7 @@ const Persisted = Schema.Union([
     replacedLabel: Schema.optional(Schema.String),
     lastOkAt: Schema.optional(Schema.String),
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
+    refused: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("revoked"),
@@ -459,6 +463,10 @@ export interface EnrolmentOptions {
   readonly beforeWrite?: (step: string) => Effect.Effect<void>;
 }
 
+const REFUSAL_HOLD_MAX_MS = 10 * 60_000;
+/** How long an on-demand heartbeat may take, and the least time between two of them. */
+const CONFIRM_MS = 5000;
+
 const DEFAULT_OPTIONS: EnrolmentOptions = {
   pollFloorMs: 1000,
   healthIntervalMs: 30_000,
@@ -537,6 +545,8 @@ export interface RelayEnrolment {
   readonly snapshotEtag: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the last heartbeat's `capabilitiesVersion`, the hint to reread capabilities. */
   readonly capabilitiesVersion: Effect.Effect<string | undefined>;
+  /** Runs a heartbeat now (rate-limited, bounded wait) and returns the version it reported. */
+  readonly confirmCapabilitiesVersion?: Effect.Effect<string | undefined>;
   /** RelayFeed seam: the saved pool rule, kept across restarts and replacement approvals. */
   readonly sandboxesRequired?: Effect.Effect<boolean>;
   /** RelayFeed seam: the board's tasks, so a heartbeat can name a thread's linked task. */
@@ -741,6 +751,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let health: BanneretRelayHealth | undefined;
   /** The configured machine the relay refused: it sends nothing but a capabilities check until one verifies. */
   let suspended: string | undefined;
+  /** Facts refusals since the last accepted facts call; a verified answer lifts them only after a hold. */
+  let factsRefusals = 0;
+  let liftAfterMs = 0;
   let unreachableSince: string | undefined;
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
@@ -755,6 +768,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let counter = new RelayCounter(() => clock.currentTimeMillisUnsafe());
 
   let wakeSignal = Deferred.makeUnsafe<void>();
+  let stepping = false;
+  let stepsDone = 0;
+  let stepSignal = Deferred.makeUnsafe<void>();
+  let lastConfirmMs = Number.NEGATIVE_INFINITY;
+  const confirms = yield* Semaphore.make(1);
   const wake = Effect.sync(() => {
     const signal = wakeSignal;
     wakeSignal = Deferred.makeUnsafe<void>();
@@ -972,6 +990,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   if (loaded !== undefined) {
     current = loaded;
     if (loaded.repairPending) unreadable.add(workspaceId);
+    if (loaded.state === "configured" && loaded.refused) {
+      suspended = loaded.machineId;
+      health = "refused";
+    }
     if (isEnrolled(loaded) && loaded.counterMark !== undefined) {
       startupMark = BigInt(loaded.counterMark);
       counter = new RelayCounter(() => clock.currentTimeMillisUnsafe(), startupMark);
@@ -1126,6 +1148,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     } else if (error.status === 403) health = "forbidden";
   }, Effect.ensuring(notify));
 
+  // Runs under the lock: updateHealth is called both with and without it.
+  const saveRefusal = Effect.suspend(() =>
+    current.state === "configured" && suspended === current.machineId && !current.refused
+      ? persist({ ...current, refused: true }).pipe(Effect.uninterruptible)
+      : Effect.void,
+  );
+
   /** A call with the device token. `counter_reused` gets one retry with a fresh counter. */
   const signedCall = Effect.fn("BanneretEnrolment.signedCall")(function* (
     from: Enrolled,
@@ -1214,13 +1243,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     } else if (error.code === "token_revoked") {
       // Pinned: an unsigned refusal never deletes credentials. The person confirms by forgetting
       // this machine or joining again; until then it shows `refused` and keeps its last policy.
-      yield* whileStill(from, updateHealth(error));
+      yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
       yield* updateHealth(error);
+      yield* whileStill(from, saveRefusal);
     }
     return yield* error;
   });
@@ -1516,9 +1546,16 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         if (current.state !== "configured" || secretRevision !== secretPolicy.revision())
           return false;
         // Only a full, decoded answer lifts a refusal: a 304 or a schema-invalid body proves nothing.
-        if ((reply.status === 304 || read === undefined) && suspended === from.machineId)
+        if (
+          suspended === from.machineId &&
+          (reply.status === 304 || read === undefined || (yield* nowMs()) < liftAfterMs)
+        )
           return false;
         suspended = undefined;
+        if (current.refused) {
+          const { refused: _, ...lifted } = current;
+          yield* persist(lifted).pipe(Effect.uninterruptible);
+        }
         const healthChanged = health !== "healthy";
         health = "healthy";
         unreachableSince = undefined;
@@ -1607,7 +1644,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
               Effect.suspend(() =>
                 error.code === "invalid_capabilities" && health === "invalid_capabilities"
                   ? Effect.void
-                  : updateHealth(error),
+                  : Effect.andThen(updateHealth(error), saveRefusal),
               ),
             ),
           ),
@@ -1629,10 +1666,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   // revoked in signedCall. While refused it only checks capabilities. A failed send only reschedules.
   const heartbeat = Effect.fn("BanneretEnrolment.heartbeat")(function* (from: Configured) {
     if (suspended === from.machineId) {
+      const holdMs = liftAfterMs - (yield* nowMs());
+      if (holdMs > 0) return holdMs;
       yield* readCapabilities(from).pipe(Effect.ignore);
       if (suspended === from.machineId) return nextBackoff();
       backoffMs = 0;
-      return options.healthIntervalMs;
+      // After a facts refusal, the next facts call is the probe: send it now.
+      return factsRefusals > 0 ? 0 : options.healthIntervalMs;
     }
     const tasks = (yield* allows("tasksAndLeases", from.relayOrigin)) ? boardTasks : [];
     const shareUsage =
@@ -1657,6 +1697,16 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     if (Result.isFailure(outcome)) {
       const error = outcome.failure;
       if (error.code === "token_revoked" && !isPinned(from)) return 0;
+      if (suspended === from.machineId) {
+        // A relay that still answers capabilities but refuses facts would flap every interval.
+        factsRefusals++;
+        const holdMs = Math.min(
+          REFUSAL_HOLD_MAX_MS,
+          options.healthIntervalMs * 2 ** Math.min(factsRefusals - 1, 16),
+        );
+        liftAfterMs = (yield* nowMs()) + holdMs;
+        return holdMs;
+      }
       if (error.code === SECRET_PATTERNS_UNAVAILABLE && secretPolicy.pending(from.machineId)) {
         yield* readCapabilities(from).pipe(Effect.ignore);
         return options.healthIntervalMs;
@@ -1667,6 +1717,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       return options.healthIntervalMs;
     }
     backoffMs = 0;
+    factsRefusals = 0;
+    liftAfterMs = 0;
     const reply = Option.getOrUndefined(decodeFactsReply(outcome.success.body));
     const refresh = yield* whileStill(
       from,
@@ -1727,7 +1779,17 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     Effect.forever(
       Effect.suspend(() => {
         const signal = wakeSignal;
+        stepping = true;
         return step.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              stepping = false;
+              stepsDone++;
+              const done = stepSignal;
+              stepSignal = Deferred.makeUnsafe<void>();
+              Deferred.doneUnsafe(done, Effect.void);
+            }),
+          ),
           Effect.tap(() => notify),
           Effect.flatMap((delay) =>
             delay === "idle"
@@ -2376,6 +2438,22 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
+    // The driver sends the heartbeat, so two facts calls never race; callers share one wait.
+    confirmCapabilitiesVersion: confirms.withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* nowMs();
+        if (current.state !== "configured" || backoffMs > 0 || now - lastConfirmMs < CONFIRM_MS)
+          return capabilitiesVersion;
+        lastConfirmMs = now;
+        const target = stepsDone + (stepping ? 2 : 1);
+        yield* wake;
+        const stepsReached = () => stepsDone >= target;
+        yield* Effect.gen(function* () {
+          while (!stepsReached()) yield* Deferred.await(stepSignal);
+        }).pipe(Effect.timeoutOrElse({ duration: CONFIRM_MS, orElse: () => Effect.void }));
+        return capabilitiesVersion;
+      }),
+    ),
     sandboxesRequired: Effect.sync(() => heldOf(current)?.sandboxesRequired === true),
     installFeatureChoices: (enabled) =>
       Effect.sync(() => {

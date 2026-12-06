@@ -3055,6 +3055,78 @@ describe("signed capabilities rollout", () => {
     ),
   );
 
+  it.live("a refusal survives a restart: no data before a verified answer lifts it", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const base = yield* makeBaseDir;
+        const refuseSigned = (request: Recorded) =>
+          request.headers.authorization ? relayError(401, "token_revoked") : undefined;
+        yield* Effect.gen(function* () {
+          yield* join(fake, relay);
+          relay.intercept = refuseSigned;
+          yield* waitFor(status, (view) => view.health === "refused");
+          yield* waitFor(stateFileText, (text) => JSON.parse(text).refused === true);
+        }).pipe(Effect.provide(hubLayer(base)));
+        relay.requests.length = 0;
+        yield* Effect.gen(function* () {
+          expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
+          const seen = yield* requestsDuring(relay, 400);
+          expect(seen.every((r) => r.method === "GET" && r.url === CAPABILITIES_PATH)).toBe(true);
+          relay.intercept = undefined;
+          yield* waitFor(status, (view) => view.health === "healthy");
+          expect(JSON.parse(yield* stateFileText)).not.toHaveProperty("refused");
+        }).pipe(Effect.provide(hubLayer(base)));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+  );
+
+  it.live("a relay that answers capabilities but refuses facts backs off instead of flapping", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const refusedAt: number[] = [];
+        relay.intercept = (request) => {
+          if (request.url !== "/relay/v1/facts") return undefined;
+          // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- a live relay; only the ratio of gaps is asserted.
+          refusedAt.push(performance.now());
+          return relayError(401, "token_revoked");
+        };
+        yield* waitFor(status, (view) => view.health === "refused");
+        // FAST: a 150 ms interval. Flapping refused facts at a steady pace; the hold doubles each time.
+        yield* waitFor(
+          Effect.sync(() => refusedAt.length),
+          (count) => count >= 4,
+          10_000,
+        );
+        const gaps = refusedAt.slice(1, 4).map((at, index) => at - refusedAt[index]!);
+        expect(gaps[2]!).toBeGreaterThan(gaps[0]! * 2);
+        relay.intercept = undefined;
+        yield* waitFor(status, (view) => view.health === "healthy", 10_000);
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("confirms a relay-side capabilities change with one heartbeat now", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/facts"
+            ? { status: 200, body: JSON.stringify({ capabilitiesVersion: "c-next" }) }
+            : undefined;
+        relay.requests.length = 0;
+        expect(yield* device.confirmCapabilitiesVersion!).toBe("c-next");
+        const facts = () => relay.requests.filter((r) => r.url === "/relay/v1/facts").length;
+        expect(facts()).toBeGreaterThan(0);
+        const sent = facts();
+        // Rate-limited: a second confirm right away reads the version without another heartbeat.
+        expect(yield* device.confirmCapabilitiesVersion!).toBe("c-next");
+        expect(facts()).toBe(sent);
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+    ),
+  );
+
   it.live.each(["clock wait", "counter retry"] as const)(
     "a call parked at the %s is not sent once the device is refused",
     (parkAt) =>

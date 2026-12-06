@@ -5,7 +5,10 @@ import { relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { reshapeTask } from "../relay/Snapshot.ts";
 import { readWorkflow, SANDBOX_CLAIM_REQUIRED } from "../relay/WorkflowDocument.ts";
 
-type PolicyRelay = Pick<RelayEnrolment, "capabilitiesVersion" | "signedGet">;
+type PolicyRelay = Pick<
+  RelayEnrolment,
+  "capabilitiesVersion" | "confirmCapabilitiesVersion" | "signedGet"
+>;
 type ClaimRelay = PolicyRelay & Pick<RelayEnrolment, "sandbox" | "status">;
 type Proof = { readonly bookingId?: string | undefined; readonly claimAgent?: string | undefined };
 
@@ -25,11 +28,16 @@ export const readSandboxPolicy = Effect.fn("SandboxAdmission.policy")(function* 
   relay: PolicyRelay | undefined,
 ) {
   if (!relay) return yield* unknownPolicy();
-  const reply = yield* relay
-    .signedGet("/relay/v1/capabilities")
-    .pipe(Effect.mapError(unknownPolicy));
-  const current = yield* relay.capabilitiesVersion;
-  if (current !== undefined && reply.etag !== `"${current}"`) return yield* unknownPolicy();
+  const read = relay.signedGet("/relay/v1/capabilities").pipe(Effect.mapError(unknownPolicy));
+  let reply = yield* read;
+  let current = yield* relay.capabilitiesVersion;
+  // A relay-side change shows here before the next heartbeat reports it: confirm it now, once.
+  if (current !== undefined && reply.etag !== `"${current}"`) {
+    if (!relay.confirmCapabilitiesVersion) return yield* unknownPolicy();
+    current = yield* relay.confirmCapabilitiesVersion;
+    reply = yield* read;
+    if (current !== undefined && reply.etag !== `"${current}"`) return yield* unknownPolicy();
+  }
   const body = reply.body as { sections?: unknown; pool?: { sandboxes?: { required?: unknown } } };
   const required = body?.pool?.sandboxes?.required;
   if (
@@ -44,10 +52,15 @@ export const readSandboxPolicy = Effect.fn("SandboxAdmission.policy")(function* 
   return { workflow: readWorkflow(body), version: current, etag: reply.etag };
 });
 
-export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(function* (
-  task: Pick<TaskLeaseRef, "taskId" | "tracker" | "host" | "scope" | "key"> | undefined,
+type AdmissionTask = Pick<TaskLeaseRef, "taskId" | "tracker" | "host" | "scope" | "key">;
+
+// Identity-checked so only a rule change during admission retries; every other refusal stands.
+const changedDuringAdmission = unknownPolicy();
+
+const admitOnce = Effect.fn("SandboxAdmission.require")(function* (
+  task: AdmissionTask | undefined,
   relay: ClaimRelay | undefined,
-  proof: Proof = {},
+  proof: Proof,
 ) {
   const { workflow, version, etag } = yield* readSandboxPolicy(relay);
   if (!workflow.pool && proof.bookingId === undefined) return { workflow, agent: undefined };
@@ -95,6 +108,18 @@ export const requireSandboxAdmission = Effect.fn("SandboxAdmission.require")(fun
   // A first heartbeat during admission may name the rule read; any other version change refuses.
   const latest = yield* relay.capabilitiesVersion;
   if (latest === undefined ? version !== undefined : `"${latest}"` !== etag)
-    return yield* unknownPolicy();
+    return yield* changedDuringAdmission;
   return { workflow, agent: bookingAgent(id) };
 });
+
+export const requireSandboxAdmission = (
+  task: AdmissionTask | undefined,
+  relay: ClaimRelay | undefined,
+  proof: Proof = {},
+) =>
+  admitOnce(task, relay, proof).pipe(
+    Effect.catchIf(
+      (error) => error === changedDuringAdmission,
+      () => admitOnce(task, relay, proof),
+    ),
+  );
