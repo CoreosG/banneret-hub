@@ -465,6 +465,7 @@ export function SetupTab(props: {
         </SurfaceSection>
       ) : null}
       <SetupLists
+        key={`${workspaceId}\u0000${threadRef.threadId}`}
         threadRef={threadRef}
         workspaceId={workspaceId}
         folded={props.folded}

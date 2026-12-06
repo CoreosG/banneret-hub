@@ -199,11 +199,16 @@ export function fakeSetup(initial: SetupTab) {
   const reads: SetupTarget[] = [];
   let refuse: { code: string; message: string } | null = null;
   let broken = false;
+  let holding = false;
+  const waiting: Array<() => void> = [];
   const client: SetupClient = {
     read: async (target) => {
       reads.push(target);
       if (broken) throw new Error("offline");
-      return current;
+      const answer = current;
+      // A held read answers with what the machine held when it began, however late it comes back.
+      if (holding) await new Promise<void>((resolve) => waiting.push(resolve));
+      return answer;
     },
     remove: async (_target, access) => {
       if (refuse) throw Object.assign(new Error(refuse.message), { code: refuse.code });
@@ -218,5 +223,11 @@ export function fakeSetup(initial: SetupTab) {
     reads,
     refuseWith: (code: string, message = "refused") => void (refuse = { code, message }),
     breakReads: () => void (broken = true),
+    /** Reads begun from now on wait for `release`. */
+    holdReads: () => void (holding = true),
+    release: () => {
+      holding = false;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
   };
 }

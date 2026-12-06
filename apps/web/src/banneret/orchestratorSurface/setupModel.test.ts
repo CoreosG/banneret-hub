@@ -6,6 +6,7 @@ import {
   accessSummary,
   machineMeta,
   machinesSummary,
+  removalWords,
   rulesSummary,
   setupProblemWord,
   sourcesOf,
@@ -86,4 +87,15 @@ it("explains a refusal in plain words", () => {
   expect(setupProblemWord("not_person", undefined)).toMatch(/Only you/);
   expect(setupProblemWord("not_found", undefined)).toMatch(/already gone/);
   expect(setupProblemWord("other", "Broken")).toBe("Broken");
+});
+
+it("says exactly what removing a link or a grant takes away", () => {
+  expect(removalWords(link({}))).toBe(
+    "This removes the link to Laptop. This machine will no longer reach it.",
+  );
+  expect(
+    removalWords(
+      link({ direction: "reached", ref: { type: "grant", linkId: "l", threadId: "t" as never } }),
+    ),
+  ).toBe("This removes the grant for Laptop. It will no longer reach this workspace.");
 });

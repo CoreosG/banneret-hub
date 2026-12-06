@@ -28,6 +28,7 @@ import {
   machineMeta,
   machineProblem,
   machinesSummary,
+  removalWords,
   rulesSummary,
   sourcesOf,
 } from "./setupModel";
@@ -144,6 +145,8 @@ export function SetupLists(props: {
     operate && person,
   );
   const [source, setSource] = useState<SetupRule["source"] | null>(null);
+  // The entry a person is asked to confirm removing, by its ref.
+  const [confirming, setConfirming] = useState<string | null>(null);
   if (!tab) return null;
   const folded = (id: string) => props.folded.includes(id);
   const toggle = (id: string) => () => props.toggle(id);
@@ -152,7 +155,9 @@ export function SetupLists(props: {
   const machines = machinesSummary(tab.machines);
   const access = accessSummary(tab.access);
   const sources = sourcesOf(tab.rules);
-  const shown = source === null ? tab.rules : tab.rules.filter((rule) => rule.source === source);
+  // A choice the list no longer has (another workspace, or the last of its rules gone) is All.
+  const chosen = source !== null && sources.includes(source) ? source : null;
+  const shown = chosen === null ? tab.rules : tab.rules.filter((rule) => rule.source === chosen);
   const instructions = shown.filter((rule) => !rule.skill);
   const skills = shown.filter((rule) => rule.skill);
 
@@ -248,27 +253,55 @@ export function SetupLists(props: {
             return rows.length === 0 ? null : (
               <div key={direction}>
                 <Sub>{title}</Sub>
-                {rows.map((entry) => (
-                  <Item
-                    key={JSON.stringify(entry.ref)}
-                    dim={entry.state === "expired"}
-                    icon={<ArrowLeftRightIcon className="size-3.5" />}
-                    title={entry.title}
-                    end={
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={`Remove access: ${entry.title}`}
-                        onClick={() => void remove(entry.ref)}
-                      >
-                        Remove
-                      </Button>
-                    }
-                  >
-                    <Meta warn={entry.state === "expired"}>{accessMeta(entry, now)}</Meta>
-                  </Item>
-                ))}
+                {rows.map((entry) => {
+                  const id = JSON.stringify(entry.ref);
+                  const asking = confirming === id;
+                  return (
+                    <Item
+                      key={id}
+                      dim={entry.state === "expired"}
+                      icon={<ArrowLeftRightIcon className="size-3.5" />}
+                      title={entry.title}
+                      end={
+                        asking ? (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="destructive-outline"
+                              disabled={busy}
+                              onClick={() => {
+                                setConfirming(null);
+                                void remove(entry.ref);
+                              }}
+                            >
+                              Remove access
+                            </Button>
+                            <Button size="xs" variant="outline" onClick={() => setConfirming(null)}>
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={`Remove access: ${entry.title}`}
+                            onClick={() => setConfirming(id)}
+                          >
+                            Remove
+                          </Button>
+                        )
+                      }
+                    >
+                      <Meta warn={entry.state === "expired"}>{accessMeta(entry, now)}</Meta>
+                      {asking ? (
+                        <span role="status" className="block text-xs [overflow-wrap:anywhere]">
+                          {removalWords(entry)}
+                        </span>
+                      ) : null}
+                    </Item>
+                  );
+                })}
               </div>
             );
           })}
@@ -296,11 +329,11 @@ export function SetupLists(props: {
                   key={choice ?? "all"}
                   type="button"
                   role="radio"
-                  aria-checked={source === choice}
+                  aria-checked={chosen === choice}
                   onClick={() => setSource(choice)}
                   className={cn(
                     "h-6 cursor-pointer rounded-md px-2 text-muted-foreground text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-                    source === choice && "bg-foreground/9 font-medium text-foreground",
+                    chosen === choice && "bg-foreground/9 font-medium text-foreground",
                   )}
                 >
                   {choice ?? "All"}

@@ -27,27 +27,43 @@ const keyOf = (target: SetupTarget) =>
 const change = (key: string, fn: (slot: Slot) => Slot) =>
   useSlots.setState(({ slots }) => ({ slots: { ...slots, [key]: fn(slots[key] ?? EMPTY) } }));
 /** Forgets everything read (tests). */
-export const forgetSetup = () => useSlots.setState({ slots: {} });
+export const forgetSetup = () => {
+  versions.clear();
+  useSlots.setState({ slots: {} });
+};
+
+/** Bumped by every removal, so a read that began before one never replaces what the removal returned. */
+const versions = new Map<string, number>();
+const versionOf = (key: string) => versions.get(key) ?? 0;
+const bump = (key: string) => void versions.set(key, versionOf(key) + 1);
 
 const POLL_MS = 30_000;
 const fields = (error: unknown) => error as { code?: string; message?: string } | null;
 
 async function read(target: SetupTarget) {
+  const key = keyOf(target);
+  const began = versionOf(key);
   try {
     const tab = await client().read(target);
-    change(keyOf(target), (slot) => ({ ...slot, tab }));
+    if (versionOf(key) !== began) return;
+    change(key, (slot) => ({ ...slot, tab }));
   } catch {
+    if (versionOf(key) !== began) return;
     // A tab that cannot be read draws nothing rather than a guess; the next read tries again.
-    change(keyOf(target), ({ tab: _gone, ...slot }) => slot);
+    change(key, ({ tab: _gone, ...slot }) => slot);
   }
 }
 
 async function remove(target: SetupTarget, access: SetupAccessRef) {
   change(keyOf(target), ({ error: _error, ...slot }) => ({ ...slot, busy: true }));
+  // A read already under way predates this removal and may still list the entry: it is dropped.
+  bump(keyOf(target));
   try {
     const tab = await client().remove(target, access);
+    bump(keyOf(target));
     change(keyOf(target), ({ error: _error, ...slot }) => ({ ...slot, tab, busy: false }));
   } catch (error) {
+    bump(keyOf(target));
     const problem = fields(error);
     change(keyOf(target), (slot) => ({
       ...slot,

@@ -7,6 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../../test/render";
@@ -178,10 +179,23 @@ it("removes a link and a grant the server lists, and shows what is left", async 
   const setup = arrange(personalSetup(), { workspace: "personal" });
   await using screen = await mount({ workspaceId: "personal" });
   await screen.getByRole("button", { name: "Remove access: Work laptop" }).click();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      "This removes the link to Work laptop. This machine will no longer reach it.",
+    );
+  expect(setup.removed).toEqual([]);
+  await screen.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect.poll(() => setup.removed.length).toBe(1);
   expect(setup.removed[0]).toEqual({ type: "link", environmentId: "laptop" });
   await expect.element(screen.getByText("Work laptop")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Remove access: Plan the release" }).click();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent(
+      "This removes the grant for Plan the release. It will no longer reach this workspace.",
+    );
+  await screen.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect.poll(() => setup.removed.length).toBe(2);
   expect(setup.removed[1]).toEqual({ type: "grant", linkId: "l1", threadId: "t1" });
   await expect.element(screen.getByText("Plan the release")).not.toBeInTheDocument();
@@ -196,12 +210,14 @@ it("shows the server's refusal plainly, and reads again when the entry is alread
   await expect.element(screen.getByText("Old desk")).toBeVisible();
   setup.refuseWith("not_person");
   await screen.getByRole("button", { name: "Remove access: Old desk" }).click();
+  await screen.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect
     .element(screen.getByRole("alert"))
     .toHaveTextContent("Only you can do this, from the Hub on your own machine.");
   const before = setup.reads.length;
   setup.refuseWith("not_found");
   await screen.getByRole("button", { name: "Remove access: Old desk" }).click();
+  await screen.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("That access is already gone.");
   await expect.poll(() => setup.reads.length).toBeGreaterThan(before);
 });
@@ -245,4 +261,81 @@ it("folds a section through the panel's own memory", async () => {
   await expect.element(screen.getByText("Build machine 1")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: /^Rules and skills/ }).click();
   expect(toggled).toHaveBeenCalledWith("rules");
+});
+
+it("removes nothing until it is confirmed, and Cancel leaves the entry as it was", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const setup = arrange(personalSetup(), { workspace: "personal" });
+  await using screen = await mount({ workspaceId: "personal" });
+  await screen.getByRole("button", { name: "Remove access: Old desk" }).click();
+  await expect.element(screen.getByText(/This removes the link to Old desk/)).toBeVisible();
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(screen.getByText(/This removes the link/)).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Remove access: Old desk" }))
+    .toBeVisible();
+  expect(setup.removed).toEqual([]);
+});
+
+it("starts the Source filter again at All when the workspace changes", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  arrange();
+  const tabs = { company: companySetup(), personal: personalSetup() };
+  setSetupClient({
+    read: async (target) => tabs[target.scope === "personal" ? "personal" : "company"],
+    remove: async () => tabs.personal,
+  });
+  function Both() {
+    const [workspaceId, setWorkspaceId] = useState("company");
+    return (
+      <>
+        <button type="button" onClick={() => setWorkspaceId("personal")}>
+          Use Personal
+        </button>
+        <Tab workspaceId={workspaceId} />
+      </>
+    );
+  }
+  await using screen = await render(
+    <RouterProvider
+      router={
+        createRouter({
+          routeTree: createRootRoute({ component: Both }),
+          history: createMemoryHistory({ initialEntries: ["/"] }),
+        }) as never
+      }
+    />,
+  );
+  await screen.getByRole("radio", { name: "Company" }).click();
+  await expect.element(screen.getByRole("radio", { name: "Company" })).toBeChecked();
+  await expect.element(screen.getByText("review-changes")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Use Personal" }).click();
+  await expect.element(screen.getByRole("radio", { name: "All" })).toBeChecked();
+  await expect.element(screen.getByText("weekly-report")).toBeVisible();
+  await expect.element(screen.getByText("review-changes")).toBeVisible();
+});
+
+it("a read that began before a removal does not bring the removed entry back", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  using timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
+  const setup = arrange(personalSetup(), { workspace: "personal" });
+  await using screen = await mount({ workspaceId: "personal" });
+  await expect.element(screen.getByText("Work laptop")).toBeVisible();
+  // The next poll begins, and is slow.
+  setup.holdReads();
+  await vi.advanceTimersByTimeAsync(30_000);
+  await expect.poll(() => setup.reads.length).toBeGreaterThan(1);
+  await screen.getByRole("button", { name: "Remove access: Work laptop" }).click();
+  await screen.getByRole("button", { name: "Remove access", exact: true }).click();
+  await expect.poll(() => setup.removed.length).toBe(1);
+  await expect.element(screen.getByText("Work laptop")).not.toBeInTheDocument();
+  // The slow read now answers with the tab as it was before the removal.
+  setup.release();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await expect.element(screen.getByText("Old desk")).toBeVisible();
+  await expect.element(screen.getByText("Work laptop")).not.toBeInTheDocument();
+  void timers;
 });

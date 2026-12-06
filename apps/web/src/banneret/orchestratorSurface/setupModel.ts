@@ -63,6 +63,12 @@ export function accessMeta(entry: SetupAccess, now: number): string {
   return parts.filter((part) => part !== null).join(" · ");
 }
 
+/** Says exactly what removing an access entry takes away, for the person to confirm. */
+export const removalWords = (entry: SetupAccess) =>
+  entry.ref.type === "link"
+    ? `This removes the link to ${entry.title}. This machine will no longer reach it.`
+    : `This removes the grant for ${entry.title}. It will no longer reach this workspace.`;
+
 export const ACCESS_GROUPS = [
   { direction: "reach", title: "This orchestrator can reach" },
   { direction: "reached", title: "Can reach this workspace" },
