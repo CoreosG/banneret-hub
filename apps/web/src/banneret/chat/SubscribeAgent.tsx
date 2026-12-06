@@ -57,6 +57,19 @@ export function SubscribeAgent({
     if (!ready || busy) return;
     setBusy(true);
     setError("");
+    // The brief first: a brief the Hub refuses (a secret, no flag, not this machine's agent) means no
+    // subscription. If subscribing then fails, the brief goes back to what it was.
+    const before = current?.brief ?? "";
+    try {
+      await saveLaneBrief(target, conversationId, agent.id, brief.trim());
+    } catch (cause) {
+      setError(
+        "The brief was not saved, so nothing was subscribed: " +
+          (cause instanceof Error ? cause.message : "try again."),
+      );
+      setBusy(false);
+      return;
+    }
     try {
       await chatRpc.run(target, {
         kind: "subscribeLane",
@@ -65,20 +78,18 @@ export function SubscribeAgent({
         lane: { agentLane: true, description: text },
       });
     } catch (cause) {
-      setError(chatErrorMessage(cause));
-      setBusy(false);
-      return;
-    }
-    // The subscription is made. If the brief cannot be kept, say so and leave the dialog open to retry.
-    try {
-      await saveLaneBrief(target, conversationId, agent.id, brief.trim());
-    } catch (cause) {
+      let restored = true;
+      try {
+        await saveLaneBrief(target, conversationId, agent.id, before);
+      } catch {
+        restored = false;
+      }
       setError(
-        "Subscribed, but the brief was not saved: " +
-          (cause instanceof Error ? cause.message : "try again."),
+        chatErrorMessage(cause) +
+          (restored ? "" : " The brief could not be put back; check it in the subscribed list."),
       );
       setBusy(false);
-      saved();
+      if (!restored) saved();
       return;
     }
     saved();

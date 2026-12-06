@@ -171,8 +171,12 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   const [narrowLane, setNarrowLane] = useState<"people" | "agents">("people");
   const view = channel ? laneViewOf(channel) : "separate";
   const subscribed = subscribedAgents(roster.value ?? []);
+  // Only this machine's agents can be subscribed from here: the brief and the wake both live on it.
   const mineToSubscribe = (agents.value ?? []).filter(
-    (h) => h.owner === me?.login && !subscribed.some((s) => s.id === h.id),
+    (h) =>
+      h.owner === me?.login &&
+      h.machineId === enterprise.enrolment.machineId &&
+      !subscribed.some((s) => s.id === h.id),
   );
   async function changeView(next: "separate" | "combined") {
     try {

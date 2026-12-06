@@ -233,6 +233,7 @@ export async function handles(target: RelayTarget) {
         id: h.id,
         login: h.owner.login + "/" + (h.shortName ?? h.claimName),
         owner: h.owner.login,
+        machineId: h.machine.id,
       })),
     );
     cursor = page.nextCursor;

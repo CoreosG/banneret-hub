@@ -23,7 +23,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
-import { storeEnrolmentView } from "../enrolmentStore";
+import { storeEnrolmentView, useEnrolmentStore } from "../enrolmentStore";
 import { ChatsPage } from "./ChatsPage";
 import { AgentWakeSetting } from "./AgentSettings";
 import { useRelayFeedStore, feedRpc } from "../relayFeedStore";
@@ -87,6 +87,10 @@ vi.mock("../../state/environments", { spy: true });
 /** The briefs this person wrote, which live on the machine and never come from the relay. */
 const briefs = vi.hoisted(() => ({
   saved: [] as { conversationId: string; handleId: string; brief: string }[],
+  /** The Hub refuses to keep the next brief, as it does for a secret or an agent of another machine. */
+  refuse: "",
+  /** Every brief written, in order, so a write that was taken back shows. */
+  writes: [] as string[],
 }));
 vi.mock("./lane", async (original) => ({
   ...(await original<typeof import("./lane")>()),
@@ -97,6 +101,8 @@ vi.mock("./lane", async (original) => ({
     handleId: string,
     brief: string,
   ) => {
+    if (briefs.refuse && brief) throw new Error(briefs.refuse);
+    briefs.writes.push(brief);
     briefs.saved = briefs.saved.filter(
       (b) => !(b.conversationId === conversationId && b.handleId === handleId),
     );
@@ -134,7 +140,12 @@ async function setupChannel(
   scenario: ChatScenario,
   size: { readonly width: number; readonly height: number } | null = { width: 1440, height: 900 },
 ) {
-  const { id: platformId, root: message, people } = await commands.companyChat(`${scenario}:start`);
+  const {
+    id: platformId,
+    root: message,
+    people,
+    machineId,
+  } = await commands.companyChat(`${scenario}:start`);
   resources.defer(() => commands.companyChat(`${scenario}:stop`));
   // The sidebar shows only pinned chats, so these cases pin the channel they open from it.
   const pinned = await commands.companyChat(`${scenario}:call`, { kind: "pin", id: platformId });
@@ -164,6 +175,7 @@ async function setupChannel(
     state: "configured",
     workspaceId: workspace,
     relayOrigin: origin,
+    machineId,
     me: {
       login: "ada",
       id: "p_me",
@@ -1136,6 +1148,8 @@ async function openLaneChannel(
   size: { width: number; height: number } | null,
 ) {
   briefs.saved = [];
+  briefs.refuse = "";
+  briefs.writes = [];
   const setup = await setupChannel(resources, "lane", size);
   const screen = await render(<RouterProvider router={setup.router} />, { router: false });
   resources.use(screen);
@@ -1289,6 +1303,63 @@ it("subscribes one of my agents with a public description and a private brief, k
   // Unsubscribing takes the brief with it.
   await mine.getByRole("button", { name: "Unsubscribe" }).click();
   await vi.waitFor(() => expect(briefs.saved).toEqual([]));
+});
+
+it("offers only the agents of this machine for subscribing", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  const env = EnvironmentId.make("local");
+  const here = useEnrolmentStore.getState().views[env]!.find((v) => v.relayOrigin === "https://chat.test")!;
+  // The same person on another machine: the agents they own there are not this Hub's to wake or brief.
+  storeEnrolmentView(env, { ...here, machineId: "m_another_machine" });
+  await screen.getByRole("button", { name: "Subscribe my agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("Others see this")).toBeVisible();
+  expect(dialog.getByRole("option").elements()).toHaveLength(0);
+  await expect
+    .element(dialog.getByRole("button", { name: "Confirm and subscribe" }))
+    .toBeDisabled();
+});
+
+it("keeps a brief the Hub refuses from subscribing the agent", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, rpc } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  briefs.refuse = "This brief looks like it contains a secret. It was not saved.";
+  await screen.getByRole("button", { name: "Subscribe my agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOptions("h_ada_builder");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Runs the upload tests.");
+  await dialog.getByRole("textbox", { name: "Private brief" }).fill("A refused brief.");
+  await dialog.getByRole("button", { name: "Confirm and subscribe" }).click();
+  await expect.element(dialog.getByText(/was not saved, so nothing was subscribed/)).toBeVisible();
+  expect(rpc.mock.calls.filter(([, action]) => action.kind === "subscribeLane")).toEqual([]);
+  expect(briefs.writes).toEqual([]);
+  expect(briefs.saved).toEqual([]);
+  // Nothing was subscribed: the lane lists no builder, and the dialog is still there to fix the brief.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const inLane = screen.getByRole("complementary", { name: "Agents lane" });
+  expect(inLane.getByRole("listitem").filter({ hasText: "builder" }).elements()).toHaveLength(0);
+});
+
+it("puts the brief back when subscribing fails", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, rpc } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  const run = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (target, action) => {
+    if (action.kind === "subscribeLane") throw new Error("Cannot reach this machine.");
+    return run(target, action);
+  });
+  await screen.getByRole("button", { name: "Subscribe my agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOptions("h_ada_builder");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Runs the upload tests.");
+  await dialog.getByRole("textbox", { name: "Private brief" }).fill("Never merge.");
+  await dialog.getByRole("button", { name: "Confirm and subscribe" }).click();
+  await expect.element(dialog.getByText("Cannot reach this machine.")).toBeVisible();
+  // The brief was kept first, then taken off again: nothing of it is left for an agent that is not subscribed.
+  expect(briefs.writes).toEqual(["Never merge.", ""]);
+  expect(briefs.saved).toEqual([]);
+  expect(rpc.mock.calls.filter(([, action]) => action.kind === "subscribeLane")).toHaveLength(1);
 });
 
 it("shows one stream in the Combined view, marks agent posts, and posts to the lane only when told to", async () => {

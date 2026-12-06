@@ -13,6 +13,7 @@ import {
   renderChatSummary,
 } from "./chatMemory.ts";
 import { withNotes } from "./store.ts";
+import { summaryTranscript } from "./chatSummary.ts";
 
 const dirs: string[] = [];
 const folder = () => {
@@ -103,4 +104,25 @@ it("removes a deleted thread's summary and its rows in every notes store", () =>
   });
   // The other chat kept its own use record.
   expect(forgetThreadInStores(dir, "kept")).toBe(1);
+});
+
+it("keeps an owner's lane brief out of a chat summary's input", () => {
+  const nonce = "a".repeat(32);
+  const wake =
+    `<<<OWNER-BRIEF ${nonce}>>>\n[Your owner's private brief for this channel.]\nOnly touch export-api.\n<<<END-OWNER-BRIEF ${nonce}>>>\n` +
+    "[Agent lane] Answer with banneret_chat_reply.\n";
+  const transcript = summaryTranscript(
+    [
+      { role: "user", text: wake, runId: "r1" },
+      { role: "assistant", text: "Replied.", runId: "r1" },
+      { role: "user", text: "From another run.", runId: "r2" },
+    ],
+    new Set(["r1"]),
+    () => {},
+  );
+  expect(transcript).toEqual([
+    { role: "user", text: "[Agent lane] Answer with banneret_chat_reply.\n" },
+    { role: "assistant", text: "Replied." },
+  ]);
+  expect(JSON.stringify(transcript)).not.toContain("export-api");
 });

@@ -4,6 +4,7 @@ import { Trackers } from "../trackers.ts";
 import { answerInboxAsks } from "../chat/Deliveries.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
+import { makeLaneBriefs } from "../chat/LaneBriefs.ts";
 import {
   reviewThreadId,
   activeRun,
@@ -996,6 +997,10 @@ const make = Effect.gen(function* () {
           answers: yield* makeAnswerRuns.pipe(
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
           ),
+          laneBriefs: yield* makeLaneBriefs.pipe(
+            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+          ),
+          agentLane: feed.agentLane,
         };
         const pause = yield* makePauseStore.pipe(
           Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),

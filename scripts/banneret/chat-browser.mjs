@@ -191,6 +191,8 @@ export async function command(operation, arg) {
       return {
         id: c.id,
         root: root.id,
+        // The machine Ada's agents are registered on: the Hub's own, for the subscribe form.
+        machineId: ada.me.machineId,
         people: [ada.me, leo.me, kim.me].map(({ id, login, role, admission }) => ({
           id,
           login,

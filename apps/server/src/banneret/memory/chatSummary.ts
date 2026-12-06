@@ -23,6 +23,7 @@ import {
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { forgetThreadMemorySetting } from "../plugins/threadSettings.ts";
+import { withoutLaneBrief } from "../chat/LaneText.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { memoryAccess } from "./access.ts";
 import { agentMemoryBoxes } from "./agentAccess.ts";
@@ -60,6 +61,32 @@ const lockFor = (thread: string) => {
   }
   return lock;
 };
+
+/**
+ * The turns a summary may read: this provider's, finished, with an owner's lane brief taken out (it is
+ * private to the agent and must not reach a summary) and nothing that looks like a secret.
+ */
+export const summaryTranscript = <
+  M extends {
+    readonly role: string;
+    readonly text: string;
+    readonly runId?: string | null | undefined;
+    readonly streaming?: boolean | undefined;
+    readonly notification?: unknown;
+  },
+>(
+  messages: ReadonlyArray<M>,
+  seen: ReadonlySet<string>,
+  scan: Parameters<typeof safeMemoryPayload>[1],
+): Array<{ role: M["role"]; text: string }> =>
+  messages
+    .filter((message) => !message.streaming && !message.notification)
+    .filter((message) => message.role === "user" || message.role === "assistant")
+    .filter((message) => !!message.runId && seen.has(message.runId))
+    .slice(-24)
+    .map((message) => ({ role: message.role, text: withoutLaneBrief(message.text) }))
+    .filter((message) => safeMemoryPayload(message.text, scan))
+    .map((message) => ({ role: message.role, text: message.text.slice(0, 1500) }));
 
 export const chatMemoryDir = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -112,13 +139,7 @@ export const setupChatMemory = Effect.gen(function* () {
         .filter((run) => run.providerInstanceId === instanceId && eligibleRuns.has(run.id))
         .map((run) => run.id),
     );
-    const transcript = messages
-      .filter((message) => !message.streaming && !message.notification)
-      .filter((message) => message.role === "user" || message.role === "assistant")
-      .filter((message) => !!message.runId && seen.has(message.runId))
-      .slice(-24)
-      .filter((message) => safeMemoryPayload(message.text, scan))
-      .map((message) => ({ role: message.role, text: message.text.slice(0, 1500) }));
+    const transcript = summaryTranscript(messages, seen, scan);
     if (!transcript.length) return;
     const files = [
       ...new Set(

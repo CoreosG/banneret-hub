@@ -53,6 +53,7 @@ import {
   type ThreadManagementServiceShape,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
+import { isLaneWake } from "../chat/LaneWake.ts";
 import { dispatchingTurn } from "../dispatchingTurns.ts";
 import * as AgentRelays from "../agents/AgentRelays.ts";
 import { toolFeatureAvailable, toolOffered } from "../agents/mcp.ts";
@@ -688,7 +689,8 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
     // nor a turn a guest's message is in after the share ends.
     if (records.thread?.guestShare || records.messages.some((m) => m.context?.guest)) return false;
     const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
-    if (!messageId || answeringAsk(messageId)) return false;
+    // An answer turn, or a wake the relay's agent lane started, is never the person's own.
+    if (!messageId || answeringAsk(messageId) || isLaneWake(messageId)) return false;
     const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
     if (!message || message.linkedSender) return false;
     if (message.senderThreadId === undefined) return message.createdBy === "user";

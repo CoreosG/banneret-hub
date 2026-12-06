@@ -33,7 +33,7 @@ export type BanneretLaneBriefSetInput = typeof BanneretLaneBriefSetInput.Type;
 
 export class BanneretLaneError extends Schema.TaggedError<BanneretLaneError>()(
   "BanneretLaneError",
-  { code: Schema.Literals(["not_person", "not_enrolled", "secret"]), message: Schema.String },
+  { code: Schema.Literals(["not_person", "not_enrolled", "secret", "lane_unavailable", "not_local"]), message: Schema.String },
 ) {}
 
 const error = Schema.Union([BanneretLaneError, EnvironmentAuthorizationError]);

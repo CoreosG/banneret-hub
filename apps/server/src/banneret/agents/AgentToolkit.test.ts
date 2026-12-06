@@ -9,6 +9,7 @@ import { type FindTracker, Trackers } from "../trackers.ts";
 import { pushedCheckout } from "../chat/pushedCheckout.testkit.ts";
 import { CHANNELS_READ, handleId } from "../chat/AgentChat.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
+import { makeLaneBriefs } from "../chat/LaneBriefs.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { answerPolicy } from "../chat/turnPolicy.ts";
@@ -5811,7 +5812,13 @@ describe("agent lease tools against the fake relay", () => {
             });
             const { page } = yield* readDeliveries(inbox.body);
             const started = yield* answerInboxAsks(
-              { threads, providers, answers },
+              {
+                threads,
+                providers,
+                answers,
+                laneBriefs: yield* makeLaneBriefs,
+                agentLane: () => Effect.succeed(false),
+              },
               device,
               { ...liveThreadShell(threadId), providerInstanceId: instanceId },
               page.items,
