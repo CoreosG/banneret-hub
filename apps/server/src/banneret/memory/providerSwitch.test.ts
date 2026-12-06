@@ -249,7 +249,7 @@ it.effect("offers a builder's confirmed notes when switching between Codex and C
     // An ordinary chat remembers only itself by default, so it gets no index.
     expect((yield* ask).notes).toBeNull();
     expect((yield* noteFor(records))[0]!.text).not.toContain("memory index");
-    yield* saveThreadMemory(threadId, "project");
+    yield* saveThreadMemory(threadId, ["chat", "project"]);
     expect(yield* ask).toMatchObject({
       from: { name: "Claude Code" },
       to: { name: "Codex" },

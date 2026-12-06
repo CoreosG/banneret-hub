@@ -38,10 +38,10 @@
     },
     "memoryPolicy": {
       "ordinary": {
-        "ceiling": "project"
+        "allowed": ["chat", "project"]
       },
       "globalOrchestrator": {
-        "default": "global"
+        "default": ["chat", "workspace"]
       }
     }
   }

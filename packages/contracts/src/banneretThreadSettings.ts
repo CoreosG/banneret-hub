@@ -91,16 +91,28 @@ export function resolveSetting(layers: SettingLayers): {
 }
 
 /**
- * What a thread's agent remembers. `chat`: only this chat's own summary. `project` adds the thread's
- * project notes (and the person's standing rules, read-only); `global` adds the workspace's personal
- * notes. Ordered: each value includes everything before it.
+ * The four memory boxes of a thread, in precedence order (most specific first): `chat` is the
+ * chat's own summary, `project` the project's notes, `workspace` the workspace's notes and `personal`
+ * the person's own notes across every workspace. A thread ticks any combination; none is Off.
  */
-export const MemoryScope = Schema.Literals(["off", "chat", "project", "global"]);
-export type MemoryScope = typeof MemoryScope.Type;
-const memoryScopes = MemoryScope.literals;
-const scopeRank = (scope: MemoryScope) => memoryScopes.indexOf(scope);
+export const MemoryBox = Schema.Literals(["chat", "project", "workspace", "personal"]);
+export type MemoryBox = typeof MemoryBox.Type;
+export const memoryBoxes: ReadonlyArray<MemoryBox> = MemoryBox.literals;
+/** A thread's ticked boxes. `[]` is Off, and is not the same as no value. */
+export const MemoryBoxes = Schema.Array(MemoryBox);
+export type MemoryBoxes = typeof MemoryBoxes.Type;
 
-/** The role a thread plays in its workspace; Memory defaults and company ceilings are kept per role. */
+/** Unique boxes in precedence order, so two equal choices are equal arrays. */
+export const normalizeBoxes = (boxes: Iterable<MemoryBox>): MemoryBox[] => {
+  const set = new Set(boxes);
+  return memoryBoxes.filter((box) => set.has(box));
+};
+export const sameBoxes = (a: Iterable<MemoryBox>, b: Iterable<MemoryBox>) =>
+  normalizeBoxes(a).join() === normalizeBoxes(b).join();
+/** The boxes that hold notes (the others are this chat's own summary). */
+export const noteBoxes = (boxes: ReadonlyArray<MemoryBox>) => boxes.filter((box) => box !== "chat");
+
+/** The role a thread plays in its workspace; Memory defaults and company rules are kept per role. */
 export const MemoryRole = Schema.Literals([
   "ordinary",
   "projectOrchestrator",
@@ -108,16 +120,19 @@ export const MemoryRole = Schema.Literals([
 ]);
 export type MemoryRole = typeof MemoryRole.Type;
 
-const builtinMemoryScope: Readonly<Record<MemoryRole, MemoryScope>> = {
-  ordinary: "chat",
-  projectOrchestrator: "project",
-  globalOrchestrator: "global",
+/** Role defaults when nothing else is set. */
+const builtinMemoryBoxes: Readonly<Record<MemoryRole, ReadonlyArray<MemoryBox>>> = {
+  ordinary: ["chat"],
+  projectOrchestrator: ["chat", "project", "personal"],
+  globalOrchestrator: ["chat", "workspace", "personal"],
 };
 
-/** One role's company rule: a default the person may change, and a ceiling nobody can go above. */
+/** One role's company rule: the boxes new threads start with, and the boxes nobody can tick beyond. */
 export const CompanyMemoryRule = Schema.Struct({
-  default: Schema.optionalKey(MemoryScope),
-  ceiling: Schema.optionalKey(MemoryScope),
+  default: Schema.optionalKey(MemoryBoxes),
+  allowed: Schema.optionalKey(MemoryBoxes),
+  /** The pre-boxes ladder ceiling. Never valid: a policy that still sends it is unreadable, so it fails closed. */
+  ceiling: Schema.optionalKey(Schema.Never),
 });
 export type CompanyMemoryRule = typeof CompanyMemoryRule.Type;
 /** `workflow.memoryPolicy`: rules keyed by role. */
@@ -142,62 +157,80 @@ export interface MemoryLayers {
   readonly role: MemoryRole;
   /** Undefined: no company rule. Null: the company's policy is unreadable or the workspace unknown. */
   readonly company: CompanyMemoryRule | null | undefined;
-  readonly thread?: MemoryScope | undefined;
-  readonly personal?: MemoryScope | undefined;
+  readonly thread?: ReadonlyArray<MemoryBox> | undefined;
+  readonly personal?: ReadonlyArray<MemoryBox> | undefined;
   readonly takesDefaults: boolean;
   /** False in a chat with no project, where `project` is not a choice. */
   readonly hasProject: boolean;
 }
 
-/** The highest value a thread may choose: the company ceiling, or This chat only when it is unreadable. */
-export const memoryCeiling = (company: CompanyMemoryRule | null | undefined): MemoryScope =>
-  company === null ? "chat" : (company?.ceiling ?? "global");
+/** The boxes a company allows a role: all four, or This chat only when its policy is unreadable. */
+export const memoryAllowed = (
+  company: CompanyMemoryRule | null | undefined,
+): ReadonlyArray<MemoryBox> =>
+  company === null ? ["chat"] : normalizeBoxes(company?.allowed ?? memoryBoxes);
 
-/** The values a person can pick: everything at or under the ceiling, without `project` when there is none. */
-export function memoryChoices(layers: Pick<MemoryLayers, "company" | "hasProject">) {
-  const ceiling = scopeRank(memoryCeiling(layers.company));
-  return memoryScopes.filter(
-    (scope) => scopeRank(scope) <= ceiling && (layers.hasProject || scope !== "project"),
-  );
+/** The boxes a person can tick: the allowed ones, without `project` when there is no project. */
+export const memoryChoices = (layers: Pick<MemoryLayers, "company" | "hasProject">) =>
+  memoryAllowed(layers.company).filter((box) => layers.hasProject || box !== "project");
+
+/**
+ * Which box wins a key held in more than one: the person's choice when it is one of them, otherwise the
+ * most specific (chat, project, workspace, personal). Differently keyed notes that disagree are a
+ * judgement for the memory models, which are not built; this covers only the same key.
+ */
+export function resolveClash(
+  held: ReadonlyArray<MemoryBox>,
+  chosen?: MemoryBox | undefined,
+): MemoryBox {
+  return chosen !== undefined && held.includes(chosen) ? chosen : normalizeBoxes(held)[0]!;
+}
+
+/** A request capped by every limit in turn: what is left, and what was dropped. */
+export function capMemoryBoxes(
+  requested: ReadonlyArray<MemoryBox>,
+  ...limits: ReadonlyArray<ReadonlyArray<MemoryBox>>
+) {
+  const asked = normalizeBoxes(requested);
+  const boxes = asked.filter((box) => limits.every((limit) => limit.includes(box)));
+  return { boxes, dropped: asked.filter((box) => !boxes.includes(box)) };
 }
 
 /**
  * The Memory row's one resolution order: thread, then the personal default, then the company default,
- * then the built-in for the role, all capped by the company ceiling (This chat only when the policy is
- * unreadable). After the cap, `project` in a chat with no project falls back to This chat only.
+ * then the built-in for the role, all capped by the company's allowed boxes (This chat only when the
+ * policy is unreadable). After the cap, `project` in a chat with no project is dropped.
  */
-export function resolveMemoryScope(layers: MemoryLayers): {
-  value: MemoryScope;
+export function resolveMemoryBoxes(layers: MemoryLayers): {
+  boxes: MemoryBox[];
   source: MemorySource;
 } {
-  const pick: { value: MemoryScope; source: MemorySource } =
+  const pick: { boxes: ReadonlyArray<MemoryBox>; source: MemorySource } =
     layers.thread !== undefined
-      ? { value: layers.thread, source: "thread" }
+      ? { boxes: layers.thread, source: "thread" }
       : layers.takesDefaults && layers.personal !== undefined
-        ? { value: layers.personal, source: "personal" }
+        ? { boxes: layers.personal, source: "personal" }
         : layers.takesDefaults && layers.company?.default !== undefined
-          ? { value: layers.company.default, source: "company" }
-          : { value: builtinMemoryScope[layers.role], source: "builtin" };
-  // Ceiling first, then availability: a ceiling of `project` must not hand a chat with no project
-  // the project value it cannot have.
-  const ceiling = memoryCeiling(layers.company);
-  const capped: { value: MemoryScope; source: MemorySource } =
-    scopeRank(pick.value) > scopeRank(ceiling)
-      ? { value: ceiling, source: layers.company === null ? "unavailable" : "lock" }
-      : pick;
-  return capped.value === "project" && !layers.hasProject ? { ...capped, value: "chat" } : capped;
+          ? { boxes: layers.company.default, source: "company" }
+          : { boxes: builtinMemoryBoxes[layers.role], source: "builtin" };
+  const { boxes, dropped } = capMemoryBoxes(pick.boxes, memoryAllowed(layers.company));
+  const source: MemorySource =
+    dropped.length > 0 ? (layers.company === null ? "unavailable" : "lock") : pick.source;
+  // Availability comes after the cap: a chat with no project cannot have the project box.
+  return { boxes: boxes.filter((box) => layers.hasProject || box !== "project"), source };
 }
 
 /** A thread's Memory row, or one role's default in Settings → Banneret. */
 export const MemorySetting = Schema.Struct({
   role: MemoryRole,
-  value: MemoryScope,
+  boxes: MemoryBoxes,
   source: MemorySource,
-  choices: Schema.Array(MemoryScope),
-  /** The company ceiling when it is below `global`. */
-  ceiling: Schema.optionalKey(MemoryScope),
-  /** The value without this level's setting; present while this level sets it. */
-  resetTo: Schema.optionalKey(MemoryScope),
+  /** The boxes this row can tick. The others are shown and cannot be ticked. */
+  choices: MemoryBoxes,
+  /** The company's allowed boxes, when they are fewer than all four. */
+  allowed: Schema.optionalKey(MemoryBoxes),
+  /** The boxes without this level's setting; present while this level sets them. */
+  resetTo: Schema.optionalKey(MemoryBoxes),
 });
 export type MemorySetting = typeof MemorySetting.Type;
 
@@ -245,7 +278,10 @@ export const threadChanges = (rows: ReadonlyArray<SettingRow>) =>
 
 /** Whether this thread sets Memory to something other than what it would get without it. */
 export const memoryChanged = (state: Pick<BanneretSettingsState, "memory">) =>
-  state.memory?.some((row) => row.source === "thread" && row.resetTo !== row.value) ?? false;
+  state.memory?.some(
+    (row) =>
+      row.source === "thread" && (row.resetTo === undefined || !sameBoxes(row.resetTo, row.boxes)),
+  ) ?? false;
 
 const ThreadTarget = Schema.Struct({
   threadId: ThreadId,
@@ -275,12 +311,12 @@ export const banneretSettingsRpcs = [
     /**
      * `id` is a row id, or `group:<id>` for a thread's tool source. `value` null resets the row;
      * on a group, `off` turns the source off and null turns it back on. `memory` (a thread) and
-     * `memory:<role>` (a personal default) take a Memory value.
+     * `memory:<role>` (a personal default) take the ticked boxes.
      */
     payload: Schema.Struct({
       target: Schema.NullOr(ThreadTarget),
       id: Schema.String,
-      value: Schema.NullOr(Schema.Union([ToolSettingValue, MemoryScope])),
+      value: Schema.NullOr(Schema.Union([ToolSettingValue, MemoryBoxes])),
     }),
     success: BanneretSettingsState,
     error: Schema.Union([EnvironmentAuthorizationError, BanneretSettingsError]),

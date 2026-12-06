@@ -1031,28 +1031,32 @@ describe("capabilities", () => {
       {
         workflow: {
           featureLocks: {},
-          memoryPolicy: { ordinary: { ceiling: "chat" } },
+          memoryPolicy: { ordinary: { allowed: ["chat"] } },
         },
       },
       async () => {
         const device = await enrol();
         const path = "/relay/v1/capabilities";
         expect((await call(device, "GET", path)).body).toMatchObject({
-          workflow: { memoryPolicy: { ordinary: { ceiling: "chat" } } },
+          workflow: { memoryPolicy: { ordinary: { allowed: ["chat"] } } },
         });
         await expect(
           client.control("/capabilities/feature-locks", {
             featureLocks: {},
-            memoryPolicy: { ordinary: { ceiling: "everything" } },
+            memoryPolicy: { ordinary: { allowed: ["everything"] } },
           }),
         ).rejects.toThrow("Invalid feature lock configuration");
         await client.control("/capabilities/feature-locks", {
           featureLocks: {},
-          memoryPolicy: { projectOrchestrator: { default: "project", ceiling: "project" } },
+          memoryPolicy: {
+            projectOrchestrator: { default: ["chat", "project"], allowed: ["chat", "project"] },
+          },
         });
         expect((await call(device, "GET", path)).body).toMatchObject({
           workflow: {
-            memoryPolicy: { projectOrchestrator: { default: "project", ceiling: "project" } },
+            memoryPolicy: {
+              projectOrchestrator: { default: ["chat", "project"], allowed: ["chat", "project"] },
+            },
           },
         });
         await client.control("/capabilities/feature-locks", { featureLocks: {} });

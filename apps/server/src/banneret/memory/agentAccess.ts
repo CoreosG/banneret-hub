@@ -1,34 +1,79 @@
-// Banneret Hub: memory as a thread's agent sees it, under the thread's Memory value
-// (docs/hub/map/memory.md#memory-scope). Every model-facing read goes through here; the person's own
+// Banneret Hub: memory as a thread's agent sees it, under the thread's boxes
+// (docs/hub/map/memory.md#memory-boxes). Every model-facing read goes through here; the person's own
 // screens use `memoryAccess` and see everything.
-import type { EnvironmentId, MemoryRole, MemoryScope, ThreadId } from "@t3tools/contracts";
+import {
+  noteBoxes,
+  type EnvironmentId,
+  type MemoryBox,
+  type MemoryRole,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { threadMemoryScope } from "../plugins/threadSettings.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
+import { claimedBoxes } from "./memoryGrant.ts";
 import { hubServes, memoryAccess, unavailable } from "./access.ts";
 import type { NoteScope, NoteStore } from "./store.ts";
 
-/** Off when the workspace does not serve the Hub's memory: no notes and no chat memory. */
-export const agentMemoryScope = Effect.fn("BanneretMemory.agentScope")(function* (
+/** No boxes when the workspace does not serve the Hub's memory: no notes and no chat memory. */
+export const agentMemoryBoxes = Effect.fn("BanneretMemory.agentBoxes")(function* (
   thread: ThreadId,
   environment: EnvironmentId,
 ) {
   if (!(yield* hubServes(thread, environment, "memory")))
-    return { value: "off" as MemoryScope, role: "ordinary" as MemoryRole };
-  return yield* threadMemoryScope(thread, environment);
+    return { boxes: [] as ReadonlyArray<MemoryBox>, role: "ordinary" as MemoryRole };
+  const resolved = yield* threadMemoryBoxes(thread, environment);
+  // A creation call in flight may still owe this new thread its boxes; until then it reads nothing.
+  const claimed = yield* claimedBoxes(thread, environment).pipe(Effect.orElseSucceed(() => []));
+  const boxes = claimed ?? resolved.boxes;
+  // A turn the company relay started (an ask, an answer, a message from someone else) never reads
+  // the person's own Personal notes, whatever the thread ticks.
+  return {
+    boxes: (yield* relayTurn(thread)) ? boxes.filter((box) => box !== "personal") : boxes,
+    role: resolved.role,
+  };
 });
 
-export const notesFor = (value: MemoryScope): NoteScope | undefined =>
-  value === "project" || value === "global" ? value : undefined;
+/** Message ids the company relay starts a turn with: chat messages and answers to an ask. */
+export const relayMessageId = (messageId: string | undefined) =>
+  messageId !== undefined && /^(chat-|agent-ask:)/.test(messageId);
 
-/** `open` reads only the notes the thread's Memory value allows, and fails when it allows none. */
+/** Whether the thread's running turn was started by the company relay. */
+const relayTurn = Effect.fn("BanneretMemory.relayTurn")(
+  function* (thread: ThreadId) {
+    const threads = yield* ThreadManagementService;
+    const active = (yield* threads.getThreadShell(thread))?.activeRunId;
+    if (!active) return false;
+    const run = (yield* threads.getThreadRecords(thread, ["runs"], { runIds: [active] })).runs[0];
+    return relayMessageId(run?.userMessageId);
+  },
+  Effect.orElseSucceed(() => false),
+);
+
+/** Which layers of the workspace's store these boxes read; undefined when neither is ticked. */
+export const notesFor = (boxes: ReadonlyArray<MemoryBox>): NoteScope | undefined =>
+  boxes.includes("project") || boxes.includes("workspace")
+    ? { project: boxes.includes("project"), workspace: boxes.includes("workspace") }
+    : undefined;
+
+/** Whether any note box is ticked: the memory tools, the index and note proposals need one. */
+export const readsNotes = (boxes: ReadonlyArray<MemoryBox>) => noteBoxes(boxes).length > 0;
+
+/**
+ * `open` reads only the workspace-store layers the thread's boxes allow, and fails when it allows
+ * none; `openPersonal` does the same for the Personal store.
+ */
 export const agentAccess = Effect.fn("BanneretMemory.agentAccess")(function* (
   thread: ThreadId,
   environment: EnvironmentId,
 ) {
   const access = yield* memoryAccess(thread, environment);
-  const { value, role } = yield* agentMemoryScope(thread, environment);
-  const notes = notesFor(value);
+  const { boxes, role } = yield* agentMemoryBoxes(thread, environment);
+  const notes = notesFor(boxes);
+  const personal = boxes.includes("personal");
   const open = <T>(run: (store: NoteStore) => T, mode?: "watcher") =>
     notes ? access.open(run, mode, notes) : Effect.fail(unavailable());
-  return { ...access, scope: value, role, notes, open };
+  const openPersonal = <T>(run: (store: NoteStore) => T, mode?: "watcher") =>
+    personal ? access.openPersonal(run, mode) : Effect.fail(unavailable());
+  return { ...access, boxes, role, notes, personal, open, openPersonal };
 });

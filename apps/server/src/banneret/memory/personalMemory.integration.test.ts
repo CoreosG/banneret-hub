@@ -53,6 +53,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AgentMcp from "../agents/mcp.ts";
 import * as Features from "../Features.ts";
 import { LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
+import { saveThreadMemory } from "../plugins/threadSettings.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
@@ -308,7 +309,7 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
             text: noteText,
             source: "chat",
             why: "Keep release steps readable.",
-            scope: "personal",
+            box: "workspace",
             kind: "feedback",
           }),
         ).toMatchObject({ structuredContent: { data: expect.stringContaining(key) } });
@@ -423,9 +424,10 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
       }).pipe(Effect.provide(openProfile(baseDir, relayLookup))),
     );
 
+    // The workspace's store, and the Personal store beside it.
     expect(
-      yield* fs.readDirectory(path.join(home, ".banneret", "userdata", "banneret", "memory")),
-    ).toEqual([expect.stringMatching(/^[a-f0-9]{64}\.sqlite$/)]);
+      (yield* fs.readDirectory(path.join(home, ".banneret", "userdata", "banneret", "memory"))).toSorted(),
+    ).toEqual([expect.stringMatching(/^[a-f0-9]{64}\.sqlite$/), "personal.sqlite"]);
     expect(yield* fs.exists(path.join(home, ".t3"))).toBe(false);
     expect(relayLookup).not.toHaveBeenCalled();
     expect(model).toHaveBeenCalledTimes(1);
@@ -512,6 +514,10 @@ it.effect("captures a builder's task in the background and waits for confirmatio
           ),
         ),
       ).toMatchObject({ code: "capability_denied" });
+      // Capture proposes only to a ticked note box, so an ordinary chat with none ticked captures nothing.
+      yield* capture(event);
+      expect(model).not.toHaveBeenCalled();
+      yield* saveThreadMemory(threadId, ["chat", "workspace"]);
       yield* capture(event);
       expect(model).toHaveBeenCalledOnce();
       // An ordinary chat's capture queues to the main orchestrator's review, not to the chat.

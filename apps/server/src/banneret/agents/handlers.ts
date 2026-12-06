@@ -24,8 +24,10 @@ import { skillCatalog, describeSkill } from "../skills/catalog.ts";
 import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
 import { readPointer } from "../memory/pointer.ts";
 import { agentAccess } from "../memory/agentAccess.ts";
+import { chooseProposalBox, inNoteLayer, searchLayers } from "../memory/layers.ts";
+import type { MemoryBox } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { ModelNoteScope, NoteScope, NoteStore } from "../memory/store.ts";
+import type { ModelNoteScope, NoteStore, Proposal } from "../memory/store.ts";
 import { modelOutput } from "../memory/modelOutput.ts";
 // Banneret Hub: the agent toolkit's handlers. Every call first finds the company the calling thread works for;
 // a thread outside one is refused before anything is asked of a relay or a tracker. Lease calls run through
@@ -386,16 +388,33 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.provideContext(memoryContext));
     return { data: result.serialized };
   });
+  /** Runs `run` in the note layer that holds `key`, project and workspace before Personal. */
   const memory = Effect.fn("BanneretMemory.invoke")(function* <T>(
+    key: string,
     run: (store: NoteStore, scope: ModelNoteScope) => T,
   ) {
-    return yield* memoryModel((access, scope) => access.open((store) => run(store, scope)));
+    return yield* memoryModel((access, scope) =>
+      inNoteLayer(access, key, (store) => run(store, scope)),
+    );
   });
   const requireNote = (store: NoteStore, key: string, scope: ModelNoteScope) => {
     const note = store.modelNote(key, scope);
     if (!note) throw unavailable();
     return note;
   };
+  /** The one ticked note box a proposal goes to, or why it cannot. */
+  const proposalBox = Effect.fn("BanneretMemory.proposalBox")(function* (
+    boxes: ReadonlyArray<MemoryBox>,
+    asked: "project" | "workspace" | "personal" | undefined,
+  ) {
+    const chosen = chooseProposalBox(boxes, asked);
+    return "box" in chosen ? chosen.box : yield* invalid(chosen.refused);
+  });
+  const proposeInBox = <T>(
+    access: Effect.Success<ReturnType<typeof agentAccess>>,
+    target: Proposal["scope"],
+    run: (store: NoteStore) => T,
+  ) => (target === "personal" ? access.openPersonal(run) : access.open(run));
   const proposalOrigin = Effect.fn("BanneretMemory.proposalOrigin")(function* (threadId: ThreadId) {
     const shell = yield* (yield* ThreadManagementService)
       .getThreadShell(threadId)
@@ -421,7 +440,7 @@ const make = Effect.gen(function* () {
     ),
     banneret_skills_get: McpToolAccess.readsAsCaller(({ name }) =>
       Effect.gen(function* () {
-        const { skills, open, thread } = yield* catalog;
+        const { skills, open, openPersonal, thread } = yield* catalog;
         const skill = skills.get(name);
         if (!skill)
           return yield* new OrchestratorMcpFailure({
@@ -429,26 +448,26 @@ const make = Effect.gen(function* () {
             message: "Unknown skill.",
           });
         const key = skill.key;
-        if (key) yield* open((s) => s.use(key, thread));
+        if (key)
+          yield* skill.layer === "personal"
+            ? openPersonal((s) => s.use(key, thread))
+            : open((s) => s.use(key, thread));
         return { ...describeSkill(skill), text: skill.text };
       }),
     ),
-    banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, why }) =>
+    banneret_skills_propose: McpToolAccess.actsAsCaller(({ text, why, box }) =>
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         yield* catalog;
         const origin = yield* proposalOrigin(thread);
-        // A skill proposal is a note, so the thread's Memory value decides whether and where it goes.
+        // A skill proposal is a note, so the thread's boxes decide whether and where it goes.
         const caller = yield* McpInvocationContext.McpInvocationContext;
         const access = yield* agentAccess(thread, caller.environmentId).pipe(
           Effect.provideContext(memoryContext),
         );
-        if (!access.notes) return yield* unavailable();
-        const key = yield* access.open((s) =>
-          String(
-            s.proposeSkill(text, access.notes === "global" ? "personal" : "project", why, origin)
-              .key,
-          ),
+        const target = yield* proposalBox(access.boxes, box);
+        const key = yield* proposeInBox(access, target, (s) =>
+          String(s.proposeSkill(text, target, why, origin).key),
         );
         return { key, status: "proposed" as const };
       }),
@@ -533,7 +552,7 @@ const make = Effect.gen(function* () {
     banneret_memory_read: McpToolAccess.readsAsCaller(({ key }) =>
       memoryModel((access, scope) =>
         Effect.gen(function* () {
-          const note = yield* access.open((store) => requireNote(store, key, scope));
+          const note = yield* inNoteLayer(access, key, (store) => requireNote(store, key, scope));
           if (!note.file || !["confirmed", "trusted", "pinned"].includes(String(note.trust)))
             return note;
           if (!access.root) return yield* unavailable();
@@ -543,7 +562,9 @@ const make = Effect.gen(function* () {
             try: () => readPointer(access.root!, note.file!, scan, platform),
             catch: () => unavailable(),
           });
-          const current = yield* access.open((store) => requireNote(store, key, scope));
+          const current = yield* inNoteLayer(access, key, (store) =>
+            requireNote(store, key, scope),
+          );
           if (
             current.file !== note.file ||
             !["confirmed", "trusted", "pinned"].includes(String(current.trust))
@@ -554,10 +575,10 @@ const make = Effect.gen(function* () {
       ),
     ),
     banneret_memory_search: McpToolAccess.readsAsCaller(({ query }) =>
-      memory((s, scope) => s.search(query, scope)),
+      memoryModel((access, scope) => searchLayers(access, query, scope)),
     ),
     banneret_memory_use: McpToolAccess.actsAsCaller(({ key }) =>
-      memory((s, scope) => {
+      memory(key, (s, scope) => {
         requireNote(s, key, scope);
         s.use(key, scope.thread!);
         return requireNote(s, key, scope);
@@ -567,14 +588,20 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         const origin = yield* proposalOrigin(thread);
-        // The thread's Memory value decides where a proposal goes, not the agent.
-        const forced = (notes: NoteScope | undefined) =>
-          notes === "global" ? ("personal" as const) : ("project" as const);
-        if (!input.raisedAgain)
+        // The agent names one ticked box; the Hub refuses any other and says why.
+        const { box, raisedAgain, ...note } = input;
+        if (!raisedAgain)
           return yield* memoryModel((access) =>
-            access.open((s) => ({
-              key: s.propose({ ...input, scope: forced(access.notes), origin }).key,
-            })),
+            Effect.gen(function* () {
+              const target = yield* proposalBox(access.boxes, box);
+              if (target === "personal" && note.file)
+                return yield* invalid(
+                  "A Personal note applies in every workspace, so it cannot point to a project file.",
+                );
+              return yield* proposeInBox(access, target, (s) => ({
+                key: s.propose({ ...note, scope: target, origin }).key,
+              }));
+            }),
           );
         const records = yield* (yield* ThreadManagementService)
           .getThreadRecords(thread, ["messages"], { messageRoles: ["user"] })
@@ -593,14 +620,17 @@ const make = Effect.gen(function* () {
         if (!evidence.some((row) => row.sentence === input.source))
           return yield* invalid("Quote the exact instruction sentence from your person's message.");
         return yield* memoryModel((access) =>
-          access.open((store) =>
-            evidence.map((row) => store.correction(row, input.key, forced(access.notes))),
-          ),
+          Effect.gen(function* () {
+            const target = yield* proposalBox(access.boxes, box);
+            return yield* proposeInBox(access, target, (store) =>
+              evidence.map((row) => store.correction(row, input.key, target)),
+            );
+          }),
         );
       }),
     ),
     banneret_memory_flag: McpToolAccess.actsAsCaller(({ key, reason }) =>
-      memory((s, scope) => {
+      memory(key, (s, scope) => {
         requireNote(s, key, scope);
         s.flag(key, reason, scope.thread);
         return requireNote(s, key, scope);

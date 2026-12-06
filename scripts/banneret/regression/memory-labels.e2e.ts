@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Turns Banneret memory on in the scenario home.
-// The Memory setting each kind of thread starts with: an ordinary chat remembers "This chat
-// only" and its agent gets no memory tools; a project orchestrator adds the project; the main
-// orchestrator adds everything (global).
+// The memory boxes each kind of thread starts with: an ordinary chat ticks This chat only and its agent
+// gets no memory tools; a project orchestrator ticks This chat, Project and Personal; the main
+// orchestrator ticks This chat, Workspace and Personal.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -17,7 +17,7 @@ const memoryTools = (tools: ReadonlyArray<{ readonly name: string }>) =>
   tools.filter((tool) => tool.name.startsWith("banneret_memory_")).map((tool) => tool.name);
 
 test(
-  "Memory starts as This chat only, + project or + global by thread kind",
+  "Memory starts with the boxes of the thread kind: chat, project orchestrator, main",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("memory-labels");
@@ -52,30 +52,37 @@ test(
         await screen.getByRole("menuitem", "Orchestrator").tap();
         await screen.getByRole("menuitem", role).tap();
       };
+      /** The boxes the Memory section shows ticked, as a comma list, once its checkboxes are visible. */
       const memoryValue = async () => {
         const chip = browser.locator("[data-banneret-chip]");
         await chip.tap();
         const menu = browser.locator("[data-banneret-settings]");
         await menu.getByRole("toolbar", "Sections").getByRole("button", "Memory").tap();
-        const checked = browser.locator(
-          '[data-banneret-settings] [role=radiogroup][aria-label="Memory"] [aria-checked=true]',
+        await expect(
+          browser
+            .locator('[data-banneret-section="memory"] [role=checkbox][aria-checked=true]')
+            .first(),
+        ).toBeVisible();
+        const boxes = await browser.evaluate(
+          () =>
+            document
+              .querySelector('[data-banneret-section="memory"]')
+              ?.getAttribute("data-memory-value") ?? "",
         );
-        await expect(checked).toBeVisible();
-        const label = (await checked.textContent()) ?? "";
         await browser.keyboard.press("Escape");
-        return label;
+        return boxes;
       };
 
       await t3.open(chat);
-      expect(await memoryValue()).toMatch(/^This chat only/);
+      expect(await memoryValue()).toBe("chat");
 
       await t3.open(projectLead);
       await designate("Project lead", "Use as this project's orchestrator");
-      await expect.poll(memoryValue).toMatch(/^This chat \+ project/);
+      await expect.poll(memoryValue).toBe("chat,project,personal");
 
       await t3.open(main);
       await designate("Main lead", "Make my main orchestrator for Personal");
-      await expect.poll(memoryValue).toMatch(/^This chat \+ global/);
+      await expect.poll(memoryValue).toBe("chat,workspace,personal");
       // The listing is real: the main orchestrator is offered the memory tools the chat was not.
       await agent.clear();
       await sendMessage(main.threadId, "List tools");

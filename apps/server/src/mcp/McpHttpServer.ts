@@ -1464,7 +1464,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
               handle: Agents.holdWrite(options),
               tool: new McpSchema.Tool({
                 ...options.tool,
-                inputSchema: advertisedJsonSchema(tool),
+                inputSchema: Agents.advertiseMemoryOption(tool.name, advertisedJsonSchema(tool)),
               }),
             },
       );

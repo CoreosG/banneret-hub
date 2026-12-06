@@ -50,7 +50,7 @@ export function reminderStore(
     conflicts(): MemoryContradiction[] {
       return db
         .prepare(
-          "select id,a,b from contradictions where thread=? and project=? and resolved=0 order by rowid desc",
+          "select id,a,b from contradictions where thread=? and project=? and resolved=0 and event<>'layers' order by rowid desc",
         )
         .all(thread, project)
         .map((r) => ({ id: String(r.id), a: JSON.parse(String(r.a)), b: JSON.parse(String(r.b)) }));

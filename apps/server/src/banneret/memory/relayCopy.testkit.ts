@@ -77,7 +77,7 @@ export function machine(dir: string, name: string, call: RelayCopyCall) {
     /** Add a confirmed personal note. */
     add: (key: string, text: string) =>
       open((s) => {
-        s.propose({ scope: "personal", key, text, kind: "user", source: "person" });
+        s.propose({ scope: "workspace", key, text, kind: "user", source: "person" });
         const note = s.list(false).find((n) => n.key === key)!;
         s.review(key, note.version, { kind: "confirm" });
       }),
@@ -98,7 +98,7 @@ export function machine(dir: string, name: string, call: RelayCopyCall) {
       open((s) =>
         s
           .list(false)
-          .filter((n) => n.scope === "personal")
+          .filter((n) => n.scope === "workspace")
           .map(({ key, text, trust, alternative, alternativeSource }) => ({
             key,
             text,

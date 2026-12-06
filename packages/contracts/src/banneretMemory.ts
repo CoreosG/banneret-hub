@@ -39,6 +39,8 @@ const conflictSource = Schema.Struct({
   version: Schema.optional(Schema.String),
   text: Schema.String,
   source: Schema.String,
+  /** The box the note is in, for a key held in two boxes. */
+  layer: Schema.optional(Schema.Literals(["project", "workspace", "personal"])),
 });
 const contradiction = Schema.Struct({
   id: Schema.String,
@@ -372,6 +374,8 @@ export const MEMORY_RPCS = [
             ),
           }),
         ),
+        /** Keys held in two boxes: the thread follows the more specific one until the person chooses. */
+        layerConflicts: Schema.optional(Schema.Array(contradiction)),
         main: Schema.optional(Schema.Boolean),
         cardsOnly: Schema.optional(Schema.Boolean),
         total: Schema.Int,

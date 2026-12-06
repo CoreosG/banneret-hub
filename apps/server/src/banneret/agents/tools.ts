@@ -30,6 +30,11 @@ const dependencies = [
 ];
 
 const failure = Schema.Union([OrchestratorMcpFailure, TaskLeaseError]);
+/** The note box a proposal goes to: it must be ticked for the chat. One ticked box is used when omitted. */
+const ProposalBox = Schema.Literals(["project", "workspace", "personal"]).annotate({
+  description:
+    "Where the note applies: project, workspace, or personal (all the person's workspaces). Must be ticked for this chat; with one note box ticked it is used.",
+});
 
 const TaskId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)).annotate({
   description: "The task id from banneret_board.",
@@ -537,11 +542,11 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_skills_propose", {
       ...poolOptions,
       description:
-        "First read how-to-write-a-skill with banneret_skills_get. Propose a complete SKILL.md for its owner to approve in chat. Use project for private project procedures. Shared repository skills go through repository review.",
+        "First read how-to-write-a-skill with banneret_skills_get. Propose a complete SKILL.md for its owner to approve in chat. Name the box with `box`. Shared repository skills go through repository review.",
       parameters: Schema.Struct({
         text: bounded(4096),
         why: bounded(512),
-        scope: Schema.Literals(["personal", "project"]),
+        box: Schema.optional(ProposalBox),
       }),
       success: Schema.Struct({ key: Schema.String, status: Schema.Literal("proposed") }),
     }),
@@ -594,7 +599,7 @@ export const AgentToolkit = Toolkit.make(
         raisedAgain: Schema.optional(Schema.Boolean),
         why: bounded(512),
         kind: Schema.Literals(["user", "feedback", "project", "reference"]),
-        scope: Schema.Literals(["personal", "project"]),
+        box: Schema.optional(ProposalBox),
         pathGlobs: Schema.optional(Schema.Array(bounded(256)).check(Schema.isMaxLength(16))),
         providers: Schema.optional(Schema.Array(bounded(96)).check(Schema.isMaxLength(16))),
         file: Schema.optional(bounded(512)),

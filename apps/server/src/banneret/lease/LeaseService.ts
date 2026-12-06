@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
-import { agentAccess } from "../memory/agentAccess.ts";
+import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
+import { layeredIndex } from "../memory/layers.ts";
+import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
+import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
 import { makePauseStore } from "../PauseStore.ts";
 import { featureEnabled } from "../Features.ts";
@@ -1570,13 +1573,32 @@ export const rpcHandlers = {
       threadId,
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
-    return yield* access.open((store) => {
+    // Personal proposals wait in the Personal store, so their confirmation runs there. A group
+    // never mixes the two stores, and an undo goes to the store that holds the confirmation.
+    const own = access.orchestrator
+      ? yield* access.openPersonal(
+          (store) =>
+            "confirmationId" in input
+              ? store.hasUndo(threadId, input.confirmationId)
+              : input.notes.map((note) => store.has(note.key)),
+          undefined,
+          false,
+        )
+      : false;
+    const personal = Array.isArray(own) ? own.every(Boolean) : own;
+    if (Array.isArray(own) && !personal && own.some(Boolean))
+      return yield* new TaskLeaseError({
+        reason: "unavailable",
+        detail: "Confirm Personal notes on their own.",
+      });
+    const confirm = (store: NoteStore) => {
       if ("confirmationId" in input) {
         store.undoProposals(threadId, input.confirmationId);
         return null;
       }
       return store.confirmProposals(threadId, access.orchestrator, access.main, input.notes);
-    });
+    };
+    return yield* personal ? access.openPersonal(confirm, undefined, false) : access.open(confirm);
   }, Effect.mapError(memoryRpcError)),
   "memory.importFile": Effect.fn("BanneretMemory.importFile")(function* ({
     threadId,
@@ -1590,7 +1612,19 @@ export const rpcHandlers = {
     batch: string;
   }) {
     const access = yield* reviewAccess(threadId);
-    return yield* access.open((s) => s.importFile(name, content, batch));
+    // Each store takes only its own layers, so a note marked personal goes to the Personal store and
+    // never into the workspace's.
+    const shared = yield* access.open((s) => s.importFile(name, content, batch));
+    const own = yield* access.openPersonal(
+      (s) => s.importFile(name, content, batch, undefined, (scope) => scope === "personal"),
+      undefined,
+      false,
+    );
+    return {
+      proposed: shared.proposed + own.proposed,
+      skipped: shared.skipped + own.skipped,
+      reason: shared.reason || own.reason,
+    };
   }, Effect.mapError(memoryRpcError)),
   "memory.exportFiles": Effect.fn("BanneretMemory.exportFiles")(function* ({
     threadId,
@@ -1627,7 +1661,14 @@ export const rpcHandlers = {
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
     const timelineThread = forTimeline ? threadId : undefined;
-    return yield* access.open((s) => {
+    const own = access.orchestrator
+      ? yield* access.openPersonal(
+          (s) => s.list(pendingOnly, access.main, timelineThread),
+          undefined,
+          false,
+        )
+      : [];
+    const shared = yield* access.open((s) => {
       if (access.orchestrator) return s.list(pendingOnly, access.main, timelineThread);
       const pending = s.correctionKeys(threadId);
       const local = s.correctionKeys(threadId, false);
@@ -1642,6 +1683,7 @@ export const rpcHandlers = {
               !["disputed", "proposed"].includes(note.trust)),
         );
     });
+    return [...shared, ...own];
   }, Effect.mapError(memoryRpcError)),
   "memory.review": Effect.fn("BanneretMemory.review")(function* ({
     threadId,
@@ -1653,9 +1695,15 @@ export const rpcHandlers = {
       threadId,
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
-    return yield* access.open((s) =>
-      s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main),
-    );
+    const review = (s: NoteStore) =>
+      s.reviewInChat(key, version, action, threadId, access.orchestrator, access.main);
+    // A key the workspace store does not hold may be a Personal note, which only its owner's
+    // orchestrator reviews.
+    const mine =
+      access.orchestrator && !(yield* access.open((s) => s.has(key)))
+        ? yield* access.openPersonal((s) => s.has(key), undefined, false)
+        : false;
+    return yield* mine ? access.openPersonal(review, undefined, false) : access.open(review);
   }, Effect.mapError(memoryRpcError)),
   ...levelHandlers,
   ...pluginHandlers,
@@ -1675,17 +1723,41 @@ export const rpcHandlers = {
     const driver = records?.providerThreads.find(
       (provider) => provider.providerInstanceId === records.thread.providerInstanceId,
     )?.driver;
-    // Only notes this thread's Memory value delivers can be left out of its index.
+    // Only notes this thread's boxes deliver can be left out of its index.
     const scoped = serves ? yield* agentAccess(threadId, environmentId) : undefined;
-    const omitted = scoped?.notes
-      ? yield* scoped.open((store) => store.index({ thread: threadId, driver }).omitted, "watcher")
-      : 0;
+    const omitted =
+      scoped && readsNotes(scoped.boxes)
+        ? (yield* layeredIndex(scoped, { thread: threadId, driver }, "watcher")).omitted
+        : 0;
+    const own = access.orchestrator
+      ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
+      : undefined;
+    // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
+    // side is a local reference, so its text is read from the Personal store here and not before.
+    const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
+    const layerConflicts = yield* Effect.gen(function* () {
+      const cards = (yield* access.open((store) => store.layerConflicts(threadId))).filter((c) =>
+        [c.a, c.b].every((side) => ticked.includes(side.layer)),
+      );
+      return yield* Effect.forEach(cards, (card) =>
+        card.b.layer === "personal"
+          ? access
+              .openPersonal((s) => s.conflictSide(card.b.key), "watcher", false)
+              .pipe(Effect.map((side) => ({ ...card, b: side })))
+          : Effect.succeed(card),
+      );
+    }).pipe(Effect.orElseSucceed(() => []));
     return yield* access.open((store) => {
+      const clashes = layerConflicts.length ? { layerConflicts } : {};
       if (access.orchestrator) {
         const watcher = store.reminders(threadId);
+        const counts = store.counts(access.main);
         return {
-          ...store.counts(access.main),
+          total: counts.total + (own?.total ?? 0),
+          proposed: counts.proposed + (own?.proposed ?? 0),
+          disputed: counts.disputed + (own?.disputed ?? 0),
           ...(serves ? { omitted } : {}),
+          ...clashes,
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1699,8 +1771,11 @@ export const rpcHandlers = {
         };
       }
       const proposed = store.correctionKeys(threadId).size;
-      return proposed || omitted || store.correctionKeys(threadId, false).size
-        ? { cardsOnly: true, total: proposed, proposed, disputed: 0, omitted }
+      return proposed ||
+        omitted ||
+        layerConflicts.length ||
+        store.correctionKeys(threadId, false).size
+        ? { cardsOnly: true, total: proposed, proposed, disputed: 0, omitted, ...clashes }
         : null;
     });
   }, Effect.mapError(memoryRpcError)),

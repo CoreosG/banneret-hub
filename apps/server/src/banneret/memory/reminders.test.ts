@@ -55,7 +55,7 @@ it("caps a turn, debounces until another violation, and records acknowledgement 
       key: "style",
       text: "Use tabs.",
       source: "Person",
-      scope: "personal",
+      scope: "workspace",
       kind: "feedback",
     });
     const proposal = s.list(true)[0]!;

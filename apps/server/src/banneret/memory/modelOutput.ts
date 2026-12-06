@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { sameBoxes, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { hubServes, unavailable } from "./access.ts";
@@ -8,7 +8,7 @@ import { safeMemoryPayload } from "./files.ts";
 type Access = Effect.Success<ReturnType<typeof agentAccess>>;
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-/** Model-facing memory output: rendered under the thread's Memory value and checked again after. */
+/** Model-facing memory output: rendered under the thread's boxes and checked again after. */
 export const modelOutput = Effect.fn("BanneretMemory.modelOutput")(function* <A, E, R>(
   thread: ThreadId,
   environment: EnvironmentId,
@@ -22,7 +22,7 @@ export const modelOutput = Effect.fn("BanneretMemory.modelOutput")(function* <A,
     current.storeId !== access.storeId ||
     current.root !== access.root ||
     current.providerInstanceId !== access.providerInstanceId ||
-    current.scope !== access.scope ||
+    !sameBoxes(current.boxes, access.boxes) ||
     !(yield* hubServes(thread, environment, "memory"))
   )
     return yield* unavailable();

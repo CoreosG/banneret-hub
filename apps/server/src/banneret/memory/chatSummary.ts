@@ -25,7 +25,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { forgetThreadMemorySetting } from "../plugins/threadSettings.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { memoryAccess } from "./access.ts";
-import { agentMemoryScope } from "./agentAccess.ts";
+import { agentMemoryBoxes } from "./agentAccess.ts";
 import { mayCaptureWithProvider } from "./captureSettings.ts";
 import {
   chatMemory,
@@ -74,11 +74,11 @@ export const setupChatMemory = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig;
   const chats = chatMemory(yield* chatMemoryDir);
 
-  /** Guest-shared, linked, archived and deleted threads, and Off, get no chat memory. */
+  /** Guest-shared, linked, archived and deleted threads, and threads without This chat ticked, get no chat memory. */
   const eligible = Effect.fn("BanneretChatMemory.eligible")(
     function* (thread: ThreadId) {
-      const { value } = yield* agentMemoryScope(thread, environment);
-      if (value === "off") return null;
+      const { boxes } = yield* agentMemoryBoxes(thread, environment);
+      if (!boxes.includes("chat")) return null;
       return yield* memoryAccess(thread, environment);
     },
     Effect.catchCause(() => Effect.succeed(null)),

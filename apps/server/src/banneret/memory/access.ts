@@ -37,6 +37,9 @@ const storeName = (workspace: string | null, login: string | null) =>
     .update(JSON.stringify([workspace, login]))
     .digest("hex");
 
+/** The Personal store's file name: not a hash, so it can never be a workspace's store. */
+export const personalStoreName = "personal.sqlite";
+
 export const unavailable = () =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
@@ -178,6 +181,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const repo = repoCommands({
       file,
+      personalFile: path.join(dir, personalStoreName),
       now: () => clock.currentTimeMillisUnsafe(),
       scan: () => run(secretScan),
       delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
@@ -249,8 +253,44 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       },
       Effect.mapError((e) => (e._tag === "OrchestratorMcpFailure" ? e : unavailable())),
     );
+    // The Personal box is one store per machine, outside every workspace's file and never keyed by a
+    // relay login. It is opened with no copy hooks, so no relay or company copy can reach it.
+    const openPersonal = Effect.fn("BanneretMemory.openPersonal")(
+      function* <T>(run: Parameters<typeof withNotes<T>>[3], mode?: "watcher", agent = true) {
+        if (!(yield* available)) return yield* featureOff();
+        yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+        const now = yield* Clock.currentTimeMillis;
+        const scan = yield* secretScan;
+        return yield* Effect.try({
+          try: () =>
+            withNotes(
+              path.join(dir, personalStoreName),
+              "",
+              now,
+              run,
+              // A change to a Personal note schedules only the person's own Git copy, never a relay copy.
+              mode === "watcher" ? undefined : repo.schedule,
+              mode !== "watcher",
+              scan,
+              agent ? {} : undefined,
+              true,
+            ),
+          catch: (error) =>
+            isMcpFailure(error)
+              ? error
+              : new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: isMemoryFileError(error)
+                    ? error.message
+                    : "Could not complete memory operation. Check the note key.",
+                }),
+        });
+      },
+      Effect.mapError((e) => (e._tag === "OrchestratorMcpFailure" ? e : unavailable())),
+    );
     return {
       open,
+      openPersonal,
       secretScan,
       storeId: hash,
       providerInstanceId: thread.providerInstanceId,

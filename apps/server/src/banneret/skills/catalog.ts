@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { ThreadId, EnvironmentId } from "@t3tools/contracts";
+import { memoryBoxes, type ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -11,7 +11,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryAccess, unavailable } from "../memory/access.ts";
-import { agentMemoryScope, notesFor } from "../memory/agentAccess.ts";
+import { agentMemoryBoxes, notesFor } from "../memory/agentAccess.ts";
 import type { NoteScope } from "../memory/store.ts";
 import { defaultText } from "./defaults.ts";
 import { parseSkill, skillName } from "./format.ts";
@@ -84,16 +84,19 @@ const disabledSkills = Effect.fn("BanneretSkills.disabled")(function* (thread: T
 
 /**
  * The skills a thread's agent sees. A skill the thread's tool switches turn off is left out, as the
- * provider leaves out its own. Stored skill notes follow the thread's Memory value like any note
- * (docs/hub/map/memory.md#memory-scope): none under Off or This chat only. `person` is the person's
+ * provider leaves out its own. Stored skill notes follow the thread's boxes like any note
+ * (docs/hub/map/memory.md#memory-boxes): none without a note box. `person` is the person's
  * own screen, which sees the whole store.
  */
 export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
   function* (thread: ThreadId, environment: EnvironmentId, options?: { readonly person: true }) {
     const access = yield* memoryAccess(thread, environment, "skills");
-    const notes: NoteScope | "all" | undefined = options?.person
-      ? "all"
-      : notesFor((yield* agentMemoryScope(thread, environment)).value);
+    const boxes = options?.person
+      ? memoryBoxes
+      : (yield* agentMemoryBoxes(thread, environment)).boxes;
+    const notes: NoteScope | undefined = options?.person ? undefined : notesFor(boxes);
+    const readsWorkspace = options?.person || notes !== undefined;
+    const readsPersonal = boxes.includes("personal");
     // Skills owned elsewhere leave only the person's own and the checkout's.
     const registry = !(
       access.origin && (yield* (yield* BanneretRelayFeed).elsewhere(access.origin))?.skills
@@ -137,27 +140,31 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
           trust: row.trust,
           key: row.key,
         }));
-    const stored =
-      notes === undefined
-        ? []
-        : yield* access.open(listNotes, undefined, notes === "all" ? undefined : notes);
+    const stored = readsWorkspace ? yield* access.open(listNotes, undefined, notes) : [];
+    const own = readsPersonal
+      ? yield* access.openPersonal(listNotes, undefined, !options?.person)
+      : [];
+    // Later layers win: personal, workspace, the checkout's skills, then the project's notes.
     const skills = mergeSkills(
       registry ? defaults : [],
       company,
+      own,
+      stored.filter((s) => s.layer === "workspace"),
       project,
       stored.filter((s) => s.layer === "project"),
-      stored.filter((s) => s.layer === "personal"),
     );
     if (!options?.person) {
       const disabled = yield* disabledSkills(thread);
       for (const name of skills.keys()) if (isSkillDisabled(disabled, name)) skills.delete(name);
     }
-    /** Opens the store under the same scope the catalog was read with. */
+    /** Opens the workspace store under the same scope the catalog was read with. */
     const open = <T>(run: Parameters<typeof access.open<T>>[0]) =>
-      notes === undefined
-        ? Effect.fail(unavailable())
-        : access.open(run, undefined, notes === "all" ? undefined : notes);
-    return { access, skills, open };
+      readsWorkspace ? access.open(run, undefined, notes) : Effect.fail(unavailable());
+    const openPersonal = <T>(run: Parameters<typeof access.openPersonal<T>>[0]) =>
+      readsPersonal
+        ? access.openPersonal(run, undefined, !options?.person)
+        : Effect.fail(unavailable());
+    return { access, skills, open, openPersonal };
   },
   Effect.mapError(() => unavailable()),
 );
