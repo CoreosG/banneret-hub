@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { toastManager } from "../components/ui/toast";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { askDevices } from "./PairedDevices";
 
 export const UNCONFIRMED_NOTICE_KEY = "banneret.unconfirmedDevicesNotice.v1";
@@ -26,32 +26,46 @@ const markSeen = () => {
 };
 
 export function UnconfirmedDevicesNotice() {
-  const environmentId = usePrimaryEnvironmentId();
+  // The environments Settings → Access manages: the notice looks where that page does, and opens it there.
+  const { candidates } = useAccessEnvironment(null);
   const navigate = useNavigate();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine once whether any paired device waits
+  const connected = candidates
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId);
+  const key = connected.join(",");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks each machine once whether any paired device waits
   useEffect(() => {
-    if (environmentId === null || seen()) return;
+    if (key === "" || seen()) return;
     let current = true;
-    void askDevices(environmentId, { action: "list" }).then((states) => {
-      if (!current || states === null || seen()) return;
-      if (!states.devices.some((device) => device.confirmable)) return;
-      markSeen();
-      const id = toastManager.add({
-        type: "warning",
-        title: "Some paired devices aren't confirmed",
-        description: "Until you confirm them, they can't approve or change settings.",
-        actionProps: {
-          children: "Review devices",
-          onClick: () => {
-            toastManager.close(id);
-            void navigate({ to: "/settings/access", hash: "paired-devices-to-confirm" });
+    void (async () => {
+      for (const environmentId of key.split(",") as typeof connected) {
+        const states = await askDevices(environmentId, { action: "list" });
+        if (!current || seen()) return;
+        if (states === null || states.unconfirmed === 0) continue;
+        markSeen();
+        const id = toastManager.add({
+          type: "warning",
+          title: "Some paired devices aren't confirmed",
+          description: "Until you confirm them, they can't approve or change settings.",
+          actionProps: {
+            children: "Review devices",
+            onClick: () => {
+              toastManager.close(id);
+              void navigate({
+                to: "/settings/access",
+                // Every axis is named, so the settings scope kept from an earlier visit cannot win.
+                search: { project: undefined, machine: environmentId, checkout: undefined },
+                hash: "paired-devices-to-confirm",
+              });
+            },
           },
-        },
-      });
-    });
+        });
+        return;
+      }
+    })();
     return () => {
       current = false;
     };
-  }, [environmentId, navigate]);
+  }, [key, navigate]);
   return null;
 }
