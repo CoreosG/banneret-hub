@@ -4,17 +4,20 @@ What Banneret Hub adds to a thread's menu, beyond T3's own items.
 
 ## Move a thread
 
-Open the thread menu and choose **Move to…**, then pick a workspace or project on the same machine. The
-confirmation names any orchestrator roles the thread will lose. Other machines appear with **Different machine**.
-When the list is long, search by workspace, project, folder, or machine.
+Open the thread menu and choose **Move to…**, press Ctrl+Alt+M (⌘⌥M on a Mac), or pick **Move thread to…** in
+the command palette. One searchable list shows every workspace and project on the thread's machine. Type to filter,
+use the arrow keys, and press Enter: the thread moves at once, and the toast's **Undo** moves it back. A row says
+when the move makes a copy or ends an orchestrator role, and a workspace or project the thread cannot move to says
+why.
 
-A workspace move keeps the thread's history and working folder. The thread appears under **No project** in
-the destination if it started without a project, including one from T3 Code's or an earlier install's No project
-folder, which it keeps. Otherwise it appears in the destination's project for that
+A move on the same machine never changes the folder a thread works in, so the agent's own memory of that
+folder carries over. Moving into **No project** keeps the thread's folder, including one from T3 Code's or an
+earlier install's No project, and never makes a new one. A workspace move of a thread that started without a
+project lands in the destination's **No project**; otherwise it appears in the destination's project for that
 folder. If the folder already belongs to a different workspace, move the project to change its workspace.
 
-When you choose a project with a different folder, **Copy into project** is offered if the thread has a worktree
-or files in its own folder. The copy starts from the conversation and the original stays where it is.
+When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
+reads **Copy here**. The copy starts from the conversation and the original stays where it is.
 
 ## Thread titles
 

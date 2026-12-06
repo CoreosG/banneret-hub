@@ -297,15 +297,44 @@ it.effect("a thread in a project moves to another project and keeps its id", () 
   );
 });
 
-it.effect("a thread moves into No project with a folder of its own", () => {
+it.effect("a thread moves into No project and keeps working where it did", () => {
   const w = world();
   return w.run(
     Effect.gen(function* () {
       yield* move({ threadId: id("in-company"), projectId: null });
       expect(w.threads.get("in-company")).toMatchObject({
         projectId: scratch,
-        worktreePath: "/scratch/2026-01-01-incompany",
+        worktreePath: "/company/app",
       });
+      expect(w.control.folders).toBe(0);
+    }),
+  );
+});
+
+it.effect("a thread that kept its project's root in No project moves on to another project", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* move({ threadId: id("in-company"), projectId: null });
+      expect((yield* plan({ threadId: id("in-company"), projectId: personal })).mode).toBe("move");
+      yield* move({ threadId: id("in-company"), projectId: personal });
+      expect(w.threads.get("in-company")).toMatchObject({ projectId: personal });
+    }),
+  );
+});
+
+it.effect("a thread with a worktree moves into No project and keeps its worktree", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const input = { threadId: id("in-worktree"), projectId: null };
+      expect((yield* plan(input)).mode).toBe("move");
+      yield* move(input);
+      expect(w.threads.get("in-worktree")).toMatchObject({
+        projectId: scratch,
+        worktreePath: "/wt/feature",
+      });
+      expect(w.control.folders).toBe(0);
     }),
   );
 });
@@ -731,13 +760,15 @@ it.effect(
   },
 );
 
-it.effect("a folder that is only like a thread's own No project folder is still a worktree", () => {
+it.effect("a folder that is only like a thread's own No project folder is kept as it is", () => {
   const w = world();
   return w.run(
     Effect.gen(function* () {
       // Another thread's folder under the No project root is not this thread's halfway state.
       folderStep(w, "in-company", "/scratch/2026-01-01-someoneelse");
-      expect((yield* plan({ threadId: id("in-company"), projectId: null })).mode).toBe("copy");
+      yield* move({ threadId: id("in-company"), projectId: null });
+      expect(w.threads.get("in-company")?.worktreePath).toBe("/scratch/2026-01-01-someoneelse");
+      expect(w.control.folders).toBe(0);
     }),
   );
 });
@@ -979,6 +1010,7 @@ const earlierWorld = (sample: (typeof earlierRoots)[number]) => {
   const landed = () => {
     expect(w.projects).toHaveLength(5);
     expect(w.threads.get("old-notes")).toMatchObject({ projectId: scratch, worktreePath: folder });
+    expect(w.control.folders).toBe(0);
     expect(w.commands).toEqual([
       expect.objectContaining({ type: "thread.project.adopt-folder", projectId: scratch, folder }),
     ]);
@@ -1000,6 +1032,44 @@ it.effect.each(earlierRoots)(
         landed();
       }),
     );
+  },
+);
+
+/** A folder in an earlier root that No project did not name for this thread, such as one renamed by hand. */
+const renamedWorld = (sample: (typeof earlierRoots)[number]) => {
+  const { w } = earlierWorld(sample);
+  const folder = `${sample.root}${sample.sep}Notes, renamed by hand`;
+  w.patch("old-notes", { worktreePath: folder });
+  const kept = () => {
+    expect(w.threads.get("old-notes")?.worktreePath).toBe(folder);
+    expect(w.control.folders).toBe(0);
+  };
+  return { w, kept };
+};
+
+it.effect.each(earlierRoots)(
+  "a thread in a folder of $name keeps that exact folder moving into No project here or elsewhere",
+  (sample) => {
+    const here = renamedWorld(sample);
+    const elsewhere = renamedWorld(sample);
+    return Effect.gen(function* () {
+      yield* here.w.run(
+        Effect.gen(function* () {
+          yield* move({ threadId: id("old-notes"), projectId: null });
+          here.kept();
+        }),
+      );
+      yield* elsewhere.w.run(
+        Effect.gen(function* () {
+          yield* Workspaces.put({ workspaces: [studio] });
+          const moving = move(destination("old-notes"), moveSession);
+          // A root the flag missed is not known as No project, so that move may be refused instead;
+          // either way the folder stays exactly as it was.
+          yield* sample.flagged ? moving : moving.pipe(Effect.ignore);
+          elsewhere.kept();
+        }),
+      );
+    });
   },
 );
 

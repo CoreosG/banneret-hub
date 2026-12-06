@@ -5,91 +5,87 @@ import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { toastManager } from "../components/ui/toast";
-import { startThreadMove, useQuestion } from "./threadMoveStore";
+import { moveThread, planThreadMove } from "./threadMoveStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
-vi.mock("../state/entities", () => ({ readThreadShell: () => ({ title: "Guild invites" }) }));
 
 const ref = { environmentId: "local" as EnvironmentId, threadId: "t1" as ThreadId };
-const target = { projectId: "p1" as ProjectId, label: "My app" };
+const target = { projectId: "p1" as ProjectId, label: "Personal · My app" };
 const answer = (value: unknown) =>
   vi.mocked(runAtomCommand).mockResolvedValueOnce(AsyncResult.success(value) as never);
+const toast = (index = 0) => vi.mocked(toastManager.add).mock.calls[index]?.[0];
 
 beforeEach(() => {
   vi.mocked(runAtomCommand).mockReset();
   vi.mocked(toastManager.add).mockReset();
-  useQuestion.setState({ question: null, busy: false });
 });
 
-it("asks before a move, and moves only when the person confirms", async () => {
-  answer({ mode: "move", endedRoles: [{ role: "main", workspace: "Company" }] });
-  await startThreadMove(ref, target);
-  const { question } = useQuestion.getState();
-  expect(question?.title).toBe('Move "Guild invites" to My app?');
-  expect(question?.lines).toContain("This thread stops being your main orchestrator for Company.");
-  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(1);
-
+it("moves at once and offers Undo, which moves the thread back the same way", async () => {
+  answer({ mode: "move", endedRoles: [] });
   answer({ threadId: "t1" });
-  await question?.buttons[0]?.run();
+  await moveThread(ref, target, {
+    undo: { projectId: "p0" as ProjectId, label: "Personal · Old" },
+  });
   expect(vi.mocked(runAtomCommand).mock.calls[1]?.[2]).toMatchObject({
     input: { threadId: "t1", projectId: "p1" },
   });
-  expect(toastManager.add).toHaveBeenCalledWith(
-    expect.objectContaining({ title: "Moved to My app" }),
-  );
+  expect(toast()).toMatchObject({ title: "Moved to Personal · My app" });
+  expect(toast()?.actionProps?.children).toBe("Undo");
+
+  answer({ mode: "move", endedRoles: [] });
+  answer({ threadId: "t1" });
+  (toast()!.actionProps as { onClick: () => void }).onClick();
+  await vi.waitFor(() => expect(toast(1)).toMatchObject({ title: "Moved to Personal · Old" }));
+  expect(vi.mocked(runAtomCommand).mock.calls[3]?.[2]).toMatchObject({
+    input: { threadId: "t1", projectId: "p0" },
+  });
+  expect(toast(1)?.actionProps).toBeUndefined();
 });
 
-it("tells the person why a thread cannot move, and asks nothing", async () => {
+it("uses a plan the picker already has instead of asking again", async () => {
+  answer({ threadId: "t1" });
+  await moveThread(ref, target, { plan: { mode: "move", endedRoles: [] } });
+  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(1);
+});
+
+it("tells the person why a thread cannot move", async () => {
   answer({ mode: "refused", reason: "Finish or stop the current turn first.", endedRoles: [] });
-  await startThreadMove(ref, target);
-  expect(useQuestion.getState().question).toBeNull();
-  expect(toastManager.add).toHaveBeenCalledWith(
-    expect.objectContaining({
-      type: "error",
-      description: "Finish or stop the current turn first.",
-    }),
-  );
+  await moveThread(ref, target);
+  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(1);
+  expect(toast()).toMatchObject({
+    type: "error",
+    description: "Finish or stop the current turn first.",
+  });
 });
 
-it("offers a copy for a thread with a folder of its own, and opens the copy from the toast", async () => {
+it("copies a thread with a folder of its own, and opens the copy from the toast", async () => {
   answer({ mode: "copy", endedRoles: [] });
-  await startThreadMove(ref, target);
-  const { question } = useQuestion.getState();
-  expect(question?.title).toBe('Copy "Guild invites" into My app?');
-  expect(question?.buttons[0]?.label).toBe("Copy into project");
   answer({ threadId: "t2" });
-  await question?.buttons[0]?.run();
-  const toast = vi.mocked(toastManager.add).mock.calls[0]?.[0];
-  expect(toast).toMatchObject({ title: "Copied into My app" });
-  expect(toast?.actionProps?.children).toBe("Open the copy");
+  await moveThread(ref, target, { undo: { projectId: null, label: "Personal · No project" } });
+  expect(toast()).toMatchObject({ title: "Copied into Personal · My app" });
+  expect(toast()?.actionProps?.children).toBe("Open the copy");
 });
 
 it("shows the server's reason when the move fails", async () => {
   answer({ mode: "move", endedRoles: [] });
-  await startThreadMove(ref, target);
   vi.mocked(runAtomCommand).mockResolvedValueOnce(
     AsyncResult.failure(Cause.fail(new Error("The project is busy."))) as never,
   );
-  await useQuestion.getState().question?.buttons[0]?.run();
-  expect(toastManager.add).toHaveBeenCalledWith(
-    expect.objectContaining({
-      title: "Could not move the thread",
-      description: "The project is busy.",
-    }),
-  );
+  await moveThread(ref, target);
+  expect(toast()).toMatchObject({
+    title: "Could not move the thread",
+    description: "The project is busy.",
+  });
 });
 
 it("uses the same explicit workspace on the plan and the move request", async () => {
   const destinationWorkspace = { environmentId: ref.environmentId, workspaceId: "studio" };
   answer({ mode: "move", endedRoles: [] });
-  await startThreadMove(ref, { projectId: null, destinationWorkspace, label: "Studio" });
-  const question = useQuestion.getState().question;
-  expect(question?.lines).toContain("It keeps its history and continues in the same folder.");
   answer({ threadId: ref.threadId });
   // No workspace reload data is needed for this fixture.
   vi.mocked(runAtomCommand).mockResolvedValueOnce(AsyncResult.success({ workspaces: [] }) as never);
-  await question?.buttons[0]?.run();
+  await moveThread(ref, { projectId: null, destinationWorkspace, label: "Studio · No project" });
   expect(
     vi
       .mocked(runAtomCommand)
@@ -101,4 +97,18 @@ it("uses the same explicit workspace on the plan and the move request", async ()
       input: { threadId: ref.threadId, projectId: null, destinationWorkspace },
     })),
   );
+});
+
+it("a quiet plan turns a failure into a refusal with its reason, and raises no toast", async () => {
+  vi.mocked(runAtomCommand).mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("Moving threads is off here."))) as never,
+  );
+  await expect(
+    planThreadMove(ref.environmentId, ref.threadId, null, undefined, true),
+  ).resolves.toEqual({
+    mode: "refused",
+    reason: "Moving threads is off here.",
+    endedRoles: [],
+  });
+  expect(toastManager.add).not.toHaveBeenCalled();
 });

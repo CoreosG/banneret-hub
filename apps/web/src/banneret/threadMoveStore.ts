@@ -1,8 +1,10 @@
-// Banneret Hub: moving a thread, and the one question dialog the move and the orchestrator
-// changes share. A question is closed, then open; its button makes it busy; it closes when the
-// button's work ends. Nothing stays open after a failure: the work reports its own toast.
+// Banneret Hub: moving a thread, and the question dialog the orchestrator changes use. A question is
+// closed, then open; its button makes it busy; it closes when the button's work ends. Nothing stays
+// open after a failure: the work reports its own toast.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
   BANNERET_THREAD_MOVE_WS_METHODS,
   type EnvironmentId,
   type ProjectId,
@@ -17,9 +19,14 @@ import { create } from "zustand";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readThreadShell } from "../state/entities";
-import { moveQuestion } from "./threadMove.logic";
-import { loadEnvironmentWorkspaces } from "./workspacesStore";
+import { paletteGone } from "./paletteGone";
+import { readProject, readProjects, readThreadShell } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
+import { readFeature } from "./featuresStore";
+import { useScratchOwners } from "./scratchOwnership";
+import { movePlaces, type MovePlace, type MoveTarget } from "./threadMove.logic";
+import { workspaceIdForThread } from "./workspaces.logic";
+import { currentWorkspaces, loadEnvironmentWorkspaces } from "./workspacesStore";
 
 const planCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:thread-move-plan",
@@ -80,33 +87,120 @@ const failure = (title: string, cause: Cause.Cause<unknown>) => {
   });
 };
 
+/** What a move would do. Quietly, a failure reads as a refusal with its reason instead of a toast. */
 export async function planThreadMove(
   environmentId: EnvironmentId,
   threadId: ScopedThreadRef["threadId"],
   projectId: ProjectId | null,
   destinationWorkspace?: ThreadMoveInput["destinationWorkspace"],
+  quiet = false,
 ): Promise<ThreadMovePlan | null> {
   const result = await runAtomCommand(appAtomRegistry, planCommand, {
     environmentId,
     input: { threadId, projectId, ...(destinationWorkspace ? { destinationWorkspace } : {}) },
   });
   if (result._tag === "Success") return result.value;
-  failure("Could not move the thread", result.cause);
-  return null;
+  if (!quiet) {
+    failure("Could not move the thread", result.cause);
+    return null;
+  }
+  const error = Cause.squash(result.cause);
+  return {
+    mode: "refused",
+    reason: error instanceof Error ? error.message : String(error),
+    endedRoles: [],
+  };
 }
 
-/** Asks, then moves the thread or copies it. A thread that cannot move is told why. */
-export async function startThreadMove(
-  ref: ScopedThreadRef,
-  target: Pick<ThreadMoveInput, "projectId" | "destinationWorkspace"> & { readonly label: string },
-) {
-  const { projectId, destinationWorkspace } = target;
-  const plan = await planThreadMove(
+/** The thread and its places, or null when this person cannot move it from here. */
+export function moveSource(ref: ScopedThreadRef) {
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return null;
+  const thread = readThreadShell(ref);
+  const project = thread
+    ? readProject({ environmentId: ref.environmentId, projectId: thread.projectId })
+    : null;
+  if (!thread || !project) return null;
+  const workspaces = currentWorkspaces();
+  const sourceWorkspace = workspaceIdForThread(
+    thread,
+    project,
+    workspaces,
+    useScratchOwners.getState().byEnvironment,
+  );
+  if (
+    sourceWorkspace === undefined ||
+    !readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")
+  )
+    return null;
+  const groups = movePlaces({
+    environmentId: ref.environmentId,
+    project,
+    sourceWorkspace,
+    projects: readProjects(),
+    workspaces,
+    enabled: (id) => readFeature(ref.environmentId, id, "threadTransfer"),
+    canCrossWorkspaces: readEnvironmentScope(ref.environmentId, AuthEnvironmentMaintainScope),
+  });
+  return { title: thread.title, project, sourceWorkspace, groups };
+}
+
+export type MoveSource = NonNullable<ReturnType<typeof moveSource>>;
+
+/** The thread the Move to… picker is open for, its places, and what the server said about them. */
+export const useMovePicker = create<{
+  ref: ScopedThreadRef | null;
+  source: MoveSource | null;
+  plans: Readonly<Record<string, ThreadMovePlan>>;
+}>(() => ({ ref: null, source: null, plans: {} }));
+let asked = new Set<string>();
+export const closeMovePicker = () => useMovePicker.setState({ ref: null, source: null, plans: {} });
+
+/** Opens the picker. It asks once per other workspace whether the whole workspace refuses the thread. */
+export async function openMovePicker(ref: ScopedThreadRef) {
+  const source = moveSource(ref);
+  if (!source) return;
+  // Opened from the command palette, the picker waits until the palette's focus return is done.
+  await paletteGone();
+  asked = new Set();
+  useMovePicker.setState({ ref, source, plans: {} });
+  for (const workspace of source.groups)
+    if (workspace.id !== source.sourceWorkspace && !workspace.reason)
+      askMovePlan(workspace.places[0]!);
+}
+
+/** Asks the server what moving to a place would do, once per place while the picker is open. */
+export function askMovePlan(place: MovePlace) {
+  const { ref } = useMovePicker.getState();
+  if (!ref || asked.has(place.key)) return;
+  const round = asked;
+  round.add(place.key);
+  void planThreadMove(
     ref.environmentId,
     ref.threadId,
-    projectId,
-    destinationWorkspace,
-  );
+    place.target.projectId,
+    place.target.destinationWorkspace,
+    true,
+  ).then((answer) => {
+    if (asked !== round) return;
+    useMovePicker.setState((state) => ({
+      plans: { ...state.plans, [place.key]: answer ?? { mode: "refused", endedRoles: [] } },
+    }));
+  });
+}
+
+/**
+ * Moves the thread, or copies it when it has a folder of its own. A move's toast offers Undo, which
+ * moves it back the same way. A thread that cannot move is told why.
+ */
+export async function moveThread(
+  ref: ScopedThreadRef,
+  target: MoveTarget & { readonly label: string },
+  options: { readonly plan?: ThreadMovePlan; readonly undo?: MoveTarget & { label: string } } = {},
+) {
+  const { projectId, destinationWorkspace } = target;
+  const plan =
+    options.plan ??
+    (await planThreadMove(ref.environmentId, ref.threadId, projectId, destinationWorkspace));
   if (!plan) return;
   if (plan.mode === "refused") {
     toastManager.add({
@@ -116,51 +210,31 @@ export async function startThreadMove(
     });
     return;
   }
-  const title = readThreadShell(ref)?.title ?? "this thread";
-  const question = moveQuestion({
-    threadTitle: title,
-    targetLabel: target.label,
-    plan,
-    keepFolder: destinationWorkspace !== undefined,
-  });
   const copying = plan.mode === "copy";
-  askQuestion({
-    title: question.title,
-    lines: question.lines,
-    buttons: [
-      {
-        label: question.confirm,
-        primary: true,
-        run: async () => {
-          const result = await runAtomCommand(
-            appAtomRegistry,
-            copying ? copyCommand : moveCommand,
-            {
-              environmentId: ref.environmentId,
-              input: {
-                threadId: ref.threadId,
-                projectId,
-                ...(destinationWorkspace ? { destinationWorkspace } : {}),
-              },
-            },
-          );
-          if (result._tag === "Failure")
-            return failure(
-              copying ? "Could not copy the thread" : "Could not move the thread",
-              result.cause,
-            );
-          if (destinationWorkspace) void loadEnvironmentWorkspaces(ref.environmentId);
-          const copy: ThreadMoveResult = result.value;
-          const opened = { environmentId: ref.environmentId, threadId: copy.threadId };
-          toastManager.add({
-            type: "success",
-            title: copying ? `Copied into ${target.label}` : `Moved to ${target.label}`,
-            ...(copying
-              ? { actionProps: { children: "Open the copy", onClick: () => openThread?.(opened) } }
-              : {}),
-          });
-        },
-      },
-    ],
+  const result = await runAtomCommand(appAtomRegistry, copying ? copyCommand : moveCommand, {
+    environmentId: ref.environmentId,
+    input: {
+      threadId: ref.threadId,
+      projectId,
+      ...(destinationWorkspace ? { destinationWorkspace } : {}),
+    },
+  });
+  if (result._tag === "Failure")
+    return failure(
+      copying ? "Could not copy the thread" : "Could not move the thread",
+      result.cause,
+    );
+  if (destinationWorkspace) void loadEnvironmentWorkspaces(ref.environmentId);
+  const copy: ThreadMoveResult = result.value;
+  const opened = { environmentId: ref.environmentId, threadId: copy.threadId };
+  const undo = options.undo;
+  toastManager.add({
+    type: "success",
+    title: copying ? `Copied into ${target.label}` : `Moved to ${target.label}`,
+    ...(copying
+      ? { actionProps: { children: "Open the copy", onClick: () => openThread?.(opened) } }
+      : undo
+        ? { actionProps: { children: "Undo", onClick: () => void moveThread(ref, undo) } }
+        : {}),
   });
 }
