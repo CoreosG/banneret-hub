@@ -15,7 +15,10 @@ test("a main typecheck failure opens one issue for that revision", async () => {
     rest: {
       search: {
         issuesAndPullRequests: async ({ q }) => {
-          assert.match(q, /repo:example\/hub is:issue in:title "Main typecheck failed at 123456789012"/);
+          assert.match(
+            q,
+            /repo:example\/hub is:issue in:title "Main typecheck failed at 123456789012"/,
+          );
           return { data: { items: issues } };
         },
       },

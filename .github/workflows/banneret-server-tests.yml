@@ -145,7 +145,6 @@ jobs:
         working-directory: apps/web
         run: vp test run --project unit src/banneret/
 
-
   report-main-typecheck:
     name: Report main typecheck failure
     needs: server-tests

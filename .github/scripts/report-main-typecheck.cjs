@@ -11,7 +11,8 @@ module.exports = async function reportMainTypecheck(github, context) {
     owner,
     repo,
     title,
-    body: `The server or contracts typecheck failed on main at \`${context.sha}\`.\n\n`
-      + `[Open the CI run](${run}) for compiler diagnostics.`,
+    body:
+      `The server or contracts typecheck failed on main at \`${context.sha}\`.\n\n` +
+      `[Open the CI run](${run}) for compiler diagnostics.`,
   });
 };
