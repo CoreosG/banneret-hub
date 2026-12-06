@@ -46,6 +46,7 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { BackgroundServiceRow, PeerGrants, ownsBackend } from "../../banneret/BackgroundServiceRow";
+import { PairedDevices } from "../../banneret/PairedDevices";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1794,6 +1795,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         </SettingsSection>
       )}
+      <PairedDevices environmentId={accessEnvironmentId} />
     </>
   );
 
