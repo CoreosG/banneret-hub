@@ -37,6 +37,8 @@ export const ChatLaneDescription = Schema.String.check(
 );
 export const ChatLaneView = Schema.Literals(["separate", "combined"]);
 export type ChatLaneView = typeof ChatLaneView.Type;
+export const ChatLaneViewSet = Schema.Struct({ laneView: ChatLaneView });
+export type ChatLaneViewSet = typeof ChatLaneViewSet.Type;
 export const ChatAgentLane = Schema.Struct({
   agentLane: Schema.Boolean,
   description: Schema.optionalKey(ChatLaneDescription),

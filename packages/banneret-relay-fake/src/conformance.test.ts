@@ -12755,6 +12755,252 @@ describe("agent lane and recipes", () => {
     expect(JSON.stringify(agentRead.body)).not.toContain("laneView");
   });
 
+  const dmWith = async (t: Awaited<ReturnType<typeof setup>>) => {
+    const dm = await call(t.owner, "POST", chat + "conversations", {
+      kind: "dm",
+      members: [t.colleagueId],
+    });
+    const dmId = (dm.body as { id: string }).id;
+    return { dmId, path: chat + "conversations/" + dmId };
+  };
+  const dmPost = (t: Awaited<ReturnType<typeof setup>>, dmId: string, fields: object) =>
+    call(t.colleague, "POST", chat + "messages", {
+      conversationId: dmId,
+      key: randomText(6),
+      ...fields,
+    });
+
+  it("gives a DM lane subscription the agent lane only, and ends it with the handle", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const { dmId, path } = await dmWith(t);
+    await call(t.owner, "PUT", path + "/members/" + t.agent, { agentLane: true });
+    const people = (await dmPost(t, dmId, { text: "private words" })).body as { id: string };
+    await call(t.owner, "POST", chat + "messages", {
+      conversationId: dmId,
+      asHandle: t.agent,
+      key: randomText(6),
+      text: "lane words",
+    });
+    const asAgent = (query: string) =>
+      call(t.owner, "GET", path + "/messages?" + query + "&asHandle=" + t.agent);
+    // The owner's DM-read switch is off: the people lane stays closed to the agent.
+    expect(texts(await asAgent("lane=agents"))).toEqual(["lane words"]);
+    expect(texts(await asAgent("lane=all"))).toEqual(["lane words"]);
+    expect(texts(await asAgent("lane=people"))).toEqual([]);
+    expectError(
+      await call(t.owner, "GET", chat + "threads/" + people.id + "?asHandle=" + t.agent),
+      404,
+      "not_found",
+    );
+    expectError(
+      await call(
+        t.owner,
+        "PUT",
+        chat + "messages/" + people.id + "/reactions/%F0%9F%91%8D?asHandle=" + t.agent,
+      ),
+      404,
+      "not_found",
+    );
+    const changes = await call(
+      t.owner,
+      "GET",
+      chat + "changes?after=0&limit=100&asHandle=" + t.agent,
+    );
+    expect(JSON.stringify(changes.body)).not.toContain("private words");
+    // Deleting the handle ends the subscription: registering the id again restores nothing.
+    expect((await call(t.owner, "DELETE", chat + "handles/" + t.agent)).status).toBe(204);
+    const again = await call(t.owner, "PUT", chat + "handles/" + t.agent, {
+      threadRef: t.agent,
+      name: "helper",
+      provider: "codex",
+      machineId: t.owner.machineId,
+    });
+    expect(again.status).toBe(200);
+    expectError(await asAgent("lane=agents"), 404, "not_found");
+  });
+
+  it("keeps lane text from an unsubscribed agent on every call that returns a message", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.agent);
+    const other = await register(t.colleague, "nosy");
+    await call(t.colleague, "PUT", t.path + "/members/" + other);
+    const word = "hush" + randomText(6);
+    const root = (await t.post(t.owner, { asHandle: t.agent, text: "lane " + word })).body as {
+      id: string;
+    };
+    const asOther = (suffix: string) => chat + suffix + "asHandle=" + other;
+    expectError(
+      await call(
+        t.colleague,
+        "PUT",
+        chat + "messages/" + root.id + "/reactions/x?asHandle=" + other,
+      ),
+      404,
+      "not_found",
+    );
+    expectError(
+      await call(t.colleague, "GET", asOther("threads/" + root.id + "?")),
+      404,
+      "not_found",
+    );
+    const found = await call(t.colleague, "GET", asOther("search?q=" + word + "&lane=all&"));
+    expect((found.body as { items: object[] }).items).toEqual([]);
+    const changes = await call(t.colleague, "GET", asOther("changes?after=0&limit=100&"));
+    expect(JSON.stringify(changes.body)).not.toContain(word);
+    // A subscribed agent and a person still react.
+    const react = await call(t.colleague, "PUT", chat + "messages/" + root.id + "/reactions/x");
+    expect(react.status).toBe(200);
+    expectSchema("ChatMessage", react.body);
+  });
+
+  it("drops what was queued for a subscription when it is taken off", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.agent);
+    const mention = "@" + t.owner.login + "/helper";
+    const queued = await t.post(t.colleague, { lane: "agents", text: mention + " look" });
+    const pending = async () =>
+      (
+        await allRows<{ id: string; handleId: string }>(
+          t.owner,
+          chat + "deliveries",
+          "ChatDeliveries",
+        )
+      ).filter((d) => d.handleId === t.agent);
+    const before = await pending();
+    expect(before).toHaveLength(1);
+    expect(queued.status).toBe(200);
+    await t.subscribe(t.agent, { agentLane: false });
+    expect(await pending()).toEqual([]);
+    const inbox = await call(t.owner, "POST", chat + "inbox", { asHandle: t.agent });
+    expect((inbox.body as { items: object[] }).items).toEqual([]);
+    const claim = await call(t.owner, "POST", chat + "deliveries/" + before[0]!.id + "/claim", {
+      asHandle: t.agent,
+    });
+    expect(claim.status).toBeGreaterThanOrEqual(403);
+  });
+
+  it.skipIf(external)("keeps a failure notice for a lane delivery in the lane", async () => {
+    let aged = false;
+    await onOwnFake(
+      { deliveryClock: () => (aged ? Date.parse("2999-01-01T00:00:00Z") : 0) },
+      async () => {
+        const t = await setup();
+        await t.subscribe(t.agent);
+        await t.post(t.owner, { lane: "agents", text: "@" + t.owner.login + "/helper go" });
+        aged = true;
+        await call(t.owner, "GET", chat + "deliveries");
+        expect((texts(await t.read(t.colleague)) as string[]).join(" ")).not.toContain(
+          "Not delivered",
+        );
+        expect(texts(await t.read(t.colleague, "lane=agents")).join(" ")).toContain(
+          "Not delivered",
+        );
+        expect(await t.me(t.colleague)).toMatchObject({ unread: 0, mentions: 0 });
+      },
+    );
+  });
+
+  it("keeps a lane delivery that does not wake out of Needs you", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    // An agent that never wakes keeps a mention in the inbox.
+    const quietId = "h_" + randomText(8);
+    await call(t.owner, "PUT", chat + "handles/" + quietId, {
+      threadRef: quietId,
+      name: "quiet",
+      provider: "codex",
+      machineId: t.owner.machineId,
+      wake: "nobody",
+    });
+    await t.subscribe(quietId);
+    const mention = "@" + t.owner.login + "/quiet";
+    const kinds = async () =>
+      (
+        (await call(t.owner, "GET", "/relay/v1/needs")).body as { items: { kind: string }[] }
+      ).items.map((i) => i.kind);
+    // Across owners a mention only reaches the inbox, which would be a Needs item in the people lane.
+    await t.post(t.colleague, { lane: "agents", text: mention + " quietly" });
+    expect(await kinds()).not.toContain("agent_inbox");
+    await t.post(t.colleague, { text: mention + " in the open" });
+    expect(await kinds()).toContain("agent_inbox");
+  });
+
+  it("changes only the view with a view-only settings write, which is all a DM takes", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const set = (path: string, body: object) => call(t.colleague, "PUT", path + "/settings", body);
+    await set(t.path, { notify: "all", muted: true });
+    const viewOnly = await set(t.path, { laneView: "combined" });
+    expectSchema("ChatNotifications", viewOnly.body);
+    expect(await t.me(t.colleague)).toMatchObject({
+      notify: "all",
+      muted: true,
+      laneView: "combined",
+    });
+    const { dmId, path } = await dmWith(t);
+    const view = await set(path, { laneView: "combined" });
+    expect(view.status, JSON.stringify(view.body)).toBe(200);
+    const dmMe = (
+      (await allConversations(t.colleague)) as unknown as { id: string; me: object }[]
+    ).find((c) => c.id === dmId)!.me;
+    expect(dmMe).toMatchObject({ notify: "mentions", muted: false, laneView: "combined" });
+    expectError(await set(path, { notify: "all", muted: true }), 403, "forbidden");
+    expectError(
+      await set(path, { notify: "all", muted: false, laneView: "separate" }),
+      403,
+      "forbidden",
+    );
+    expectError(await set(t.path, { laneView: "stacked" }), 400, "malformed");
+  });
+
+  it.skipIf(external)("refuses a view-only write without the lane capability", async () => {
+    await onOwnFake({ chat: { agentLane: false } }, async () => {
+      const owner = await enrol(),
+        colleague = await enrol();
+      const dm = await call(owner, "POST", chat + "conversations", {
+        kind: "dm",
+        members: [await personId(colleague)],
+      });
+      const dmId = (dm.body as { id: string }).id;
+      expectError(
+        await call(owner, "PUT", chat + "conversations/" + dmId + "/settings", {
+          laneView: "combined",
+        }),
+        400,
+        "malformed",
+      );
+    });
+  });
+
+  it("lets the owner refuse a recipe's delivery, which ends the ask at once", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.recipe, { agentLane: true, description: "Reviews things." });
+    const mention = "@" + t.owner.login + "/reviewer";
+    await t.post(t.owner, { lane: "agents", text: mention + " please" });
+    const [delivery] = (
+      await allRows<{ id: string; handleId: string }>(
+        t.owner,
+        chat + "deliveries",
+        "ChatDeliveries",
+      )
+    ).filter((d) => d.handleId === t.recipe);
+    const refused = await call(t.owner, "POST", chat + "deliveries/" + delivery!.id + "/refuse", {
+      asHandle: t.recipe,
+      reason: "recipes_not_supported",
+    });
+    expect(refused.body).toMatchObject({ state: "refused" });
+    const left = await allRows<{ handleId: string }>(
+      t.owner,
+      chat + "deliveries",
+      "ChatDeliveries",
+    );
+    expect(left.filter((d) => d.handleId === t.recipe)).toEqual([]);
+  });
+
   it.skipIf(external)("plays a relay without the agent lane", async () => {
     await onOwnFake({ chat: { agentLane: false } }, async () => {
       const owner = await enrol();

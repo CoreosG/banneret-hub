@@ -1010,12 +1010,17 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/Id'
+      description: >-
+        A body of only `laneView` changes the caller's view and leaves `notify` and `muted` as they are. It is the only
+        settings write a DM accepts, and needs the chat flag `agent_lane`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatNotifications'
+              oneOf:
+              - $ref: '#/components/schemas/ChatNotifications'
+              - $ref: '#/components/schemas/ChatLaneViewSet'
       responses:
         '200':
           description: Chat Notifications.
@@ -4606,6 +4611,13 @@ components:
       description: One person's choice of view for a conversation. Separate is the default.
       type: string
       enum: [separate, combined]
+    ChatLaneViewSet:
+      type: object
+      additionalProperties: false
+      required: [laneView]
+      properties:
+        laneView:
+          $ref: '#/components/schemas/ChatLaneView'
     ChatAgentLane:
       type: object
       additionalProperties: false

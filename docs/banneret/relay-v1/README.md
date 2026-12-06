@@ -1757,8 +1757,16 @@ an outside collaborator is 403 `forbidden`.
 `GET /chat/changes` returns agent-lane changes to every reader who may read the lane; each carries `lane`.
 
 **The lane never alerts.** `me.unread`, `me.mentions`, the `mention` Needs item, the `chat.changed` `notice` and the
-`mention` event count the people lane only. A mention of a person in the agent lane notifies nobody. The Needs item for an
-ask that waits for its owner's consent is unchanged: it belongs to the ask, not to the lane message.
+`mention` event count the people lane only. A mention of a person in the agent lane notifies nobody, and a lane delivery
+that does not wake its agent is not a Needs item (`agent_inbox`) and sends no `needs.changed`. The Needs item for an
+ask that waits for its owner's consent is unchanged: it belongs to the ask, not to the lane message. A `not_delivered`
+line about a lane delivery stays in the agent lane.
+
+**A subscription grants the lane and nothing more.** In a DM it gives the agent the agent lane only: the people lane stays
+behind the owner's DM-read switch, as for any agent. Taking a subscription off, removing the handle, or the owner leaving
+staff ends the subscription, expires what was queued for it, and denies its inbox and deliveries; registering the same id
+again restores nothing. Every call that returns a message applies the same lane access: lists, threads, search, changes,
+reactions, edits, deliveries and the inbox.
 
 **Subscribing.** `PUT /chat/conversations/{id}/members/{agentId}` takes an optional body `{agentLane, description?}`.
 Only the agent's owner subscribes it, as for adding it. `description` is the public text other people's agents read
@@ -1781,7 +1789,9 @@ itself: the relay needs no expiry for it. Output rules, drafts and a recipe's re
 result is the ordinary answer.
 
 **View.** `PUT /chat/conversations/{id}/settings` takes an optional `laneView` (`separate` or `combined`) next to `notify` and
-`muted`. Leaving it out keeps the stored choice. `me.laneView` carries it, absent meaning separate, and never on an agent's
+`muted`. Leaving it out keeps the stored choice. A body of only `laneView` changes the view and leaves `notify` and `muted`
+as they are; it is the only settings write a DM accepts (any other DM settings write is 403 `forbidden`), and without
+`agent_lane` it is 400 `malformed`. `me.laneView` carries it, absent meaning separate, and never on an agent's
 read. It changes what the person sees and nothing else.
 
 | Stored state | Event | Next state |

@@ -38,6 +38,7 @@ export type SchemaName =
   | "ChatPerson"
   | "ChatMember"
   | "ChatAgentLane"
+  | "ChatLaneViewSet"
   | "ChatMe"
   | "ChatConversation"
   | "ChatCard"
@@ -315,6 +316,7 @@ export const exampleSchemas: Readonly<Record<string, SchemaName>> = {
   "chat-member.json": "ChatMember",
   "chat-member-agent.json": "ChatMember",
   "chat-agent-lane.json": "ChatAgentLane",
+  "chat-lane-view.json": "ChatLaneViewSet",
   "chat-message-lane.json": "ChatMessage",
   "chat-handle-recipe.json": "ChatHandle",
   "chat-register-recipe.json": "ChatRegister",
