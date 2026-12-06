@@ -5,8 +5,6 @@ import re
 import subprocess
 import tempfile
 
-from relay import save
-
 DATA = "/srv/banneret-data"
 IMAGE = DATA + "/member-homes.xfs"
 HOMES = "/srv/banneret-homes"
@@ -78,6 +76,8 @@ def checked_seat_policy(policy, local):
 
 
 def provision(root, directory, person, name, uid, port, policy, call=run):
+    from relay import save
+
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,24}", name) or not 1000 <= uid < 60000:
         raise ValueError("Use a local login name and a dedicated UID between 1000 and 59999")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", person):
