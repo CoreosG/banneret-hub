@@ -131,6 +131,8 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     await t3.project("linked");
+    // With only one project the shortcut can open its composer directly.
+    await t3.project("another-project");
     const restore = await editSettings((settings) => {
       settings.linkedEnvironmentsEnabled = true;
     });
