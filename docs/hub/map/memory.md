@@ -563,7 +563,8 @@ Needs you reads the pending flag through `memory.workflowNeeds` [apps/server/src
 
 Three calls, each one union request (the server's RPC type-depth limit), in
 [packages/contracts/src/banneretMemoryChip.ts](../../../packages/contracts/src/banneretMemoryChip.ts). A read is
-open to a signed-in client; every change checks the server-verified person session and a bot session is refused.
+open to a signed-in client. Each result includes `person`, the server's verification of the session. The
+same check authorizes changes to limits, models and the roundup.
 
 - **Memory budget** (`server.banneretMemoryBudget`, S34). What memory adds to the chat's next turn: the standing
   rules, the index, the chat summary and the path-scoped notes already delivered, in tokens (one token is

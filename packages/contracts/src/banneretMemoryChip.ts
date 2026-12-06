@@ -67,6 +67,8 @@ export const MemoryBudgetRequest = Schema.Union([
 export type MemoryBudgetRequest = typeof MemoryBudgetRequest.Type;
 
 export const MemoryBudgetResult = Schema.Struct({
+  /** Whether the server verified the session as the person who can change memory settings. */
+  person: Schema.Boolean,
   budget: Schema.NullOr(MemoryBudgetView),
   /** The limits in force: the person's, held down by the company's ceiling. */
   limits: MemoryBudgetLimits,
@@ -97,6 +99,8 @@ export const MemoryModelEntry = Schema.Struct({
 export type MemoryModelEntry = typeof MemoryModelEntry.Type;
 
 export const MemoryModelsView = Schema.Struct({
+  /** Whether the server verified the session as the person who can change memory settings. */
+  person: Schema.Boolean,
   entries: Schema.Array(MemoryModelEntry),
   sameProviderOnly: Schema.Boolean,
   /** The entry that answers memory work now. */
@@ -130,6 +134,8 @@ export const MemoryRoundupMode = Schema.Literals(["off", "daily", "onOpen"]);
 export type MemoryRoundupMode = typeof MemoryRoundupMode.Type;
 
 export const MemoryRoundupView = Schema.Struct({
+  /** Whether the server verified the session as the person who can change memory settings. */
+  person: Schema.Boolean,
   mode: MemoryRoundupMode,
   /** Whether the roundup is shown now. Never true with the roundup off or nothing to review. */
   due: Schema.Boolean,

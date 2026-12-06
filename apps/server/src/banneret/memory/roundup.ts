@@ -130,7 +130,7 @@ export const readRoundup = Effect.fn("BanneretMemory.roundup.read")(function* (i
           why: note.why,
         }))
       : [],
-  } satisfies MemoryRoundupView;
+  } satisfies Omit<MemoryRoundupView, "person">;
 });
 
 export const setRoundupMode = Effect.fn("BanneretMemory.roundup.set")(function* (

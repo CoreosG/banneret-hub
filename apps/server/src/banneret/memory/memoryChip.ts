@@ -29,11 +29,8 @@ const toFailure = (error: unknown) =>
   isLeaseError(error) ? error : fail("failed", "Memory settings could not be read or written.");
 
 export const memoryChipRpcHandlers = (person: Effect.Effect<boolean>) => {
-  const onlyPerson = Effect.flatMap(person, (ok) =>
-    ok
-      ? Effect.void
-      : Effect.fail(fail("unavailable", "Only a person can change memory, from their own device.")),
-  );
+  const refuseChange = () =>
+    fail("unavailable", "Only a person can change memory, from their own device.");
   const limits = Effect.gen(function* () {
     return {
       limits: yield* limitsInForce,
@@ -41,8 +38,9 @@ export const memoryChipRpcHandlers = (person: Effect.Effect<boolean>) => {
     };
   });
   const budget = Effect.fn("BanneretMemory.chip.budget")(function* (input: MemoryBudgetRequest) {
+    const verified = yield* person;
     if (input.kind === "setLimits") {
-      yield* onlyPerson;
+      if (!verified) return yield* refuseChange();
       if (input.warnPercent >= input.indexOnlyPercent)
         return yield* fail("invalid", "The warning limit must be lower than the index-only limit.");
       yield* writePersonLimits({
@@ -51,21 +49,28 @@ export const memoryChipRpcHandlers = (person: Effect.Effect<boolean>) => {
       });
     }
     const now = yield* limits;
-    return { budget: input.kind === "read" ? yield* measureBudget(input.threadId) : null, ...now };
+    return {
+      person: verified,
+      budget: input.kind === "read" ? yield* measureBudget(input.threadId) : null,
+      ...now,
+    };
   }, Effect.mapError(toFailure));
   const models = Effect.fn("BanneretMemory.chip.models")(function* (input: MemoryModelsRequest) {
+    const verified = yield* person;
     if (input.kind === "set") {
-      yield* onlyPerson;
+      if (!verified) return yield* refuseChange();
       yield* setMemoryModels(input);
     }
-    return yield* memoryModelsView(input.kind === "read" ? input.threadId : undefined);
+    const view = yield* memoryModelsView(input.kind === "read" ? input.threadId : undefined);
+    return { ...view, person: verified };
   }, Effect.mapError(toFailure));
   const roundup = Effect.fn("BanneretMemory.chip.roundup")(function* (input: MemoryRoundupRequest) {
-    if (input.kind === "read") return yield* readRoundup(input);
-    yield* onlyPerson;
+    const verified = yield* person;
+    if (input.kind === "read") return { ...(yield* readRoundup(input)), person: verified };
+    if (!verified) return yield* refuseChange();
     if (input.kind === "set") yield* setRoundupMode(input.mode);
     else yield* markRoundupShown();
-    return { mode: yield* roundupModeOnly, due: false, count: 0, items: [] };
+    return { person: verified, mode: yield* roundupModeOnly, due: false, count: 0, items: [] };
   }, Effect.mapError(toFailure));
   return {
     [MEMORY_BUDGET_WS_METHOD]: budget,

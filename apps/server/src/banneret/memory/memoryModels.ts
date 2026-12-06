@@ -213,7 +213,7 @@ export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function
     active: placed.find((p) => p.status === "active")?.id ?? null,
     lastFallback: status.lastFallback,
     warning: status.warning,
-  } satisfies MemoryModelsView;
+  } satisfies Omit<MemoryModelsView, "person">;
 }, Effect.mapError(failed));
 
 export const setMemoryModels = Effect.fn("BanneretMemory.models.set")(function* (input: {
