@@ -1,6 +1,7 @@
 // Banneret Hub: what the Setup tab says about an orchestrator's mode, as pure functions of the server's
 // status. The watcher is not an agent and uses no model usage; these lines never imply otherwise.
 import type {
+  OrchestratorWatchPatch,
   OrchestratorWatchSettings,
   OrchestratorWatchStatus,
   OrchestratorWatchTrigger,
@@ -79,34 +80,27 @@ export function quietSummary(settings: OrchestratorWatchSettings) {
   return `${hours ? `${hours.start} to ${hours.end}` : "Quiet hours off"} · max ${settings.maxWakesPerHour} an hour`;
 }
 
-/** Settings after the mode changes. Turning Proactive on starts from what the server holds, with a check chosen. */
-export function withMode(
+/**
+ * The change for a new mode. Turning Proactive on names a check too when none is chosen, so the server never
+ * holds a Proactive mode with nothing to look at. Only these fields are sent; the server merges them.
+ */
+export function modePatch(
   settings: OrchestratorWatchSettings,
   mode: OrchestratorWatchSettings["mode"],
-): OrchestratorWatchSettings {
-  if (mode === "reactive") return { ...settings, mode };
-  return {
-    ...settings,
-    mode,
-    triggers: settings.triggers.length
-      ? settings.triggers
-      : DEFAULT_ORCHESTRATOR_WATCH_SETTINGS.triggers,
-  };
+): OrchestratorWatchPatch {
+  return mode === "proactive" && settings.triggers.length === 0
+    ? { mode, triggers: DEFAULT_ORCHESTRATOR_WATCH_SETTINGS.triggers }
+    : { mode };
 }
 
-export function withCheck(
+export function checkPatch(
   settings: OrchestratorWatchSettings,
   check: OrchestratorWatchTrigger,
   on: boolean,
-): OrchestratorWatchSettings {
+): OrchestratorWatchPatch {
   const rest = settings.triggers.filter((entry) => entry !== check);
-  return { ...settings, triggers: on ? [...rest, check] : rest };
+  return { triggers: on ? [...rest, check] : rest };
 }
-
-export const withQuietHours = (
-  settings: OrchestratorWatchSettings,
-  quietHours: OrchestratorWatchSettings["quietHours"],
-): OrchestratorWatchSettings => ({ ...settings, quietHours });
 
 /** The quiet hours a switch starts from, when none are set. */
 export const DEFAULT_QUIET_HOURS = { start: "22:00", end: "07:00" } as const;

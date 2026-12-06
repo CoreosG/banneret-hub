@@ -1,5 +1,6 @@
 // Banneret Hub: fixtures for the Setup tab's browser tests. Made-up data ("person-a"); percentages only.
-import type { OrchestratorWatchSettings, OrchestratorWatchStatus } from "@t3tools/contracts";
+import type { OrchestratorWatchPatch, OrchestratorWatchStatus } from "@t3tools/contracts";
+import type { OrchestratorWatchSettings } from "@t3tools/contracts";
 import { DEFAULT_ORCHESTRATOR_WATCH_SETTINGS } from "@t3tools/contracts";
 
 import { account, status as usageStatus } from "../usageGuard/fixtures.testkit";
@@ -31,7 +32,8 @@ export const watchStatus = (
 /** A transport that keeps one status and records every call. */
 export function fakeWatch(initial: OrchestratorWatchStatus) {
   let current = initial;
-  const saved: OrchestratorWatchSettings[] = [];
+  /** What each save sent: only the fields it changed. */
+  const saved: OrchestratorWatchPatch[] = [];
   const reads: WatchTarget[] = [];
   let refuse: { code: string; message: string } | null = null;
   let broken = false;
@@ -41,10 +43,14 @@ export function fakeWatch(initial: OrchestratorWatchStatus) {
       if (broken) throw new Error("offline");
       return current;
     },
-    save: async (_target, settings) => {
+    save: async (_target, patch) => {
       if (refuse) throw Object.assign(new Error(refuse.message), { code: refuse.code });
-      saved.push(settings);
-      current = { ...current, settings };
+      saved.push(patch);
+      // The server merges the named fields onto what it holds.
+      current = {
+        ...current,
+        settings: { ...current.settings, ...patch } as OrchestratorWatchSettings,
+      };
       return current;
     },
   };
