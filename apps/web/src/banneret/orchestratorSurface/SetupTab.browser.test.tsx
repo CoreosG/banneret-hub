@@ -23,6 +23,10 @@ vi.mock("./watchRpc", () => ({
   watchCommand: { permissionAtom: () => Atom.make(allowed.value) },
   rpcWatchClient: {},
 }));
+vi.mock("./setupRpc", () => ({
+  setupCommand: { permissionAtom: () => Atom.make(false) },
+  rpcSetupClient: {},
+}));
 vi.mock("../usageGuard/store", () => ({
   useUsageGuard: () => usage.value as never,
   useCanChangeUsageGuard: () => usage.person,

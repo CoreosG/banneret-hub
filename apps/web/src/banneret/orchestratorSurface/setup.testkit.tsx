@@ -4,6 +4,8 @@ import type { OrchestratorWatchSettings } from "@t3tools/contracts";
 import { DEFAULT_ORCHESTRATOR_WATCH_SETTINGS } from "@t3tools/contracts";
 
 import { account, status as usageStatus } from "../usageGuard/fixtures.testkit";
+import type { SetupAccessRef, SetupTab } from "@t3tools/contracts";
+import type { SetupClient, SetupTarget } from "./setupRpc";
 import type { WatchClient, WatchTarget } from "./watchRpc";
 
 /** The moment the tab is read at; relative times count from it. */
@@ -77,3 +79,144 @@ export const usageFor = (workspaceId: string) => {
     ].filter((entry) => entry.workspaces.length > 0),
   };
 };
+
+const hours = (n: number) => new Date(NOW + n * 3_600_000).toISOString();
+
+/** What the machine reads for a company's orchestrator: its own machines enrolled there, and its rules. */
+export const companySetup = (): SetupTab => ({
+  machines: [
+    {
+      id: "b1",
+      name: "Build machine 1",
+      group: "company",
+      online: true,
+      offlineSince: null,
+      loadPercent: 94,
+      diskPercent: 48,
+      warning: "Heavy load: new agents will wait.",
+    },
+    {
+      id: "b2",
+      name: "Build machine 2",
+      group: "company",
+      online: false,
+      offlineSince: hours(-2),
+      loadPercent: null,
+      diskPercent: null,
+      warning: null,
+    },
+  ],
+  access: [],
+  rules: [
+    {
+      title: "export-invoices",
+      description: "Turns a billing export into a report",
+      source: "Company",
+      skill: true,
+      locked: true,
+    },
+    {
+      title: "write-release-notes",
+      description: "Drafts release notes from merged pull requests",
+      source: "Project",
+      skill: true,
+      locked: false,
+    },
+    {
+      title: "review-changes",
+      description: "Reviews a pull request before merge",
+      source: "Built-in",
+      skill: true,
+      locked: false,
+    },
+  ],
+});
+
+/** What the machine reads for the Personal orchestrator: its own devices, the links and grants, its skills. */
+export const personalSetup = (): SetupTab => ({
+  machines: [
+    {
+      id: "this-machine",
+      name: "This machine",
+      group: "own",
+      online: true,
+      offlineSince: null,
+      loadPercent: 31,
+      diskPercent: 93,
+      warning: "Disk is almost full: new agents may fail to save work.",
+    },
+  ],
+  access: [
+    {
+      direction: "reach",
+      ref: { type: "link", environmentId: "laptop" as never },
+      title: "Work laptop",
+      access: "full-access",
+      expiresAt: hours(24 * 6),
+      state: "active",
+    },
+    {
+      direction: "reach",
+      ref: { type: "link", environmentId: "old-desk" as never },
+      title: "Old desk",
+      access: "approval-required",
+      expiresAt: hours(-48),
+      state: "expired",
+    },
+    {
+      direction: "reached",
+      ref: { type: "grant", linkId: "l1", threadId: "t1" as never },
+      title: "Plan the release",
+      access: null,
+      expiresAt: null,
+      state: "active",
+    },
+  ],
+  rules: [
+    {
+      title: "weekly-report",
+      description: "Collects the week into one note",
+      source: "Personal",
+      skill: true,
+      locked: false,
+    },
+    {
+      title: "review-changes",
+      description: "Reviews a pull request before merge",
+      source: "Built-in",
+      skill: true,
+      locked: false,
+    },
+  ],
+});
+
+const sameRef = (a: SetupAccessRef, b: SetupAccessRef) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A transport that keeps one tab, drops what is removed, and records every call. */
+export function fakeSetup(initial: SetupTab) {
+  let current = initial;
+  const removed: SetupAccessRef[] = [];
+  const reads: SetupTarget[] = [];
+  let refuse: { code: string; message: string } | null = null;
+  let broken = false;
+  const client: SetupClient = {
+    read: async (target) => {
+      reads.push(target);
+      if (broken) throw new Error("offline");
+      return current;
+    },
+    remove: async (_target, access) => {
+      if (refuse) throw Object.assign(new Error(refuse.message), { code: refuse.code });
+      removed.push(access);
+      current = { ...current, access: current.access.filter((row) => !sameRef(row.ref, access)) };
+      return current;
+    },
+  };
+  return {
+    client,
+    removed,
+    reads,
+    refuseWith: (code: string, message = "refused") => void (refuse = { code, message }),
+    breakReads: () => void (broken = true),
+  };
+}

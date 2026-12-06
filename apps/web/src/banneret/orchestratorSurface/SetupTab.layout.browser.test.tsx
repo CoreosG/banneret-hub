@@ -16,6 +16,7 @@ import { page } from "vite-plus/test/browser";
 import { fakeTimers, render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import {
+  type AtViewport,
   expectClickable,
   expectInside,
   expectUnclipped,
@@ -23,7 +24,16 @@ import {
   windowRect,
 } from "../test/viewports";
 import { OrchestratorPanel } from "./OrchestratorPanel";
-import { fakeWatch, NOW, usageFor, watchStatus } from "./setup.testkit";
+import {
+  companySetup,
+  fakeSetup,
+  fakeWatch,
+  NOW,
+  personalSetup,
+  usageFor,
+  watchStatus,
+} from "./setup.testkit";
+import { forgetSetup, setSetupClient } from "./setupStore";
 import { cleanUp, setUp, thread } from "./surface.testkit";
 import { forgetWatch, setWatchClient } from "./watchStore";
 
@@ -37,11 +47,14 @@ vi.mock("./inWorkspace", async () => ({
   threadPlace: (await import("./surface.testkit")).placeOf,
 }));
 vi.mock("../threadMenu", () => ({
-  scopeOf: () => ({
-    workspaceId: "company",
-    name: "Company workspace",
-    target: { environmentId: "desk", relayOrigin: "https://relay.test" },
-  }),
+  scopeOf: () =>
+    (globalThis as { __personal?: boolean }).__personal
+      ? null
+      : {
+          workspaceId: "company",
+          name: "Company workspace",
+          target: { environmentId: "desk", relayOrigin: "https://relay.test" },
+        },
 }));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),
@@ -51,11 +64,22 @@ vi.mock("./watchRpc", () => ({
   watchCommand: { permissionAtom: () => Atom.make(true) },
   rpcWatchClient: {},
 }));
+vi.mock("./setupRpc", () => ({
+  setupCommand: { permissionAtom: () => Atom.make(true) },
+  rpcSetupClient: {},
+}));
 vi.mock("../usageGuard/store", async () => ({
   useUsageGuard: () => (globalThis as { __usage?: never }).__usage,
   useCanChangeUsageGuard: () => true,
 }));
 
+const forgetSetupOnDispose = (): Disposable => ({
+  [Symbol.dispose]: () => {
+    setSetupClient(null);
+    forgetSetup();
+    (globalThis as { __personal?: boolean }).__personal = false;
+  },
+});
 const minutesFromNow = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
 
 function Frame() {
@@ -67,13 +91,17 @@ function Frame() {
   );
 }
 
-forEachViewport("Orchestrator surface Setup tab", async (at) => {
+/** The tab as a company's orchestrator reads it, or as the Personal one does. */
+async function checkSetupTab(at: AtViewport, personal: boolean) {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
+  using _setup = forgetSetupOnDispose();
+  (globalThis as { __personal?: boolean }).__personal = personal;
+  setSetupClient(fakeSetup(personal ? personalSetup() : companySetup()).client);
   // A fixed clock, so "2 min ago" in the screenshots is true of the sample data.
   using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
   setUp({});
-  (globalThis as { __usage?: unknown }).__usage = usageFor("company");
+  (globalThis as { __usage?: unknown }).__usage = usageFor(personal ? "personal" : "company");
   setWatchClient(
     fakeWatch(
       watchStatus(
@@ -106,11 +134,20 @@ forEachViewport("Orchestrator surface Setup tab", async (at) => {
   for (const tab of screen.container.querySelectorAll("[role=tab]"))
     expectUnclipped(tab, "a tab", "x");
   // The panel scrolls inside itself, so a control is reached by scrolling it into view.
-  for (const control of screen.container.querySelectorAll("[role=radio], [role=switch], select")) {
+  for (const control of screen.container.querySelectorAll(
+    "[role=radio], [role=switch], select, button[aria-label^='Remove access']",
+  )) {
     control.scrollIntoView({ block: "center" });
     expectClickable(control, "a control");
   }
+  // Every row of the new sections fits the panel's width, long names included.
+  for (const row of screen.container.querySelectorAll("[data-item]"))
+    expectUnclipped(row, "a row", "x");
   setWatchClient(null);
-  body.scrollTop = 0;
+  // The new sections sit below the mode and usage, so the picture is taken scrolled to them.
+  body.scrollTop = body.scrollHeight;
   await at.screenshot();
-});
+}
+
+forEachViewport("Orchestrator surface Setup tab", (at) => checkSetupTab(at, false));
+forEachViewport("Orchestrator surface Setup tab, Personal", (at) => checkSetupTab(at, true));
