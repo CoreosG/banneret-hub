@@ -124,7 +124,7 @@ const reviewNote = Schema.Struct({
   ),
 });
 export type MemoryReviewNote = typeof reviewNote.Type;
-const droppedCandidate = Schema.Struct({
+const candidateFields = {
   place: Schema.String,
   key: Schema.String,
   text: Schema.String,
@@ -140,6 +140,9 @@ const droppedCandidate = Schema.Struct({
       title: Schema.String,
     }),
   ),
+};
+const droppedCandidate = Schema.Struct({
+  ...candidateFields,
   droppedAt: Schema.Int,
   expiresAt: Schema.Int,
 });
@@ -465,6 +468,18 @@ export const MEMORY_RPCS = [
     success: Schema.Array(droppedCandidate),
     error,
   }),
+  /** Candidates this orchestrator is still holding, before it forwards or drops them. */
+  Rpc.make("memory.held", {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.Array(Schema.Struct(candidateFields)),
+    error,
+  }),
+  /** This chat's own running summary, written by memory: the Memory page shows it read-only. */
+  Rpc.make("memory.chatSummary", {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.NullOr(Schema.Struct({ place: Schema.String, text: Schema.String })),
+    error,
+  }),
   /** Change: moves a queued proposal to another layer it may save into. */
   Rpc.make("memory.retarget", {
     payload: Schema.Struct({
@@ -572,6 +587,8 @@ export const MEMORY_RPC_SCOPES = {
   "memory.targets": AuthSettingsWriteScope,
   "memory.review": AuthSettingsWriteScope,
   "memory.dropped": AuthSettingsWriteScope,
+  "memory.held": AuthSettingsWriteScope,
+  "memory.chatSummary": AuthSettingsWriteScope,
   "memory.retarget": AuthSettingsWriteScope,
   "memory.addNote": AuthSettingsWriteScope,
   "memory.deleteNote": AuthSettingsWriteScope,
@@ -606,6 +623,8 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.targets": "leases",
   "memory.review": "leases",
   "memory.dropped": "leases",
+  "memory.held": "leases",
+  "memory.chatSummary": "leases",
   "memory.retarget": "leases",
   "memory.addNote": "leases",
   "memory.deleteNote": "leases",

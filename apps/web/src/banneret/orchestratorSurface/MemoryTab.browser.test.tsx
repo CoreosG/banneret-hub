@@ -67,7 +67,7 @@ const droppedItem = {
   expiresAt: 5 * 86400000,
 };
 
-function serve(person: boolean, dropped: object[] = []) {
+function serve(person: boolean, dropped: object[] = [], held: object[] = []) {
   respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
     _tag: "Success",
     value:
@@ -77,7 +77,9 @@ function serve(person: boolean, dropped: object[] = []) {
           ? [queued, ...settled]
           : tag === "memory.dropped"
             ? dropped
-            : null,
+            : tag === "memory.held"
+              ? held
+              : null,
   }));
 }
 const ref = { environmentId: "machine" as never, threadId: "main" as never };
@@ -144,6 +146,25 @@ it("lets only the main orchestrator restore a dropped item; a project orchestrat
   expect(agent.getByRole("button", { name: "Restore idea" }).query()).toBeNull();
 });
 
+it("lists what a project orchestrator still holds, read-only, for its own project only", async () => {
+  const heldItem = { ...droppedItem, key: "maybe", text: "Prefer small commits." };
+  const elsewhere = { ...heldItem, key: "else", text: "Another project's rule.", place: "other" };
+  serve(true, [], [heldItem, elsewhere]);
+  await using project = await render(
+    <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />,
+  );
+  await userEvent.click(project.getByText("Held by this orchestrator (1)"));
+  await expect.element(project.getByText("Prefer small commits.")).toBeVisible();
+  await expect.element(project.getByText(/Why it is here: Not a rule\./)).toBeVisible();
+  expect(project.getByText("Another project's rule.").query()).toBeNull();
+  // Nothing to act on: the person reviews what it forwards, at the main orchestrator.
+  const held = project.getByText("Held by this orchestrator (1)").element().closest("details")!;
+  expect(held.querySelectorAll("button")).toHaveLength(0);
+  // The main orchestrator's tab does not list it.
+  await using main = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  expect(main.getByText(/Held by this orchestrator/).query()).toBeNull();
+});
+
 it("shows nothing from another place or after a failed read", async () => {
   respond.mockReset().mockImplementation(async (_registry, { tag }) => {
     if (tag === "memory.list") return { _tag: "Failure" };
@@ -194,4 +215,23 @@ forEachViewport("Orchestrator surface Memory tab", async ({ screenshot }) => {
     screen.getByText("Keep pull requests small.", { exact: false }).first().element(),
     "Proposal text",
   );
+});
+
+forEachViewport("Memory tab at a project orchestrator", async ({ screenshot }) => {
+  const long = "h".repeat(200);
+  serve(true, [], [{ ...droppedItem, key: "maybe", text: long }]);
+  await using screen = await render(
+    <div className="h-screen w-full overflow-hidden" data-testid="surface">
+      <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />
+    </div>,
+  );
+  const frame = screen.getByTestId("surface").element();
+  await userEvent.click(screen.getByText("Held by this orchestrator (1)"));
+  await expect.element(screen.getByText(long)).toBeVisible();
+  await screenshot();
+  expectInside(frame, windowRect(), "the Memory tab");
+  expect(frame.scrollWidth, "the Memory tab does not scroll sideways").toBeLessThanOrEqual(
+    frame.clientWidth + 1,
+  );
+  expectUnclipped(screen.getByText(long).element(), "the held note", "x");
 });
