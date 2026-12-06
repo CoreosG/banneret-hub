@@ -66,6 +66,23 @@ export const readPersonDevices = Effect.map(ServerConfig, ({ stateDir }) =>
   readPersonDevicesAt(stateDir),
 );
 
+function appendBootstrapAudit(file: string, confirmation: typeof Done.Type) {
+  const path = NodePath.join(NodePath.dirname(file), "first-device-audit.jsonl");
+  const { O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK, O_WRONLY } = NodeFS.constants;
+  const fd = NodeFS.openSync(path, O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_WRONLY, 0o600);
+  try {
+    if (!NodeFS.fstatSync(fd).isFile()) throw new Error("The first-device audit is not a file.");
+    const { at, fingerprint } = confirmation;
+    NodeFS.appendFileSync(
+      fd,
+      JSON.stringify({ event: "first-device-confirmation-authorized", at, fingerprint }) + "\n",
+    );
+    NodeFS.fsyncSync(fd);
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
 export const updatePersonDevices = <A, E, R>(
   update: (state: State) => Effect.Effect<{ next?: State; value: A }, E, R>,
 ) =>
@@ -81,7 +98,8 @@ export const updatePersonDevices = <A, E, R>(
           try: () => lock(file, { realpath: false, retries: { retries: 5, minTimeout: 100 } }),
           catch: failure,
         }),
-        (release) => Effect.tryPromise({ try: () => release(), catch: failure }).pipe(Effect.ignore),
+        (release) =>
+          Effect.tryPromise({ try: () => release(), catch: failure }).pipe(Effect.ignore),
       );
       const record = yield* Effect.try({ try: () => read(file), catch: failure });
       const { next, value } = yield* update(record);
@@ -95,6 +113,9 @@ export const updatePersonDevices = <A, E, R>(
                 flag: "wx",
                 flush: true,
               });
+              // Record the authorization before publishing it. A failed append leaves the code pending.
+              if (record.first?.kind === "pending" && next.first?.kind === "confirmed")
+                appendBootstrapAudit(file, next.first);
               NodeFS.renameSync(temporary, file);
             } finally {
               NodeFS.rmSync(temporary, { force: true });

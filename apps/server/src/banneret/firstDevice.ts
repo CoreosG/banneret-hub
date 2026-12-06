@@ -15,10 +15,9 @@ const FIRST_DEVICE_WINDOW_MS = 5 * 60 * 1000;
 
 type Sessions<E, R> = Effect.Effect<ReadonlyArray<AuthClientSession>, E, R>;
 
-class FirstDeviceRefusal extends Schema.TaggedError<FirstDeviceRefusal>()(
-  "FirstDeviceRefusal",
-  { message: Schema.String },
-) {}
+class FirstDeviceRefusal extends Schema.TaggedError<FirstDeviceRefusal>()("FirstDeviceRefusal", {
+  message: Schema.String,
+}) {}
 
 const refuses = (message: string) => Effect.fail(new FirstDeviceRefusal({ message }));
 
@@ -32,10 +31,8 @@ export const firstDeviceCandidates = <E, R>(sessions: Sessions<E, R>) =>
   updatePersonDevices((state) =>
     Effect.gen(function* () {
       const rows = yield* sessions;
-      if (
-        state.first?.kind === "confirmed" ||
-        rows.some((row) => countsAsPerson(row, new Set(state.confirmed)))
-      )
+      const confirmed = new Set(state.confirmed);
+      if (rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
       const now = yield* Clock.currentTimeMillis;
       if (state.first?.kind === "pending" && state.first.expiresAt > now)
@@ -51,7 +48,7 @@ export const beginFirstDevice = <E, R>(sessions: Sessions<E, R>, target: string)
     Effect.gen(function* () {
       const rows = yield* sessions;
       const confirmed = new Set(state.confirmed);
-      if (state.first?.kind === "confirmed" || rows.some((row) => countsAsPerson(row, confirmed)))
+      if (rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
       const now = yield* Clock.currentTimeMillis;
       if (state.first?.kind === "pending" && state.first.expiresAt > now)

@@ -112,7 +112,7 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   // Names, addresses and session ids are the person's: a session that does not count gets the count alone.
   return {
     canConfirm,
-    firstDeviceAvailable: state !== null && counting === 0 && first?.kind !== "confirmed",
+    firstDeviceAvailable: state !== null && counting === 0,
     firstDeviceCode,
     unconfirmed: listed.filter((device) => device.confirmable).length,
     devices: canConfirm ? listed : [],
@@ -194,7 +194,14 @@ export const personDevicesHandler = (session: Caller, auth: SessionAuth) =>
         const live = new Set(rows.map((row) => String(row.sessionId)));
         const confirmed = new Set(state.confirmed.filter((id) => live.has(id)));
         if (input.confirmed) confirmed.add(input.sessionId);
-        else confirmed.delete(input.sessionId);
+        else {
+          confirmed.delete(input.sessionId);
+          if (!rows.some((row) => countsAsPerson(row, confirmed)))
+            return yield* refuse(
+              "last_counting_device",
+              "Confirm another device before unconfirming the last confirmed device.",
+            );
+        }
         return { next: { ...state, confirmed: [...confirmed] }, value: undefined };
       }),
     );
@@ -203,30 +210,34 @@ export const personDevicesHandler = (session: Caller, auth: SessionAuth) =>
 
 /** The confirmation notice is shared. Only the selected session sees that a challenge is open. */
 export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const initial = yield* statesOf(session, auth);
-      const event = Effect.gen(function* () {
-        const record = (yield* readPersonDevices)?.first;
+  Stream.tick("5 seconds").pipe(
+    Stream.mapEffect(() =>
+      Effect.gen(function* () {
+        const rows = yield* auth.listClientSessions(session.sessionId);
+        const state = yield* readPersonDevices;
+        const confirmed = new Set(state?.confirmed);
+        const firstDeviceAvailable =
+          state !== null && !rows.some((row) => countsAsPerson(row, confirmed));
+        const first = state?.first;
         const now = yield* Clock.currentTimeMillis;
         return {
-          confirmedAt: record?.kind === "confirmed" ? record.at : null,
+          firstDeviceAvailable,
+          confirmedAt: first?.kind === "confirmed" && !firstDeviceAvailable ? first.at : null,
           challenge:
-            record?.kind === "pending" &&
-            record.sessionId === session.sessionId &&
-            record.expiresAt > now &&
-            record.failures < FIRST_DEVICE_MAX_ATTEMPTS
-              ? record.id
+            firstDeviceAvailable &&
+            first?.kind === "pending" &&
+            first.sessionId === session.sessionId &&
+            first.expiresAt > now &&
+            first.failures < FIRST_DEVICE_MAX_ATTEMPTS
+              ? first.id
               : null,
         };
-      });
-      const updates = initial.canConfirm ? Stream.empty : Stream.tick("1 second");
-      return Stream.prepend(updates, [undefined]).pipe(
-        Stream.mapEffect(() => event),
-        Stream.changesWith(
-          (a, b) => a.confirmedAt === b.confirmedAt && a.challenge === b.challenge,
-        ),
-        Stream.takeUntil((value) => value.confirmedAt !== null),
-      );
-    }),
+      }),
+    ),
+    Stream.changesWith(
+      (a, b) =>
+        a.firstDeviceAvailable === b.firstDeviceAvailable &&
+        a.confirmedAt === b.confirmedAt &&
+        a.challenge === b.challenge,
+    ),
   );

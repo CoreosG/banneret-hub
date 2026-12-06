@@ -12,7 +12,13 @@ export const FIRST_DEVICE_CHANGES_WS_METHOD = "server.banneretFirstDeviceChanges
 export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
   "PersonDeviceError",
   {
-    code: Schema.Literals(["not_person", "not_found", "not_confirmable", "unavailable"]),
+    code: Schema.Literals([
+      "not_person",
+      "not_found",
+      "not_confirmable",
+      "last_counting_device",
+      "unavailable",
+    ]),
     message: Schema.String,
   },
 ) {}
@@ -63,6 +69,7 @@ export const personDeviceRpc = Rpc.make(PERSON_DEVICE_WS_METHOD, {
 export const firstDeviceChangesRpc = Rpc.make(FIRST_DEVICE_CHANGES_WS_METHOD, {
   payload: Schema.Struct({}),
   success: Schema.Struct({
+    firstDeviceAvailable: Schema.Boolean,
     confirmedAt: Schema.NullOr(Schema.Int),
     challenge: Schema.NullOr(Schema.String),
   }),

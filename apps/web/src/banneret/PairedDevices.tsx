@@ -51,6 +51,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
   const status = useFirstDeviceStatus(environmentId);
   const challenge = status?.challenge;
   const confirmedAt = status?.confirmedAt;
+  const firstDeviceAvailable = status?.firstDeviceAvailable;
   const { label } = useAccessEnvironment(environmentId);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget("confirm-first command"),
@@ -65,7 +66,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     void askDevices(environmentId, { action: "list" }).then((reply) => {
       if (current)
         setStates(
-          reply && (challenge === null || confirmedAt != null)
+          reply && (challenge === null || firstDeviceAvailable === false || confirmedAt != null)
             ? { ...reply, firstDeviceCode: null }
             : reply,
         );
@@ -73,7 +74,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     return () => {
       current = false;
     };
-  }, [canRead, environmentId, challenge, confirmedAt]);
+  }, [canRead, environmentId, challenge, confirmedAt, firstDeviceAvailable]);
   const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
   if (!canRead || states === null) return null;
   if (states.firstDeviceAvailable)

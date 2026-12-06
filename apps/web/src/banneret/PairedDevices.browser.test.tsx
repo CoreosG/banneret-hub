@@ -27,6 +27,13 @@ import { UNCONFIRMED_NOTICE_KEY, UnconfirmedDevicesNotice } from "./UnconfirmedD
 
 const respond = vi.hoisted(() => vi.fn());
 const canRead = vi.hoisted(() => ({ value: true }));
+const deviceStatus = vi.hoisted(() => ({
+  value: null as { firstDeviceAvailable: boolean; confirmedAt: null; challenge: null } | null,
+}));
+vi.mock("./firstDeviceStatus", async (load) => ({
+  ...(await load<typeof import("./firstDeviceStatus")>()),
+  useFirstDeviceStatus: () => deviceStatus.value,
+}));
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
   const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
   const Atom = await import("effect/reactivity/Atom");
@@ -298,5 +305,22 @@ it("guides a first device to the host terminal and shows the code returned for i
     expect(clipboard).toHaveBeenCalledWith("banneret device confirm-first");
   } finally {
     clipboard.mockRestore();
+  }
+});
+
+it("shows the terminal hint in open Settings after the last confirmation expires", async () => {
+  const local = machine(false);
+  deviceStatus.value = { firstDeviceAvailable: false, confirmedAt: null, challenge: null };
+  const settings = () => <PairedDevicesSection environmentId={environmentId} />;
+  try {
+    await using screen = await render(settings());
+    await expect.element(page.getByText("2 paired devices aren't confirmed.")).toBeVisible();
+
+    local.firstDeviceAvailable = true;
+    deviceStatus.value = { firstDeviceAvailable: true, confirmedAt: null, challenge: null };
+    await screen.rerender(settings());
+    await expect.element(page.getByText("No confirmed device on this machine.")).toBeVisible();
+  } finally {
+    deviceStatus.value = null;
   }
 });

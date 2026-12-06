@@ -86,6 +86,9 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const event = useAtomValue(firstDeviceChanges({ environmentId, input: {} }));
   const challenge = AsyncResult.isSuccess(event) ? event.value.challenge : undefined;
   const confirmedAt = AsyncResult.isSuccess(event) ? event.value.confirmedAt : undefined;
+  const firstDeviceAvailable = AsyncResult.isSuccess(event)
+    ? event.value.firstDeviceAvailable
+    : undefined;
   const waiting = deviceState?.unconfirmed ?? 0;
   const loaded: Loaded =
     loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
@@ -102,7 +105,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       // A count that cannot be read shows nothing: it is a hint, not a state.
       if (current && AsyncResult.isSuccess(reply))
         setDeviceState(
-          challenge === null || confirmedAt != null
+          challenge === null || firstDeviceAvailable === false || confirmedAt != null
             ? { ...reply.value, firstDeviceCode: null }
             : reply.value,
         );
@@ -110,7 +113,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     return () => {
       current = false;
     };
-  }, [canSeeDevices, environmentId, challenge, confirmedAt]);
+  }, [canSeeDevices, environmentId, challenge, confirmedAt, firstDeviceAvailable]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
   useEffect(() => {
     if (!canRead) return;
