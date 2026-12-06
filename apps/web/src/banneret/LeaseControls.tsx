@@ -499,7 +499,11 @@ function LeaseConfirmDialog() {
       try {
         await chatRpc.run(
           { ...target.relay, environmentId: machine.environmentId },
-          { kind: "acceptHandoff", id: target.handoffId, ...(newThread && { newThread: true }) },
+          {
+            kind: "acceptHandoff",
+            id: target.handoffId,
+            choice: { kind: "send_to_orchestrator", ...(newThread && { newThread: true }) },
+          },
         );
         chooseLeaseMachine(target.relay.relayOrigin, machine.ref, machine.environmentId);
         openLeaseConfirm(null);
@@ -518,20 +522,21 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      !draft && orchestrators && target.operation === "take" && !justClaim
-        ? target.taskId
+      !draft && orchestrators && target.operation === "take"
+        ? {
+            taskId: target.taskId,
+            choice: justClaim ? { kind: "claim_only" } : { kind: "send_to_orchestrator" },
+          }
         : undefined,
       target.operation === "take" || target.operation === "finish"
         ? target.project?.selection
         : undefined,
     );
-    if (target.openDestination && answer.ok && answer.value.orchestratorThreadId)
+    const destination = answer.ok ? answer.value.destination : undefined;
+    if (target.openDestination && (destination?.kind === "sent" || destination?.kind === "started"))
       void navigate({
         to: "/$environmentId/$threadId",
-        params: {
-          environmentId: machine.environmentId,
-          threadId: answer.value.orchestratorThreadId,
-        },
+        params: { environmentId: machine.environmentId, threadId: destination.threadId },
       });
   };
   return (

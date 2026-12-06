@@ -164,12 +164,22 @@ it.effect(
       expect((yield* set(second, projectId)).projects).toEqual({ repo: second });
       yield* set(first);
       expect((yield* set(main)).main).toBe(main);
-      const withHandoff = { ...ref, handoffTaskId: "task-7" };
-      expect((yield* take(withHandoff)).orchestratorThreadId).toBe(second);
+      const withHandoff = {
+        ...ref,
+        handoffTaskId: "task-7",
+        choice: { kind: "send_to_orchestrator" as const },
+      };
+      expect((yield* take(withHandoff)).destination).toMatchObject({
+        kind: "sent",
+        threadId: second,
+      });
       yield* release();
       yield* clearThreadDesignations(second);
       expect((yield* selection({ action: "get", relayOrigin })).projects).toEqual({});
-      expect((yield* take(withHandoff)).orchestratorThreadId).toBe(main);
+      expect((yield* take(withHandoff)).destination).toMatchObject({
+        kind: "sent",
+        threadId: main,
+      });
       yield* release();
       yield* clearThreadDesignations(main);
       expect(yield* readScratchWorkspaceId(main)).toBe("company");
@@ -177,21 +187,19 @@ it.effect(
       expect((yield* take(ref)).outcome).toBe("taken");
       expect(launches).toEqual([]);
       yield* release();
-      // No orchestrator: the claim stands, no thread is made, and the result says so.
-      const untargeted = yield* take(withHandoff);
-      expect(untargeted).toMatchObject({
-        outcome: "taken",
-        handoffFailure: "no_orchestrator",
-        detail: "Taken. No orchestrator to send it to.",
+      // No orchestrator: Send is refused before the claim, so nothing is written and no thread is made.
+      const writes = tracker.writes.length;
+      expect(yield* Effect.flip(take(withHandoff))).toMatchObject({
+        reason: "no_orchestrator",
+        detail: "No orchestrator to send it to.",
       });
-      expect(untargeted.orchestratorThreadId).toBeUndefined();
+      expect(tracker.writes).toHaveLength(writes);
       expect(launches).toEqual([]);
       expect(messages.map((m) => m.threadId)).toEqual([second, main]);
       expect(messages.map((m) => m.mode)).toEqual(["queue", "queue"]);
       expect(messages[0]?.text).toContain("banneret_start_task");
       expect(messages[1]?.text).toContain("banneret_route_task");
       expect(messages[1]?.text).toContain("Next: review");
-      yield* release();
     }).pipe(
       Effect.provide(
         LeaseService.layerWith({ readBackDelay: 0 }).pipe(

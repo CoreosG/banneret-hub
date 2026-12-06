@@ -16,6 +16,7 @@ export const TASK_LEASE_WS_METHODS = {
   orchestratorChanges: "leases.orchestratorChanges",
   check: "leases.check",
   projectProblems: "server.banneretProjectStatusProblems",
+  takeChoice: "server.banneretTakeChoice",
   take: "leases.take",
   release: "leases.release",
   finish: "leases.finish",
@@ -121,13 +122,63 @@ export const TaskLeaseOutcome = Schema.Literals([
 ]);
 export type TaskLeaseOutcome = typeof TaskLeaseOutcome.Type;
 
+/** Where a folder for **Start working here** comes from. Every path is on the machine that takes the task. */
+export const TakePlace = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("project"), projectId: ProjectId }),
+  Schema.Struct({ kind: Schema.Literal("folder"), path: Schema.NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("new_folder"),
+    name: Schema.String.check(Schema.isPattern(/^[^/\\\0]{1,100}$/)),
+    /** Absent: the machine's folder for new projects. */
+    parent: Schema.optional(Schema.NonEmptyString),
+  }),
+]);
+export type TakePlace = typeof TakePlace.Type;
+
+/**
+ * What a take or a hand-off Continue does with the task once it is claimed. Absent means the claim only,
+ * so an agent's own take sends nothing.
+ */
+export const TakeChoice = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("send_to_orchestrator"),
+    /** Open a new thread under the orchestrator's project instead of sending to the orchestrator. */
+    newThread: Schema.optional(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("start_here"),
+    place: TakePlace,
+    /** Absent: the model a new thread starts with. */
+    model: Schema.optional(ModelSelection),
+    /** The machine that takes the task; refused when it is not the machine answering. */
+    machine: Schema.optional(EnvironmentId),
+  }),
+  Schema.Struct({ kind: Schema.Literal("claim_only") }),
+]);
+export type TakeChoice = typeof TakeChoice.Type;
+
+/** What a take did with the task, for the result line. */
+export const TakeDestination = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("sent"), threadId: ThreadId, title: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("started"),
+    threadId: ThreadId,
+    title: Schema.String,
+    projectId: ProjectId,
+    projectTitle: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("claimed") }),
+]);
+export type TakeDestination = typeof TakeDestination.Type;
+
 export const TaskLeaseResult = Schema.Struct({
-  orchestratorThreadId: Schema.optional(ThreadId),
+  destination: Schema.optional(TakeDestination),
   /**
    * The task was taken, but nothing received it. `no_model`: this machine has no model to start the
-   * thread with. `no_orchestrator`: the person has no orchestrator to send it to.
+   * thread with. `no_orchestrator`: the person has no orchestrator to send it to. `no_place`: the folder
+   * for Start working here could not be made or opened.
    */
-  handoffFailure: Schema.optional(Schema.Literals(["no_model", "no_orchestrator"])),
+  handoffFailure: Schema.optional(Schema.Literals(["no_model", "no_orchestrator", "no_place"])),
   projectStatusProblem: Schema.optional(
     Schema.Struct({
       change: ProjectStatusChange,
@@ -143,7 +194,8 @@ export type TaskLeaseResult = typeof TaskLeaseResult.Type;
 /**
  * Refused before anything was written (`unavailable`, `refused`, `busy`, `invalid`), or the first write failed
  * (`failed`), so the tracker is unchanged. `no_model`: a new thread was needed and this machine has no
- * model for it. `no_orchestrator`: a task needed an orchestrator and the person has none.
+ * model for it. `no_orchestrator`: a task needed an orchestrator and the person has none. `no_place`: the
+ * folder to start working in cannot be opened or made.
  */
 export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLeaseError", {
   reason: Schema.Literals([
@@ -155,6 +207,7 @@ export class TaskLeaseError extends Schema.TaggedError<TaskLeaseError>()("TaskLe
     "failed",
     "no_model",
     "no_orchestrator",
+    "no_place",
   ]),
   detail: Schema.String,
 }) {
@@ -188,8 +241,9 @@ export type TaskLeaseRef = typeof TaskLeaseRef.Type;
 export const TaskLeaseTakeInput = Schema.Struct({
   ...TaskLeaseRef.fields,
   retryProjectStatus: Schema.optional(ProjectStatusChange),
-  /** A board task ID requests one hand-off after the claim succeeds. */
+  /** The board task ID. A choice that sends the task somewhere needs it. */
   handoffTaskId: Schema.optional(Schema.NonEmptyString),
+  choice: Schema.optional(TakeChoice),
   agent: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/))),
   takeover: Schema.optional(Schema.Boolean),
 });
@@ -343,6 +397,11 @@ export const TASK_LEASE_RPCS = [
     success: Schema.Array(PendingProjectStatus),
     error: LeaseRpcError,
   }),
+  Rpc.make(TASK_LEASE_WS_METHODS.takeChoice, {
+    payload: Schema.Struct({ relayOrigin: TaskLeaseRef.fields.relayOrigin }),
+    success: Schema.NullOr(TakeChoice),
+    error: LeaseRpcError,
+  }),
   WsTaskLeaseCheckRpc,
   WsTaskLeaseTakeRpc,
   WsTaskLeaseReleaseRpc,
@@ -357,6 +416,7 @@ export const TASK_LEASE_RPC_SCOPES = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.check]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.projectProblems]: AuthOrchestrationOperateScope,
+  [TASK_LEASE_WS_METHODS.takeChoice]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.take]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.release]: AuthOrchestrationOperateScope,
   [TASK_LEASE_WS_METHODS.finish]: AuthOrchestrationOperateScope,
@@ -369,6 +429,7 @@ export const TASK_LEASE_RPC_AGGREGATES = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: "leases",
   [TASK_LEASE_WS_METHODS.check]: "leases",
   [TASK_LEASE_WS_METHODS.projectProblems]: "leases",
+  [TASK_LEASE_WS_METHODS.takeChoice]: "leases",
   [TASK_LEASE_WS_METHODS.take]: "leases",
   [TASK_LEASE_WS_METHODS.release]: "leases",
   [TASK_LEASE_WS_METHODS.finish]: "leases",

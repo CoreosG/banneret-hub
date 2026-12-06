@@ -18,7 +18,8 @@ import {
   type TaskLeaseTakeInput,
   type ThreadId,
 } from "@t3tools/contracts";
-import { routeTake, sendTask, isNoOrchestrator, isNoModel } from "../Orchestrator.ts";
+import { isNoOrchestrator, isNoModel } from "../Orchestrator.ts";
+import { deliverTake, delivers, isNoPlace, routeTake } from "../TakeDelivery.ts";
 import { featureEnabled } from "../Features.ts";
 import { levelFor, pluginSource } from "../plugins/levels.ts";
 import {
@@ -46,6 +47,7 @@ import { companySources, readSavedOwnership, type CompanySource } from "./owners
 import { findTask, readTask, type ProviderCard } from "./providerTasks.ts";
 import { openSource, SourceCallError } from "./sourceClient.ts";
 
+const isTaskLeaseError = Schema.is(TaskLeaseError);
 const refused = (detail: string) => new TaskLeaseError({ reason: "refused", detail });
 const unavailable = (detail: string) => new TaskLeaseError({ reason: "unavailable", detail });
 const failed = (detail: string) => new TaskLeaseError({ reason: "failed", detail });
@@ -374,7 +376,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       options?.track && threadId && change.tool === "tasks_claim"
         ? (yield* holdThreadLease(leased, threadId).pipe(
             Effect.mapError((error) =>
-              Schema.is(TaskLeaseError)(error)
+              isTaskLeaseError(error)
                 ? error
                 : unavailable("The Hub could not record this claim. Try again."),
             ),
@@ -501,13 +503,10 @@ export const recoverHandoffs = Effect.fn("PluginHandoff.recover")(function* () {
         for (const feature of ["tasksAndLeases", "plugins", "providerIntegrations"] as const) {
           if (!(yield* featureEnabled(feature, intent.input.relayOrigin))) return;
         }
-        if (
-          (yield* featureEnabled("orchestrators", intent.input.relayOrigin)) &&
-          (yield* currentIntent(intent))
-        ) {
-          yield* sendTask(intent.input, intent).pipe(
+        if (yield* currentIntent(intent)) {
+          yield* deliverTake(intent.input, intent).pipe(
             Effect.catchIf(
-              (error) => isNoOrchestrator(error) || isNoModel(error),
+              (error) => isNoOrchestrator(error) || isNoModel(error) || isNoPlace(error),
               () => Effect.void,
             ),
           );
@@ -541,10 +540,7 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
       reason: "invalid",
       detail: "The hand-off names a different task.",
     });
-  const handoff =
-    input.handoffTaskId && (yield* featureEnabled("orchestrators", input.relayOrigin))
-      ? input
-      : undefined;
+  const handoff = delivers(input.choice) ? input : undefined;
   const { status, person, after, key, intent } = yield* write(
     input.relayOrigin,
     source,
@@ -564,10 +560,6 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
   const answer = { outcome: "taken", status: current } as const;
   if (!intent) return after ? answer : ({ outcome: "incomplete", status: current } as const);
   return yield* Effect.gen(function* () {
-    if (!(yield* featureEnabled("orchestrators", intent.input.relayOrigin))) {
-      yield* removeIntent(intent.claim).pipe(Effect.ignore);
-      return answer;
-    }
     const confirmed = yield* Effect.result(currentIntent(intent));
     if (confirmed._tag === "Failure")
       return {
@@ -584,7 +576,7 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
       } as const;
     }
     const routed = yield* routeTake(intent.input, intent, answer);
-    if ("orchestratorThreadId" in routed || "handoffFailure" in routed)
+    if ("destination" in routed || "handoffFailure" in routed)
       yield* removeIntent(intent.claim).pipe(Effect.ignore);
     return routed;
   });

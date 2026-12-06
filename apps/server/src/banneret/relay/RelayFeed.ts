@@ -77,7 +77,7 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { makeHandoffs } from "../chat/Handoffs.ts";
+import { acceptNeedsOrchestrator, makeHandoffs } from "../chat/Handoffs.ts";
 import {
   NO_WORKFLOW_DOCUMENTS,
   readWorkflow,
@@ -2029,11 +2029,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   if (handoffs)
     yield* reconcileHandoffsWhileEnabled(
       Effect.gen(function* () {
-        return (
-          (yield* enabled("orchestrators")) &&
-          (yield* enabled("handoffs")) &&
-          (yield* enabled("asks"))
-        );
+        return (yield* enabled("handoffs")) && (yield* enabled("asks"));
       }),
       reconciliationChanges,
       Effect.suspend(() =>
@@ -2062,8 +2058,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         !(yield* enabled("providerIntegrations"))
       )
         return CHAT_FEATURE_UNAVAILABLE;
+      // Only Send to my orchestrator needs an orchestrator; the other choices work without one.
       if (
-        (action.kind === "acceptHandoff" || action.kind === "advanceHandoff") &&
+        acceptNeedsOrchestrator(action) &&
         !(yield* features.enabled("orchestrators", enrolment.origin))
       )
         return {
@@ -2368,3 +2365,22 @@ export const rpcHandlers = {
     readonly taskId: string;
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.task(input.relayOrigin, input.taskId)),
 };
+
+/** A hand-off's choice of where the task goes is the person's: another kind of session is refused. */
+export const sessionRpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
+  [BANNERET_RELAY_FEED_WS_METHODS.chat]: (input: {
+    relayOrigin: string;
+    action: ChannelAction;
+  }): Effect.Effect<ChannelResult> =>
+    input.action.kind === "acceptHandoff" && input.action.choice !== undefined
+      ? Effect.flatMap(isPerson, (person): Effect.Effect<ChannelResult> =>
+          person
+            ? rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input)
+            : Effect.succeed({
+                ok: false as const,
+                code: "person_required",
+                message: "Only the person at the app can choose where a task goes.",
+              }),
+        )
+      : rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input),
+});

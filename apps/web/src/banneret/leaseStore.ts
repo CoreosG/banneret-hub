@@ -18,6 +18,7 @@ import {
   type TaskLeaseReleaseInput,
   type TaskLeaseResult,
   type TaskLeaseStatus,
+  type TakeChoice,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { create } from "zustand";
@@ -60,6 +61,12 @@ const withdrawCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:withdraw",
   tag: TASK_LEASE_WS_METHODS.withdraw,
 });
+
+/** What a take does with the task once it is claimed: the board task, and the person's choice. */
+export interface TakeHandoff {
+  readonly taskId: string;
+  readonly choice: TakeChoice;
+}
 
 export type LeaseCall<A> =
   | { readonly ok: true; readonly value: A }
@@ -112,7 +119,7 @@ export const leaseRpc = {
     { environmentId, relayOrigin }: RelayTarget,
     ref: LeaseMachine["ref"],
     agent: string,
-    handoffTaskId?: string,
+    handoff?: TakeHandoff,
     takeover?: true,
     projectBoard?: ProjectLeaseSelection,
   ): Promise<LeaseCall<TaskLeaseResult>> =>
@@ -123,7 +130,7 @@ export const leaseRpc = {
           ...ref,
           relayOrigin,
           agent,
-          ...(handoffTaskId ? { handoffTaskId } : {}),
+          ...(handoff ? { handoffTaskId: handoff.taskId, choice: handoff.choice } : {}),
           ...(takeover && { takeover }),
           ...(projectBoard && { projectBoard }),
         },
@@ -319,7 +326,7 @@ export async function runLease(
   machine: LeaseMachine,
   operation: LeaseOperation,
   release?: Omit<TaskLeaseReleaseInput, keyof TaskLeaseRef | "relayOrigin">,
-  handoffTaskId?: string,
+  handoff?: TakeHandoff,
   projectBoard?: ProjectLeaseSelection,
 ): Promise<LeaseCall<TaskLeaseResult>> {
   const where = on(target, machine);
@@ -328,15 +335,8 @@ export async function runLease(
     switch (kind) {
       case "take":
         return projectBoard
-          ? leaseRpc.take(
-              where,
-              ref,
-              machineAgent(machine.label),
-              handoffTaskId,
-              undefined,
-              projectBoard,
-            )
-          : leaseRpc.take(where, ref, machineAgent(machine.label), handoffTaskId);
+          ? leaseRpc.take(where, ref, machineAgent(machine.label), handoff, undefined, projectBoard)
+          : leaseRpc.take(where, ref, machineAgent(machine.label), handoff);
       case "takeover":
         return leaseRpc.take(where, ref, machineAgent(machine.label), undefined, true);
       case "release":
@@ -373,7 +373,11 @@ export async function runLease(
   const answer = await call(operation);
   if (answer.ok) {
     const result = answer.value;
-    if (result.orchestratorThreadId)
+    const chat =
+      result.destination?.kind === "sent" || result.destination?.kind === "started"
+        ? result.destination.threadId
+        : undefined;
+    if (result.destination?.kind === "sent")
       void selectOrchestrator(where, { action: "get", relayOrigin: where.relayOrigin });
     if (result.handoffFailure === "no_model") showNoModelToast(machine.environmentId);
     if (result.handoffFailure === "no_orchestrator") showNoOrchestratorToast(where);
@@ -390,13 +394,8 @@ export async function runLease(
               tone: outcomeTone(result),
               message,
               at: Date.now(),
-              ...(result.orchestratorThreadId
-                ? {
-                    destination: {
-                      threadId: result.orchestratorThreadId,
-                      environmentId: machine.environmentId,
-                    },
-                  }
+              ...(chat
+                ? { destination: { threadId: chat, environmentId: machine.environmentId } }
                 : {}),
             },
       projectProblem: result.status.pendingProjectStatus
