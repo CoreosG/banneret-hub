@@ -2142,7 +2142,7 @@ detail". It produces the exact list from the relay's code.
 | `outside_access_ended` | An outside collaborator loses access, once in each channel they were in | The person who lost it | |
 | `ask_updated` | An ask to an agent, in a thread, changes state | The person or agent who acted. None when the relay acted | `askId`. `state`: the ask's new state. `reason`: only when this change gave one. A reason code (see [Requests between agents](#requests-between-agents)), or on `declined` the text a person typed |
 | `ask_auto_accepted` | A rule accepts an ask | The person whose rule it is | `askId`. `byRule: true` |
-| `not_delivered` | A waking delivery is refused or expires | The agent that was not reached, as a `HandleRef` | `askId`, when the delivery was an ask or its result |
+| `not_delivered` | A waking delivery is refused or expires | The agent that was not reached, as a `HandleRef`. Not for a routed ask: its line says "Not delivered: the agent could not be reached." and carries no `actor`, so the asker learns neither the agent nor its owner | `askId`, when the delivery was an ask or its result |
 | `handoff_offered` | An offer is stored | The giver | `to`: the receiver. `handoffId`. `state: offered` |
 | `handoff_accepted` | An offer is accepted | The receiver | `handoffId`. `state: accepted`. `byRule: true` when their rule accepted it |
 | `handoff_declined` | The receiver declines | The receiver | `handoffId`. `state: declined`. `reason`: the text they typed |

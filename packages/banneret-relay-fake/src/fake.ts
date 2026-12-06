@@ -5910,7 +5910,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             const own = sameOwner && (a.onBehalfOf.id === person.id || !outside(a.onBehalfOf.id));
             // Consent is read again now, not trusted from creation: the rule may have gone, and asks may be off.
             const asker = people.get(a.from.owner.id);
-            if (!sameOwner && (!agentAsksEnabled || policy.default === "off"))
+            // Off refuses another owner's agent, and this owner's own agent on a chain an outsider started.
+            if (!own && (!agentAsksEnabled || policy.default === "off"))
               throw new RelayError(
                 "agent_ask_off",
                 "This owner does not take questions from other agents.",
@@ -6432,6 +6433,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (resource === "deliveries" || resource === "inbox") {
         const notDelivered = (d: ChatDelivery) => {
           const original = messages.get(d.messageId)!;
+          // A routed ask's agent is the owner's pick, which the asker is not told: the line names no one.
+          const routed = d.reason === "ask" && original.ask?.to.kind === "routed";
           const note: ChatMessage = {
             id: randomId("m"),
             conversationId: original.conversationId,
@@ -6441,13 +6444,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             systemEvent: "not_delivered",
             ...(original.lane ? { lane: original.lane } : {}),
             detail: {
-              actor: handleRef(handles.get(d.handleId)!.view),
+              ...(!routed && { actor: handleRef(handles.get(d.handleId)!.view) }),
               ...((d.reason === "ask" || d.reason === "ask_result") &&
                 original.ask && { askId: original.ask.id }),
             },
             author: { kind: "system" },
-            text:
-              "Not delivered: " + label(handles.get(d.handleId)!.view) + " could not be reached.",
+            text: routed
+              ? "Not delivered: the agent could not be reached."
+              : "Not delivered: " + label(handles.get(d.handleId)!.view) + " could not be reached.",
             mentions: [],
             reactions: [],
             replyCount: 0,
