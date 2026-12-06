@@ -25,11 +25,13 @@ import { useOrchestratorSurfaceActions } from "./launcher";
 import { useOpenNeedsInOrchestrator } from "./openNeeds";
 import { openSetupFor } from "../OrchestratorSetup";
 import { useFeature } from "../featuresStore";
+import { useCompanyChat } from "./CompanyChat";
 import { useOrchestratorRole } from "./role";
 import { personKey, useSurfaceState } from "./surfaceState";
 import { main, thread } from "./surface.testkit";
 
 vi.mock("../../state/entities", { spy: true });
+vi.mock("./CompanyChat", () => ({ useCompanyChat: vi.fn(() => null) }));
 vi.mock("../OrchestratorSetup", () => ({ openSetupFor: vi.fn() }));
 vi.mock("../featuresStore", async (original) => ({
   ...(await original<typeof import("../featuresStore")>()),
@@ -188,4 +190,26 @@ it("keeps the Needs you page only where orchestrators are off for the workspace"
   await using _screen = await mount(null, r);
   await expect.element(page.getByRole("button", { name: "Needs you (page)" })).toBeVisible();
   vi.mocked(useFeature).mockReturnValue(true);
+});
+
+it("offers Company chat as its own entry only where the company offers chat, and opens one tab", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  vi.mocked(useOrchestratorRole).mockReturnValue(main);
+  {
+    await using _screen = await mount(<Entries />);
+    await expect.element(page.getByRole("button", { name: "Orchestrator" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Company chat" }))
+      .not.toBeInTheDocument();
+  }
+  vi.mocked(useCompanyChat).mockReturnValue({} as never);
+  await using _screen = await mount(<Entries />);
+  const entry = page.getByRole("button", { name: "Company chat" });
+  await expect.element(entry).toHaveAttribute("aria-keyshortcuts", "C");
+  await entry.click();
+  await entry.click();
+  const state = useRightPanelStore.getState().byThreadKey[key];
+  expect(state?.surfaces.map((surface) => surface.id)).toEqual(["company-chat"]);
+  vi.mocked(useCompanyChat).mockReturnValue(null);
 });

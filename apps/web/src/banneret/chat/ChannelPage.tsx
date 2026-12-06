@@ -478,7 +478,7 @@ function ThreadFollow({ enterprise, root }: { enterprise: EnterpriseFeed; root: 
     </>
   );
 }
-function Timeline({
+export function Timeline({
   enterprise,
   channel,
   root,

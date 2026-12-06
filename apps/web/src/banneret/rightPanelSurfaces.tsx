@@ -1,5 +1,5 @@
 // Banneret Hub: the tab title and icon of the fork's right panel surfaces.
-import { CircleDotIcon, UserIcon } from "lucide-react";
+import { CircleDotIcon, MessagesSquareIcon, UserIcon } from "lucide-react";
 
 import {
   PortsIcon,
@@ -19,7 +19,7 @@ export const usePortsSurfaceActions = () => [
 
 type BanneretSurface = Extract<
   RightPanelSurface,
-  { kind: "ports" | "task" | "person" | "orchestrator" }
+  { kind: "ports" | "task" | "person" | "orchestrator" | "company-chat" }
 >;
 
 export const title = (surface: BanneretSurface) =>
@@ -29,13 +29,17 @@ export const title = (surface: BanneretSurface) =>
       ? personTabTitle(surface)
       : surface.kind === "orchestrator"
         ? "Orchestrator"
-        : "Ports";
+        : surface.kind === "company-chat"
+          ? "Company chat"
+          : "Ports";
 
 export const icon = (surface: BanneretSurface) =>
   surface.kind === "task" ? (
     <CircleDotIcon className="size-3 shrink-0" />
   ) : surface.kind === "person" ? (
     <UserIcon className="size-3 shrink-0" />
+  ) : surface.kind === "company-chat" ? (
+    <MessagesSquareIcon className="size-3 shrink-0" />
   ) : surface.kind === "orchestrator" ? (
     <OrchestratorIcon
       className="size-3"
