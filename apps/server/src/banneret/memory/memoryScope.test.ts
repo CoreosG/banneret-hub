@@ -9,6 +9,12 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  MEMORY_BUDGET_WS_METHOD,
+  MEMORY_MODELS_WS_METHOD,
+  MEMORY_ROUNDUP_WS_METHOD,
+  MemoryBudgetResult,
+  MemoryModelsView,
+  MemoryRoundupView,
   RunId,
   ThreadId,
   type MemoryRole,
@@ -20,6 +26,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -36,6 +43,8 @@ import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { put } from "../Workspaces.ts";
 import { memoryAccess, personalStoreName } from "./access.ts";
+import { memoryChipRpcHandlers } from "./memoryChip.ts";
+import { isVerifiedPersonSession } from "../personSession.ts";
 import { agentAccess, agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
 import { chooseProposalBox, inNoteLayer, searchLayers } from "./layers.ts";
 import { chatMemory } from "./chatMemory.ts";
@@ -915,6 +924,38 @@ it.effect(
       expect(listed.length).toBeGreaterThan(0);
       for (const note of listed) expect(note.place).toBe(person?.place);
     }).pipe(Effect.provide(layers)),
+);
+
+const encodeBudget = Schema.encodeSync(MemoryBudgetResult);
+const encodeModels = Schema.encodeSync(MemoryModelsView);
+const encodeRoundup = Schema.encodeSync(MemoryRoundupView);
+
+it.effect("memory chip reads carry the server's person verdict on the wire", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    for (const [subject, expected] of [
+      ["desktop-bootstrap", true],
+      ["one-time-token", false],
+    ] as const) {
+      const session = { sessionId: "session-1" } as never;
+      const verified = isVerifiedPersonSession(session, {
+        listClientSessions: () =>
+          Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }] as never),
+      });
+      const context = yield* Effect.context<Effect.Services<typeof verified>>();
+      const handlers = memoryChipRpcHandlers(verified.pipe(Effect.provideContext(context)));
+      const budget = yield* handlers[MEMORY_BUDGET_WS_METHOD]({ kind: "limits" });
+      const models = yield* handlers[MEMORY_MODELS_WS_METHOD]({ kind: "read" });
+      const roundup = yield* handlers[MEMORY_ROUNDUP_WS_METHOD]({
+        kind: "read",
+        threadId,
+        opening: false,
+      });
+      expect(encodeBudget(budget).person).toBe(expected);
+      expect(encodeModels(models).person).toBe(expected);
+      expect(encodeRoundup(roundup).person).toBe(expected);
+    }
+  }).pipe(Effect.provide(layers)),
 );
 
 it.effect(
