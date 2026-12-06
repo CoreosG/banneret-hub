@@ -11,6 +11,7 @@ export const rpcAggregates = {
   "banneretPorts.list": "preview",
   "banneretWorkspaces.list": "orchestration",
   "banneretWorkspaces.put": "orchestration",
+  "server.banneretScratchOwnersRepair": "orchestration",
   ...BANNERET_RELAY_RPC_AGGREGATES,
   "server.banneretFeaturesWatch": "orchestration",
   "server.banneretFeaturesSet": "orchestration",

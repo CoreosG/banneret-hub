@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import {
   AuthEnvironmentMaintainScope,
   BANNERET_WORKSPACES_WS_METHODS,
@@ -37,6 +39,7 @@ import { authorizeScratchLaunch, flaggedScratch, makeScratchCreation } from "./s
 import {
   readScratchOwners,
   recordScratchOwner,
+  repairScratchOwners,
   scratchOwnershipRpcHandlers,
 } from "./ScratchOwnership.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
@@ -92,7 +95,9 @@ it.effect(
     Effect.gen(function* () {
       yield* writeOwnersFile("{broken");
       const first = yield* Stream.runHead(
-        scratchOwnershipRpcHandlers[BANNERET_WORKSPACES_WS_METHODS.scratchOwners](),
+        scratchOwnershipRpcHandlers(Effect.succeed(true))[
+          BANNERET_WORKSPACES_WS_METHODS.scratchOwners
+        ](),
       );
       expect(first).toEqual(Option.some({ unreadable: true }));
     }).pipe(Effect.provide(testLayer)),
@@ -106,6 +111,65 @@ it.effect("keeps scratch ownership unknown until its unreadable file is repaired
     yield* Effect.flip(recordScratchOwner(companyThread, company.id));
     expect(yield* fs.readFileString(file)).toBe("{broken");
     yield* writeOwnersFile(JSON.stringify({ [companyThread]: company.id }));
+    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const repair = (person: boolean, confirm?: string) =>
+  scratchOwnershipRpcHandlers(Effect.succeed(person))[
+    BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair
+  ]({ confirm });
+
+it.effect("repairs an unreadable ownership file only once a person confirms the preview", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const broken = JSON.stringify({ [companyThread]: company.id, [personalThread]: 42 });
+    const file = yield* writeOwnersFile(broken);
+    const backups = Effect.map(fs.readDirectory(path.dirname(file)), (names) =>
+      names.filter((name) => name.startsWith("scratch-owners.json.")),
+    );
+    expect(yield* Effect.flip(repair(false))).toHaveProperty("_tag", "ScratchOwnersRepairError");
+
+    const preview = yield* repair(true);
+    expect(preview).toMatchObject({ state: "preview", kept: 1, dropped: 1, seeded: 0 });
+    expect(yield* fs.readFileString(file)).toBe(broken);
+    expect(yield* backups).toEqual([]);
+    expect(yield* Effect.flip(repair(true, "another file"))).toHaveProperty(
+      "message",
+      "The file changed since the preview. Review the repair again.",
+    );
+    expect(yield* backups).toEqual([]);
+
+    const seen = yield* Deferred.make<void>();
+    const changes = yield* scratchOwnershipRpcHandlers(Effect.succeed(true))
+      [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]()
+      .pipe(
+        Stream.tap(() => Deferred.succeed(seen, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+    yield* Deferred.await(seen);
+    const repaired = yield* repair(true, preview.fingerprint);
+    expect(repaired.state).toBe("repaired");
+    expect(yield* Fiber.join(changes)).toEqual([
+      { unreadable: true },
+      { [companyThread]: company.id },
+    ]);
+    expect(yield* backups).toEqual([path.basename(repaired.backup!)]);
+    expect(yield* fs.readFileString(repaired.backup!)).toBe(broken);
+    expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+    expect(yield* repair(true)).toMatchObject({ state: "readable" });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("recovers owners from the text of a file that is no longer JSON", () =>
+  Effect.gen(function* () {
+    yield* writeOwnersFile(`{"${companyThread}": "${company.id}", "${personalThread}": "x`);
+    const preview = yield* repairScratchOwners();
+    expect(preview).toMatchObject({ state: "preview", kept: 1, dropped: null });
+    yield* repairScratchOwners(preview.fingerprint);
     expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
   }).pipe(Effect.provide(testLayer)),
 );

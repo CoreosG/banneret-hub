@@ -1,4 +1,5 @@
 import appCss from "../index.css?inline";
+import * as Atom from "effect/reactivity/Atom";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -41,6 +42,7 @@ import { ToastProvider, toastManager } from "../components/ui/toast";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { makeThreadFixture } from "../test-fixtures";
 import { useScratchOwners } from "./scratchOwnership";
+import { repairCommand, scratchOwnersRepairRpc } from "./ScratchOwnersRepair";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { WorkspacesHost } from "./WorkspacesHost";
 import { useWorkspaceThreadRoute } from "./useWorkspaceThreadRoute";
@@ -456,6 +458,50 @@ describe("WorkspaceSwitcher", () => {
       .element(page.getByRole("menuitem", { name: /No project ownership .* could not be read/ }))
       .toBeVisible();
     await userEvent.keyboard("{Escape}");
+  });
+
+  it("repairs unreadable No project ownership only after the person confirms", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    useScratchOwners.setState({ unreadable: { [LOCAL]: true } });
+    stack.defer(() => useScratchOwners.setState({ unreadable: {} }));
+    stack.use(vi.spyOn(repairCommand, "permissionAtom")).mockImplementation(() => Atom.make(true));
+    const preview = {
+      state: "preview",
+      kept: 2,
+      dropped: 1,
+      seeded: 0,
+      fingerprint: "f1",
+    } as const;
+    const call = stack
+      .use(vi.spyOn(scratchOwnersRepairRpc, "call"))
+      .mockImplementation(async (environmentId, confirm) => ({
+        environmentId,
+        result:
+          confirm === undefined
+            ? preview
+            : { ...preview, state: "repaired", backup: "/userdata/banneret/old.bak" },
+      }));
+    const router = createThreadRouter();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /could not be read .* Repair…/ }));
+    const dialog = page.getByRole("alertdialog");
+    await expect
+      .element(dialog)
+      .toHaveTextContent(
+        "2 owners recovered from the file; 1 unreadable entry dropped. The file is backed up next to itself first. Every other No project thread goes to Personal.",
+      );
+    expect(call.mock.calls).toEqual([[LOCAL, undefined]]);
+    await userEvent.click(dialog.getByRole("button", { name: "Repair" }));
+    await expect
+      .element(dialog)
+      .toHaveTextContent("The old file is at /userdata/banneret/old.bak.");
+    expect(call.mock.calls).toEqual([
+      [LOCAL, undefined],
+      [LOCAL, "f1"],
+    ]);
   });
 
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {

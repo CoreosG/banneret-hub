@@ -17,6 +17,7 @@ export const BANNERET_WORKSPACES_WS_METHODS = {
   list: "banneretWorkspaces.list",
   put: "banneretWorkspaces.put",
   scratchOwners: "banneretWorkspaces.scratchOwners",
+  scratchOwnersRepair: "server.banneretScratchOwnersRepair",
 } as const;
 
 /** "enterprise" workspaces are made by the server when this environment joins a relay. */
@@ -180,6 +181,55 @@ export const WsScratchOwnersRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratc
   error: EnvironmentAuthorizationError,
   stream: true,
 });
+
+/**
+ * Repairs an unreadable ownership store, only on request. Without `confirm` it previews what can be
+ * recovered; `confirm` is the previewed `fingerprint`, so only the file the person saw is replaced.
+ */
+export const ScratchOwnersRepairResult = Schema.Struct({
+  state: Schema.Literals(["readable", "preview", "repaired"]),
+  /** Valid entries recovered from the file. */
+  kept: Schema.Number,
+  /** Entries in the file that cannot be used; null when the file is not a JSON object. */
+  dropped: Schema.NullOr(Schema.Number),
+  /** Owners recovered from main orchestrator designations, for threads the file does not name. */
+  seeded: Schema.Number,
+  fingerprint: Schema.String,
+  /** Where the unreadable file was copied before the repair replaced it. */
+  backup: Schema.optional(Schema.String),
+});
+export type ScratchOwnersRepairResult = typeof ScratchOwnersRepairResult.Type;
+/** The one line a person confirms before a repair, and the one that reports it. */
+export function describeScratchOwnersRepair(result: ScratchOwnersRepairResult): string {
+  if (result.state === "readable")
+    return "The No project ownership file is readable; nothing to repair.";
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const found = [
+    `${count(result.kept, "owner", "owners")} recovered from the file`,
+    ...(result.seeded > 0 ? [`${result.seeded} from orchestrator designations`] : []),
+  ].join(", ");
+  const lost =
+    result.dropped === null
+      ? " (it is not valid JSON; owners were read from its text)"
+      : result.dropped > 0
+        ? `; ${count(result.dropped, "unreadable entry", "unreadable entries")} dropped`
+        : "";
+  return result.state === "repaired"
+    ? `Repaired: ${found}${lost}. The old file is at ${result.backup}.`
+    : `${found}${lost}. The file is backed up next to itself first. Every other No project thread goes to Personal.`;
+}
+export class ScratchOwnersRepairError extends Schema.TaggedError<ScratchOwnersRepairError>()(
+  "ScratchOwnersRepairError",
+  { message: Schema.String },
+) {}
+export const WsScratchOwnersRepairRpc = Rpc.make(
+  BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair,
+  {
+    payload: Schema.Struct({ confirm: Schema.optional(Schema.String) }),
+    success: ScratchOwnersRepairResult,
+    error: Schema.Union([ScratchOwnersRepairError, EnvironmentAuthorizationError]),
+  },
+);
 
 /** Each machine supplies its own owners. Personal is implicit, including for a deleted workspace. */
 export function scratchThreadWorkspaceId(
