@@ -1,0 +1,508 @@
+// Banneret Hub: Proactive mode. The watcher calls no model: it reads cheap sources each interval and
+// sends the orchestrator one short note when a chosen check finds a change. Reactive (the default)
+// runs nothing. Per-orchestrator settings and bookkeeping live in one JSON file in the state dir.
+import {
+  CommandId,
+  DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
+  MessageId,
+  ORCHESTRATOR_WATCH_METHOD,
+  OrchestratorWatchError,
+  OrchestratorWatchSettings,
+  OrchestratorWatchTrigger,
+  orchestratorWatchSettingsProblem,
+  type OrchestratorWatchStatus,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
+import { readDesignations } from "./OrchestratorState.ts";
+import { loadScopes } from "./OrchestratorScope.ts";
+import {
+  makeLiveSources,
+  WatchSources,
+  type WatchItem,
+  type WatchSourcesShape,
+} from "./OrchestratorWatchSources.ts";
+import { makePauseStore } from "./PauseStore.ts";
+import { workspacesFilePath } from "./Workspaces.ts";
+
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+/** Pending changes beyond this are dropped, oldest first. */
+const MAX_PENDING = 50;
+/** How often the loop looks for a check that is due or a wake that can now go. */
+const TICK = "15 seconds";
+
+const Waiting = Schema.Literals(["quiet_hours", "hourly_limit", "paused"]);
+const Pending = Schema.Struct({
+  trigger: OrchestratorWatchTrigger,
+  id: Schema.String,
+  label: Schema.String,
+  wakes: Schema.Boolean,
+});
+type Pending = typeof Pending.Type;
+const State = Schema.Struct({
+  /** Per check, the ids seen at the last check. Absent means that check has no baseline yet. */
+  seen: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  pending: Schema.Array(Pending),
+  lastCheckAt: Schema.NullOr(Schema.Finite),
+  nextCheckAt: Schema.NullOr(Schema.Finite),
+  lastWakeAt: Schema.NullOr(Schema.Finite),
+  lastWakeReason: Schema.NullOr(Schema.String),
+  /** When the wakes of the last hour went out. */
+  wakes: Schema.Array(Schema.Finite),
+  wakeSeq: Schema.Int,
+  waiting: Schema.NullOr(Waiting),
+  unavailable: Schema.Array(OrchestratorWatchTrigger),
+});
+export type WatchState = typeof State.Type;
+const Entry = Schema.Struct({ settings: OrchestratorWatchSettings, state: State });
+type Entry = typeof Entry.Type;
+/** Workspace key, then thread id. */
+const FileSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Record(Schema.String, Entry)),
+);
+type WatchFile = typeof FileSchema.Type;
+const isWatchError = Schema.is(OrchestratorWatchError);
+const decodeFile = Schema.decodeEffect(FileSchema);
+const encodeFile = Schema.encodeEffect(FileSchema);
+
+export const freshState: WatchState = {
+  seen: {},
+  pending: [],
+  lastCheckAt: null,
+  nextCheckAt: null,
+  lastWakeAt: null,
+  lastWakeReason: null,
+  wakes: [],
+  wakeSeq: 0,
+  waiting: null,
+  unavailable: [],
+};
+
+/** Minutes since local midnight, on the machine's own clock. */
+const localMinutes = (ms: number) => {
+  const parts = DateTime.toParts(
+    DateTime.makeZonedUnsafe(ms, { timeZone: DateTime.zoneMakeLocal() }),
+  );
+  return parts.hour * 60 + parts.minute;
+};
+const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
+/** Whether `ms` falls in quiet hours. An end before the start wraps past midnight. */
+export const inQuietHours = (ms: number, quiet: OrchestratorWatchSettings["quietHours"]) => {
+  if (quiet === null) return false;
+  const now = localMinutes(ms);
+  const start = clockMinutes(quiet.start);
+  const end = clockMinutes(quiet.end);
+  return start < end ? now >= start && now < end : now >= start || now < end;
+};
+
+const key = (item: { readonly trigger: string; readonly id: string }) =>
+  item.trigger + "\0" + item.id;
+
+/**
+ * One check. A check read for the first time sets its baseline and wakes nothing. A check that cannot be
+ * read keeps its baseline and its pending changes, so a relay hiccup never clears and then re-announces.
+ * A pending change that has since gone away is dropped.
+ */
+export const applyCheck = (
+  state: WatchState,
+  settings: OrchestratorWatchSettings,
+  reads: ReadonlyMap<OrchestratorWatchTrigger, ReadonlyArray<WatchItem> | undefined>,
+  now: number,
+): WatchState => {
+  const seen: Record<string, ReadonlyArray<string>> = {};
+  const present = new Set<string>();
+  const fresh: Pending[] = [];
+  const unavailable: OrchestratorWatchTrigger[] = [];
+  for (const trigger of settings.triggers) {
+    const items = reads.get(trigger);
+    const before = state.seen[trigger];
+    if (items === undefined) {
+      unavailable.push(trigger);
+      if (before !== undefined) seen[trigger] = before;
+      continue;
+    }
+    seen[trigger] = items.map((item) => item.id);
+    for (const item of items) {
+      present.add(key({ trigger, id: item.id }));
+      if (before !== undefined && !before.includes(item.id))
+        fresh.push({ trigger, id: item.id, label: item.label, wakes: item.wakes });
+    }
+  }
+  const kept = state.pending.filter(
+    (item) =>
+      settings.triggers.includes(item.trigger) &&
+      (unavailable.includes(item.trigger) || present.has(key(item))),
+  );
+  const known = new Set(kept.map(key));
+  const pending = [...kept, ...fresh.filter((item) => !known.has(key(item)))].slice(-MAX_PENDING);
+  return {
+    ...state,
+    seen,
+    pending,
+    unavailable,
+    lastCheckAt: now,
+    nextCheckAt: now + settings.intervalMinutes * MINUTE,
+  };
+};
+
+const NAMES = {
+  mentions: ["mention", "mentions"],
+  asks: ["ask", "asks"],
+  failingChecks: ["failing check", "failing checks"],
+  stuckTasks: ["stuck task", "stuck tasks"],
+  approvals: ["approval", "approvals"],
+  machineState: ["machine offline", "machines offline"],
+} as const satisfies Record<OrchestratorWatchTrigger, readonly [string, string]>;
+
+const grouped = (pending: ReadonlyArray<Pending>) =>
+  (Object.keys(NAMES) as OrchestratorWatchTrigger[]).flatMap((trigger) => {
+    const items = pending.filter((item) => item.trigger === trigger);
+    return items.length === 0 ? [] : [{ trigger, items }];
+  });
+
+/** The short reason shown as "last wake": `2 approvals, 1 failing check`. */
+export const wakeReason = (pending: ReadonlyArray<Pending>) =>
+  grouped(pending)
+    .map(({ trigger, items }) => `${items.length} ${NAMES[trigger][items.length === 1 ? 0 : 1]}`)
+    .join(", ");
+
+/**
+ * The note the orchestrator receives. Counts and labels only; labels are the ones an agent may read
+ * (`classifyNeeds`). It adds no permission: the orchestrator acts as it does for any message.
+ */
+export const wakeNote = (pending: ReadonlyArray<Pending>, settings: OrchestratorWatchSettings) => {
+  const lines = grouped(pending).flatMap(({ trigger, items }) => [
+    `${NAMES[trigger][1]} (${items.length}):`,
+    ...items.slice(0, 5).map((item) => `- ${item.label}${item.wakes ? "" : " (information)"}`),
+    ...(items.length > 5 ? [`- and ${items.length - 5} more`] : []),
+  ]);
+  return [
+    `Proactive check: ${wakeReason(pending)} changed since the last wake.`,
+    ...lines,
+    "Review these and act within your access mode. Do the work you are allowed to do on your own. For anything else, post an open item or a message" +
+      (settings.notify ? " and ping your person." : " without pinging your person."),
+  ].join("\n");
+};
+
+const watchLock = Semaphore.makeUnsafe(1);
+const fileLocation = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  return path.join(path.dirname(yield* workspacesFilePath), "orchestrator-watch.json");
+});
+
+/** An unreadable file reads as empty: every orchestrator is Reactive, the safe default. */
+const readWatchFile = Effect.gen(function* () {
+  const file = yield* fileLocation;
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(file))) return {} as WatchFile;
+  return yield* fs.readFileString(file).pipe(
+    Effect.flatMap(decodeFile),
+    Effect.catch((error) =>
+      Effect.as(Effect.logWarning("Orchestrator watch file unreadable", error), {} as WatchFile),
+    ),
+  );
+});
+
+const writeWatchFile = Effect.fn("BanneretWatch.write")(function* (next: WatchFile) {
+  const file = yield* fileLocation;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  yield* fs.writeFileString(file + ".new", yield* encodeFile(next));
+  yield* fs.rename(file + ".new", file);
+});
+
+/** Changes one entry under the lock; `change` returns undefined to remove it. */
+const updateEntry = (
+  scope: string,
+  threadId: string,
+  change: (before: Entry | undefined) => Entry | undefined,
+) =>
+  watchLock.withPermits(1)(
+    Effect.gen(function* () {
+      const all = yield* readWatchFile;
+      const after = change(all[scope]?.[threadId]);
+      const { [threadId]: _dropped, ...rest } = all[scope] ?? {};
+      const scoped = after === undefined ? rest : { ...rest, [threadId]: after };
+      const { [scope]: _scope, ...others } = all;
+      yield* writeWatchFile(
+        Object.keys(scoped).length === 0 ? others : { ...others, [scope]: scoped },
+      );
+    }),
+  );
+
+export const statusOf = (entry: Entry | undefined, now: number): OrchestratorWatchStatus => {
+  const iso = (ms: number | null) =>
+    ms === null ? null : DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const state = entry?.state ?? freshState;
+  return {
+    settings: entry?.settings ?? DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
+    lastCheckAt: iso(state.lastCheckAt),
+    nextCheckAt: entry?.settings.mode === "proactive" ? iso(state.nextCheckAt) : null,
+    lastWakeAt: iso(state.lastWakeAt),
+    lastWakeReason: state.lastWakeReason,
+    wakesThisHour: state.wakes.filter((at) => at > now - HOUR).length,
+    waiting: state.waiting,
+    pendingChanges: state.pending.length,
+    unavailable: state.unavailable,
+  };
+};
+
+/** What saving new settings does to the bookkeeping: Reactive forgets everything; a new baseline starts fresh. */
+export const withSettings = (
+  before: Entry | undefined,
+  settings: OrchestratorWatchSettings,
+): Entry => {
+  if (settings.mode === "reactive" || before === undefined || before.settings.mode === "reactive")
+    return { settings, state: freshState };
+  const kept = (trigger: OrchestratorWatchTrigger) => settings.triggers.includes(trigger);
+  const before_ = before.settings;
+  const rescheduled =
+    before_.intervalMinutes !== settings.intervalMinutes ||
+    before_.triggers.length !== settings.triggers.length ||
+    !before_.triggers.every(kept);
+  return {
+    settings,
+    state: {
+      ...before.state,
+      seen: Object.fromEntries(
+        Object.entries(before.state.seen).filter(([trigger]) =>
+          kept(trigger as OrchestratorWatchTrigger),
+        ),
+      ),
+      pending: before.state.pending.filter((item) => kept(item.trigger)),
+      nextCheckAt: rescheduled ? null : before.state.nextCheckAt,
+    },
+  };
+};
+
+export interface DesignatedOrchestrator {
+  readonly scopeKey: string;
+  readonly relayOrigin: string | undefined;
+  readonly threadId: ThreadId;
+}
+
+export interface WatcherDeps {
+  /** Every thread that holds an orchestrator role now; undefined when that could not be read. */
+  readonly orchestrators: Effect.Effect<ReadonlyArray<DesignatedOrchestrator> | undefined>;
+  readonly sources: WatchSourcesShape;
+  /** Only these three calls: nothing here can start a model turn except by sending a message. */
+  readonly threads: Pick<
+    ThreadManagementServiceShape,
+    "getThreadShell" | "sendToThread" | "hasReceipt"
+  >;
+  /** Runs `work` only while automatic work is running for `scope` (null for Personal); else `skipped`. */
+  readonly admit: <A>(
+    work: Effect.Effect<A>,
+    skipped: Effect.Effect<A>,
+    scope: string | null,
+  ) => Effect.Effect<A>;
+}
+
+export const makeWatcher = (deps: WatcherDeps) => {
+  const send = Effect.fn("BanneretWatch.send")(
+    function* (
+      target: DesignatedOrchestrator,
+      state: WatchState,
+      settings: OrchestratorWatchSettings,
+    ) {
+      const shell = yield* deps.threads.getThreadShell(target.threadId);
+      if (!shell || shell.deletedAt || shell.archivedAt) return false;
+      // One id per batch: a restart between the send and the save finds the receipt and sends nothing.
+      const commandId = CommandId.make(
+        `orch-watch-${target.scopeKey}-${target.threadId}-${state.wakeSeq + 1}`,
+      );
+      if (yield* deps.threads.hasReceipt(commandId)) return true;
+      yield* deps.threads.sendToThread({
+        threadId: target.threadId,
+        projectId: shell.projectId,
+        commandId,
+        messageId: MessageId.make(commandId),
+        text: wakeNote(state.pending, settings),
+        attachments: [],
+        mode: "queue",
+        createdBy: "system",
+        creationSource: "server",
+      });
+      return true;
+    },
+    Effect.catch((error) =>
+      Effect.as(Effect.logWarning("Orchestrator watcher could not wake a thread", error), false),
+    ),
+  );
+
+  const process = Effect.fn("BanneretWatch.process")(function* (
+    target: DesignatedOrchestrator,
+    entry: Entry,
+    now: number,
+  ) {
+    const { settings } = entry;
+    const scope = target.relayOrigin ?? null;
+    const running = yield* deps.admit(Effect.succeed(true), Effect.succeed(false), scope);
+    let state = entry.state;
+    if (state.nextCheckAt === null || now >= state.nextCheckAt) {
+      if (running) {
+        const reads = new Map<OrchestratorWatchTrigger, ReadonlyArray<WatchItem> | undefined>();
+        for (const trigger of settings.triggers)
+          reads.set(
+            trigger,
+            yield* deps.sources
+              .read({ key: target.scopeKey, relayOrigin: target.relayOrigin }, trigger)
+              .pipe(Effect.orElseSucceed(() => undefined)),
+          );
+        state = applyCheck(state, settings, reads, now);
+      } else {
+        // Paused: no check runs and nothing is lost; the first check after resume finds it all.
+        state = { ...state, nextCheckAt: now + settings.intervalMinutes * MINUTE };
+      }
+    }
+    state = { ...state, wakes: state.wakes.filter((at) => at > now - HOUR) };
+    let waiting: WatchState["waiting"] = running ? null : "paused";
+    // A mention from another owner never starts a wake alone: only a change that wakes does.
+    if (running && state.pending.some((item) => item.wakes)) {
+      if (inQuietHours(now, settings.quietHours)) waiting = "quiet_hours";
+      else if (state.wakes.length >= settings.maxWakesPerHour) waiting = "hourly_limit";
+      else {
+        const sent = yield* deps.admit(send(target, state, settings), Effect.succeed(false), scope);
+        if (sent)
+          state = {
+            ...state,
+            pending: [],
+            wakes: [...state.wakes, now],
+            lastWakeAt: now,
+            lastWakeReason: wakeReason(state.pending),
+            wakeSeq: state.wakeSeq + 1,
+          };
+        else waiting = "paused";
+      }
+    }
+    return { ...state, waiting };
+  });
+
+  /** One look at every Proactive orchestrator on this machine. */
+  const pass = Effect.fn("BanneretWatch.pass")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const live = yield* deps.orchestrators;
+    const before = yield* readWatchFile;
+    if (live !== undefined) {
+      const held = new Set(live.map((target) => target.scopeKey + "\0" + target.threadId));
+      // A thread that no longer holds a role keeps no settings: a replacement starts Reactive.
+      for (const [scope, threads] of Object.entries(before))
+        for (const threadId of Object.keys(threads))
+          if (!held.has(scope + "\0" + threadId))
+            yield* updateEntry(scope, threadId, () => undefined);
+    }
+    for (const target of live ?? []) {
+      const entry = before[target.scopeKey]?.[target.threadId];
+      if (entry === undefined || entry.settings.mode !== "proactive") continue;
+      const state = yield* process(target, entry, now);
+      // Settings changed while this pass ran: leave the new entry alone.
+      yield* updateEntry(target.scopeKey, target.threadId, (current) =>
+        current !== undefined && JSON.stringify(current.settings) === JSON.stringify(entry.settings)
+          ? { settings: current.settings, state }
+          : current,
+      );
+    }
+  });
+
+  return { pass };
+};
+
+const designated = Effect.gen(function* () {
+  const all = yield* readDesignations;
+  const scopes = yield* loadScopes();
+  return scopes.flatMap((scope) => {
+    const state = all[scope.key];
+    if (state === undefined) return [];
+    const ids = new Set<ThreadId>(state.main === null ? [] : [state.main]);
+    for (const id of Object.values(state.projects)) ids.add(id);
+    return [...ids].map((threadId): DesignatedOrchestrator => ({
+      scopeKey: scope.key,
+      relayOrigin: scope.relayOrigin,
+      threadId,
+    }));
+  });
+}).pipe(Effect.orElseSucceed(() => undefined));
+
+/** Runs the watcher on this machine. It needs no model service: a wake is one message to a thread. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService;
+    const pause = yield* makePauseStore;
+    const sources = yield* makeLiveSources;
+    const context = yield* Effect.context<
+      Effect.Services<typeof designated> | Effect.Services<typeof readWatchFile>
+    >();
+    const watcher = makeWatcher({
+      orchestrators: Effect.provideContext(designated, context),
+      sources,
+      threads,
+      admit: (work, skipped, scope) => pause.whenRunning(work, skipped, scope),
+    });
+    yield* Effect.forever(
+      watcher
+        .pass()
+        .pipe(
+          Effect.provideContext(context),
+          Effect.ignoreCause({ log: true }),
+          Effect.andThen(Effect.sleep(TICK)),
+        ),
+    ).pipe(Effect.forkScoped);
+  }),
+);
+
+export { WatchSources };
+
+/** Reads, or with `settings` saves, one orchestrator's mode. Saving takes a person's session. */
+export const rpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
+  [ORCHESTRATOR_WATCH_METHOD]: Effect.fn("BanneretWatch.rpc")(
+    function* (input: {
+      readonly scope: string;
+      readonly threadId: ThreadId;
+      readonly settings?: OrchestratorWatchSettings;
+    }) {
+      const state = (yield* readDesignations)[input.scope];
+      const holds =
+        state !== undefined &&
+        (state.main === input.threadId || Object.values(state.projects).includes(input.threadId));
+      if (!holds)
+        return yield* new OrchestratorWatchError({
+          code: "not_orchestrator",
+          message: "That thread is not an orchestrator in this workspace.",
+        });
+      const now = yield* Clock.currentTimeMillis;
+      if (input.settings === undefined)
+        return statusOf((yield* readWatchFile)[input.scope]?.[input.threadId], now);
+      if (!(yield* isPerson))
+        return yield* new OrchestratorWatchError({
+          code: "not_a_person",
+          message: "Only a person can change an orchestrator's mode.",
+        });
+      const problem = orchestratorWatchSettingsProblem(input.settings);
+      if (problem !== undefined)
+        return yield* new OrchestratorWatchError({ code: "invalid_settings", message: problem });
+      const settings = input.settings;
+      yield* updateEntry(input.scope, input.threadId, (before) => withSettings(before, settings));
+      return statusOf((yield* readWatchFile)[input.scope]?.[input.threadId], now);
+    },
+    Effect.mapError((error) =>
+      isWatchError(error)
+        ? error
+        : new OrchestratorWatchError({
+            code: "unavailable",
+            message: "The orchestrator's mode could not be read or saved.",
+          }),
+    ),
+  ),
+});

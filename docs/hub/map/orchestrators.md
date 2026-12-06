@@ -770,9 +770,16 @@ Besides "Moving a thread", what ships:
   and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Mobile has no persona screens.
+- Orchestrator modes, server side only (no screen yet): each orchestrator is Reactive (default, nothing runs) or
+  Proactive, saved per thread and workspace in `orchestrator-watch.json` by a person's session only. Proactive runs a
+  watcher with no model usage: on its interval it reads the chosen checks and sends one short note per change. The
+  first check sets a baseline. Quiet hours and the hourly cap keep changes for one later note, as Pause new work does.
+  A mention from another owner never starts a wake. A thread that loses its role loses its settings. Personal reads
+  no check yet; company checks come from the relay feed
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R12 to R16.
 - Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
   Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
-  directly, orchestrator modes (Reactive and Proactive, with a watcher that uses no model usage), and open items with
+  directly, the mode screen, and open items with
   accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
   each workspace's projects to a fallback by usage percent, an offer of a project orchestrator for heavy projects, with
   project reports as tagged open items and a distinct project orchestrator icon, and asks that name a person, routed

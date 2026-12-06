@@ -87,7 +87,7 @@ const isTaskLeaseError = Schema.is(TaskLeaseError);
  * of titles, and this list is a second guard. Kinds are an open set, so an agent gets the title of a listed
  * kind only. `needView` names each field it passes on, so `ask` and `goal` never reach an agent.
  */
-const AGENT_NEEDS_KINDS = new Set([
+export const AGENT_NEEDS_KINDS = new Set([
   "thread_question",
   "thread_approval",
   "pull_request",
