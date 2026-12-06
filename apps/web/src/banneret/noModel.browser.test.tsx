@@ -106,7 +106,7 @@ it("offers the same button when a Take finds no model for the orchestrator", asy
     },
     "take",
     undefined,
-    "task-7",
+    { taskId: "task-7", choice: { kind: "send_to_orchestrator" } },
   );
 
   await expect.element(page.getByRole("button", { name: "Choose a model" })).toBeVisible();

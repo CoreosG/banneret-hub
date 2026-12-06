@@ -7,6 +7,7 @@ import {
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt } from "./baseSchemas.ts";
 import { BANNERET_CHAT_WRITE_TOOLS } from "./leaseProtocol.ts";
+import { TakeChoice } from "./taskLeases.ts";
 import type { OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 
 export const ChatPerson = Schema.Struct({ id: Schema.String, login: Schema.String });
@@ -1084,7 +1085,7 @@ export const ChatAction = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("acceptHandoff"),
     id: Id,
-    newThread: Schema.optionalKey(Schema.Literal(true)),
+    choice: Schema.optionalKey(TakeChoice),
   }),
   Schema.Struct({
     kind: Schema.Literals(["advanceHandoff", "withdrawHandoff"]),

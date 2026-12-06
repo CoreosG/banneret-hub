@@ -896,7 +896,7 @@ describe("Enterprise board", () => {
         RELAY,
         expect.objectContaining({ key: "8" }),
         "Machine-A",
-        "8",
+        { taskId: "8", choice: { kind: "send_to_orchestrator" } },
       );
     });
 
@@ -1110,7 +1110,13 @@ describe("Plugin-owned task on the Board", () => {
       value: {
         outcome: "taken",
         status: sourceStatus,
-        ...(!justClaim && { orchestratorThreadId: ThreadId.make("routing") }),
+        ...(!justClaim && {
+          destination: {
+            kind: "sent" as const,
+            threadId: ThreadId.make("routing"),
+            title: "Orchestrator thread",
+          },
+        }),
       },
     });
     await emit(sourceBoard());
@@ -1126,7 +1132,10 @@ describe("Plugin-owned task on the Board", () => {
       RELAY,
       expect.objectContaining({ taskId: "1" }),
       "Machine-A",
-      justClaim ? undefined : "1",
+      {
+        taskId: "1",
+        choice: justClaim ? { kind: "claim_only" } : { kind: "send_to_orchestrator" },
+      },
     );
     if (!justClaim) await expect.element(page.getByText("Orchestrator thread")).toBeVisible();
     expect(router.state.location.pathname).toBe(justClaim ? "/board" : "/local/routing");
@@ -1537,7 +1546,7 @@ describe("Tracker project board", () => {
       RELAY,
       expect.objectContaining({ tracker: "external", taskId: "1" }),
       "Machine-A",
-      undefined,
+      { taskId: "1", choice: { kind: "claim_only" } },
     );
   });
 

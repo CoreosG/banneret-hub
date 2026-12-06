@@ -72,6 +72,14 @@ import * as Stream from "effect/Stream";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import {
+  delivers,
+  planTake,
+  rememberChoice,
+  rememberedChoice,
+  routeTake,
+  takeChoiceOf,
+} from "../TakeDelivery.ts";
 import * as ProviderLeases from "../sources/providerLeases.ts";
 import type { TaskHandoff } from "../Orchestrator.ts";
 import * as ProjectBoardLease from "./ProjectBoardLease.ts";
@@ -844,7 +852,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
             sandboxId,
             admitted,
           );
-          if (!input.handoffTaskId || taken.outcome !== "taken") return taken;
+          if (!delivers(input.choice) || taken.outcome !== "taken") return taken;
           return {
             ...taken,
             handoff: {
@@ -1253,15 +1261,33 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
     : yield* (yield* LeaseService).check(input);
 });
 
+const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
+  input: TaskLeaseTakeInput,
+  threadId?: ThreadId,
+  person = false,
+  sandboxId?: string,
+) {
+  const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner) yield* requireProviderTasks(input.relayOrigin);
+  if (owner) return yield* ProviderLeases.take(input, owner, threadId);
+  const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
+  return handoff ? yield* routeTake(input, handoff, answer) : answer;
+});
+
+/** Takes the task, then carries out the person's choice. Anything that can be refused is refused first. */
 export const takeTask = Effect.fn("LeaseService.takeTask")(
   function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false, sandboxId?: string) {
     yield* requireTasks(input.relayOrigin);
-    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-    if (owner) yield* requireProviderTasks(input.relayOrigin);
-    if (owner) return yield* ProviderLeases.take(input, owner, threadId);
-    const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
-    if (!handoff || !(yield* featureEnabled("orchestrators", input.relayOrigin))) return answer;
-    return yield* Orchestrator.routeTake(input, handoff, answer);
+    yield* planTake(input);
+    const answer: TaskLeaseResult = yield* takeOnce(input, threadId, person, sandboxId);
+    const { choice } = input;
+    if (!choice || answer.outcome !== "taken") return answer;
+    const destination =
+      answer.destination ??
+      (choice.kind === "claim_only" ? { kind: "claimed" as const } : undefined);
+    if (destination)
+      yield* rememberChoice(input.relayOrigin, rememberedChoice(choice, destination));
+    return destination ? { ...answer, destination } : answer;
   },
   Effect.map((result: TaskLeaseResult): TaskLeaseResult => result),
 );
@@ -1784,6 +1810,8 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
+  [TASK_LEASE_WS_METHODS.takeChoice]: (input: { readonly relayOrigin: string }) =>
+    takeChoiceOf(input.relayOrigin),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {

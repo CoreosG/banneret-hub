@@ -145,7 +145,7 @@ export class BanneretFacts extends Context.Service<
 
 export const ownersByKey = workspaceOwnersByKey;
 
-const projectPathKey = (environmentId: string, root: string) =>
+export const projectPathKey = (environmentId: string, root: string) =>
   `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
 /** The one workspace a project belongs to, undefined when unclaimed, null when its keys name different workspaces. */

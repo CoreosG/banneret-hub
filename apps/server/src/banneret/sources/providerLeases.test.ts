@@ -5,12 +5,14 @@ import * as NodeHttp from "node:http";
 
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   TASK_LEASE_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   threadIssueKeysEqual,
   ThreadId,
   type BanneretFeedState,
+  type TakeChoice,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +45,7 @@ import { approvalMachine } from "../plugins/approvals.ts";
 import { pluginSource, setLevel, toolkitSource } from "../plugins/levels.ts";
 import { readIntents } from "./handoffIntents.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
+import * as Workspaces from "../Workspaces.ts";
 import { Features } from "../Features.ts";
 import { BanneretEnrolment, relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
@@ -339,10 +342,13 @@ const releaseOf = (taskId: string) => ({
 
 const rpc = {
   check: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.check](input(taskId)),
-  take: (taskId: string, send = false) =>
+  take: (taskId: string, send: boolean | TakeChoice = false) =>
     rpcHandlers[TASK_LEASE_WS_METHODS.take]({
       ...input(taskId),
-      ...(send && { handoffTaskId: taskId }),
+      ...(send && {
+        handoffTaskId: taskId,
+        choice: send === true ? ({ kind: "send_to_orchestrator" } as const) : send,
+      }),
     }),
   release: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.release](releaseOf(taskId)),
   finish: (taskId: string) => rpcHandlers[TASK_LEASE_WS_METHODS.finish](input(taskId)),
@@ -508,7 +514,7 @@ describe("take and release against a company's tracker", () => {
             );
           expect(yield* take("r1", true)).toMatchObject({
             outcome: "taken",
-            orchestratorThreadId: threadId,
+            destination: { kind: "sent", threadId },
           });
           expect(sent).toHaveLength(1);
           expect(sent[0]).toMatchObject({ threadId });
@@ -522,14 +528,20 @@ describe("take and release against a company's tracker", () => {
             detail: "Already taken on machine-a.",
           });
           yield* rpc.release("r2");
-          const withRoutingOff = yield* take("r2", true).pipe(
-            Effect.provideService(Features, {
-              ...Features.defaultValue(),
-              enabled: (feature) => Effect.succeed(feature !== "orchestrators"),
-            }),
-          );
-          expect(withRoutingOff).toMatchObject({ outcome: "taken" });
-          expect(withRoutingOff).not.toHaveProperty("orchestratorThreadId");
+          const routingOff = Effect.provideService(Features, {
+            ...Features.defaultValue(),
+            enabled: (feature) => Effect.succeed(feature !== "orchestrators"),
+          });
+          // Send is refused before the claim; claiming alone still works.
+          expect(yield* Effect.flip(take("r2", true).pipe(routingOff))).toMatchObject({
+            reason: "no_orchestrator",
+          });
+          expect(company.state.claimsApplied).toBe(3);
+          const withRoutingOff = yield* rpc.take("r2", { kind: "claim_only" }).pipe(routingOff);
+          expect(withRoutingOff).toMatchObject({
+            outcome: "taken",
+            destination: { kind: "claimed" },
+          });
           expect(withRoutingOff).not.toHaveProperty("handoffFailure");
           expect(sent).toHaveLength(1);
           expect(company.state.claimsApplied).toBe(4);
@@ -709,7 +721,14 @@ describe("take and release against a company's tracker", () => {
               company.state.afterClaim = () => {
                 Deferred.doneUnsafe(accepted, Effect.void);
               };
-              const disconnected = yield* rpc.take("r1", true).pipe(Effect.forkChild);
+              const projects = yield* ProjectService;
+              const disconnected = yield* rpc.take("r1", true).pipe(
+                Effect.provideService(ProjectService, {
+                  ...projects,
+                  listShells: () => Effect.succeed([]),
+                }),
+                Effect.forkChild,
+              );
               yield* Deferred.await(accepted);
               yield* Fiber.interrupt(disconnected);
             }),
@@ -749,6 +768,85 @@ describe("take and release against a company's tracker", () => {
           expect(company.state.claimsApplied).toBe(state === "reassigned" ? 2 : 1);
         }),
       ),
+  );
+
+  it.live("recovers a start-here choice into the project it named, not the orchestrator", () =>
+    run(
+      "restart-here",
+      Effect.gen(function* () {
+        const company = yield* tracker;
+        const accepted = yield* Deferred.make<void>();
+        const repo = ProjectId.make("repo");
+        const model = { instanceId: ProviderInstanceId.make("codex"), model: "m" };
+        const choice: TakeChoice = {
+          kind: "start_here",
+          place: { kind: "project", projectId: repo },
+          model,
+        };
+        yield* Workspaces.put({
+          workspaces: [
+            {
+              id: "ent-fixture",
+              name: "Company",
+              kind: "enterprise",
+              updatedAt: "2026-11-20T00:00:00Z",
+              projectKeys: [`path:${environmentId}:/repo`],
+              relay: { origin: ORIGIN, displayName: "Company" },
+            },
+          ],
+        });
+        const sent: { threadId: ThreadId; projectId: ProjectId }[] = [];
+        const launched: ProjectId[] = [];
+        const threads = yield* ThreadManagementService;
+        const projects = yield* ProjectService;
+        const project = { id: repo, workspaceRoot: "/repo", title: "Repo" } as never;
+        const withProject = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(ProjectService, {
+              ...projects,
+              getShell: () => Effect.succeedSome(project),
+            }),
+            Effect.provideService(ServerSettingsService, {
+              getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+            } as never),
+            Effect.provideService(ThreadLaunchService, {
+              launch: (launch: { projectId: ProjectId }) =>
+                Effect.sync(() => {
+                  launched.push(launch.projectId);
+                  return { threadId: ThreadId.make("started") };
+                }),
+            } as never),
+            Effect.provideService(ThreadManagementService, {
+              ...threads,
+              sendToThread: (input) =>
+                Effect.sync(() => {
+                  sent.push({ threadId: input.threadId, projectId: input.projectId });
+                  return {} as Effect.Success<ReturnType<typeof threads.sendToThread>>;
+                }),
+            }),
+          );
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* setUp("restart-here", [], company);
+            company.state.silent = 1;
+            company.state.afterClaim = () => {
+              Deferred.doneUnsafe(accepted, Effect.void);
+            };
+            const disconnected = yield* withProject(rpc.take("r1", choice)).pipe(Effect.forkChild);
+            yield* Deferred.await(accepted);
+            yield* Fiber.interrupt(disconnected);
+          }),
+        );
+        expect(yield* readIntents()).toHaveLength(1);
+        expect(launched).toEqual([]);
+        yield* setUp("restart-here", [], company);
+        yield* withProject(ProviderLeases.recoverHandoffs());
+        expect(yield* readIntents()).toEqual([]);
+        expect(launched).toEqual([repo]);
+        expect(sent).toEqual([{ threadId: "started", projectId: repo }]);
+      }),
+      "named",
+    ),
   );
 
   it.live("refuses delegated release even with the relay grant", () =>

@@ -371,7 +371,11 @@ describe("Take", () => {
     await userEvent.click(button("Accept"));
     await page.getByLabelText("Where it continues").selectOptions("new");
     await userEvent.click(button("Accept and take on desk"));
-    expect(calls).toHaveBeenCalledWith(RELAY, { kind: "acceptHandoff", id: "h1", newThread: true });
+    expect(calls).toHaveBeenCalledWith(RELAY, {
+      kind: "acceptHandoff",
+      id: "h1",
+      choice: { kind: "send_to_orchestrator", newThread: true },
+    });
     expect(rpc.take).not.toHaveBeenCalled();
   });
   it("hands a new sandbox request to the orchestrator without writing a claim", async () => {
@@ -424,12 +428,10 @@ describe("Take", () => {
     );
     expect(rpc.check).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }));
     // The claim names the machine it was taken on.
-    expect(rpc.take).toHaveBeenCalledWith(
-      RELAY,
-      expect.objectContaining({ key: "2" }),
-      "desk",
-      "t_2",
-    );
+    expect(rpc.take).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }), "desk", {
+      taskId: "t_2",
+      choice: { kind: "send_to_orchestrator" },
+    });
     await expect
       .element(page.getByTestId("lease-progress"))
       .toHaveTextContent("Taking… confirming who claimed first.");
@@ -1028,7 +1030,7 @@ describe("Machines", () => {
       ON_SERVER,
       expect.objectContaining({ key: "2" }),
       "dev-server",
-      undefined,
+      { taskId: "t_2", choice: { kind: "claim_only" } },
     );
     await expect.element(page.getByText("Taken by you.")).toBeVisible();
 
@@ -1078,7 +1080,11 @@ describe("Machines", () => {
       ok({
         outcome: "taken",
         status: heldByMe,
-        orchestratorThreadId: ThreadId.make("routing"),
+        destination: {
+          kind: "sent",
+          threadId: ThreadId.make("routing"),
+          title: "Project planning",
+        },
         detail: "Taken. Sent to Project planning.",
       }),
     );
@@ -1102,7 +1108,7 @@ describe("Machines", () => {
       ON_SERVER,
       expect.objectContaining({ scope: "example-org/example-app" }),
       "dev-server",
-      "t_2",
+      { taskId: "t_2", choice: { kind: "send_to_orchestrator" } },
     );
     await expect
       .element(page.getByTestId("lease-notice"))
@@ -1229,7 +1235,7 @@ describe("A company's own tracker", () => {
       RELAY,
       expect.objectContaining({ taskId: "t_2" }),
       "desk",
-      undefined,
+      { taskId: "t_2", choice: { kind: "claim_only" } },
     );
     await expect
       .element(page.getByTestId("lease-progress"))
@@ -1287,7 +1293,7 @@ describe("A company's own tracker", () => {
       { ...RELAY, environmentId: SERVER },
       expect.objectContaining({ taskId: "t_2" }),
       "dev-server",
-      "t_2",
+      { taskId: "t_2", choice: { kind: "send_to_orchestrator" } },
     );
   });
 

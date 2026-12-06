@@ -6,6 +6,7 @@ import {
   type Handoff,
   type BanneretTaskRead,
   type BanneretEnrolmentView,
+  type TakeChoice,
   TaskLeaseError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -33,10 +34,14 @@ it.effect(
       yield* give.take(ref);
       const projects = { listShells: () => Effect.succeed([]) };
       const messages: string[] = [];
+      const choices: unknown[] = [];
       const giver = handoffsForMachine(give, projects, () => Effect.void);
       const receiver = () =>
-        handoffsForMachine(take, projects, (_input, h) =>
-          Effect.sync(() => messages.push(h.note ?? "")),
+        handoffsForMachine(take, projects, (input, h) =>
+          Effect.sync(() => {
+            choices.push(input.choice);
+            messages.push(h.note ?? "");
+          }),
         );
       const h: Handoff = {
         id: "h1",
@@ -167,6 +172,8 @@ it.effect(
       yield* receiver().act(receiving, read, advance, false);
       expect(tracker.assignees).toEqual([OTHER]);
       expect(messages).toEqual(["Goal: Limit invites\nDone: Test\nNext: Review"]);
+      // A rule accepts for nobody, so the task goes to the orchestrator as it always did.
+      expect(choices).toEqual([{ kind: "send_to_orchestrator" }]);
       expect(tracker.comments).toHaveLength(3);
     }),
 );
@@ -406,4 +413,129 @@ it.effect("releases a hand-off as other when the company's list leaves out handi
       new RegExp(`^release: other · Handing over to @${OTHER} · free to continue\n`),
     );
   }),
+);
+
+const offered: Handoff = {
+  id: "h1",
+  fromMachineId: "desk",
+  taskId: "t1",
+  from: { id: ME, login: ME },
+  to: { id: OTHER, login: OTHER },
+  receipts: [],
+  note: { goal: "Limit invites", done: "Test", next: "Review" },
+  state: "offered",
+  createdAt: "today",
+  expiresAt: "tomorrow",
+};
+const continueChoices: ReadonlyArray<TakeChoice> = [
+  { kind: "send_to_orchestrator", newThread: true },
+  { kind: "start_here", place: { kind: "project", projectId: "repo" as never } },
+  { kind: "claim_only" },
+];
+
+it.effect.each(continueChoices)(
+  "Continue with %j: checked before accepting, then run by the take that follows",
+  (choice) =>
+    Effect.gen(function* () {
+      const tracker = newTracker();
+      const give = yield* leases(tracker);
+      const take = yield* leases(tracker, enrolledAs(OTHER));
+      yield* give.take(ref);
+      tracker.viewer = OTHER;
+      const planned: unknown[] = [];
+      const dispatched: unknown[] = [];
+      let refuse = true;
+      const receiver = handoffsForMachine(
+        take,
+        { listShells: () => Effect.succeed([]) },
+        (input) => Effect.sync(() => dispatched.push(input.choice)),
+        undefined,
+        undefined,
+        (input) =>
+          Effect.suspend(() => {
+            planned.push(input.choice);
+            return refuse
+              ? Effect.fail(
+                  new TaskLeaseError({ reason: "refused", detail: "Not in the workspace." }),
+                )
+              : Effect.void;
+          }),
+      );
+      const writes: Array<{ path: string; body: unknown }> = [];
+      let current: Handoff = offered;
+      const device = {
+        origin: ref.relayOrigin,
+        ...sandboxPolicyFixture(),
+        pauseSupport: Effect.succeed(false),
+        status: Effect.succeed({
+          state: "configured",
+          workspaceId: "company",
+          relayOrigin: ref.relayOrigin,
+          machineId: "desk",
+          me: {
+            id: OTHER,
+            login: OTHER,
+            admission: "member",
+            permissions: [],
+            role: { id: "staff", name: "Staff" },
+          },
+        } as BanneretEnrolmentView),
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            if (method === "POST") writes.push({ path, body });
+            return {
+              status: 200,
+              etag: undefined,
+              bytes: new Uint8Array(),
+              body: method === "POST" ? current : { items: [current], nextCursor: null },
+            };
+          }),
+      };
+      const read = () =>
+        Effect.succeed<BanneretTaskRead>({
+          joined: true,
+          fetchedAt: null,
+          value: {
+            task: {
+              id: "t1",
+              title: "Invites",
+              openedAt: "today",
+              closedAt: null,
+              ref: { ...ref, url: "https://github.com/example-org/example-app/issues/7" },
+            },
+            kind: "issue",
+            column: "taken",
+            status: "planned",
+            statusWhy: "Open",
+            prs: [],
+            assignees: [],
+            restsOn: [],
+          },
+        });
+      const accept = { kind: "acceptHandoff", id: "h1", choice } as const;
+      // A choice the Hub cannot carry out refuses the acceptance: nothing is accepted.
+      expect(yield* receiver.act(device, read, accept, false)).toMatchObject({
+        ok: false,
+        message: "Not in the workspace.",
+      });
+      expect(writes).toEqual([]);
+      // Accepted: the choice stays on this machine, so the relay is told nothing of it.
+      refuse = false;
+      expect(yield* receiver.act(device, read, accept, false)).toMatchObject({ ok: true });
+      expect(writes).toEqual([{ path: "handoffs/h1/accept", body: { machineId: "desk" } }]);
+      expect(planned).toEqual([choice, choice]);
+      // The giver lets go; the take on this machine then carries out the choice.
+      tracker.viewer = ME;
+      yield* give.release({
+        ...ref,
+        reason: "handing_over",
+        freeToContinue: true,
+        note: "Goal: Limit invites",
+      });
+      tracker.viewer = OTHER;
+      current = { ...offered, state: "accepted", step: "waiting_take", machineId: "desk" };
+      yield* receiver.act(device, read, { kind: "advanceHandoff", id: "h1" }, false);
+      expect(dispatched).toEqual(choice.kind === "claim_only" ? [] : [choice]);
+      expect(tracker.assignees).toEqual([OTHER]);
+    }),
 );

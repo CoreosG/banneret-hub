@@ -7,6 +7,7 @@ import {
   type ChannelAction,
   type ChannelResult,
   type Handoff,
+  type TakeChoice,
   offeredReleaseReasons,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -15,7 +16,24 @@ import * as Semaphore from "effect/Semaphore";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { LeaseService, type LeaseServiceShape } from "../lease/LeaseService.ts";
 import { requireSandboxAdmission } from "../lease/SandboxAdmission.ts";
-import { isNoModel, isNoOrchestrator, sendTask } from "../Orchestrator.ts";
+import { isNoModel, isNoOrchestrator } from "../Orchestrator.ts";
+import { isNoPlace, deliverTake, planTake } from "../TakeDelivery.ts";
+import { dropHandoffChoice, heldHandoffChoice, holdHandoffChoice } from "../TakeChoiceStore.ts";
+
+/** Where the choice made on accepting is kept until the take it belongs to runs. */
+export interface HandoffChoices {
+  readonly hold: (id: string, choice: TakeChoice) => Effect.Effect<unknown>;
+  readonly held: (id: string) => Effect.Effect<TakeChoice | null>;
+  readonly drop: (id: string) => Effect.Effect<unknown>;
+}
+const memoryChoices = (): HandoffChoices => {
+  const all = new Map<string, TakeChoice>();
+  return {
+    hold: (id, choice) => Effect.sync(() => all.set(id, choice)),
+    held: (id) => Effect.sync(() => all.get(id) ?? null),
+    drop: (id) => Effect.sync(() => all.delete(id)),
+  };
+};
 import type { RelayEnrolment as FullEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import {
@@ -86,13 +104,27 @@ const taskRef = Effect.fn("Handoffs.taskRef")(function* (
 export const makeHandoffs = Effect.gen(function* () {
   const leases = yield* LeaseService;
   const projects = yield* ProjectService;
-  const context = yield* Effect.context<Effect.Services<ReturnType<typeof sendTask>>>();
+  const context =
+    yield* Effect.context<
+      Effect.Services<
+        | ReturnType<typeof deliverTake>
+        | ReturnType<typeof planTake>
+        | ReturnType<typeof holdHandoffChoice>
+      >
+    >();
   return handoffsForMachine(
     leases,
     projects,
-    (input, task) => sendTask(input, task).pipe(Effect.provideContext(context)),
+    (input, task) => deliverTake(input, task).pipe(Effect.provideContext(context)),
     yield* WorkflowDocuments,
     yield* makePauseStore,
+    (input) => planTake(input).pipe(Effect.provideContext(context)),
+    {
+      hold: (id, choice) =>
+        holdHandoffChoice(id, choice).pipe(Effect.provideContext(context), Effect.orDie),
+      held: (id) => heldHandoffChoice(id).pipe(Effect.provideContext(context), Effect.orDie),
+      drop: (id) => dropHandoffChoice(id).pipe(Effect.provideContext(context), Effect.orDie),
+    },
   );
 });
 
@@ -100,11 +132,15 @@ export function handoffsForMachine(
   leases: LeaseServiceShape,
   projects: Pick<ProjectService["Service"], "listShells">,
   dispatch: (
-    input: Parameters<typeof sendTask>[0],
-    task: Parameters<typeof sendTask>[1],
+    input: Parameters<typeof deliverTake>[0],
+    task: Parameters<typeof deliverTake>[1],
   ) => Effect.Effect<unknown, { message: string }>,
   workflows: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
   pause?: Pick<Effect.Success<typeof makePauseStore>, "whenRunning">,
+  plan: (
+    input: Parameters<typeof planTake>[0],
+  ) => Effect.Effect<unknown, { message: string }> = () => Effect.void,
+  choices: HandoffChoices = memoryChoices(),
 ) {
   const lock = Semaphore.makeUnsafe(1);
   const advance = Effect.fn("Handoffs.advance")(function* (
@@ -137,10 +173,14 @@ export function handoffsForMachine(
         note: yield* handoffNote(h.note),
       });
     } else if (take && current.actions.take && !current.lease) {
-      const input = { ...ref, handoffTaskId: h.taskId };
+      // What the receiver chose when accepting; a rule's acceptance chose nothing, so the task goes to the orchestrator.
+      const choice: TakeChoice = (yield* choices.held(h.id)) ?? {
+        kind: "send_to_orchestrator",
+      };
+      const input = { ...ref, handoffTaskId: h.taskId, choice };
       const result = yield* leases.take(input);
-      if (result.handoff)
-        yield* dispatch(input, { ...result.handoff, ...(h.newThread && { newThread: true }) });
+      if (result.handoff) yield* dispatch(input, result.handoff);
+      yield* choices.drop(h.id);
     }
   });
   const accept = Effect.fn("Handoffs.accept")(function* (
@@ -148,13 +188,15 @@ export function handoffsForMachine(
     read: ReadTask,
     h: Handoff,
     byRule: boolean,
-    newThread = false,
+    choice?: TakeChoice,
   ) {
     const { me, machineId } = yield* relay.status;
     if (h.state !== "offered" || !machineId || me?.id !== h.to.id)
       return yield* invalid("Only the named receiver can accept an open offer.");
     const ref = yield* taskRef(relay, read, h.taskId);
     yield* requireSandboxAdmission(ref, relay);
+    // Refused here, nothing is accepted: the claim and the choice are made after the acceptance.
+    if (choice) yield* plan({ ...ref, handoffTaskId: h.taskId, choice });
     const current = yield* leases.check(ref);
     if (
       current.availability !== "available" ||
@@ -165,11 +207,12 @@ export function handoffsForMachine(
       return yield* invalid(
         current.detail ?? "Check the tracker account and current holder before accepting.",
       );
-    return (yield* relay.signedChat("POST", "handoffs/" + h.id + "/accept", {
+    const accepted = (yield* relay.signedChat("POST", "handoffs/" + h.id + "/accept", {
       machineId,
       ...(byRule && { byRule: true }),
-      ...(newThread && { newThread: true }),
     })).body;
+    if (choice) yield* choices.hold(h.id, choice);
+    return accepted;
   });
   const admit = <A, E, R>(relay: RelayEnrolment, work: Effect.Effect<A, E, R>) =>
     pause === undefined ? work : pause.whenRunning(work, Effect.void, relay);
@@ -240,7 +283,7 @@ export function handoffsForMachine(
             read,
             h,
             false,
-            action.kind === "acceptHandoff" && action.newThread === true,
+            action.kind === "acceptHandoff" ? action.choice : undefined,
           );
         }),
       )
@@ -252,7 +295,7 @@ export function handoffsForMachine(
             ok: false as const,
             message: e.message,
             ...(isRelayRefusal(e) && { code: e.code }),
-            ...((isNoModel(e) || isNoOrchestrator(e)) && { code: e.reason }),
+            ...((isNoModel(e) || isNoOrchestrator(e) || isNoPlace(e)) && { code: e.reason }),
           }),
         }),
       );

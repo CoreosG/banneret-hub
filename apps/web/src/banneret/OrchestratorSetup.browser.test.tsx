@@ -563,7 +563,7 @@ it("a Take with no orchestrator says so, offers the setup, and makes no thread",
     },
     "take",
     undefined,
-    "task-7",
+    { taskId: "task-7", choice: { kind: "send_to_orchestrator" } },
   );
 
   await expect

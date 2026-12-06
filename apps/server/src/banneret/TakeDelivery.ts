@@ -1,0 +1,321 @@
+// Banneret Hub: what a take does with the task once it is claimed (docs/hub/prd/PRD-ORCH-thread-header.md,
+// "Take options"). `planTake` refuses before anything is written; `routeTake` runs after the claim. A choice
+// that opens a chat starts it on the machine that wrote the claim, in a project of the task's own workspace.
+import {
+  CommandId,
+  ProjectId,
+  TaskLeaseError,
+  withWorkspaceClaims,
+  type OrchestrationProjectShell,
+  type TakeChoice,
+  type TakeDestination,
+  type TakePlace,
+  type TaskLeaseResult,
+  type TaskLeaseTakeInput,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import {
+  launchThread,
+  modelForNewThread,
+  resolveOrchestrator,
+  sendTask,
+  sendTaskMessage,
+  type TaskHandoff,
+} from "./Orchestrator.ts";
+import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
+import { ownerOf, ownersByKey, projectPathKey } from "./relay/Facts.ts";
+import { relayHash } from "./relay/Enrolment.ts";
+import { lastTakeChoice, rememberTakeChoice } from "./TakeChoiceStore.ts";
+import * as Workspaces from "./Workspaces.ts";
+
+type TakeInput = Pick<
+  TaskLeaseTakeInput,
+  "host" | "scope" | "key" | "relayOrigin" | "handoffTaskId" | "choice"
+>;
+const isTaskLeaseError = Schema.is(TaskLeaseError);
+export const isNoPlace = (
+  error: unknown,
+): error is TaskLeaseError & { readonly reason: "no_place" } =>
+  isTaskLeaseError(error) && error.reason === "no_place";
+
+const refuse = (reason: TaskLeaseError["reason"], detail: string) =>
+  new TaskLeaseError({ reason, detail });
+
+/** The choices that send the task somewhere once it is claimed. */
+export const delivers = (choice: TakeChoice | undefined) =>
+  choice !== undefined && choice.kind !== "claim_only";
+
+const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
+  scope: DesignationScope,
+  place: TakePlace,
+) {
+  const projects = yield* ProjectService;
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const { workspaces } = yield* Workspaces.list();
+  const owners = ownersByKey(workspaces);
+  const belongsHere = Effect.fn("TakeDelivery.belongsHere")(function* (
+    project: OrchestrationProjectShell,
+  ) {
+    if (yield* (yield* ManagedProjectFolders).isScratchProject(project.id))
+      return yield* refuse("invalid", "Choose a project or a folder, not No project.");
+    if (!scope.contains(project))
+      return yield* refuse(
+        "refused",
+        "That project is not in this task's workspace. A company task opens only in the company's own projects.",
+      );
+    return { kind: "project", project } as const;
+  });
+  const openProject = Effect.fn(function* (projectId: ProjectId) {
+    const shell = Option.getOrUndefined(yield* projects.getShell(projectId));
+    if (!shell) return yield* refuse("invalid", "That project is not on this machine.");
+    return yield* belongsHere(shell);
+  });
+  // A folder no workspace claims yet may join this one; a folder another workspace claims may not.
+  const freeToClaim = (root: string) => {
+    const owner = ownerOf(
+      owners,
+      { id: ProjectId.make("take-place"), workspaceRoot: root },
+      environmentId,
+    );
+    return owner === undefined || owner?.id === scope.key;
+  };
+  const isFolder = (root: string) =>
+    fs.stat(root).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    );
+  if (place.kind === "project") return yield* openProject(place.projectId);
+  if (place.kind === "folder") {
+    if (!path.isAbsolute(place.path))
+      return yield* refuse("invalid", "Choose the folder by its full path.");
+    const existing = Option.getOrUndefined(yield* projects.getByWorkspaceRoot(place.path));
+    if (existing) return yield* openProject(existing.id);
+    if (!(yield* isFolder(place.path)))
+      return yield* refuse("invalid", "That folder does not exist on this machine.");
+    if (!freeToClaim(place.path))
+      return yield* refuse("refused", "That folder belongs to another workspace.");
+    return {
+      kind: "create",
+      root: place.path,
+      title: path.basename(place.path),
+      named: false,
+    } as const;
+  }
+  if (place.name === "." || place.name === "..")
+    return yield* refuse("invalid", "Give the new folder a name.");
+  if (place.parent === undefined)
+    return { kind: "create", root: place.name, title: place.name, named: true } as const;
+  if (!path.isAbsolute(place.parent) || !(yield* isFolder(place.parent)))
+    return yield* refuse("invalid", "The folder to create it in does not exist on this machine.");
+  const root = path.join(place.parent, place.name);
+  const existing = Option.getOrUndefined(yield* projects.getByWorkspaceRoot(root));
+  if (existing) return yield* openProject(existing.id);
+  if (yield* fs.exists(root).pipe(Effect.orElseSucceed(() => true)))
+    return yield* refuse("invalid", "A folder with that name already exists there.");
+  return { kind: "create", root, title: place.name, named: false } as const;
+});
+
+const scopeOf = Effect.fn("TakeDelivery.scopeOf")(function* (relayOrigin: string) {
+  const scope = (yield* loadScopes()).find((candidate) => candidate.relayOrigin === relayOrigin);
+  if (!scope) return yield* refuse("unavailable", "Join this company on this machine first.");
+  return scope;
+});
+
+/**
+ * Everything that can be refused before the claim is written: no orchestrator, no model, a place outside the
+ * task's workspace or a machine other than this one. Nothing is written here.
+ */
+const plan = Effect.fn("TakeDelivery.plan")(function* (input: TakeInput) {
+  const { choice } = input;
+  if (!delivers(choice)) return;
+  if (!input.handoffTaskId)
+    return yield* refuse("invalid", "Sending a task needs the board task it belongs to.");
+  if (choice.kind === "send_to_orchestrator") {
+    const { parent } = yield* resolveOrchestrator(input);
+    if (choice.newThread) yield* modelForNewThread(parent.projectId);
+    return;
+  }
+  if (choice.kind !== "start_here") return;
+  if (choice.machine !== undefined) {
+    const here = yield* (yield* ServerEnvironment).getEnvironmentId;
+    if (choice.machine !== here)
+      return yield* refuse("invalid", "Send this to the machine that will take the task.");
+  }
+  const place = yield* resolvePlace(yield* scopeOf(input.relayOrigin), choice.place);
+  yield* modelForNewThread(
+    place.kind === "project" ? place.project.id : ProjectId.make("take-place"),
+    choice.model,
+  );
+});
+
+export const planTake = (input: TakeInput) =>
+  plan(input).pipe(
+    Effect.mapError((error) =>
+      isTaskLeaseError(error)
+        ? error
+        : refuse("unavailable", `Could not check where the task goes. ${error.message}`),
+    ),
+  );
+
+const claimInto = Effect.fn("TakeDelivery.claimInto")(function* (
+  scope: DesignationScope,
+  root: string,
+) {
+  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const { workspaces } = yield* Workspaces.list();
+  const workspace = workspaces.find(
+    (candidate) => candidate.id === scope.key && !candidate.deleted,
+  );
+  if (!workspace) return yield* refuse("no_place", "This task's workspace is not on this machine.");
+  yield* Workspaces.put({
+    workspaces: [
+      withWorkspaceClaims(
+        workspace,
+        new Map([[projectPathKey(environmentId, root), false]]),
+        DateTime.formatIso(yield* DateTime.now),
+      ),
+    ],
+  });
+});
+
+const startHere = Effect.fn("TakeDelivery.startHere")(function* (
+  input: TakeInput,
+  task: TaskHandoff,
+  choice: Extract<TakeChoice, { kind: "start_here" }>,
+) {
+  const scope = yield* scopeOf(input.relayOrigin);
+  const place = yield* resolvePlace(scope, choice.place);
+  const projects = yield* ProjectService;
+  const key = relayHash([input.relayOrigin, task.url, task.claim].join("\n"));
+  const project =
+    place.kind === "project"
+      ? place.project
+      : yield* Effect.gen(function* () {
+          const created = place.named
+            ? yield* (yield* ManagedProjectFolders).createNamedProject({ name: place.title })
+            : yield* projects.create({
+                commandId: CommandId.make("take-project-" + key),
+                projectId: ProjectId.make("take-project-" + key),
+                title: place.title,
+                workspaceRoot: place.root,
+                createWorkspaceRootIfMissing: true,
+              });
+          const id = "projectId" in created ? created.projectId : created.id;
+          const root = "workspaceRoot" in created ? created.workspaceRoot : place.root;
+          yield* claimInto(scope, root);
+          const shell = Option.getOrUndefined(yield* projects.getShell(id));
+          if (!shell)
+            return yield* refuse("no_place", "The new folder's project could not be opened.");
+          return shell;
+        }).pipe(
+          Effect.mapError((error) =>
+            isTaskLeaseError(error)
+              ? error
+              : refuse("no_place", `Could not make the folder. ${error.message}`),
+          ),
+        );
+  const thread = yield* launchThread(
+    project.id,
+    task.title,
+    CommandId.make("start-here-thread-" + key),
+    choice.model,
+  );
+  yield* sendTaskMessage(
+    input,
+    task,
+    { id: thread.threadId, projectId: project.id },
+    "banneret_start_task",
+  );
+  return {
+    kind: "started",
+    threadId: thread.threadId,
+    title: task.title,
+    projectId: project.id,
+    projectTitle: project.title,
+  } satisfies TakeDestination;
+});
+
+/** Carries out a claimed task's choice. Fails with the reason nothing received it. */
+export const deliverTake = Effect.fn("TakeDelivery.deliverTake")(function* (
+  input: TakeInput,
+  task: TaskHandoff,
+) {
+  const { choice } = input;
+  if (choice === undefined || choice.kind === "claim_only")
+    return { kind: "claimed" } satisfies TakeDestination;
+  if (choice.kind === "start_here") return yield* startHere(input, task, choice);
+  const thread = yield* sendTask(
+    { ...input, ...task.ref },
+    choice.newThread ? { ...task, newThread: true } : task,
+  );
+  return { kind: "sent", threadId: thread.id, title: thread.title } satisfies TakeDestination;
+});
+
+/** What the person is shown to come back to: a chat just started is remembered as that project. */
+export const rememberedChoice = (choice: TakeChoice, destination: TakeDestination): TakeChoice =>
+  choice.kind === "start_here" && destination.kind === "started"
+    ? { ...choice, place: { kind: "project", projectId: destination.projectId } }
+    : choice;
+
+/** The take's answer after the claim: where the task went, or why nothing received it. */
+export const routeTake = (input: TakeInput, handoff: TaskHandoff, answer: TaskLeaseResult) =>
+  deliverTake(input, handoff).pipe(
+    Effect.match({
+      onSuccess: (destination): TaskLeaseResult => ({
+        ...answer,
+        destination,
+        detail: [
+          answer.detail,
+          destination.kind === "started"
+            ? `Taken. Started in ${destination.projectTitle}.`
+            : destination.kind === "sent"
+              ? `Taken. Sent to ${destination.title}.`
+              : "Taken.",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      }),
+      onFailure: (error): TaskLeaseResult => {
+        const reason = isTaskLeaseError(error) ? error.reason : undefined;
+        return {
+          ...answer,
+          ...((reason === "no_orchestrator" || reason === "no_model" || reason === "no_place") && {
+            handoffFailure: reason,
+          }),
+          detail:
+            reason === "no_orchestrator"
+              ? `Taken. ${error.message}`
+              : `Taken. Could not ${input.choice?.kind === "start_here" ? "start the chat" : "send to your orchestrator"}. ${error.message}`,
+        };
+      },
+    }),
+  );
+
+/** The last choice made in this task's workspace on this device, or null. */
+export const takeChoiceOf = Effect.fn("TakeDelivery.takeChoiceOf")(
+  function* (relayOrigin: string) {
+    return yield* lastTakeChoice((yield* scopeOf(relayOrigin)).key);
+  },
+  Effect.mapError((error) =>
+    isTaskLeaseError(error)
+      ? error
+      : refuse("unavailable", `Could not read the last choice. ${error.message}`),
+  ),
+);
+
+/** Keeps the choice for next time. The task is already claimed, so a failure here only goes to the log. */
+export const rememberChoice = (relayOrigin: string, choice: TakeChoice) =>
+  scopeOf(relayOrigin).pipe(
+    Effect.flatMap((scope) => rememberTakeChoice(scope.key, choice)),
+    Effect.ignoreCause({ log: true }),
+  );
