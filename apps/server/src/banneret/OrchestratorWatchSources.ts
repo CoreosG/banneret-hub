@@ -6,20 +6,29 @@ import {
   banneretNeedVisible,
   type BanneretFeedNeedsItem,
   type OrchestratorWatchTrigger,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AGENT_NEEDS_KINDS } from "./agents/handlers.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { featureEnabled } from "./Features.ts";
+import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
 
-/** One thing a check can see. `label` is safe to show an agent. */
+/**
+ * One thing a check can see. `label` is a fixed description and `ref` an id to look it up by: nothing
+ * another person wrote ever reaches the wake note, so none of it can carry instructions.
+ */
 export interface WatchItem {
   readonly id: string;
   readonly label: string;
+  readonly ref?: string | undefined;
   /**
    * False for information that never starts a wake alone: a mention from another owner stays in the
    * inbox (CHAT-03). It still rides along in a wake something else caused.
@@ -32,6 +41,8 @@ export interface WatchScope {
   readonly key: string;
   /** Absent for Personal. */
   readonly relayOrigin?: string | undefined;
+  /** The orchestrator thread the watcher serves. */
+  readonly threadId: ThreadId;
 }
 
 export interface WatchSourcesShape {
@@ -59,45 +70,101 @@ const APPROVAL_KINDS = new Set([
 ]);
 const ASK_KINDS = new Set(["chat_ask", "agent_ask", "thread_question", "review_question"]);
 const MENTION_KINDS = new Set(["mention", "agent_message"]);
-const generic = {
+/** What each check says about an item, in words the Hub chose. */
+const LABELS: Record<OrchestratorWatchTrigger, string> = {
   mentions: "a mention",
-  asks: "an ask",
-  approvals: "an approval",
-} as const;
-const clip = (text: string) => (text.length > 80 ? text.slice(0, 79) + "…" : text);
+  asks: "an ask is waiting",
+  approvals: "an approval is waiting",
+  failingChecks: "checks are failing on a pull request",
+  stuckTasks: "a task is stuck",
+  machineState: "a machine is offline",
+};
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** An id that is safe to quote: letters, digits and a few separators, short. Anything else is dropped. */
+export const safeRef = (value: string | undefined) =>
+  value !== undefined && /^[A-Za-z0-9_.:#@/-]{1,80}$/.test(value) ? value : undefined;
+const item = (
+  trigger: OrchestratorWatchTrigger,
+  id: string,
+  wakes = true,
+  ref: string | undefined = id,
+): WatchItem => ({ id, label: LABELS[trigger], ref: safeRef(ref), wakes });
 
 /**
- * Sorts one person's Needs you items into the three checks they feed. Text another person wrote
- * (`goal`, `ask`, a message) is never read; a title shows only where `banneret_needs` shows it to an
- * agent. A mention wakes only when the person's own login sent it.
+ * Sorts one person's Needs you items into the three checks they feed. Only the kind and the id are used:
+ * no title, goal, ask or message text is read. A mention wakes only when the person's own login sent it.
  */
 export const classifyNeeds = (
   items: ReadonlyArray<BanneretFeedNeedsItem>,
   trigger: "mentions" | "asks" | "approvals",
   me: string,
 ): ReadonlyArray<WatchItem> =>
-  items.flatMap((item): WatchItem[] => {
-    const isApproval = APPROVAL_KINDS.has(item.kind);
-    const isAsk = !isApproval && (item.ask !== undefined || ASK_KINDS.has(item.kind));
+  items.flatMap((need): WatchItem[] => {
+    const isApproval = APPROVAL_KINDS.has(need.kind);
+    const isAsk = !isApproval && (need.ask !== undefined || ASK_KINDS.has(need.kind));
     const isMention =
       !isApproval &&
       !isAsk &&
-      (MENTION_KINDS.has(item.kind) ||
-        (item.chatRead !== undefined && item.kind.startsWith("chat_")));
+      (MENTION_KINDS.has(need.kind) ||
+        (need.chatRead !== undefined && need.kind.startsWith("chat_")));
     if (trigger !== (isApproval ? "approvals" : isAsk ? "asks" : isMention ? "mentions" : null))
       return [];
-    const shown = AGENT_NEEDS_KINDS.has(item.kind) && item.chatRead === undefined;
     return [
-      {
-        id: item.id,
-        label: shown ? clip(item.title) : generic[trigger],
-        wakes: trigger !== "mentions" || (item.from !== undefined && same(item.from.login, me)),
-      },
+      item(
+        trigger,
+        need.id,
+        trigger !== "mentions" || (need.from !== undefined && same(need.from.login, me)),
+      ),
     ];
   });
 
+/** What a Personal check reads of one thread on this machine: state only, no text. */
+export interface LocalThread {
+  readonly id: string;
+  /** A request waiting on the person: an approval, or a question. */
+  readonly pending: "approval" | "question" | undefined;
+  /** The last run failed and the thread is still open. */
+  readonly failed: boolean;
+  /** Watched pull requests whose checks are failing, by reference. */
+  readonly failingPullRequests: ReadonlyArray<string>;
+}
+
+export interface LocalMachine {
+  readonly id: string;
+  readonly reachable: boolean;
+}
+
+/**
+ * The Personal checks, from this machine's own threads and linked machines. Personal has no chat, so
+ * mentions have no source there.
+ */
+export const classifyLocal = (
+  threads: ReadonlyArray<LocalThread>,
+  machines: ReadonlyArray<LocalMachine>,
+  trigger: OrchestratorWatchTrigger,
+): ReadonlyArray<WatchItem> | undefined => {
+  switch (trigger) {
+    case "mentions":
+      return undefined;
+    case "approvals":
+    case "asks": {
+      const wanted = trigger === "approvals" ? "approval" : "question";
+      return threads.filter((t) => t.pending === wanted).map((t) => item(trigger, t.id));
+    }
+    case "stuckTasks":
+      return threads.filter((t) => t.failed).map((t) => item(trigger, t.id));
+    case "failingChecks":
+      return threads.flatMap((t) =>
+        t.failingPullRequests.map((pr) => item(trigger, `${t.id}:${pr}`)),
+      );
+    case "machineState":
+      return machines.filter((m) => !m.reachable).map((m) => item(trigger, m.id));
+  }
+};
+
 /** What each check needs on, besides orchestrators: a company that turns one off is not asked for it. */
+const LOCAL_THREAD_LIMIT = 200;
+
 const FEATURES: Record<OrchestratorWatchTrigger, ReadonlyArray<BanneretFeature>> = {
   mentions: ["needsYou", "teamChat"],
   asks: ["needsYou", "asks"],
@@ -111,6 +178,61 @@ export const makeLiveSources = Effect.gen(function* () {
   const feed = yield* BanneretRelayFeed;
   const enrolment = yield* BanneretEnrolment;
   type Items = ReadonlyArray<WatchItem> | undefined;
+  const threadService = yield* ThreadManagementService;
+  const projects = yield* ProjectService;
+  const environment = yield* ServerEnvironment;
+  const peerLinks = yield* Effect.serviceOption(PeerLinks);
+  const sameWorkspace = yield* makeWorkspaceThreadListFilter;
+
+  /** This machine's own threads in the orchestrator's workspace, and its linked machines. */
+  const local = Effect.fn("BanneretWatch.local")(
+    function* (caller: ThreadId) {
+      const source = yield* threadService.getThreadShell(caller);
+      if (!source) return undefined;
+      const environmentId = yield* environment.getEnvironmentId;
+      const listed = yield* threadService.listProjectThreads({ includeSubagents: false });
+      const inScope = yield* sameWorkspace(projects, environmentId, source, listed);
+      const shells = yield* Effect.forEach(
+        inScope.filter((entry) => entry.id !== caller).slice(0, LOCAL_THREAD_LIMIT),
+        (entry) => threadService.getThreadShell(entry.id),
+      );
+      const threads = shells.flatMap((shell): LocalThread[] => {
+        if (!shell || shell.archivedAt !== null) return [];
+        const request = shell.pendingRuntimeRequest;
+        return [
+          {
+            id: shell.id,
+            pending:
+              request === null
+                ? undefined
+                : request.kind === "user_input"
+                  ? "question"
+                  : "approval",
+            failed: shell.status === "failed" && shell.settledOverride !== "settled",
+            failingPullRequests: (shell.pullRequests ?? [])
+              .filter(
+                (pr) =>
+                  pr.watch !== undefined &&
+                  pr.snapshot?.state === "open" &&
+                  pr.snapshot.checksState === "failing",
+              )
+              .map((pr) => `${pr.number}@${pr.watch?.headSha ?? ""}`),
+          },
+        ];
+      });
+      const links = Option.isNone(peerLinks)
+        ? []
+        : yield* peerLinks.value.list.pipe(Effect.orElseSucceed(() => []));
+      return {
+        threads,
+        machines: links.map((link) => ({
+          id: link.environmentId,
+          reachable: link.status === "reachable",
+        })),
+      };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
 
   const readOne = Effect.fn("BanneretWatch.readOne")(function* (
     origin: string,
@@ -130,19 +252,15 @@ export const makeLiveSources = Effect.gen(function* () {
         const today = yield* feed.today(origin);
         if (!today.joined || today.value === null || today.problem !== undefined) return undefined;
         return today.value.stuck.items
-          .filter((item) => item.owner === undefined || same(item.owner.login, me))
-          .map((item) => ({
-            id: item.task?.id ?? item.rules.join(",") + "@" + item.since,
-            label: clip(
-              "stuck: " +
-                (item.task?.title ??
-                  item.subject?.repo ??
-                  item.subject?.job?.name ??
-                  item.subject?.run?.name ??
-                  "a job"),
+          .filter((stuck) => stuck.owner === undefined || same(stuck.owner.login, me))
+          .map((stuck) =>
+            item(
+              "stuckTasks",
+              stuck.task?.id ?? stuck.rules.join(",") + "@" + stuck.since,
+              true,
+              stuck.task?.id,
             ),
-            wakes: true,
-          }));
+          );
       }
       case "failingChecks": {
         const state = yield* Stream.runHead(feed.events(origin)).pipe(
@@ -161,7 +279,7 @@ export const makeLiveSources = Effect.gen(function* () {
               const id = `${card.task.id}#${pr.number}@${pr.headSha ?? ""}`;
               if (pr.checks?.state !== "failing" || seen.has(id)) return [];
               seen.add(id);
-              return [{ id, label: clip(`checks failing: ${card.task.title}`), wakes: true }];
+              return [item("failingChecks", id, true, id)];
             });
           }),
         );
@@ -177,11 +295,7 @@ export const makeLiveSources = Effect.gen(function* () {
               !machine.thisMachine &&
               !machine.connected,
           )
-          .map((machine) => ({
-            id: machine.id,
-            label: clip(`machine offline: ${machine.label}`),
-            wakes: true,
-          }));
+          .map((machine) => item("machineState", machine.id));
       }
     }
   });
@@ -192,7 +306,15 @@ export const makeLiveSources = Effect.gen(function* () {
         triggers.map((trigger) => [trigger, undefined]),
       );
       const origin = scope.relayOrigin;
-      if (origin === undefined) return result;
+      if (origin === undefined) {
+        const world = yield* local(scope.threadId);
+        for (const trigger of triggers)
+          result.set(
+            trigger,
+            world === undefined ? undefined : classifyLocal(world.threads, world.machines, trigger),
+          );
+        return result;
+      }
       const relay = yield* enrolment.relay(origin);
       const me = relay === undefined ? undefined : (yield* relay.status).me?.login;
       if (relay === undefined || me === undefined) return result;

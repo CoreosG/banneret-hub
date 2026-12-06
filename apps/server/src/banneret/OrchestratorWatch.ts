@@ -45,8 +45,13 @@ const Waiting = Schema.Literals(["quiet_hours", "hourly_limit", "paused"]);
 const Pending = Schema.Struct({
   trigger: OrchestratorWatchTrigger,
   id: Schema.String,
+  /** A fixed description: never text another person wrote. */
   label: Schema.String,
+  /** A reference to look the item up by (an id), never free text. */
+  ref: Schema.optional(Schema.String),
   wakes: Schema.Boolean,
+  /** The change went away again before it was sent. It stays in the batch, so the batch is complete. */
+  recovered: Schema.optional(Schema.Boolean),
 });
 type Pending = typeof Pending.Type;
 const State = Schema.Struct({
@@ -109,13 +114,16 @@ export const inQuietHours = (ms: number, quiet: OrchestratorWatchSettings["quiet
   return start < end ? now >= start && now < end : now >= start || now < end;
 };
 
+/** Structural equality of plain saved values. */
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 const key = (item: { readonly trigger: string; readonly id: string }) =>
   item.trigger + "\0" + item.id;
 
 /**
  * One check. A check read for the first time sets its baseline and wakes nothing. A check that cannot be
  * read keeps its baseline and its pending changes, so a relay hiccup never clears and then re-announces.
- * A pending change that has since gone away is dropped.
+ * A pending change that has since gone away stays in the batch, marked recovered.
  */
 export const applyCheck = (
   state: WatchState,
@@ -139,14 +147,22 @@ export const applyCheck = (
     for (const item of items) {
       present.add(key({ trigger, id: item.id }));
       if (before !== undefined && !before.includes(item.id))
-        fresh.push({ trigger, id: item.id, label: item.label, wakes: item.wakes });
+        fresh.push({
+          trigger,
+          id: item.id,
+          label: item.label,
+          ...(item.ref === undefined ? {} : { ref: item.ref }),
+          wakes: item.wakes,
+        });
     }
   }
-  const kept = state.pending.filter(
-    (item) =>
-      settings.triggers.includes(item.trigger) &&
-      (unavailable.includes(item.trigger) || present.has(key(item))),
-  );
+  const kept = state.pending
+    .filter((item) => settings.triggers.includes(item.trigger))
+    .map((item): Pending => {
+      const back = unavailable.includes(item.trigger) || present.has(key(item));
+      const { recovered: _recovered, ...rest } = item;
+      return back ? rest : { ...rest, recovered: true };
+    });
   const known = new Set(kept.map(key));
   const pending = [...kept, ...fresh.filter((item) => !known.has(key(item)))].slice(-MAX_PENDING);
   return {
@@ -181,13 +197,19 @@ export const wakeReason = (pending: ReadonlyArray<Pending>) =>
     .join(", ");
 
 /**
- * The note the orchestrator receives. Counts and labels only; labels are the ones an agent may read
- * (`classifyNeeds`). It adds no permission: the orchestrator acts as it does for any message.
+ * The note the orchestrator receives: fixed descriptions and references only, never text another
+ * person wrote, so a collaborator cannot put instructions in it. It adds no permission: the
+ * orchestrator acts as it does for any message.
  */
 export const wakeNote = (pending: ReadonlyArray<Pending>, settings: OrchestratorWatchSettings) => {
   const lines = grouped(pending).flatMap(({ trigger, items }) => [
     `${NAMES[trigger][1]} (${items.length}):`,
-    ...items.slice(0, 5).map((item) => `- ${item.label}${item.wakes ? "" : " (information)"}`),
+    ...items
+      .slice(0, 5)
+      .map(
+        (item) =>
+          `- ${item.label}${item.ref === undefined ? "" : ` [${item.ref}]`}${item.wakes ? "" : " (information)"}${item.recovered === true ? " (since recovered)" : ""}`,
+      ),
     ...(items.length > 5 ? [`- and ${items.length - 5} more`] : []),
   ]);
   return [
@@ -204,17 +226,30 @@ const fileLocation = Effect.gen(function* () {
   return path.join(path.dirname(yield* workspacesFilePath), "orchestrator-watch.json");
 });
 
-/** An unreadable file reads as empty: every orchestrator is Reactive, the safe default. */
+/**
+ * This process is the only writer, so the parsed file is kept in memory per path: a tick reads nothing
+ * from disk, and a change is written once. An unreadable file reads as empty, so every orchestrator is
+ * Reactive, the safe default.
+ */
+const cache = new Map<string, WatchFile>();
 const readWatchFile = Effect.gen(function* () {
   const file = yield* fileLocation;
+  const cached = cache.get(file);
+  if (cached !== undefined) return cached;
   const fs = yield* FileSystem.FileSystem;
-  if (!(yield* fs.exists(file))) return {} as WatchFile;
-  return yield* fs.readFileString(file).pipe(
-    Effect.flatMap(decodeFile),
-    Effect.catch((error) =>
-      Effect.as(Effect.logWarning("Orchestrator watch file unreadable", error), {} as WatchFile),
-    ),
-  );
+  const loaded = (yield* fs.exists(file))
+    ? yield* fs.readFileString(file).pipe(
+        Effect.flatMap(decodeFile),
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning("Orchestrator watch file unreadable", error),
+            {} as WatchFile,
+          ),
+        ),
+      )
+    : ({} as WatchFile);
+  cache.set(file, loaded);
+  return loaded;
 });
 
 const writeWatchFile = Effect.fn("BanneretWatch.write")(function* (next: WatchFile) {
@@ -224,7 +259,21 @@ const writeWatchFile = Effect.fn("BanneretWatch.write")(function* (next: WatchFi
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encodeFile(next));
   yield* fs.rename(file + ".new", file);
+  cache.set(file, next);
 });
+
+/** The file with one entry set, or removed when `after` is undefined. */
+const withEntry = (
+  all: WatchFile,
+  scope: string,
+  threadId: string,
+  after: Entry | undefined,
+): WatchFile => {
+  const { [threadId]: _dropped, ...rest } = all[scope] ?? {};
+  const scoped = after === undefined ? rest : { ...rest, [threadId]: after };
+  const { [scope]: _scope, ...others } = all;
+  return Object.keys(scoped).length === 0 ? others : { ...others, [scope]: scoped };
+};
 
 /** Changes one entry under the lock; `change` returns undefined to remove it. */
 const updateEntry = (
@@ -235,13 +284,7 @@ const updateEntry = (
   watchLock.withPermits(1)(
     Effect.gen(function* () {
       const all = yield* readWatchFile;
-      const after = change(all[scope]?.[threadId]);
-      const { [threadId]: _dropped, ...rest } = all[scope] ?? {};
-      const scoped = after === undefined ? rest : { ...rest, [threadId]: after };
-      const { [scope]: _scope, ...others } = all;
-      yield* writeWatchFile(
-        Object.keys(scoped).length === 0 ? others : { ...others, [scope]: scoped },
-      );
+      yield* writeWatchFile(withEntry(all, scope, threadId, change(all[scope]?.[threadId])));
     }),
   );
 
@@ -356,15 +399,22 @@ export const makeWatcher = (deps: WatcherDeps) => {
     ),
   );
 
+  type Outcome =
+    | { readonly kind: "keep"; readonly state: WatchState }
+    | { readonly kind: "wake"; readonly state: WatchState };
+
+  /** The check, and what to do with its result. Nothing here sends or writes. */
   const process = Effect.fn("BanneretWatch.process")(function* (
     target: DesignatedOrchestrator,
     entry: Entry,
     now: number,
-  ) {
+  ): Effect.fn.Return<Outcome> {
     const { settings } = entry;
     const scope = target.relayOrigin ?? null;
     let state: WatchState = {
       ...entry.state,
+      // A check that is off keeps nothing waiting.
+      pending: entry.state.pending.filter((item) => settings.triggers.includes(item.trigger)),
       wakes: entry.state.wakes.filter((at) => at > now - HOUR),
     };
     const due = state.nextCheckAt === null || now >= state.nextCheckAt;
@@ -373,7 +423,10 @@ export const makeWatcher = (deps: WatcherDeps) => {
       running = yield* deps.admit(Effect.succeed(true), Effect.succeed(false), scope);
       if (running) {
         const reads = yield* deps.sources
-          .read({ key: target.scopeKey, relayOrigin: target.relayOrigin }, settings.triggers)
+          .read(
+            { key: target.scopeKey, relayOrigin: target.relayOrigin, threadId: target.threadId },
+            settings.triggers,
+          )
           .pipe(Effect.orElseSucceed(() => new Map<OrchestratorWatchTrigger, undefined>()));
         state = applyCheck(state, settings, reads, now);
       } else {
@@ -382,25 +435,61 @@ export const makeWatcher = (deps: WatcherDeps) => {
       }
     }
     // A mention from another owner never starts a wake alone: only a change that wakes does.
-    if (!running) return { ...state, waiting: "paused" as const };
-    if (!state.pending.some((item) => item.wakes)) return due ? { ...state, waiting: null } : state;
+    if (!running) return { kind: "keep", state: { ...state, waiting: "paused" } };
+    if (!state.pending.some((item) => item.wakes))
+      return { kind: "keep", state: due ? { ...state, waiting: null } : state };
     if (inQuietHours(now, settings.quietHours))
-      return { ...state, waiting: "quiet_hours" as const };
+      return { kind: "keep", state: { ...state, waiting: "quiet_hours" } };
     if (state.wakes.length >= settings.maxWakesPerHour)
-      return { ...state, waiting: "hourly_limit" as const };
-    // Admission is asked only now: an idle tick makes no relay call.
-    const sent = yield* deps.admit(send(target, state, settings), Effect.succeed(false), scope);
-    if (!sent) return { ...state, waiting: due ? null : ("paused" as const) };
-    return {
-      ...state,
-      waiting: null,
-      pending: [],
-      wakes: [...state.wakes, now],
-      lastWakeAt: now,
-      lastWakeReason: wakeReason(state.pending),
-      wakeSeq: state.wakeSeq + 1,
-    };
+      return { kind: "keep", state: { ...state, waiting: "hourly_limit" } };
+    return { kind: "wake", state };
   });
+
+  /**
+   * Saves a pass's result and, when it asks for one, sends the wake, all under the file lock and after
+   * looking again: a person who switched to Reactive or demoted the thread while a source was being
+   * read gets no wake, and the stale result is not saved over their change.
+   */
+  const commit = (target: DesignatedOrchestrator, entry: Entry, outcome: Outcome, now: number) =>
+    watchLock.withPermits(1)(
+      Effect.gen(function* () {
+        const all = yield* readWatchFile;
+        const current = all[target.scopeKey]?.[target.threadId];
+        if (
+          current === undefined ||
+          current.state.epoch !== entry.state.epoch ||
+          !sameValue(current.settings, entry.settings)
+        )
+          return;
+        let { state } = outcome;
+        if (outcome.kind === "wake") {
+          const live = yield* deps.orchestrators;
+          const holds = live?.holders.has(target.scopeKey + "\0" + target.threadId) === true;
+          const sent =
+            holds &&
+            (yield* deps.admit(
+              send(target, state, entry.settings),
+              Effect.succeed(false),
+              target.relayOrigin ?? null,
+            ));
+          state = sent
+            ? {
+                ...state,
+                waiting: null,
+                pending: [],
+                wakes: [...state.wakes, now],
+                lastWakeAt: now,
+                lastWakeReason: wakeReason(state.pending),
+                wakeSeq: state.wakeSeq + 1,
+              }
+            : { ...state, waiting: holds ? "paused" : state.waiting };
+        }
+        if (sameValue(state, current.state)) return;
+        yield* writeWatchFile(
+          withEntry(all, target.scopeKey, target.threadId, { settings: current.settings, state }),
+        );
+      }),
+    );
 
   /** One look at every Proactive orchestrator on this machine. */
   const pass = Effect.fn("BanneretWatch.pass")(function* () {
@@ -410,23 +499,24 @@ export const makeWatcher = (deps: WatcherDeps) => {
     if (live !== undefined) {
       // A thread that no longer holds a role keeps no settings: a replacement starts Reactive. A role
       // whose workspace cannot be resolved this moment (a company mid re-join) still holds it.
-      for (const [scope, threads] of Object.entries(before))
-        for (const threadId of Object.keys(threads))
-          if (!live.holders.has(scope + "\0" + threadId))
-            yield* updateEntry(scope, threadId, () => undefined);
+      const gone = Object.entries(before).flatMap(([scope, threads]) =>
+        Object.keys(threads)
+          .filter((threadId) => !live.holders.has(scope + "\0" + threadId))
+          .map((threadId) => [scope, threadId] as const),
+      );
+      if (gone.length > 0)
+        yield* watchLock.withPermits(1)(
+          Effect.gen(function* () {
+            let all = yield* readWatchFile;
+            for (const [scope, threadId] of gone) all = withEntry(all, scope, threadId, undefined);
+            yield* writeWatchFile(all);
+          }),
+        );
     }
     for (const target of live?.targets ?? []) {
       const entry = before[target.scopeKey]?.[target.threadId];
       if (entry === undefined || entry.settings.mode !== "proactive") continue;
-      const state = yield* process(target, entry, now);
-      // Settings changed while this pass ran: leave the new entry alone.
-      yield* updateEntry(target.scopeKey, target.threadId, (current) =>
-        current !== undefined &&
-        current.state.epoch === entry.state.epoch &&
-        JSON.stringify(current.settings) === JSON.stringify(entry.settings)
-          ? { settings: current.settings, state }
-          : current,
-      );
+      yield* commit(target, entry, yield* process(target, entry, now), now);
     }
   });
 
