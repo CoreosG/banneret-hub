@@ -383,6 +383,24 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   asks per asking agent, repeats and deadlines). So does the need for a shared reply thread, which is the lane's
   thread. The recipe's handle is a member of the channel through its subscription, so the existing missing-thread
   text applies unchanged.
+- **R84.** A recipe has output rules, all optional. **Report to** is none (default), the main orchestrator, or a chosen
+  project orchestrator of the owner on the same machine. When a run finishes, a short report goes there as an open item
+  (E) or a Work entry, by the project orchestrator reporting path of part G: finished results, blockers, decisions and
+  cross-project impact, never a stream.
+- **R85.** **Posting** is one of: **Post right away** (default); **Keep for my approval**, where the run's output waits
+  as a draft in Needs you and in the panel with **Post**, **Edit** and **Discard**, using the same draft mode as asks;
+  or **Keep for the orchestrator's approval**, where the chosen orchestrator approves, edits or discards the draft
+  within its access mode, or passes it to the owner. With no such orchestrator the draft goes to the owner.
+- **R86.** A kept output never posts by itself, including after a timeout. The owner or orchestrator posts it. A draft
+  stays until it is posted or discarded. If the ask it answers has expired by then, posting sends it to the lane as an
+  ordinary message from the recipe's handle, not as an answer. A kept output is visible to the owner and, when it was
+  sent there, the orchestrator. For an ask it uses the relay's existing draft mode, and for a mention it stays on the
+  owner's machine.
+- **R87.** **Check with me first if…** gives a recipe conditions: free text plus presets (changes code, touches <area>,
+  cannot finish, mentions a customer), and who to check with (the owner by default, or an orchestrator). The conditions
+  go into the run's instructions. The run also gets a tool, `banneret_keep_output`, that keeps its output back with a
+  reason and asks the person or orchestrator before anything posts. The run judges the conditions. The owner's machine
+  matches nothing and uses no model for it. A run may always keep its output back, whatever the conditions say.
 - **Relay contract changes needed** (platform relay, a dependency of this part), in addition to the lane changes above:
   - a handle field `kind` (`agent` by default, or `recipe`). The owner's machine registers a recipe handle with its
     machine and no thread, with an id derived from the recipe, and retires it with the recipe;
@@ -573,6 +591,16 @@ list.
 - **A54.** The relay's data holds no account name, limit or count. With the owner's machine not reachable, a
   rule-matching ask waits for the click.
 - **A55.** A person with no list gets today's behaviour.
+- **A56.** A new recipe reports to nobody and posts right away.
+- **A57.** With **Report to** set to the main orchestrator, a finished run adds one open item tagged with the recipe in
+  the main orchestrator's list. With a project orchestrator chosen it reaches that one. With none, nothing is sent.
+- **A58.** With **Keep for my approval**, a run's output shows as a draft in Needs you and in the panel with Post, Edit
+  and Discard. Nothing posts until the owner posts it, and nothing posts when a timeout or the ask's deadline passes.
+- **A59.** With **Keep for the orchestrator's approval**, the chosen orchestrator can approve, edit, discard or pass the
+  draft to the owner. With no such orchestrator, the owner gets it.
+- **A60.** A run told to check first when it cannot finish keeps its output back with a reason, using
+  `banneret_keep_output`, and nothing posts until the person or orchestrator decides. A run with no matching condition
+  can still keep its output back.
 
 ### Open questions
 
@@ -619,3 +647,5 @@ Each has an agent decision, built as written until the approver changes it.
 | Does a role override share one daily cap?                                           | No. Each requester in the role is counted on its own.                                                                           |
 | When does a day start?                                                              | At the owner's local midnight on the machine that decides.                                                                      |
 | Which machine decides for a person with several?                                    | The one holding the main orchestrator for the workspace, as in the routing of asks by person. Others leave the ask waiting.     |
+| Who does a recipe check with by default?                                            | The owner.                                                                                                                      |
+| What does a late Post do for an expired ask?                                        | It posts an ordinary message from the recipe's handle, not an answer, and the ask stays expired.                                |
