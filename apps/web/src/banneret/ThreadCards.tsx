@@ -15,6 +15,7 @@ import { heldCallHash } from "./heldCallHash";
 import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
 import { ThreadSignIns } from "./SourceSignIns";
+import { UsageSwitchCards } from "./usageGuard/UsageSwitchCard";
 import { TimelineCardsContext, type TimelineCard } from "./timelineCards";
 import "./threadCards.css";
 
@@ -170,6 +171,7 @@ export function ThreadCards({
                   {footer}
                   <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
+                  <UsageSwitchCards thread={thread} />
                 </>
               ),
               wrapTimeline,

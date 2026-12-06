@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { UsageGuard } from "./Guard.ts";
-import { rpcHandlers } from "./Service.ts";
+import { rpcHandlers, statusFor } from "./Service.ts";
 
 const calls: string[] = [];
 const guard = {
@@ -15,6 +15,7 @@ const switchInput = (action: "approve" | "decline" | "undo") => ({
   accountKey: "claude",
   workspaceId: "personal",
   action,
+  threadId: "thread",
 });
 
 it.effect("lets only a verified person change the guard, approve, decline or undo", () =>
@@ -47,3 +48,61 @@ it.effect("lets only a verified person change the guard, approve, decline or und
     assert.deepStrictEqual(calls, ["approve", "decline", "undo"]);
   }).pipe(Effect.provideService(UsageGuard, guard)),
 );
+
+const full = {
+  accounts: [
+    {
+      accountKey: "claude:person-a",
+      driver: "claude",
+      label: "Claude · person-a",
+      enabled: true,
+      thresholds: { stop: 90 },
+      readOnly: false,
+      reading: { kind: "percent" as const, percent: 40, checkedAt: "2026-12-06T10:00:00.000Z" },
+      workspaces: [
+        {
+          workspaceId: "company",
+          name: "Company workspace",
+          state: "warned" as const,
+          effective: { stop: 90 },
+          companySet: [],
+        },
+      ],
+    },
+  ],
+  workspaces: [
+    {
+      workspaceId: "company",
+      fallbacks: [],
+      options: {
+        runningChats: false,
+        orchestrator: false,
+        switchBack: false,
+        withoutAsking: false,
+      },
+    },
+  ],
+  events: [
+    {
+      id: "e1",
+      kind: "warn" as const,
+      accountKey: "claude:person-a",
+      percent: 80,
+      workspaceIds: ["company"],
+      at: "2026-12-06T10:00:00.000Z",
+    },
+  ],
+  person: false,
+};
+
+it("sends a verified person the whole status, and anyone else readings with no workspace detail", () => {
+  assert.deepStrictEqual(statusFor(full, true), { ...full, person: true });
+  const other = statusFor(full, false);
+  assert.strictEqual(other.person, false);
+  assert.deepStrictEqual(other.workspaces, []);
+  assert.deepStrictEqual(other.events, []);
+  assert.deepStrictEqual(other.accounts[0]!.workspaces, []);
+  assert.strictEqual(other.accounts[0]!.reading.kind, "percent");
+  assert.deepStrictEqual(other.accounts[0]!.thresholds, { stop: 90 });
+  assert.notInclude(JSON.stringify(other), "Company workspace");
+});

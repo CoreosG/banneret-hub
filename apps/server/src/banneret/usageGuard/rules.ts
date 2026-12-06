@@ -161,7 +161,7 @@ const lower = (own: number | undefined, company: number | undefined) =>
   own === undefined ? company : company === undefined ? own : Math.min(own, company);
 
 /** A company's value for one account in its workspace: the all-accounts value, lowered by the account's own. */
-function companyThresholdsFor(
+export function companyThresholdsFor(
   policy: CompanyUsagePolicy | undefined,
   accountKey: string,
 ): UsageThresholds | undefined {
