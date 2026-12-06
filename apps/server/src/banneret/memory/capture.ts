@@ -13,6 +13,7 @@ import { ProviderInstallationGate } from "../../provider/ProviderInstallationGat
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
+import { funnelRoute, newNoteKey, propose as funnelPropose } from "./funnel.ts";
 import type { Proposal } from "./store.ts";
 import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
 import { personalMessage } from "./corrections.ts";
@@ -140,12 +141,35 @@ export const setupCapture = Effect.gen(function* () {
           const scope = capturedScope(kind, nowBoxes);
           return scope ? [{ kind, text: text.trim(), source, scope }] : [];
         });
+      // A chat's captured notes are candidates for its orchestrator; an orchestrator's own are queued.
+      const route = yield* funnelRoute(thread, environment);
+      if (route.kind === "none") return;
+      if (route.kind === "candidate") {
+        for (const note of captured)
+          yield* funnelPropose(
+            current,
+            route,
+            {
+              ...note,
+              key: newNoteKey("captured"),
+              why: "Captured from the chat.",
+            },
+            turn ?? undefined,
+          );
+        return;
+      }
       const own = captured.filter(({ scope }) => scope === "personal");
       const shared = captured.filter(({ scope }) => scope !== "personal");
       if (shared.length)
-        yield* current.open((store) => store.capture(thread, shared, origin), "watcher");
+        yield* current.open(
+          (store) => store.capture(thread, shared, origin, route.step.role),
+          "watcher",
+        );
       if (own.length)
-        yield* current.openPersonal((store) => store.capture(thread, own, origin), "watcher");
+        yield* current.openPersonal(
+          (store) => store.capture(thread, own, origin, route.step.role),
+          "watcher",
+        );
     },
     (effect) => Effect.ignoreCause(effect),
   );

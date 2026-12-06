@@ -75,5 +75,6 @@ export const agentAccess = Effect.fn("BanneretMemory.agentAccess")(function* (
     notes ? access.open(run, mode, notes) : Effect.fail(unavailable());
   const openPersonal = <T>(run: (store: NoteStore) => T, mode?: "watcher") =>
     personal ? access.openPersonal(run, mode) : Effect.fail(unavailable());
-  return { ...access, boxes, role, notes, personal, open, openPersonal };
+  // `raw` is the person's full view, for the funnel's bookkeeping, which is not a read of notes.
+  return { ...access, raw: access, boxes, role, notes, personal, open, openPersonal };
 });

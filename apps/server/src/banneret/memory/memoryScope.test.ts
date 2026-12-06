@@ -44,7 +44,8 @@ import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
 import { standingRulesLabel, withNotes, type NoteStore, type Proposal } from "./store.ts";
 import { scanMemory } from "./files.ts";
-import { rpcHandlers } from "../lease/LeaseService.ts";
+import { rpcHandlers, sessionHandlers } from "../lease/LeaseService.ts";
+import { funnelRoute } from "./funnel.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { capturedScope } from "./capture.ts";
@@ -807,5 +808,64 @@ it.effect("a capture writes only where the boxes allow when it writes, not when 
     expect(
       capturedScope("feedback", (yield* agentMemoryBoxes(threadId, environmentId)).boxes),
     ).toBeUndefined();
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect.each([
+  { name: "no orchestrator", designations: {}, expected: { kind: "none" } },
+  {
+    name: "only a main orchestrator",
+    designations: { main: ThreadId.make("main-lead") },
+    expected: { kind: "candidate", holder: "main-lead", step: { role: "chat" } },
+  },
+  {
+    name: "a project orchestrator and a main",
+    designations: { main: ThreadId.make("main-lead"), project: ThreadId.make("project-lead") },
+    expected: { kind: "candidate", holder: "project-lead" },
+  },
+  {
+    name: "the thread itself the main",
+    designations: { main: threadId },
+    expected: { kind: "own", step: { role: "main" } },
+  },
+  {
+    name: "the thread itself the project's orchestrator",
+    designations: { project: threadId },
+    expected: { kind: "own", step: { role: "projectOrchestrator" } },
+  },
+])("routes a proposal with $name", ({ designations, expected }) =>
+  Effect.gen(function* () {
+    yield* world("ordinary");
+    yield* saveDesignations("solo", {
+      main: "main" in designations ? designations.main : null,
+      projects: "project" in designations ? { [shell.projectId]: designations.project } : {},
+    });
+    expect(yield* funnelRoute(threadId, environmentId)).toMatchObject(expected);
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("refuses a bot session the confirmation of a proposal, and lets a person's through", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const as = (deviceType: string) =>
+      sessionHandlers(
+        { sessionId: "session-1" } as never,
+        {
+          listClientSessions: () => Effect.succeed([{ current: true, client: { deviceType } }]),
+        } as never,
+      );
+    const confirm = { threadId, notes: [{ key: "none", version: "v" }] };
+    const review = { threadId, key: "none", version: "v", action: { kind: "confirm" as const } };
+    for (const call of [
+      () => as("bot")["memory.confirmProposals"](confirm),
+      () => as("bot")["memory.review"](review),
+      () => as("bot")["memory.restoreDropped"]({ threadId, key: "none" }),
+    ])
+      expect(yield* Effect.flip(call())).toMatchObject({
+        detail: expect.stringContaining("Only a person"),
+      });
+    // A person's session reaches the real handler, which fails only because nothing is there to confirm.
+    const person = yield* Effect.flip(as("desktop")["memory.review"](review));
+    expect(JSON.stringify(person)).not.toContain("Only a person");
   }).pipe(Effect.provide(layers)),
 );

@@ -27,9 +27,11 @@ import { parseSkill } from "../skills/format.ts";
 export const standingRulesLabel =
   "Your standing rules (read-only here; the person keeps them in their personal memory):";
 const day = 86400000;
+/** How long a candidate an orchestrator dropped stays visible before it is removed. */
+export const droppedKeepMs = 7 * day;
 // The main orchestrator reviews repeated corrections and captured proposals from every project.
 const correctionProposal =
-  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals))";
+  "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals) or notes.key in (select key from funnel))";
 const allVisible = "(projectId is null or projectId = $project)";
 /**
  * Confirmed, undisputed notes of kind user or feedback: the person's standing rules. They are kept in
@@ -74,9 +76,33 @@ export interface Proposal {
   providers?: readonly string[] | undefined;
   file?: string | undefined;
   origin?: MemoryReviewNote["origin"];
+  /** The project a project note belongs to, when the proposer is not in it (a forwarded candidate). */
+  projectId?: string | undefined;
 }
 
 export type NoteStore = ReturnType<typeof notes>;
+/** One step of where a note came from: the thread that raised it, then each orchestrator that sent it on. */
+export interface ChainStep {
+  readonly role: "chat" | "subagent" | "projectOrchestrator" | "main";
+  readonly threadId: string;
+  readonly title: string;
+}
+/** What the review queue shows beside a proposal that came through the funnel. */
+export interface FunnelInfo {
+  readonly kind: "candidate" | "correction" | "own";
+  readonly chain: readonly ChainStep[];
+  readonly seen: number;
+  readonly reason: string;
+}
+/** A proposal an orchestrator holds before it decides what is worth the person's time. */
+export type Candidate = Omit<Proposal, "origin"> & {
+  readonly holder: string;
+  readonly chain: readonly ChainStep[];
+  readonly seen: number;
+  readonly reason: string;
+  readonly projectId?: string | undefined;
+  readonly turn?: string | undefined;
+};
 export type ConflictSide = {
   key: string;
   version: string;
@@ -118,6 +144,11 @@ export function withNotes<T>(
       create table if not exists proposal_origins(key text primary key references notes(key) on delete cascade, threadId text, title text, turn text);
       create table if not exists imports(key text primary key, batch text not null);
       create table if not exists layer_wins(key text primary key, layer text not null);
+      create table if not exists candidates(key text primary key, holder text not null, state text not null,
+        payload text not null, chain text not null, seen integer not null default 1, reason text not null default '',
+        origin text not null, createdAt integer not null, droppedAt integer, dropReason text);
+      create table if not exists funnel(key text primary key references notes(key) on delete cascade,
+        chain text not null, seen integer not null default 1, reason text not null default '', kind text not null);
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
@@ -172,6 +203,9 @@ function notes(
     if (!row) throw new Error("Unknown note.");
     return row;
   };
+  /** A note by key whatever this view can see: the one just written for another project. */
+  const readRaw = (key: string) =>
+    db.prepare(`select ${fields} from notes where key=$key`).get({ now, key })!;
   const reviewProject = (key: string, main: boolean) => {
     const target = main
       ? db
@@ -335,12 +369,26 @@ function notes(
         sources
           .map((s) => String(s.thread) + " (" + String(s.date) + ") " + JSON.stringify(s.sentence))
           .join("\n");
+      // A correction the person typed again joins the queue as one item, however many chats it came from.
+      const queueCorrection = () =>
+        this.queueItem({
+          key,
+          chain: [...new Set(sources.map((s) => String(s.thread)))].map((id) => ({
+            role: "chat" as const,
+            threadId: id,
+            title: id === thread ? (input.origin?.title ?? id) : id,
+          })),
+          seen: sources.length,
+          reason: "You repeated this correction.",
+          kind: "correction",
+        });
       if (existing) {
         if (existing.trust === "proposed") {
           db.prepare("update notes set source=? where key=?").run(source, key);
           db.prepare("update review set version=? where key=?").run(NodeCrypto.randomUUID(), key);
+          queueCorrection();
         }
-      } else if (sources.length >= 2 && !db.prepare("select 1 from notes where key=?").get(key))
+      } else if (sources.length >= 2 && !db.prepare("select 1 from notes where key=?").get(key)) {
         this.propose({
           key,
           text: sentence,
@@ -350,6 +398,8 @@ function notes(
           why: "You repeated this correction.",
           origin: input.origin,
         });
+        queueCorrection();
+      }
       return { key, raised: sources.length };
     },
     exportFiles() {
@@ -410,7 +460,7 @@ function notes(
         input.key,
         input.text,
         input.kind,
-        input.scope === "project" ? project : null,
+        input.scope === "project" ? (input.projectId ?? project) : null,
         source,
         now,
       );
@@ -436,7 +486,7 @@ function notes(
           turn ?? null,
         );
       }
-      return read(input.key);
+      return readRaw(input.key);
     },
     flag(key: string, reason: string, actor = "Person") {
       scan(reason);
@@ -514,16 +564,219 @@ function notes(
             flaggedBy: masked(String(row.flaggedBy)),
             reason: masked(String(row.reason)),
             version: String(row.version),
+            ...(this.funnelInfo(String(row.key))
+              ? { funnel: this.funnelInfo(String(row.key)) }
+              : {}),
             ...(file === undefined ? {} : { file: masked(file) }),
             ...(pathGlobs === undefined ? {} : { pathGlobs: pathGlobs.map(masked) }),
             ...(providers === undefined ? {} : { providers: providers.map(masked) }),
           };
         });
     },
+    /**
+     * Candidates: a proposal from a chat or subagent waits here, at the orchestrator above it, and never
+     * becomes a note until the orchestrator forwards it and the person confirms it. A held candidate
+     * states: held, dropped (kept `droppedKeepMs`, restorable), or gone (forwarded, merged or expired).
+     */
+    raiseCandidate(input: {
+      holder: string;
+      proposal: Omit<Proposal, "origin">;
+      chain: readonly ChainStep[];
+      projectId: string | undefined;
+      /** The turn that raised it, kept for the note's timeline entry. */
+      turn?: string | undefined;
+    }) {
+      const { holder, proposal, chain } = input;
+      for (const value of [proposal.key, proposal.text, proposal.source, proposal.why ?? ""])
+        scan(value);
+      // The same rule raised again is one item that has been seen twice, not two items.
+      const same = (this.heldCandidates(holder) as Candidate[]).find(
+        (c) => c.kind === proposal.kind && sameRule(c.text, proposal.text),
+      );
+      if (same) {
+        db.prepare("update candidates set seen=seen+1, chain=? where key=?").run(
+          JSON.stringify(mergeChains(same.chain, chain)),
+          same.key,
+        );
+        return { key: same.key, seen: same.seen + 1 };
+      }
+      // A rule the person already has needs no one's time.
+      const known = (this.list(false) as { key: string; kind: string; text: string }[]).find(
+        (n) => n.kind === proposal.kind && sameRule(n.text, proposal.text),
+      );
+      if (known) return { key: known.key, seen: 1, known: true };
+      const queued = db
+        .prepare(
+          "select notes.key,notes.text,notes.kind,funnel.seen from funnel join notes using(key) where notes.confirmedAt is null",
+        )
+        .all()
+        .find((n) => n.kind === proposal.kind && sameRule(String(n.text), proposal.text));
+      if (queued) {
+        this.joinQueued(String(queued.key), chain, 1);
+        return { key: String(queued.key), seen: Number(queued.seen) + 1 };
+      }
+      if (
+        db
+          .prepare("select 1 from notes where key=? union all select 1 from candidates where key=?")
+          .get(proposal.key, proposal.key)
+      )
+        throw new Error("That key is already in use. Choose another.");
+      db.prepare(
+        "insert into candidates(key,holder,state,payload,chain,origin,createdAt) values(?,?,?,?,?,?,?)",
+      ).run(
+        proposal.key,
+        holder,
+        "held",
+        JSON.stringify({ ...proposal, projectId: input.projectId, turn: input.turn }),
+        JSON.stringify(chain),
+        chain[0]!.threadId,
+        now,
+      );
+      return { key: proposal.key, seen: 1 };
+    },
+    heldCandidates(holder: string): Candidate[] {
+      // A candidate whose note already exists was forwarded but not cleared: drop the leftover.
+      db.prepare("delete from candidates where key in (select key from notes)").run();
+      return db
+        .prepare("select * from candidates where holder=? and state='held' order by createdAt,key")
+        .all(holder)
+        .map(candidateRow);
+    },
+    candidate(key: string, holder: string) {
+      const row = db
+        .prepare("select * from candidates where key=? and holder=? and state='held'")
+        .get(key, holder);
+      if (!row) throw new Error("That is not a candidate you are holding.");
+      return candidateRow(row);
+    },
+    rewriteCandidate(key: string, holder: string, text: string) {
+      const candidate = this.candidate(key, holder);
+      scan(text);
+      const payload = {
+        ...JSON.parse(
+          String(db.prepare("select payload from candidates where key=?").get(key)!.payload),
+        ),
+        text,
+      };
+      db.prepare("update candidates set payload=? where key=?").run(JSON.stringify(payload), key);
+      return { ...candidate, text };
+    },
+    /** Drops a held candidate with a reason. Only a held candidate can be dropped. */
+    dropCandidate(key: string, holder: string, reason: string) {
+      this.candidate(key, holder);
+      scan(reason);
+      db.prepare(
+        "update candidates set state='dropped', droppedAt=?, dropReason=? where key=? and holder=?",
+      ).run(now, reason, key, holder);
+    },
+    /** Folds a held candidate into another held candidate or an item already in the queue. */
+    mergeCandidate(key: string, holder: string, into: string) {
+      const from = this.candidate(key, holder);
+      if (key === into) throw new Error("Choose a different item to merge into.");
+      const target = db
+        .prepare("select key from candidates where key=? and holder=? and state='held'")
+        .get(into, holder);
+      if (target) {
+        const base = this.candidate(into, holder);
+        db.prepare("update candidates set seen=seen+?, chain=? where key=?").run(
+          from.seen,
+          JSON.stringify(mergeChains(base.chain, from.chain)),
+          into,
+        );
+      } else if (
+        db
+          .prepare("select 1 from funnel join notes using(key) where key=? and confirmedAt is null")
+          .get(into)
+      )
+        this.joinQueued(into, from.chain, from.seen);
+      else throw new Error("There is no such item to merge into.");
+      db.prepare("delete from candidates where key=?").run(key);
+    },
+    isHeld(key: string, holder: string) {
+      return !!db
+        .prepare("select 1 from candidates where key=? and holder=? and state='held'")
+        .get(key, holder);
+    },
+    /** Whether a proposal waiting in this store's review queue has this key. */
+    isQueued(key: string) {
+      return !!db
+        .prepare("select 1 from funnel join notes using(key) where key=? and confirmedAt is null")
+        .get(key);
+    },
+    /** A rule seen again joins the item already waiting in the queue. */
+    joinQueued(key: string, chain: readonly ChainStep[], seen: number) {
+      const row = db.prepare("select chain from funnel where key=?").get(key);
+      if (!row) return;
+      db.prepare("update funnel set seen=seen+?, chain=? where key=?").run(
+        seen,
+        JSON.stringify(mergeChains(JSON.parse(String(row.chain)), chain)),
+        key,
+      );
+    },
+    /** Marks a candidate as sent on: it is now a pending proposal in the queue, so it is no longer held. */
+    finishForward(key: string) {
+      db.prepare("delete from candidates where key=?").run(key);
+    },
+    /** What the queue shows for a proposal that came through the funnel. */
+    queueItem(input: {
+      key: string;
+      chain: readonly ChainStep[];
+      seen: number;
+      reason: string;
+      kind: FunnelInfo["kind"];
+    }) {
+      db.prepare("insert or replace into funnel(key,chain,seen,reason,kind) values(?,?,?,?,?)").run(
+        input.key,
+        JSON.stringify(input.chain),
+        input.seen,
+        input.reason,
+        input.kind,
+      );
+    },
+    funnelInfo(key: string): FunnelInfo | undefined {
+      const row = db.prepare("select * from funnel where key=?").get(key);
+      return row
+        ? {
+            kind: String(row.kind) as FunnelInfo["kind"],
+            chain: JSON.parse(String(row.chain)),
+            seen: Number(row.seen),
+            reason: masked(String(row.reason)),
+          }
+        : undefined;
+    },
+    /** Dropped candidates still inside their keep time; older ones are removed here. */
+    droppedCandidates() {
+      db.prepare("delete from candidates where state='dropped' and droppedAt<=?").run(
+        now - droppedKeepMs,
+      );
+      return db
+        .prepare("select * from candidates where state='dropped' order by droppedAt desc,key")
+        .all()
+        .map((row) => ({
+          ...candidateRow(row),
+          dropReason: masked(String(row.dropReason ?? "")),
+          droppedAt: Number(row.droppedAt),
+          expiresAt: Number(row.droppedAt) + droppedKeepMs,
+        }));
+    },
+    /** A dropped candidate, for the person to restore into the queue. */
+    droppedCandidate(key: string) {
+      const found = this.droppedCandidates().find((c) => c.key === key);
+      if (!found) throw new Error("That candidate is gone or was not dropped.");
+      return found;
+    },
+    sentFrom(thread: string) {
+      const held = db.prepare("select count(*) as n from candidates where origin=?").get(thread);
+      const queued = db
+        .prepare("select count(*) as n from funnel where json_extract(chain,'$[0].threadId')=?")
+        .get(thread);
+      return Number(held?.n) + Number(queued?.n);
+    },
     capture(
       thread: string,
       proposals: readonly Omit<Proposal, "key" | "origin">[],
       origin?: Proposal["origin"],
+      role: ChainStep["role"] = "main",
     ) {
       const existing = this.list(false).map(({ kind, text }) => ({ kind, text }));
       const batch = NodeCrypto.randomUUID();
@@ -535,6 +788,14 @@ function notes(
         const key = `captured-${NodeCrypto.randomUUID()}`;
         this.propose({ ...proposal, key, origin });
         db.prepare("insert into captured_proposals values(?,?,?)").run(key, thread, batch);
+        if (origin)
+          this.queueItem({
+            key,
+            chain: [{ role, threadId: origin.threadId, title: origin.title }],
+            seen: 1,
+            reason: "Captured from the chat.",
+            kind: "own",
+          });
         existing.push(proposal);
       }
     },
@@ -546,11 +807,7 @@ function notes(
     ) {
       const keys = new Set(proposals.map(({ key }) => key));
       if (!keys.size || keys.size !== proposals.length) throw new Error("Proposal list changed.");
-      if (!orchestrator) {
-        const pending = this.correctionKeys(thread);
-        if (proposals.some(({ key }) => !pending.has(key)))
-          throw new Error("Unavailable proposal.");
-      }
+      if (!orchestrator) throw new Error("Unavailable proposal.");
       const undo = proposalUndo(db, thread, now);
       const confirmation = { id: NodeCrypto.randomUUID(), expiresAt: now + 5000 };
       undo.expire();
@@ -660,12 +917,8 @@ function notes(
           return;
         }
       }
-      if (
-        !orchestrator &&
-        (!this.correctionKeys(thread).has(key) ||
-          !["confirm", "editConfirm", "dismiss"].includes(action.kind))
-      )
-        throw new Error("Unavailable proposal.");
+      // Review happens only at the orchestrator's panel; a chat shows no proposal cards.
+      if (!orchestrator) throw new Error("Unavailable proposal.");
       if (
         action.kind === "resolveConflict" ||
         action.kind === "editConflict" ||
@@ -911,4 +1164,23 @@ function relativeNotePath(value: string) {
     throw new Error("Memory paths must be relative to the project.");
   }
   return path;
+}
+
+function mergeChains(a: readonly ChainStep[], b: readonly ChainStep[]): ChainStep[] {
+  const seen = new Set(a.map((step) => step.role + step.threadId));
+  return [...a, ...b.filter((step) => !seen.has(step.role + step.threadId))];
+}
+
+function candidateRow(row: Record<string, NodeSqlite.SQLOutputValue>): Candidate {
+  const payload = JSON.parse(String(row.payload)) as Omit<
+    Candidate,
+    "holder" | "chain" | "seen" | "reason"
+  >;
+  return {
+    ...payload,
+    holder: String(row.holder),
+    chain: JSON.parse(String(row.chain)),
+    seen: Number(row.seen),
+    reason: String(row.reason),
+  };
 }

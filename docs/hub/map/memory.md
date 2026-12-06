@@ -281,6 +281,39 @@ one checkbox per box in the existing Memory row and in Settings → Banneret; no
 - **No backwards compatibility.** The ladder values (Off, This chat only, + project, + global) are gone. A
   settings file that still holds one is unreadable, so it fails closed until it is rewritten.
 
+### The proposal funnel
+
+A chat or subagent never proposes to the person. Its memory or skill proposal becomes a **candidate** at the
+orchestrator above it: the project's orchestrator when the project has one, else the main orchestrator. The chat
+sees "sentTo" in the tool result and no card. With no orchestrator set up the proposal is refused with the reason
+and nothing is stored. An orchestrator's own proposals, and the person's repeated corrections, go straight to the
+one review queue at the main orchestrator.
+
+| State of an item              | Where it lives                                                 | Who moves it                                    |
+| ----------------------------- | -------------------------------------------------------------- | ----------------------------------------------- |
+| Held candidate                | `candidates` table of the workspace store, at its orchestrator | the orchestrator: drop, merge, rewrite, forward |
+| Dropped candidate             | same table, kept 7 days, shown as "Dropped by orchestrator"    | the person restores it, or it is removed        |
+| Pending proposal in the queue | `notes` of its layer's store, plus a `funnel` row              | only the person confirms, edits or dismisses    |
+| Repeated correction           | born in the queue, kind `correction`                           | an orchestrator may merge into it, never drop   |
+
+- `banneret_memory_triage` is offered to orchestrators only. `list` shows the candidates they hold. `drop` needs a
+  one-line reason. `merge` folds a candidate into another candidate or a queued item and adds up how many times
+  it was seen and where it came from. `rewrite` changes the wording. `forward` puts it in the queue with a one-line
+  reason; its layer is the sender's unless the orchestrator moves it to a box it ticked itself. There is no action
+  that confirms, edits a note into place or removes one.
+- The queue item carries its origin chain (chat or subagent, project orchestrator, main), its layer, how many times
+  it was seen and the reason. The same rule raised twice, from two chats, is one item seen twice, found with the
+  rule matcher `sameRule`. Seam: the memory models (S15) will find duplicates, similar candidates and stale notes;
+  until they exist this is the only matcher.
+- Candidates and the queue live in stores on the person's machine. The relay copy and the Git copy read only
+  confirmed notes, so neither carries a candidate or a queued proposal.
+- Only a person's session confirms, edits, dismisses or restores: `memory.review`, `memory.confirmProposals` and
+  `memory.restoreDropped` refuse a bot session, and a chat that is not an orchestrator cannot review at all.
+- A project note keeps the project it was raised in when another orchestrator forwards it.
+- Agent decisions: an orchestrator's own proposals skip triage; an item the person's repeated correction raised
+  is never held, so it cannot be dropped; forwarding keeps the sender's layer so the main orchestrator can pass
+  on a project note without ticking Project. The "To review" screen, the quiet count and the roundup are not built.
+
 ### Chat memory
 
 A short summary of one chat's working state: goal, decisions, current step, open items and files touched,
@@ -581,11 +614,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
-- Planned, not built. Today an agent's proposal, whatever its box, reaches the person as a card in its own chat or in the main
-  orchestrator's review. The approved direction sends proposals from subagents and ordinary chats to their
-  orchestrator as candidates, triaged there, with one **To review** queue at the main orchestrator (in the panel's
-  Memory tab, replacing the memory strip) and no interruptions. A Memory page manages notes by hand. The amended
-  MEM-02 records this. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
+- Planned, not built. The screens for the funnel: the main orchestrator's **To review** tab, the "Sent to orchestrator"
+  line, the roundup and the Memory page. The server side is described under [the proposal funnel](#the-proposal-funnel).
 - Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
   index only past about 10%), learning from idle chats, settable fade times, matching of notes against
   providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New

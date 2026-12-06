@@ -941,6 +941,8 @@ describe("agent toolkit listing", () => {
         ),
         setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("ent-company", state).pipe(Effect.provide(local)),
+        setSoloDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
+          saveDesignations("solo-personal", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
           saveDesignations("personal", { main, projects: { scratch: main } }).pipe(
             Effect.provide(local),
@@ -3197,6 +3199,8 @@ describe("agent toolkit listing", () => {
             soloNotes,
             configureKnowledge,
             confirmSoloSkill,
+            setSoloDesignations,
+            setFeature,
             companyLevel,
             parkCompany,
             startCompany,
@@ -3358,12 +3362,21 @@ describe("agent toolkit listing", () => {
             ),
             Effect.forkScoped,
           );
+          // Only an orchestrator's proposal is its own to make; a chat's goes to its orchestrator.
+          yield* setFeature({
+            workspaceId: "solo-personal",
+            feature: "orchestrators",
+            enabled: true,
+          });
+          yield* setSoloDesignations({ main: ThreadId.make("thread-solo"), projects: {} });
           const proposedSkill = (yield* solo.call("banneret_skills_propose", {
             text,
             why: "Reuse the release check.",
             box: "workspace",
           })).result?.structuredContent as { key: string; status: string };
           expect(proposedSkill.status).toBe("proposed");
+          // An orchestrator is offered the triage tool; its own proposal goes straight to the queue.
+          expect(yield* solo.tools).toContain("banneret_memory_triage");
           expect((yield* solo.readSkill("release-test")).error).toBeDefined();
           yield* confirmSoloSkill(proposedSkill.key);
           expect(yield* solo.resources).toContain("skill://release-test/");
@@ -3445,7 +3458,31 @@ describe("agent toolkit listing", () => {
             const refused = yield* solo.call("banneret_memory_search", { query: "tabs" });
             expect(refused.error ?? refused.result?.isError).toBeTruthy();
           }
+          yield* setSoloDesignations({ main: null, projects: {} });
           yield* setThreadMemory(soloThread, ["chat", "workspace"]);
+          // A chat with no orchestrator above it proposes nothing, and says why.
+          const noOne = yield* solo.call("banneret_memory_propose", {
+            key: "later",
+            why: "A habit.",
+            text: "Prefer small pull requests",
+            kind: "feedback",
+            source: "chat",
+          });
+          expect(JSON.stringify(noOne)).toContain("No orchestrator is set up");
+          // With one, the proposal becomes a candidate held there, not a card for the person.
+          yield* setSoloDesignations({ main: ThreadId.make("scratch-main"), projects: {} });
+          const sent = yield* solo.call("banneret_memory_propose", {
+            key: "later",
+            why: "A habit.",
+            text: "Prefer small pull requests",
+            kind: "feedback",
+            source: "chat",
+          });
+          expect(JSON.stringify(sent.result?.structuredContent)).toContain("sentTo");
+          expect((yield* soloNotes).map((note) => note.key)).not.toContain("later");
+          // A chat is never offered the triage tool; an orchestrator is.
+          expect(yield* solo.tools).not.toContain("banneret_memory_triage");
+          yield* setSoloDesignations({ main: null, projects: {} });
           const companySearch = company.call("banneret_memory_search", { query: "spaces" });
           expect((yield* companySearch).result).toMatchObject({ isError: true });
           const scannerRelay: Pick<Enrolment.RelayEnrolment, "secretScanner"> = {
@@ -4674,6 +4711,7 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_sandbox_cancel",
       "banneret_pause",
       "banneret_kb_search",
+      "banneret_memory_triage",
       ...threadToolNames,
       ...skillNames,
       ...memoryNames,

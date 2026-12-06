@@ -221,3 +221,32 @@ it("syncs Personal notes between the person's own machines through their own rep
   expect(b.own((s) => s.list(false).map((n) => [n.key, n.scope]))).toEqual([["plain", "personal"]]);
   expect(b.open((s) => s.list(false))).toEqual([]);
 });
+
+it("never copies a candidate or a queued proposal to the person's repository", async () => {
+  const { a, url } = setup();
+  a.open((s) => {
+    s.raiseCandidate({
+      holder: "orchestrator",
+      proposal: {
+        key: "held-idea",
+        text: "A held candidate nobody confirmed.",
+        kind: "feedback",
+        scope: "workspace",
+        source: "chat",
+      },
+      chain: [{ role: "chat", threadId: "chat-1", title: "A chat" }],
+      projectId: "project",
+    });
+  });
+  await a.sync();
+  const files = NodeChildProcess.execFileSync(
+    "git",
+    ["--git-dir", url, "ls-tree", "-r", "--name-only", "HEAD"],
+    { encoding: "utf8" },
+  );
+  expect(files).not.toContain("held-idea");
+  const history = NodeChildProcess.execFileSync("git", ["--git-dir", url, "log", "-p", "--all"], {
+    encoding: "utf8",
+  });
+  expect(history).not.toContain("held candidate");
+});

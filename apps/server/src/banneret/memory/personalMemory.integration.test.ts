@@ -54,6 +54,8 @@ import * as AgentMcp from "../agents/mcp.ts";
 import * as Features from "../Features.ts";
 import { LeaseService, rpcHandlers } from "../lease/LeaseService.ts";
 import { saveThreadMemory } from "../plugins/threadSettings.ts";
+import { memoryAccess } from "./access.ts";
+import { triage } from "./funnel.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
@@ -492,6 +494,8 @@ it.effect("captures a builder's task in the background and waits for confirmatio
         payload: idleThreadProjection(shell).thread,
       } as const;
       const input = { threadId, pendingOnly: true };
+      const mainLead = ThreadId.make("main-lead");
+      const lead = { threadId: mainLead, pendingOnly: true };
       yield* capture(event);
       expect(model).not.toHaveBeenCalled();
       expect(yield* Effect.flip(rpcHandlers["memory.list"](input))).toMatchObject({
@@ -519,32 +523,70 @@ it.effect("captures a builder's task in the background and waits for confirmatio
       // Capture proposes only to a ticked note box, so an ordinary chat with none ticked captures nothing.
       yield* capture(event);
       expect(model).not.toHaveBeenCalled();
+      // Capture needs an orchestrator to send to: with none, nothing is kept.
       yield* saveThreadMemory(threadId, ["chat", "workspace"]);
       yield* capture(event);
       expect(model).toHaveBeenCalledOnce();
-      // An ordinary chat's capture queues to the main orchestrator's review, not to the chat.
+      expect(yield* rpcHandlers["memory.list"]({ threadId: mainLead, pendingOnly: true })).toEqual(
+        [],
+      );
+      yield* saveDesignations(PERSONAL_KEY, { main: mainLead, projects: {} });
+      yield* capture(event);
+      expect(model).toHaveBeenCalledTimes(2);
+      // An ordinary chat's capture becomes a candidate at its orchestrator: no card in the chat, and
+      // nothing for the person until the orchestrator forwards it.
       expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
-      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
-      const notes = yield* rpcHandlers["memory.list"](input);
+      expect(yield* rpcHandlers["memory.list"](lead)).toEqual([]);
+      expect(yield* rpcHandlers["memory.summary"](input)).toMatchObject({
+        cardsOnly: true,
+        sent: 1,
+      });
+      const access = yield* memoryAccess(mainLead, environment);
+      const [held] = yield* access.open((s) => s.heldCandidates(mainLead));
+      expect(held).toMatchObject({ text, chain: [{ role: "chat", threadId }] });
+      yield* triage(
+        access,
+        { orchestrator: true, main: true, boxes: ["chat", "workspace"] } as never,
+        { thread: mainLead, title: "Main" },
+        { action: "forward", key: held!.key, reason: "Repeats a release lesson." },
+      );
+      const notes = yield* rpcHandlers["memory.list"](lead);
       expect(notes).toMatchObject([
         {
           text,
           trust: "proposed",
           source: message.id,
           origin: { threadId, title: shell.title, turn: message.runId },
+          funnel: {
+            kind: "candidate",
+            seen: 1,
+            reason: "Repeats a release lesson.",
+            chain: [
+              { role: "chat", threadId },
+              { role: "main", threadId: mainLead },
+            ],
+          },
         },
       ]);
+      // The chat that raised it still shows no card.
+      expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
       const confirmation = yield* rpcHandlers["memory.confirmProposals"]({
-        threadId,
+        threadId: mainLead,
         notes: [notes[0]!],
       });
       expect(confirmation).toMatchObject({ id: expect.any(String), expiresAt: expect.any(Number) });
-      expect(yield* rpcHandlers["memory.list"](input)).toEqual([]);
+      expect(yield* rpcHandlers["memory.list"](lead)).toEqual([]);
+      yield* rpcHandlers["memory.confirmProposals"]({
+        threadId: mainLead,
+        confirmationId: confirmation!.id,
+      });
+      expect(yield* rpcHandlers["memory.list"](lead)).toMatchObject([{ text, trust: "proposed" }]);
+      // A chat cannot confirm, whatever it holds.
       expect(
-        yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false, forTimeline: true }),
-      ).toMatchObject([{ text, trust: "confirmed", origin: { threadId, turn: message.runId } }]);
-      yield* rpcHandlers["memory.confirmProposals"]({ threadId, confirmationId: confirmation!.id });
-      expect(yield* rpcHandlers["memory.list"](input)).toMatchObject([{ text, trust: "proposed" }]);
+        yield* Effect.flip(
+          rpcHandlers["memory.confirmProposals"]({ threadId, notes: [notes[0]!] }),
+        ),
+      ).toBeDefined();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

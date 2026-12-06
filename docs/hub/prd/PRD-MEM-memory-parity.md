@@ -6,7 +6,7 @@ Approved PRD · 2026-12-01. Implementation in review for #206, including the app
 
 The section "Memory scopes and memory models" is an approved direction, 2026-12-06. Built on the server: the four
 boxes (S1-S12), Personal storage (S8), precedence (S9), the creation option (S11-S12) and the proposal target rule
-(S5), described in [map/memory.md](../map/memory.md#memory-boxes). Not built: the funnel (S24-S32), memory models
+(S5), described in [map/memory.md](../map/memory.md#memory-boxes). The funnel's server side (S24-S31) is built too, described in the map's [proposal funnel](../map/memory.md#the-proposal-funnel). Not built: its screens (S26-S28, S32), memory models
 (S14-S19), the budget, the Memory page and the screens (S20-S23, S33-S45). The Memory row shows one checkbox per
 box until the screens are approved. No decision record carries the ladder, so the replacement is recorded here. The review place and the Memory page are
 recorded in the amended [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md).

@@ -25,6 +25,14 @@ import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
 import { readPointer } from "../memory/pointer.ts";
 import { agentAccess } from "../memory/agentAccess.ts";
 import { chooseProposalBox, inNoteLayer, searchLayers } from "../memory/layers.ts";
+import {
+  funnelRoute,
+  newNoteKey,
+  noOrchestrator,
+  propose as funnelPropose,
+  triage,
+} from "../memory/funnel.ts";
+import { parseSkill } from "../skills/format.ts";
 import type { MemoryBox } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ModelNoteScope, NoteStore, Proposal } from "../memory/store.ts";
@@ -469,17 +477,30 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         yield* catalog;
-        const origin = yield* proposalOrigin(thread);
         // A skill proposal is a note, so the thread's boxes decide whether and where it goes.
         const caller = yield* McpInvocationContext.McpInvocationContext;
         const access = yield* agentAccess(thread, caller.environmentId).pipe(
           Effect.provideContext(memoryContext),
         );
         const target = yield* proposalBox(access.boxes, box);
-        const key = yield* proposeInBox(access, target, (s) =>
-          String(s.proposeSkill(text, target, why, origin).key),
+        // A chat's skill proposal is a candidate for its orchestrator, like any note.
+        const route = yield* funnelRoute(thread, caller.environmentId).pipe(
+          Effect.provideContext(memoryContext),
         );
-        return { key, status: "proposed" as const };
+        const sent = yield* funnelPropose(access.raw, route, {
+          key: newNoteKey("skill"),
+          text,
+          kind: "skill",
+          scope: target,
+          source: parseSkill(text).name,
+          why,
+        });
+        if (sent.status === "none") return yield* invalid(noOrchestrator);
+        return {
+          key: sent.key,
+          status:
+            sent.status === "sent" ? ("sent_to_orchestrator" as const) : ("proposed" as const),
+        };
       }),
     ),
     banneret_thread_move: McpToolAccess.writesThreads(
@@ -628,6 +649,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         const origin = yield* proposalOrigin(thread);
+        const caller = yield* McpInvocationContext.McpInvocationContext;
         // The agent names one ticked box; the Hub refuses any other and says why.
         const { box, raisedAgain, ...note } = input;
         if (!raisedAgain)
@@ -638,9 +660,20 @@ const make = Effect.gen(function* () {
                 return yield* invalid(
                   "A Personal note applies in every workspace, so it cannot point to a project file.",
                 );
-              return yield* proposeInBox(access, target, (s) => ({
-                key: s.propose({ ...note, scope: target, origin }).key,
-              }));
+              // Anyone but an orchestrator sends a candidate to the orchestrator above, not the person.
+              const route = yield* funnelRoute(thread, caller.environmentId).pipe(
+                Effect.provideContext(memoryContext),
+              );
+              const sent = yield* funnelPropose(
+                access.raw,
+                route,
+                { ...note, scope: target },
+                origin.turn,
+              );
+              if (sent.status === "none") return yield* invalid(noOrchestrator);
+              return sent.status === "sent"
+                ? { key: sent.key, sentTo: sent.to }
+                : { key: sent.key };
             }),
           );
         const records = yield* (yield* ThreadManagementService)
@@ -667,6 +700,13 @@ const make = Effect.gen(function* () {
             );
           }),
         );
+      }),
+    ),
+    banneret_memory_triage: McpToolAccess.actsAsCaller((input) =>
+      Effect.gen(function* () {
+        const { thread } = yield* accessForCaller();
+        const { title } = yield* proposalOrigin(thread);
+        return yield* memoryModel((access) => triage(access.raw, access, { thread, title }, input));
       }),
     ),
     banneret_memory_flag: McpToolAccess.actsAsCaller(({ key, reason }) =>
