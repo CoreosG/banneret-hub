@@ -104,12 +104,14 @@ const callServer = Effect.fn("Banneret.scratchOwnersCli.call")(function* <E, R>(
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
+      Layer.mergeAll(
+        EnvironmentAuth.layerRuntime.pipe(
+          Layer.provide(ServerConfig.layer(config)),
+          Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
+        ),
+        FetchHttpClient.layer,
       ),
     ),
-    Effect.provide(FetchHttpClient.layer),
   );
 });
 
