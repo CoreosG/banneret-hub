@@ -20,6 +20,7 @@ import {
   useRemembered,
   type SurfaceTab,
 } from "./surfaceState";
+import { SetupTab } from "./SetupTab";
 import { useWork } from "./useWork";
 import { WorkTab } from "./WorkTab";
 
@@ -28,9 +29,8 @@ const TAB_WORD: Readonly<Record<SurfaceTab, string>> = {
   memory: "Memory",
   setup: "Setup",
 };
-const QUIET: Readonly<Record<Exclude<SurfaceTab, "work">, string>> = {
+const QUIET: Readonly<Record<Exclude<SurfaceTab, "work" | "setup">, string>> = {
   memory: "Notes and what is waiting to be reviewed will show here.",
-  setup: "Schedules, machines, access and rules will show here.",
 };
 
 export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }) {
@@ -152,6 +152,15 @@ function Panel(props: {
           <WorkTab
             work={work}
             chat={enterprise ? { ...chats, open: setChat } : null}
+            folded={remembered.folded}
+            toggle={(section) => toggleSurfaceFolded(key, section)}
+          />
+        ) : remembered.tab === "setup" ? (
+          <SetupTab
+            threadRef={threadRef}
+            role={role}
+            workspaceId={scope?.workspaceId ?? "personal"}
+            workspaceName={scope?.name ?? "Personal"}
             folded={remembered.folded}
             toggle={(section) => toggleSurfaceFolded(key, section)}
           />
