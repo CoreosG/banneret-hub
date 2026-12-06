@@ -20,6 +20,7 @@ import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretFeatureRpcs } from "./banneretFeatures.ts";
 import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
+import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 
 export const banneretRpcs = [
@@ -41,4 +42,5 @@ export const banneretRpcs = [
   ...banneretWorktreeRpcs,
   ...banneretThreadMoveRpcs,
   ...crossWorkspaceRpcs,
+  OrchestratorWatchRpc,
 ] as const;

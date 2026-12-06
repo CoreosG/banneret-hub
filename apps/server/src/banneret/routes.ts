@@ -11,6 +11,7 @@ import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as Features from "./Features.ts";
 import * as Pause from "./Pause.ts";
+import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ReviewHosts from "./chat/ReviewHosts.ts";
@@ -35,6 +36,7 @@ export const files = Layer.mergeAll(
 // feed reference would silently answer with its never-joined default.
 export const services = Layer.mergeAll(
   Orchestrator.lifecycle,
+  OrchestratorWatch.layer,
   handoffRecovery,
   Pause.layer,
   offeredLayer,

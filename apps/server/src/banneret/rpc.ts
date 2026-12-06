@@ -21,6 +21,7 @@ import * as ThreadMove from "./ThreadMove.ts";
 import { DirectoryProjects } from "./files/DirectoryProjects.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
+import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
 export const handlers = Effect.fnUntraced(function* (
@@ -48,6 +49,7 @@ export const handlers = Effect.fnUntraced(function* (
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),
     ...(yield* crossWorkspaceRpcHandlers(isPersonSession(session, serverAuth))),
+    ...OrchestratorWatch.rpcHandlers(isPersonSession(session, serverAuth)),
   };
 });
 
