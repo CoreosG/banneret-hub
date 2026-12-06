@@ -542,12 +542,12 @@ it.effect("captures a builder's task in the background and waits for confirmatio
         sent: 1,
       });
       const access = yield* memoryAccess(mainLead, environment);
-      const [held] = yield* access.open((s) => s.heldCandidates(mainLead));
+      const [held] = yield* access.open((s) => s.heldCandidates("main"));
       expect(held).toMatchObject({ text, chain: [{ role: "chat", threadId }] });
       yield* triage(
         access,
         { orchestrator: true, main: true, boxes: ["chat", "workspace"] } as never,
-        { thread: mainLead, title: "Main" },
+        { thread: mainLead, title: "Main", holder: "main" },
         { action: "forward", key: held!.key, reason: "Repeats a release lesson." },
       );
       const notes = yield* rpcHandlers["memory.list"](lead);

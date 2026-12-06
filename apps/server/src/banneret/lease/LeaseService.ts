@@ -1,8 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
-import { materialize } from "../memory/funnel.ts";
-import { isPersonSession } from "../personSession.ts";
+import { forwardCandidate, recoverForwards, roleKey } from "../memory/funnel.ts";
+import { isVerifiedPersonSession } from "../personSession.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
@@ -1349,6 +1349,19 @@ const memoryRpcError = (error: { message: string; code?: string }) =>
     detail: error.message,
   });
 
+/**
+ * The dropped candidates a person may see or restore from this thread: the main orchestrator's queue covers
+ * every project; a project orchestrator's covers only its own, never another project's.
+ */
+const reviewedQueue = Effect.fn("BanneretMemory.reviewedQueue")(function* (
+  access: Effect.Success<ReturnType<typeof memoryAccess>>,
+  threadId: ThreadId,
+) {
+  if (access.main) return undefined;
+  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+  return roleKey(false, thread.projectId);
+});
+
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
@@ -1690,6 +1703,7 @@ export const rpcHandlers = {
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
     const timelineThread = forTimeline ? threadId : undefined;
+    if (access.orchestrator) yield* recoverForwards(access);
     const own = access.orchestrator
       ? yield* access.openPersonal(
           (s) => s.list(pendingOnly, access.main, timelineThread),
@@ -1720,8 +1734,9 @@ export const rpcHandlers = {
     threadId: ThreadId;
   }) {
     const access = yield* reviewAccess(threadId);
+    const queue = yield* reviewedQueue(access, threadId);
     return yield* access.open((s) =>
-      s.droppedCandidates().map((c) => ({
+      s.droppedCandidates(queue).map((c) => ({
         key: c.key,
         text: c.text,
         kind: c.kind,
@@ -1744,17 +1759,17 @@ export const rpcHandlers = {
     key: string;
   }) {
     const access = yield* reviewAccess(threadId);
-    const candidate = yield* access.open((s) => s.droppedCandidate(key));
-    yield* materialize(access, {
-      body: candidate,
+    const queue = yield* reviewedQueue(access, threadId);
+    yield* recoverForwards(access);
+    const candidate = yield* access.open((s) => s.droppedCandidate(key, queue));
+    // One step, refused if the candidate changed or was removed since the person saw it.
+    yield* forwardCandidate(access, {
+      candidate,
+      from: "dropped",
       chain: candidate.chain,
-      seen: candidate.seen,
       reason: "Restored by you.",
-      kind: "candidate",
-      projectId: candidate.projectId,
-      turn: candidate.turn,
+      scope: candidate.scope,
     });
-    yield* access.open((s) => s.finishForward(key));
   }, Effect.mapError(memoryRpcError)),
   "memory.review": Effect.fn("BanneretMemory.review")(function* ({
     threadId,
@@ -1803,6 +1818,7 @@ export const rpcHandlers = {
     const own = access.orchestrator
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
       : undefined;
+    const queue = access.orchestrator ? yield* reviewedQueue(access, threadId) : undefined;
     // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
     // side is a local reference, so its text is read from the Personal store here and not before.
     const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
@@ -1829,7 +1845,7 @@ export const rpcHandlers = {
           disputed: counts.disputed + (own?.disputed ?? 0),
           ...(serves ? { omitted } : {}),
           ...clashes,
-          dropped: store.droppedCandidates().length,
+          dropped: store.droppedCandidates(queue).length,
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1919,6 +1935,8 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.review": guard(rpcHandlers["memory.review"]),
     "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
+    // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
+    "memory.dropped": guard(rpcHandlers["memory.dropped"]),
   };
 };
 
@@ -1938,7 +1956,7 @@ export const sessionHandlers = (
       });
     return yield* rpcHandlers[TASK_LEASE_WS_METHODS.take](input);
   }),
-  ...personOnly(isPersonSession(session, auth)),
+  ...personOnly(isVerifiedPersonSession(session, auth)),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input, "person", session),
   "memory.workflow": Effect.fn(function* (

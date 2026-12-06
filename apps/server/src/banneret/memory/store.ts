@@ -102,7 +102,20 @@ export type Candidate = Omit<Proposal, "origin"> & {
   readonly reason: string;
   readonly projectId?: string | undefined;
   readonly turn?: string | undefined;
+  /** Counts every change of a held or dropped candidate, so a forward can refuse a stale read. */
+  readonly version: number;
 };
+/** What a forward must still find true: the candidate's state and version, and who may move it. */
+export interface ClaimForward {
+  key: string;
+  from: "held" | "dropped";
+  version: number;
+  /** The orchestrator's role key, or undefined for the person, who may restore any. */
+  holder?: string | undefined;
+  chain: readonly ChainStep[];
+  reason: string;
+  scope: Proposal["scope"];
+}
 export type ConflictSide = {
   key: string;
   version: string;
@@ -146,7 +159,8 @@ export function withNotes<T>(
       create table if not exists layer_wins(key text primary key, layer text not null);
       create table if not exists candidates(key text primary key, holder text not null, state text not null,
         payload text not null, chain text not null, seen integer not null default 1, reason text not null default '',
-        origin text not null, createdAt integer not null, droppedAt integer, dropReason text);
+        origin text not null, createdAt integer not null, droppedAt integer, dropReason text,
+        version integer not null default 1);
       create table if not exists funnel(key text primary key references notes(key) on delete cascade,
         chain text not null, seen integer not null default 1, reason text not null default '', kind text not null);
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
@@ -579,6 +593,7 @@ function notes(
      * states: held, dropped (kept `droppedKeepMs`, restorable), or gone (forwarded, merged or expired).
      */
     raiseCandidate(input: {
+      /** The orchestrator's role (`main`, or `project:<id>`), so a reassigned thread inherits what is held. */
       holder: string;
       proposal: Omit<Proposal, "origin">;
       chain: readonly ChainStep[];
@@ -589,31 +604,43 @@ function notes(
       const { holder, proposal, chain } = input;
       for (const value of [proposal.key, proposal.text, proposal.source, proposal.why ?? ""])
         scan(value);
+      // Wording is the same only for the same destination: the same kind, layer and, for a project note,
+      // project. Two projects raising the same words are two destinations, so neither is lost.
+      const sameDestination = (row: {
+        kind: string;
+        scope: string;
+        projectId?: string | null | undefined;
+      }) =>
+        row.kind === proposal.kind &&
+        row.scope === proposal.scope &&
+        (proposal.scope !== "project" || (row.projectId ?? undefined) === input.projectId);
       // The same rule raised again is one item that has been seen twice, not two items.
-      const same = (this.heldCandidates(holder) as Candidate[]).find(
-        (c) => c.kind === proposal.kind && sameRule(c.text, proposal.text),
+      const same = this.heldCandidates(holder).find(
+        (c) => sameDestination({ ...c, projectId: c.projectId }) && sameRule(c.text, proposal.text),
       );
       if (same) {
-        db.prepare("update candidates set seen=seen+1, chain=? where key=?").run(
+        db.prepare("update candidates set seen=seen+1, chain=?, version=version+1 where key=?").run(
           JSON.stringify(mergeChains(same.chain, chain)),
           same.key,
         );
         return { key: same.key, seen: same.seen + 1 };
       }
-      // A rule the person already has needs no one's time.
-      const known = (this.list(false) as { key: string; kind: string; text: string }[]).find(
-        (n) => n.kind === proposal.kind && sameRule(n.text, proposal.text),
-      );
-      if (known) return { key: known.key, seen: 1, known: true };
-      const queued = db
-        .prepare(
-          "select notes.key,notes.text,notes.kind,funnel.seen from funnel join notes using(key) where notes.confirmedAt is null",
-        )
+      // A rule the person already has, or already has waiting, needs no one's time.
+      const known = db
+        .prepare(`select key,kind,text,projectId,${layer} as scope from notes`)
         .all()
-        .find((n) => n.kind === proposal.kind && sameRule(String(n.text), proposal.text));
-      if (queued) {
-        this.joinQueued(String(queued.key), chain, 1);
-        return { key: String(queued.key), seen: Number(queued.seen) + 1 };
+        .find(
+          (n) =>
+            sameDestination({
+              kind: String(n.kind),
+              scope: String(n.scope),
+              projectId: n.projectId as string | null,
+            }) && sameRule(String(n.text), proposal.text),
+        );
+      if (known) {
+        if (db.prepare("select 1 from funnel where key=?").get(String(known.key)))
+          this.joinQueued(String(known.key), chain, 1);
+        return { key: String(known.key), seen: 1, known: true };
       }
       if (
         db
@@ -635,8 +662,6 @@ function notes(
       return { key: proposal.key, seen: 1 };
     },
     heldCandidates(holder: string): Candidate[] {
-      // A candidate whose note already exists was forwarded but not cleared: drop the leftover.
-      db.prepare("delete from candidates where key in (select key from notes)").run();
       return db
         .prepare("select * from candidates where holder=? and state='held' order by createdAt,key")
         .all(holder)
@@ -658,7 +683,10 @@ function notes(
         ),
         text,
       };
-      db.prepare("update candidates set payload=? where key=?").run(JSON.stringify(payload), key);
+      db.prepare("update candidates set payload=?, version=version+1 where key=?").run(
+        JSON.stringify(payload),
+        key,
+      );
       return { ...candidate, text };
     },
     /** Drops a held candidate with a reason. Only a held candidate can be dropped. */
@@ -666,31 +694,107 @@ function notes(
       this.candidate(key, holder);
       scan(reason);
       db.prepare(
-        "update candidates set state='dropped', droppedAt=?, dropReason=? where key=? and holder=?",
+        "update candidates set state='dropped', droppedAt=?, dropReason=?, version=version+1 where key=? and holder=?",
       ).run(now, reason, key, holder);
     },
     /** Folds a held candidate into another held candidate or an item already in the queue. */
     mergeCandidate(key: string, holder: string, into: string) {
       const from = this.candidate(key, holder);
       if (key === into) throw new Error("Choose a different item to merge into.");
+      const destination = (c: { scope: string; projectId?: string | null | undefined }) =>
+        c.scope === "project" ? `project:${c.projectId ?? ""}` : c.scope;
       const target = db
         .prepare("select key from candidates where key=? and holder=? and state='held'")
         .get(into, holder);
       if (target) {
         const base = this.candidate(into, holder);
-        db.prepare("update candidates set seen=seen+?, chain=? where key=?").run(
+        if (destination(base) !== destination(from))
+          throw new Error("Those go to different places. Forward them separately.");
+        db.prepare("update candidates set seen=seen+?, chain=?, version=version+1 where key=?").run(
           from.seen,
           JSON.stringify(mergeChains(base.chain, from.chain)),
           into,
         );
-      } else if (
-        db
-          .prepare("select 1 from funnel join notes using(key) where key=? and confirmedAt is null")
-          .get(into)
-      )
+      } else {
+        const queued = db
+          .prepare(
+            `select projectId,${layer} as scope from funnel join notes using(key) where key=? and confirmedAt is null`,
+          )
+          .get(into);
+        if (!queued) throw new Error("There is no such item to merge into.");
+        if (
+          destination({
+            scope: String(queued.scope),
+            projectId: queued.projectId as string | null,
+          }) !== destination(from)
+        )
+          throw new Error("Those go to different places. Forward them separately.");
         this.joinQueued(into, from.chain, from.seen);
-      else throw new Error("There is no such item to merge into.");
+      }
       db.prepare("delete from candidates where key=?").run(key);
+    },
+    /**
+     * Forwards a held (or restores a dropped) candidate, refusing a stale read: the state and version it was
+     * read at must still hold, so a drop or rewrite in between wins. The candidate becomes `forwarding`,
+     * which no one can drop, rewrite or merge. `forwardHere` finishes it in the same transaction; a
+     * Personal target finishes in its own store and then `finishForward`, and `pendingForwards` lets a
+     * restart complete whatever was claimed.
+     */
+    claimForward(input: ClaimForward): Candidate {
+      scan(input.reason);
+      const claimed = db
+        .prepare(
+          `update candidates set state='forwarding', chain=?, reason=?, version=version+1,
+           payload=json_set(payload,'$.scope',?)
+           where key=? and state=? and version=? and (? is null or holder=?)`,
+        )
+        .run(
+          JSON.stringify(input.chain),
+          input.reason,
+          input.scope,
+          input.key,
+          input.from,
+          input.version,
+          input.holder ?? null,
+          input.holder ?? null,
+        );
+      if (claimed.changes !== 1)
+        throw new Error("That candidate changed since it was read, so nothing was forwarded.");
+      return candidateRow(db.prepare("select * from candidates where key=?").get(input.key)!);
+    },
+    /** Writes a claimed candidate as a pending proposal in the queue. Safe to repeat. */
+    acceptForwarded(candidate: Candidate, kind: FunnelInfo["kind"] = "candidate") {
+      if (!db.prepare("select 1 from notes where key=?").get(candidate.key))
+        this.propose({
+          ...candidate,
+          origin: {
+            threadId: ThreadId.make(candidate.chain[0]!.threadId),
+            title: candidate.chain[0]!.title,
+            ...(candidate.turn ? { turn: candidate.turn } : {}),
+          },
+          projectId: candidate.projectId,
+        });
+      this.queueItem({
+        key: candidate.key,
+        chain: candidate.chain,
+        seen: candidate.seen,
+        reason: candidate.reason,
+        kind,
+      });
+    },
+    /** The whole forward into this store, in one transaction: claim, write, clear. */
+    forwardHere(input: ClaimForward) {
+      const candidate = this.claimForward(input);
+      this.acceptForwarded(candidate);
+      db.prepare("delete from candidates where key=?").run(candidate.key);
+      return candidate;
+    },
+    /** Claimed forwards that a restart interrupted. They are finished, never left half done. */
+    pendingForwards(): Candidate[] {
+      return db
+        .prepare("select * from candidates where state='forwarding' order by createdAt,key")
+        .all()
+        .map(candidateRow);
     },
     isHeld(key: string, holder: string) {
       return !!db
@@ -745,13 +849,15 @@ function notes(
         : undefined;
     },
     /** Dropped candidates still inside their keep time; older ones are removed here. */
-    droppedCandidates() {
+    droppedCandidates(holder?: string) {
       db.prepare("delete from candidates where state='dropped' and droppedAt<=?").run(
         now - droppedKeepMs,
       );
       return db
-        .prepare("select * from candidates where state='dropped' order by droppedAt desc,key")
-        .all()
+        .prepare(
+          "select * from candidates where state='dropped' and (? is null or holder=?) order by droppedAt desc,key",
+        )
+        .all(holder ?? null, holder ?? null)
         .map((row) => ({
           ...candidateRow(row),
           dropReason: masked(String(row.dropReason ?? "")),
@@ -760,8 +866,8 @@ function notes(
         }));
     },
     /** A dropped candidate, for the person to restore into the queue. */
-    droppedCandidate(key: string) {
-      const found = this.droppedCandidates().find((c) => c.key === key);
+    droppedCandidate(key: string, holder?: string) {
+      const found = this.droppedCandidates(holder).find((c) => c.key === key);
       if (!found) throw new Error("That candidate is gone or was not dropped.");
       return found;
     },
@@ -1174,10 +1280,11 @@ function mergeChains(a: readonly ChainStep[], b: readonly ChainStep[]): ChainSte
 function candidateRow(row: Record<string, NodeSqlite.SQLOutputValue>): Candidate {
   const payload = JSON.parse(String(row.payload)) as Omit<
     Candidate,
-    "holder" | "chain" | "seen" | "reason"
+    "holder" | "chain" | "seen" | "reason" | "version"
   >;
   return {
     ...payload,
+    version: Number(row.version),
     holder: String(row.holder),
     chain: JSON.parse(String(row.chain)),
     seen: Number(row.seen),

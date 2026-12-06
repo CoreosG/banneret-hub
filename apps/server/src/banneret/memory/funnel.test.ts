@@ -6,7 +6,7 @@ import { afterEach, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { newCopySalt } from "./copyCrypto.ts";
 import { scanMemory } from "./files.ts";
-import { materialize, triage } from "./funnel.ts";
+import { forwardCandidate, materialize, recoverForwards, roleKey, triage } from "./funnel.ts";
 import { syncRelayCopy } from "./relayCopy.ts";
 import { machine, memoryRelay, tempDir } from "./relayCopy.testkit.ts";
 import {
@@ -91,7 +91,7 @@ it.effect(
       const sent = yield* triage(
         w.raw,
         w.agent(false),
-        { thread: holder as never, title: "Project lead" },
+        { thread: holder as never, title: "Project lead", holder: holder },
         {
           action: "forward",
           key: "small-prs",
@@ -149,7 +149,12 @@ it.effect("an orchestrator drops with a reason, merges, rewrites, and cannot con
     raise("b", "Use the staging script to deploy.");
     raise("c", "Deploy through the staging script.", sub);
     const run = (input: Parameters<typeof triage>[3]) =>
-      triage(w.raw, w.agent(true), { thread: holder as never, title: "Main" }, input);
+      triage(
+        w.raw,
+        w.agent(true),
+        { thread: holder as never, title: "Main", holder: holder },
+        input,
+      );
     // A drop needs a reason.
     expect(yield* Effect.flip(run({ action: "drop", key: "a" }))).toMatchObject({
       message: expect.stringContaining("reason"),
@@ -179,7 +184,12 @@ it.effect("an orchestrator drops with a reason, merges, rewrites, and cannot con
     const chatAgent = { orchestrator: false, main: false, boxes: [] } as never;
     expect(
       yield* Effect.flip(
-        triage(w.raw, chatAgent, { thread: "chat-1" as never, title: "Chat" }, { action: "list" }),
+        triage(
+          w.raw,
+          chatAgent,
+          { thread: "chat-1" as never, title: "Chat", holder: "role" },
+          { action: "list" },
+        ),
       ),
     ).toMatchObject({ message: expect.stringContaining("Only an orchestrator") });
   }),
@@ -204,7 +214,12 @@ it.effect("keeps a repeated correction in the queue: it can be merged into, neve
       },
     ]);
     const run = (input: Parameters<typeof triage>[3]) =>
-      triage(w.raw, w.agent(true), { thread: holder as never, title: "Main" }, input);
+      triage(
+        w.raw,
+        w.agent(true),
+        { thread: holder as never, title: "Main", holder: holder },
+        input,
+      );
     expect(
       yield* Effect.flip(run({ action: "drop", key: "never-skip-tests", reason: "Noise." })),
     ).toMatchObject({
@@ -302,7 +317,12 @@ it.effect(
         }),
       );
       const run = (input: Parameters<typeof triage>[3]) =>
-        triage(w.raw, w.agent(true), { thread: holder as never, title: "Main" }, input);
+        triage(
+          w.raw,
+          w.agent(true),
+          { thread: holder as never, title: "Main", holder: holder },
+          input,
+        );
       yield* run({ action: "forward", key: "plain", reason: "A habit." });
       yield* run({ action: "forward", key: "deploy", reason: "A fact." });
       // The Personal note waits in the Personal store only.
@@ -328,7 +348,7 @@ it.effect(
           triage(
             w.raw,
             w.agent(true, ["chat", "workspace"]),
-            { thread: holder as never, title: "Main" },
+            { thread: holder as never, title: "Main", holder: holder },
             { action: "forward", key: "moved", box: "personal" },
           ),
         ),
@@ -360,4 +380,242 @@ it("never lets a candidate, a queued proposal or a Personal note reach the relay
   const sent = JSON.stringify(relay.requests);
   expect(sent).not.toContain("secret-habit");
   expect(sent).not.toContain("queued-habit");
+});
+
+const self = (thread: string, holderKey: string) => ({
+  thread: thread as never,
+  title: "Lead",
+  holder: holderKey,
+});
+
+it("holds a candidate for the role, so a reassigned orchestrator inherits what was held", () => {
+  const w = world();
+  w.shared((s) =>
+    s.raiseCandidate({
+      holder: "main",
+      proposal: body("a", "Use pnpm."),
+      chain: [chat],
+      projectId: "app",
+    }),
+  );
+  // The same role, given to another thread, reads the same candidates; another role reads none.
+  expect(w.shared((s) => s.heldCandidates("main").map((c) => c.key))).toEqual(["a"]);
+  expect(w.shared((s) => s.heldCandidates("project:app"))).toEqual([]);
+  expect(roleKey(true, "app")).toBe("main");
+  expect(roleKey(false, "app")).toBe("project:app");
+});
+
+it.effect("a reassigned orchestrator thread triages what the role held", () =>
+  Effect.gen(function* () {
+    const w = world();
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder: "main",
+        proposal: body("a", "Use pnpm."),
+        chain: [chat],
+        projectId: "app",
+      }),
+    );
+    const listed = yield* triage(w.raw, w.agent(true), self("a-new-main-thread", "main"), {
+      action: "list",
+    });
+    expect(listed).toMatchObject({ candidates: [{ key: "a" }] });
+  }),
+);
+
+it("keeps the same wording from two projects as two destinations, and one project's repeat as one", () => {
+  const w = world();
+  const raise = (key: string, projectId: string, scope: Proposal["scope"] = "project") =>
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder: "main",
+        proposal: body(key, "Deploy with the staging script.", scope),
+        chain: [chat],
+        projectId,
+      }),
+    );
+  expect(raise("deploy-a", "app-a")).toMatchObject({ key: "deploy-a", seen: 1 });
+  expect(raise("deploy-b", "app-b")).toMatchObject({ key: "deploy-b", seen: 1 });
+  // The same project and layer is one item seen twice.
+  expect(raise("deploy-a2", "app-a")).toMatchObject({ key: "deploy-a", seen: 2 });
+  // The same words for the workspace are a third destination.
+  expect(raise("deploy-w", "app-a", "workspace")).toMatchObject({ key: "deploy-w", seen: 1 });
+  expect(w.shared((s) => s.heldCandidates("main").map((c) => c.key))).toEqual([
+    "deploy-a",
+    "deploy-b",
+    "deploy-w",
+  ]);
+});
+
+it.effect("refuses to merge candidates that go to different places", () =>
+  Effect.gen(function* () {
+    const w = world();
+    for (const [key, projectId] of [
+      ["x-a", "app-a"],
+      ["x-b", "app-b"],
+    ] as const)
+      w.shared((s) =>
+        s.raiseCandidate({
+          holder: "main",
+          proposal: body(key, "Deploy with the staging script.", "project"),
+          chain: [chat],
+          projectId,
+        }),
+      );
+    const merged = yield* Effect.flip(
+      triage(w.raw, w.agent(true), self("t", "main"), {
+        action: "merge",
+        key: "x-a",
+        into: "x-b",
+      }).pipe(Effect.catchCause(() => Effect.fail("refused"))),
+    );
+    expect(merged).toBe("refused");
+    expect(w.shared((s) => s.heldCandidates("main"))).toHaveLength(2);
+  }),
+);
+
+it.effect("refuses a forward of a candidate dropped or rewritten since it was read", () =>
+  Effect.gen(function* () {
+    const w = world();
+    const raise = (key: string) =>
+      w.shared((s) =>
+        s.raiseCandidate({
+          holder: "main",
+          proposal: body(key, "Keep it small."),
+          chain: [chat],
+          projectId: "app",
+        }),
+      );
+    raise("k1");
+    const read = w.shared((s) => s.candidate("k1", "main"));
+    // Another step rewrote it after it was read.
+    w.shared((s) => s.rewriteCandidate("k1", "main", "Keep it very small."));
+    const stale = yield* Effect.flip(
+      forwardCandidate(w.raw, {
+        candidate: read,
+        from: "held",
+        holder: "main",
+        chain: [chat],
+        reason: "r",
+        scope: "workspace",
+      }).pipe(Effect.catchCause(() => Effect.fail("stale"))),
+    );
+    expect(stale).toBe("stale");
+    expect(w.shared((s) => s.list(true, true))).toEqual([]);
+    expect(w.shared((s) => s.candidate("k1", "main").text)).toBe("Keep it very small.");
+    // A drop since the read refuses too, and the dropped one stays dropped.
+    raise("k2");
+    const old = w.shared((s) => s.candidate("k2", "main"));
+    w.shared((s) => s.dropCandidate("k2", "main", "Not worth it."));
+    expect(
+      yield* Effect.flip(
+        forwardCandidate(w.raw, {
+          candidate: old,
+          from: "held",
+          holder: "main",
+          chain: [chat],
+          reason: "r",
+          scope: "workspace",
+        }).pipe(Effect.catchCause(() => Effect.fail("stale"))),
+      ),
+    ).toBe("stale");
+    expect(w.shared((s) => s.droppedCandidates().map((c) => c.key))).toEqual(["k2"]);
+    expect(w.shared((s) => s.list(true, true))).toEqual([]);
+  }),
+);
+
+it.effect("finishes a Personal forward a restart interrupted, leaving exactly one record", () =>
+  Effect.gen(function* () {
+    const w = world();
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder: "main",
+        proposal: body("habit", "Answer in plain language.", "personal"),
+        chain: [chat],
+        projectId: "app",
+      }),
+    );
+    const read = w.shared((s) => s.candidate("habit", "main"));
+    // The claim was made and the process stopped: the candidate is `forwarding`, which no one can change.
+    w.shared((s) =>
+      s.claimForward({
+        key: "habit",
+        from: "held",
+        version: read.version,
+        holder: "main",
+        chain: [chat],
+        reason: "A habit.",
+        scope: "personal",
+      }),
+    );
+    expect(w.shared((s) => s.heldCandidates("main"))).toEqual([]);
+    expect(() => w.shared((s) => s.dropCandidate("habit", "main", "late"))).toThrow();
+    expect(w.own((s) => s.list(true, true))).toEqual([]);
+    // After a restart the next orchestrator access completes it. Running it twice changes nothing.
+    yield* recoverForwards(w.raw);
+    yield* recoverForwards(w.raw);
+    expect(w.own((s) => s.list(true, true).map((n) => [n.key, n.scope]))).toEqual([
+      ["habit", "personal"],
+    ]);
+    expect(w.shared((s) => s.pendingForwards())).toEqual([]);
+    expect(w.shared((s) => s.list(false))).toEqual([]);
+    // A crash after the Personal write but before the clear is finished the same way.
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder: "main",
+        proposal: body("habit-2", "Prefer small patches.", "personal"),
+        chain: [chat],
+        projectId: "app",
+      }),
+    );
+    const second = w.shared((s) => s.candidate("habit-2", "main"));
+    const claimed = w.shared((s) =>
+      s.claimForward({
+        key: "habit-2",
+        from: "held",
+        version: second.version,
+        holder: "main",
+        chain: [chat],
+        reason: "r",
+        scope: "personal",
+      }),
+    );
+    w.own((s) => s.acceptForwarded(claimed));
+    yield* recoverForwards(w.raw);
+    expect(w.own((s) => s.list(true, true).map((n) => n.key)).toSorted()).toEqual([
+      "habit",
+      "habit-2",
+    ]);
+    expect(w.shared((s) => s.pendingForwards())).toEqual([]);
+  }),
+);
+
+it("serves dropped candidates only for the queue asked: one project's never reach another's", () => {
+  const w = world();
+  for (const [key, holder, projectId] of [
+    ["a1", "project:app-a", "app-a"],
+    ["b1", "project:app-b", "app-b"],
+    ["m1", "main", "app-a"],
+  ] as const)
+    w.shared((s) => {
+      s.raiseCandidate({
+        holder,
+        proposal: body(key, "Wording " + key + " is unique to " + key + "."),
+        chain: [chat],
+        projectId,
+      });
+      s.dropCandidate(key, holder, "No.");
+    });
+  const keys = (holder?: string) =>
+    w.shared((s) =>
+      s
+        .droppedCandidates(holder)
+        .map((c) => c.key)
+        .toSorted(),
+    );
+  expect(keys("project:app-a")).toEqual(["a1"]);
+  expect(keys("project:app-b")).toEqual(["b1"]);
+  // The main orchestrator's queue covers every project; a project's covers only its own.
+  expect(keys(undefined)).toEqual(["a1", "b1", "m1"]);
+  expect(() => w.shared((s) => s.droppedCandidate("b1", "project:app-a"))).toThrow("gone");
 });

@@ -39,12 +39,18 @@ export type Route =
   | { readonly kind: "own"; readonly step: ChainStep }
   | {
       readonly kind: "candidate";
+      /** The orchestrator's role: held candidates follow it when the role is given to another thread. */
+      readonly holderKey: string;
       readonly holder: ThreadId;
       readonly holderTitle: string;
       readonly step: ChainStep;
       readonly projectId: string;
     }
   | { readonly kind: "none" };
+
+/** What holds a candidate: the main orchestrator, or one project's orchestrator, not a thread. */
+export const roleKey = (main: boolean, projectId: string) =>
+  main ? "main" : `project:${projectId}`;
 
 /** Where a thread's proposals go: its own queue entry, a candidate at its orchestrator, or nowhere. */
 export const funnelRoute = Effect.fn("BanneretMemory.funnelRoute")(
@@ -74,11 +80,13 @@ export const funnelRoute = Effect.fn("BanneretMemory.funnelRoute")(
       found.owner?.id,
     );
     const roles = enabled ? (yield* readDesignations)[found.owner?.id ?? PERSONAL_KEY] : undefined;
-    const holder = roles?.projects[shell.projectId] ?? roles?.main;
+    const projectLead = roles?.projects[shell.projectId];
+    const holder = projectLead ?? roles?.main;
     if (!holder) return { kind: "none" } satisfies Route;
     const holderShell = yield* threads.getThreadShell(holder);
     return {
       kind: "candidate",
+      holderKey: roleKey(projectLead === undefined, shell.projectId),
       holder,
       holderTitle: holderShell?.title ?? "Orchestrator",
       step: origin,
@@ -159,7 +167,7 @@ export const propose = Effect.fn("BanneretMemory.funnelPropose")(function* (
   }
   const raised = yield* raw.open((store) =>
     store.raiseCandidate({
-      holder: route.holder,
+      holder: route.holderKey,
       proposal: body,
       chain: [route.step],
       projectId: route.projectId,
@@ -199,13 +207,13 @@ const shown = (c: Candidate) => ({
 export const triage = Effect.fn("BanneretMemory.triage")(function* (
   raw: Raw,
   agent: Agent,
-  /** The orchestrator's thread and its title, as the queue names it in a forwarded item's chain. */
-  self: { readonly thread: ThreadId; readonly title: string },
+  /** The orchestrator's thread and title (as a forwarded item's chain names it) and its role key. */
+  self: { readonly thread: ThreadId; readonly title: string; readonly holder: string },
   input: Triage,
 ) {
-  const thread = self.thread;
   if (!agent.orchestrator) return yield* refuse("Only an orchestrator triages candidates.");
-  const holder = thread as string;
+  const holder = self.holder;
+  yield* recoverForwards(raw);
   if (input.action === "list")
     return {
       candidates: (yield* raw.open((s) => s.heldCandidates(holder))).map(shown),
@@ -258,26 +266,70 @@ export const triage = Effect.fn("BanneretMemory.triage")(function* (
           `Refused: ${input.box} is not ticked for you. Ticked note boxes: ${ticked.join(", ") || "none"}.`,
         );
       const role = agent.main ? ("main" as const) : ("projectOrchestrator" as const);
-      yield* materialize(
-        raw,
-        {
-          body: { ...candidate, scope: input.box ?? candidate.scope },
-          chain: [...candidate.chain, { role, threadId: holder, title: self.title }],
-          seen: candidate.seen,
-          reason: oneLine(input.reason, "Worth the person's time."),
-          kind: "candidate",
-          projectId: candidate.projectId,
-          turn: candidate.turn,
-        },
-        undefined,
+      yield* forwardCandidate(raw, {
+        candidate,
+        from: "held",
+        holder,
+        chain: [...candidate.chain, { role, threadId: self.thread, title: self.title }],
+        reason: oneLine(input.reason, "Worth the person's time."),
+        scope: input.box ?? candidate.scope,
+      }).pipe(
+        Effect.catchCause(() =>
+          refuse(
+            "That candidate changed since you read it, so nothing was forwarded. List it again.",
+          ),
+        ),
       );
-      // Written first, cleared second: a leftover held candidate whose note exists is removed on read.
-      yield* raw.open((s) => s.finishForward(key));
       return { key, status: "forwarded" as const, to: "the review queue" };
     }
     // Confirming, editing a note into place and removing one are the person's alone.
     default:
       return yield* refuse("Only the person confirms, edits or removes a note.");
+  }
+});
+
+/**
+ * Sends a candidate to the review queue, once. The state and version it was read at must still hold, so a
+ * drop or rewrite made since wins and nothing is forwarded. Into this store it is one transaction. Into
+ * the Personal store it is three steps with a durable marker (the candidate is `forwarding`, which no one
+ * can change): claim, write idempotently, clear. A restart finishes whatever was claimed, so the item ends
+ * up in exactly one place.
+ */
+export const forwardCandidate = Effect.fn("BanneretMemory.forwardCandidate")(function* (
+  raw: Raw,
+  input: {
+    readonly candidate: Candidate;
+    readonly from: "held" | "dropped";
+    /** The orchestrator's role key; undefined when the person restores one. */
+    readonly holder?: string | undefined;
+    readonly chain: readonly ChainStep[];
+    readonly reason: string;
+    readonly scope: Proposal["scope"];
+  },
+) {
+  const claim = {
+    key: input.candidate.key,
+    from: input.from,
+    version: input.candidate.version,
+    holder: input.holder,
+    chain: input.chain,
+    reason: input.reason,
+    scope: input.scope,
+  };
+  if (input.scope !== "personal") return yield* raw.open((s) => s.forwardHere(claim));
+  const claimed = yield* raw.open((s) => s.claimForward(claim));
+  yield* raw.openPersonal((s) => s.acceptForwarded(claimed), undefined, false);
+  yield* raw.open((s) => s.finishForward(claimed.key));
+  return claimed;
+});
+
+/** Finishes forwards a restart interrupted between the claim and the clear. */
+export const recoverForwards = Effect.fn("BanneretMemory.recoverForwards")(function* (raw: Raw) {
+  for (const claimed of yield* raw.open((s) => s.pendingForwards())) {
+    if (claimed.scope === "personal")
+      yield* raw.openPersonal((s) => s.acceptForwarded(claimed), undefined, false);
+    else yield* raw.open((s) => s.acceptForwarded(claimed));
+    yield* raw.open((s) => s.finishForward(claimed.key));
   }
 });
 

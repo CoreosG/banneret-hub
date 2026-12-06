@@ -844,28 +844,42 @@ it.effect.each([
   }).pipe(Effect.provide(layers)),
 );
 
-it.effect("refuses a bot session the confirmation of a proposal, and lets a person's through", () =>
-  Effect.gen(function* () {
-    yield* world("globalOrchestrator");
-    const as = (deviceType: string) =>
-      sessionHandlers(
-        { sessionId: "session-1" } as never,
-        {
-          listClientSessions: () => Effect.succeed([{ current: true, client: { deviceType } }]),
-        } as never,
-      );
-    const confirm = { threadId, notes: [{ key: "none", version: "v" }] };
-    const review = { threadId, key: "none", version: "v", action: { kind: "confirm" as const } };
-    for (const call of [
-      () => as("bot")["memory.confirmProposals"](confirm),
-      () => as("bot")["memory.review"](review),
-      () => as("bot")["memory.restoreDropped"]({ threadId, key: "none" }),
-    ])
-      expect(yield* Effect.flip(call())).toMatchObject({
-        detail: expect.stringContaining("Only a person"),
-      });
-    // A person's session reaches the real handler, which fails only because nothing is there to confirm.
-    const person = yield* Effect.flip(as("desktop")["memory.review"](review));
-    expect(JSON.stringify(person)).not.toContain("Only a person");
-  }).pipe(Effect.provide(layers)),
+it.effect(
+  "memory review, confirmation, restore and the dropped list need a server-verified person",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      // Whatever device type a client claims, only the subjects the server gives a pairing count.
+      const as = (subject: string, deviceType = "desktop") =>
+        sessionHandlers(
+          { sessionId: "session-1" } as never,
+          {
+            listClientSessions: () =>
+              Effect.succeed([{ current: true, subject, client: { deviceType } }]),
+          } as never,
+        );
+      const confirm = { threadId, notes: [{ key: "none", version: "v" }] };
+      const review = { threadId, key: "none", version: "v", action: { kind: "confirm" as const } };
+      for (const [subject, deviceType] of [
+        ["cli-issued-session", "desktop"],
+        ["mcp-client", "desktop"],
+        ["peer-link:full-access", "mobile"],
+        ["cli-issued-session", "bot"],
+      ] as const)
+        for (const call of [
+          () => as(subject, deviceType)["memory.confirmProposals"](confirm),
+          () => as(subject, deviceType)["memory.review"](review),
+          () => as(subject, deviceType)["memory.restoreDropped"]({ threadId, key: "none" }),
+          () => as(subject, deviceType)["memory.dropped"]({ threadId }),
+        ])
+          expect(yield* Effect.flip(call())).toMatchObject({
+            detail: expect.stringContaining("Only a person"),
+          });
+      // A paired session reaches the real handler, which fails only because nothing is there to confirm.
+      for (const subject of ["desktop-bootstrap", "one-time-token"]) {
+        const person = yield* Effect.flip(as(subject)["memory.review"](review));
+        expect(JSON.stringify(person)).not.toContain("Only a person");
+      }
+      expect(yield* as("desktop-bootstrap")["memory.dropped"]({ threadId })).toEqual([]);
+    }).pipe(Effect.provide(layers)),
 );

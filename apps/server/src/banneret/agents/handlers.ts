@@ -30,6 +30,7 @@ import {
   newNoteKey,
   noOrchestrator,
   propose as funnelPropose,
+  roleKey,
   triage,
 } from "../memory/funnel.ts";
 import { parseSkill } from "../skills/format.ts";
@@ -706,7 +707,19 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread } = yield* accessForCaller();
         const { title } = yield* proposalOrigin(thread);
-        return yield* memoryModel((access) => triage(access.raw, access, { thread, title }, input));
+        const shell = yield* (yield* ThreadManagementService)
+          .getThreadShell(thread)
+          .pipe(Effect.mapError(() => unavailable()));
+        if (!shell) return yield* unavailable();
+        return yield* memoryModel((access) =>
+          // Held candidates belong to the role, so a reassigned orchestrator inherits them.
+          triage(
+            access.raw,
+            access,
+            { thread, title, holder: roleKey(access.main, shell.projectId) },
+            input,
+          ),
+        );
       }),
     ),
     banneret_memory_flag: McpToolAccess.actsAsCaller(({ key, reason }) =>
