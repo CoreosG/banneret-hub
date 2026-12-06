@@ -31,6 +31,7 @@ import {
 } from "./memoryCommand";
 import type { TimelineCard } from "./timelineCards";
 import { MemoryNotes, MemoryReview, useMemoryProposalReview } from "./MemoryReview";
+import { DroppedByOrchestrator, SentToOrchestrator } from "./MemoryFunnel";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./chat/memoryPanel";
 type MemoryTimeline = {
   footer: ReactNode;
@@ -364,6 +365,7 @@ export function useMemoryStrip(
         ))}
       {(!expanded || !visible) && modeNotice}
       {!expanded && workflow}
+      {allowed && counts?.cardsOnly && <SentToOrchestrator sent={counts.sent} />}
       {allowed && counts?.cardsOnly && !!counts.omitted && (
         <p className="chat-content-lane text-xs text-muted-foreground">
           {counts.omitted} {counts.omitted === 1 ? "note" : "notes"} did not fit
@@ -444,6 +446,13 @@ export function useMemoryStrip(
                 </div>
               )}
               {loadNotes && notes.error && <p role="alert">{notes.error}</p>}
+              {main && writable && (
+                <DroppedByOrchestrator
+                  {...ref}
+                  revision={revision}
+                  refresh={() => refresh((n) => n + 1)}
+                />
+              )}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
               {((loadedNotes?.length ?? 0) > 0 || canUndo) && (
                 <MemoryNotes

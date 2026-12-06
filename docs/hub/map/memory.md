@@ -536,8 +536,15 @@ Memory lives inside the orchestrator thread, not in a side panel
   [apps/web/src/banneret/MemoryStrip.tsx].
 - **`/memory [search]`** opens the card; `/memory skills` lists effective skills
   [apps/web/src/banneret/memoryCommand.ts:60-74], [apps/web/src/banneret/MemoryStrip.tsx:190-201].
-- Non-orchestrator threads show their own correction and capture proposal cards
-  [apps/server/src/banneret/lease/LeaseService.ts:947-970].
+- A chat that is not an orchestrator shows no proposal card. When it has sent proposals to its orchestrator it
+  shows one quiet line, "Sent to orchestrator" [apps/web/src/banneret/MemoryFunnel.tsx].
+- A queued proposal shows its origin chain (for example Subagent › Project orchestrator › Main orchestrator),
+  "came up N×" or, for a correction the person typed again, "you said it N×", the orchestrator's one-line reason,
+  and "Saves into <layer>" (Personal adds "Applies in all your workspaces."). Each has its own **Confirm**;
+  **Confirm all** is offered only when every item is a project note. The main orchestrator's Memory panel also holds
+  **Dropped by orchestrator (n)**, collapsed, with the reason, the days left and **Restore**. The expanded notes list
+  puts a layer badge on each note and a line with the count per layer. Memory adds to no badge or count outside
+  its own panel [apps/web/src/banneret/MemoryFunnel.tsx], [apps/web/src/banneret/MemoryReview.tsx].
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
 - When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is
@@ -614,8 +621,11 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
-- Planned, not built. The screens for the funnel: the main orchestrator's **To review** tab, the "Sent to orchestrator"
-  line, the roundup and the Memory page. The server side is described under [the proposal funnel](#the-proposal-funnel).
+- Planned, not built. The Orchestrator panel's **Memory** tab and its **To review** queue as a tab (the queue
+  above lives in the existing Memory panel until the tab exists), the **Change** link that moves a proposal to
+  another layer, the quiet roundup, the Memory page with **+ New note**, notes grouped by layer with source links,
+  and the composer's memory chip with its budget line. The server side is under
+  [the proposal funnel](#the-proposal-funnel).
 - Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
   index only past about 10%), learning from idle chats, settable fade times, matching of notes against
   providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New
