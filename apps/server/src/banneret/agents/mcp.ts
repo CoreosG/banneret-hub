@@ -156,9 +156,10 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   method: McpServer.MiddlewareOptions["method"],
 ) {
   const relays = yield* AgentRelays.BanneretAgentRelays;
-  const memoryContext = yield* Effect.context<
-    Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
-  >();
+  const memoryContext =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+    >();
   // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
   if (target === "banneret_orchestrator") {
     if (method === "tools/call") return true;
