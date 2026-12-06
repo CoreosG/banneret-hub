@@ -59,16 +59,47 @@ const guard = Effect.fn("Banneret.guardScratchPromotion")(function* (
   return adopted;
 });
 
+/**
+ * Upstream's Move to project, under the Hub's thread-move rules: no lease on the thread, and no
+ * move across workspaces (a person moves those with Banneret's own thread move, which asks).
+ */
+const guardMove = Effect.fn("Banneret.guardWorkspaceMove")(function* (
+  input: Parameters<ThreadWorkspaceService["Service"]["moveWorkspace"]>[0],
+) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(input.threadId);
+  if (!thread) return;
+  yield* requireNoThreadLease(input.threadId);
+  yield* authorizeWorkspaceTransfer(thread, {
+    threadId: input.threadId,
+    projectId: input.target.type === "project" ? input.target.projectId : null,
+  });
+});
+
 export const layer = Layer.effect(
   ThreadWorkspaceService,
   Effect.gen(function* () {
     const promotion = yield* ThreadWorkspaceService;
     const state =
       yield* Effect.context<
-        Effect.Services<ReturnType<typeof guard> | ReturnType<typeof clearScratchOwner>>
+        Effect.Services<
+          | ReturnType<typeof guard>
+          | ReturnType<typeof guardMove>
+          | ReturnType<typeof clearScratchOwner>
+        >
       >();
     return ThreadWorkspaceService.of({
       ...promotion,
+      moveWorkspace: Effect.fn("Banneret.moveThreadWorkspace")(
+        function* (input) {
+          yield* guardMove(input);
+          return yield* promotion.moveWorkspace(input);
+        },
+        (effect) =>
+          withThreadLeaseLock(effect).pipe(
+            Effect.provideContext(state),
+            Effect.mapError((cause) => new ThreadWorkspaceError({ reason: cause.message, cause })),
+          ),
+      ),
       promote: Effect.fn("Banneret.promoteScratchThread")(
         function* (input) {
           const adopted = yield* guard(input);

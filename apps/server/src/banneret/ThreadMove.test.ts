@@ -107,7 +107,13 @@ function world(options: Options = {}) {
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
   /** Scheduled tasks bound to a thread, and the project each points at. */
   const tasks: Array<{ threadId: string; projectId: string }> = [];
-  const control = { failTasks: false, folders: 0, failReadback: false, promoted: false };
+  const control = {
+    failTasks: false,
+    folders: 0,
+    failReadback: false,
+    promoted: false,
+    moved: false,
+  };
   const projects = [
     shellOf(company, "/company/app"),
     shellOf(other, "/company/other"),
@@ -171,6 +177,11 @@ function world(options: Options = {}) {
         }),
     }),
     Layer.mock(ThreadWorkspaceService)({
+      moveWorkspace: () =>
+        Effect.sync(() => {
+          control.moved = true;
+          return { projectId: other, cwd: "/company/other" };
+        }),
       promote: () =>
         Effect.sync(() => {
           control.promoted = true;
@@ -1373,6 +1384,29 @@ it.effect("scratch promotion cannot move a named workspace's thread into Persona
         "This session cannot move threads between those workspaces.",
       );
       expect(w.control.promoted).toBe(false);
+    }),
+  );
+});
+
+it.effect("upstream's Move to project keeps a company thread in its workspace", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* Workspaces.put({ workspaces: [studio] });
+      const moveTo = (projectId: ProjectId) =>
+        Effect.flatMap(ThreadWorkspaceService, (service) =>
+          service.moveWorkspace({
+            threadId: id("in-company"),
+            target: { type: "project", projectId },
+          }),
+        ).pipe(Effect.provide(promotionGuard));
+      expect(yield* Effect.flip(moveTo(personal))).toHaveProperty(
+        "message",
+        "This session cannot move threads between those workspaces.",
+      );
+      expect(w.control.moved).toBe(false);
+      yield* moveTo(other);
+      expect(w.control.moved).toBe(true);
     }),
   );
 });
