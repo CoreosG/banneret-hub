@@ -8,6 +8,12 @@ export interface PlanProject {
   /** What new chats in the project start on: its own default, else the machine's. */
   readonly effective: ModelSelection | null;
 }
+export interface PlanRecipe {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly own: ModelSelection;
+}
 export interface PlanThread {
   readonly id: string;
   readonly title: string;
@@ -22,6 +28,7 @@ export function planSwitch(input: {
   readonly options: UsageSwitchOptions;
   readonly projects: ReadonlyArray<PlanProject>;
   readonly threads: ReadonlyArray<PlanThread>;
+  readonly recipes?: ReadonlyArray<PlanRecipe>;
 }): UsageSwitchPreview {
   const { accountInstances, options } = input;
   const onAccount = (selection: ModelSelection | null) =>
@@ -41,6 +48,11 @@ export function planSwitch(input: {
     projects: input.projects
       .filter((project) => onAccount(project.effective))
       .map(({ id, title }) => ({ projectId: id, title })),
+    ...(input.recipes && {
+      recipes: input.recipes
+        .filter((recipe) => onAccount(recipe.own))
+        .map(({ id, title }) => ({ recipeId: id, title })),
+    }),
     chats,
     staying,
   };
@@ -60,4 +72,4 @@ function previewId(listed: Omit<UsageSwitchPreview, "id">): string {
 
 /** Whether a preview has nothing to move. */
 export const isEmptyPlan = (preview: UsageSwitchPreview) =>
-  preview.projects.length === 0 && preview.chats.length === 0;
+  preview.projects.length === 0 && preview.chats.length === 0 && !preview.recipes?.length;

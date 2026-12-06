@@ -57,6 +57,72 @@ const reset = () => {
   refuse = undefined;
 };
 
+it.effect("saves selected recipe context privately and refuses an unavailable model", () =>
+  Effect.gen(function* () {
+    reset();
+    const handlers = yield* recipeRpcHandlers(
+      Effect.succeed(true),
+      access({
+        modelAvailable: (pick) => Effect.succeed(pick.model === "gpt-test"),
+        reportAvailable: () => Effect.succeed(true),
+      }),
+    );
+    const model = { instanceId: "codex", model: "gpt-test" };
+    const context = {
+      memoryBoxes: ["chat", "project"],
+      skills: ["export-check"],
+      files: ["docs/run.md"],
+      reportTo: { kind: "main" },
+    } as const;
+    expect(
+      (yield* Effect.flip(
+        handlers[BANNERET_RECIPE_WS_METHODS.save]({
+          ...input,
+          model: { ...model, model: "missing" },
+        }),
+      )).code,
+    ).toBe("invalid");
+    const saved = yield* handlers[BANNERET_RECIPE_WS_METHODS.save]({ ...input, model, context });
+    expect(saved).toMatchObject({ model, context });
+    expect(yield* handlers[BANNERET_RECIPE_WS_METHODS.list]({ relayOrigin: origin })).toEqual([
+      saved,
+    ]);
+    expect(calls[0]?.body).toEqual({
+      kind: "recipe",
+      name: input.name,
+      provider: "recipe",
+      machineId: "m_here",
+    });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recipe switch and undo compare the model and replay an applied receipt", () =>
+  Effect.gen(function* () {
+    reset();
+    const handlers = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    const own = { instanceId: "codex", model: "gpt-test" };
+    const fallback = { instanceId: "claude", model: "small" };
+    const saved = yield* handlers[BANNERET_RECIPE_WS_METHODS.save]({ ...input, model: own });
+    const store = yield* makeRecipes;
+    const move = {
+      origin,
+      id: saved.id,
+      projectId: input.projectId,
+      key: "switch",
+      before: own,
+      after: fallback,
+    };
+    expect(yield* store.switchModel({ ...move, projectId: "elsewhere" })).toBe(false);
+    expect(yield* store.switchModel(move)).toBe(true);
+    expect(yield* store.switchModel(move)).toBe(true);
+    expect((yield* store.get(origin, saved.id))?.model).toBe(fallback.model);
+    expect(yield* store.switchModel({ ...move, key: "undo", before: fallback, after: own })).toBe(
+      true,
+    );
+    expect((yield* store.get(origin, saved.id))?.model).toBe(own.model);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("only a person saves, lists, deletes or decides on recipes", () =>
   Effect.gen(function* () {
     reset();

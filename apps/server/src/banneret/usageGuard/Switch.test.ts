@@ -134,17 +134,19 @@ const world = (providers: ReadonlyArray<ServerProvider> = [claude(10), codex, cu
       ],
     ]);
     const calls: string[] = [];
+    const projectKeys: string[] = [];
     let unusable = new Set<string>();
     const failing = new Set<string>();
     const ports: SwitchPorts = {
       projects: (ws) => Effect.succeed([...projects.values()].filter((p) => p.workspace === ws)),
       threads: (ws) => Effect.succeed([...threads.values()].filter((t) => t.workspace === ws)),
-      setProjectDefault: (id, selection) =>
+      setProjectDefault: (id, selection, key) =>
         Effect.sync(() => {
           if (failing.has(id)) return false;
           const project = projects.get(id)!;
           projects.set(id, { ...project, own: selection, effective: selection ?? pick("claude") });
           calls.push(`project ${id} -> ${selection?.instanceId ?? "inherit"}`);
+          projectKeys.push(key);
           return true;
         }),
       switchThread: (id, selection) =>
@@ -173,6 +175,7 @@ const world = (providers: ReadonlyArray<ServerProvider> = [claude(10), codex, cu
       projects,
       threads,
       calls,
+      projectKeys,
       setProviders: (next: ReadonlyArray<ServerProvider>) =>
         Ref.update(inputs, (current) => ({ ...current, providers: next })),
       makeUnusable: (instance: string) => {
@@ -347,6 +350,39 @@ it.effect("applies without a card when Without asking is on", () =>
     const view = switchOf(yield* w.guard.status);
     assert.strictEqual(view.switch.status, "applied");
     assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "codex");
+  }),
+);
+
+it.effect("uses fresh receipt keys for two switches with the same reset time", () =>
+  Effect.gen(function* () {
+    const usage = (first: number, second: number) =>
+      provider("claude", "claude", {
+        ...limits(first),
+        windows: [
+          { id: "session", kind: "session", label: "Session", usedPercent: first, resetsAt: RESET },
+          { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: second, resetsAt: RESET },
+        ],
+      });
+    const w = yield* world([usage(10, 10), codex, cursor]);
+    yield* w.guard.evaluate;
+    yield* w.guard.set({ accountKey: "claude", enabled: true, thresholds: { switch: 90 } });
+    yield* w.setProviders([usage(95, 10), codex, cursor]);
+    yield* w.guard.evaluate;
+    yield* approve(w);
+    const first = w.projectKeys[0]!;
+    yield* act(w, "undo");
+    assert.strictEqual(w.projectKeys[2], first + ":undo");
+    yield* w.setProviders([usage(95, 96), codex, cursor]);
+    yield* w.guard.evaluate;
+    yield* approve(w);
+    const second = w.projectKeys[4]!;
+    assert.ok(second);
+    assert.notStrictEqual(second, first);
+    assert.ok(second.includes(RESET) && first.includes(RESET));
+    assert.strictEqual(
+      (yield* Ref.get(w.stored)).switches["claude"]?.[PERSONAL]?.applyNonce,
+      second.split(":").at(-1),
+    );
   }),
 );
 
@@ -665,10 +701,13 @@ it.effect("finishes a switch that a restart interrupted, without redoing what la
       };
     });
     w.projects.set("p2", { ...w.projects.get("p2")!, own: null });
+    const firstKey = w.projectKeys[0];
     w.calls.length = 0;
+    w.projectKeys.length = 0;
     const restarted = yield* w.build();
     yield* restarted.evaluate;
     assert.deepStrictEqual(w.calls, ["project p2 -> codex"]);
+    assert.deepStrictEqual(w.projectKeys, [firstKey]);
     const record = (yield* Ref.get(w.stored)).switches["claude"]![PERSONAL]!;
     assert.strictEqual(record.status, "applied");
   }),

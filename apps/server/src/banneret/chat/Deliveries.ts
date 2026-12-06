@@ -1,3 +1,5 @@
+import { loadRecipeRunContext } from "./RecipeRunContext.ts";
+import { writeRecipeReport } from "./RecipeReport.ts";
 import { registerAnswerGrant } from "./turnPolicy.ts";
 import { featureEnabled } from "../Features.ts";
 import {
@@ -72,7 +74,9 @@ const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
 const decodeProgress = Schema.decodeUnknownEffect(ChatActiveProgress);
 const decodePeople = Schema.decodeUnknownOption(
   Schema.Struct({
-    people: Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.Struct({ id: Schema.String }) })),
+    people: Schema.Array(
+      Schema.Struct({ id: Schema.String, role: Schema.Struct({ id: Schema.String }) }),
+    ),
     nextCursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
 );
@@ -384,8 +388,12 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    { forThread: resolve, workspaceRelay, projectRelay, projectWorkspaceId } =
-      yield* makeThreadRelayResolvers,
+    {
+      forThread: resolve,
+      workspaceRelay,
+      projectRelay,
+      projectWorkspaceId,
+    } = yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
   const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
@@ -417,21 +425,26 @@ export const makeDeliveries = Effect.gen(function* () {
     projectRelay: (project) => projectRelay(project).pipe(Effect.orElseSucceed(() => undefined)),
     projectWorkspaceId: (project) =>
       projectWorkspaceId(project).pipe(Effect.orElseSucceed(() => undefined)),
-    localThread: Effect.fn("Chat.autoLocalThread")(function* (origin: string, handle: string) {
-      const snapshot = yield* threads.getShellSnapshot({ location: "active" });
-      const thread = snapshot.threads.find(
-        (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
-      );
-      return thread && (yield* workspaceRelay(thread.id)) === origin
-        ? { projectId: thread.projectId, modelSelection: thread.modelSelection }
-        : undefined;
-    }, Effect.orElseSucceed(() => undefined)),
+    localThread: Effect.fn("Chat.autoLocalThread")(
+      function* (origin: string, handle: string) {
+        const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+        const thread = snapshot.threads.find(
+          (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
+        );
+        return thread && (yield* workspaceRelay(thread.id)) === origin
+          ? { projectId: thread.projectId, modelSelection: thread.modelSelection }
+          : undefined;
+      },
+      Effect.orElseSucceed(() => undefined),
+    ),
     // The requester's role, read from the company's people list only when a role override exists.
     roleOf: Effect.fn("Chat.autoRoleOf")(function* (relay: RelayEnrolment, personId: string) {
       let cursor = "";
       for (let page = 0; page < 10; page++) {
         const reply = yield* relay
-          .signedGet("/relay/v1/team/people" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""))
+          .signedGet(
+            "/relay/v1/team/people" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+          )
           .pipe(Effect.option);
         const read = Option.flatMap(reply, (r) => decodePeople(r.body));
         if (Option.isNone(read)) return undefined;
@@ -443,7 +456,19 @@ export const makeDeliveries = Effect.gen(function* () {
       return undefined;
     }),
   });
-  const recipeRuns = yield* makeRecipeRuns(projectRelay, autoAccept.store.choiceOf);
+  const recipeContext =
+    yield* Effect.context<
+      Effect.Services<
+        ReturnType<typeof loadRecipeRunContext> | ReturnType<typeof writeRecipeReport>
+      >
+    >();
+  const recipeRuns = yield* makeRecipeRuns(projectRelay, autoAccept.store.choiceOf, {
+    load: (input) => loadRecipeRunContext(input).pipe(Effect.provideContext(recipeContext)),
+    report: (input) =>
+      writeRecipeReport(input, projectRelay, workspaceRelay).pipe(
+        Effect.provideContext(recipeContext),
+      ),
+  });
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -813,7 +838,9 @@ export const makeDeliveries = Effect.gen(function* () {
               ? Effect.void
               : chooseAgent(relay, ask.id, handle, true).pipe(Effect.ignore),
           ),
-          Effect.catchCause((cause) => Effect.logWarning("Could not decide a routed question", cause)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not decide a routed question", cause),
+          ),
         );
     }
   });
@@ -1106,7 +1133,9 @@ export const makeDeliveries = Effect.gen(function* () {
    * recipe's list or a daily cap. Then this machine does (`owner_machine`); with none left it is back to the
    * relay. Checked at most once a minute for each relay.
    */
-  const ensureAutoDecision = Effect.fn("Chat.ensureAutoDecision")(function* (relay: RelayEnrolment) {
+  const ensureAutoDecision = Effect.fn("Chat.ensureAutoDecision")(function* (
+    relay: RelayEnrolment,
+  ) {
     const now = yield* Clock.currentTimeMillis;
     if (now - (decisionChecked.get(relay.origin) ?? 0) < 60_000) return;
     decisionChecked.set(relay.origin, now);

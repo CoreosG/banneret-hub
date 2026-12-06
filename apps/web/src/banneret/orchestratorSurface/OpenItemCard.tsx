@@ -9,7 +9,12 @@ import { cn } from "../../lib/utils";
 import { isClosed, type OpenItem, type OpenItemAction, type OpenItemSummary } from "./openItems";
 import { safeLinkOut } from "../relayFeed.logic";
 
-const KIND_WORD = { answer: "Answer", approve: "Approve", decide: "Decide" } as const;
+const KIND_WORD = {
+  answer: "Answer",
+  approve: "Approve",
+  decide: "Decide",
+  report: "Report",
+} as const;
 const time = (at: string) => {
   const date = new Date(at);
   return Number.isNaN(date.getTime())
@@ -39,7 +44,11 @@ export function OpenItemCard(props: {
   const chosen = picked ?? recommended ?? options[0]?.id ?? null;
   const closed = isClosed(item);
   // With no options to pick, an answer is written; an approval needs none.
-  const needsText = detail !== undefined && options.length === 0 && item.kind !== "approve";
+  const needsText =
+    detail !== undefined &&
+    options.length === 0 &&
+    item.kind !== "approve" &&
+    item.kind !== "report";
   const briefing = detail?.briefing ?? [];
   const done = briefing.flatMap((entry) => entry.done ?? []);
   const links = briefing.flatMap((entry) => entry.links ?? []);
@@ -217,21 +226,29 @@ export function OpenItemCard(props: {
               </Button>
             ) : (
               <>
-                <Button
-                  size="compact"
-                  disabled={needsText && text.trim() === ""}
-                  onClick={() =>
-                    run(
-                      item.kind === "approve" ? "approve" : "answer",
-                      needsText ? { text: text.trim() } : chosen ? { option: chosen } : undefined,
-                    )
-                  }
-                >
-                  {KIND_WORD[item.kind]}
-                </Button>
-                <Button size="compact" variant="outline" onClick={() => run("decideLater")}>
-                  Decide later
-                </Button>
+                {item.kind !== "report" && (
+                  <>
+                    <Button
+                      size="compact"
+                      disabled={needsText && text.trim() === ""}
+                      onClick={() =>
+                        run(
+                          item.kind === "approve" ? "approve" : "answer",
+                          needsText
+                            ? { text: text.trim() }
+                            : chosen
+                              ? { option: chosen }
+                              : undefined,
+                        )
+                      }
+                    >
+                      {KIND_WORD[item.kind]}
+                    </Button>
+                    <Button size="compact" variant="outline" onClick={() => run("decideLater")}>
+                      Decide later
+                    </Button>
+                  </>
+                )}
                 <Button size="compact" variant="ghost-muted" onClick={() => run("dismiss")}>
                   Dismiss
                 </Button>
