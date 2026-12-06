@@ -18,10 +18,10 @@ export const preview: UsageSwitchPreview = {
     { projectId: "p2", title: "Docs" },
   ],
   chats: [
-    { threadId: "t1", title: "Invoice export", when: "after_turn" },
-    { threadId: "t2", title: "Release notes", when: "now" },
+    { threadId: "thread-1", title: "Invoice export", when: "after_turn" },
+    { threadId: "thread-2", title: "Release notes", when: "now" },
   ],
-  staying: [{ threadId: "t3", title: "Orchestrator", reason: "orchestrator" }],
+  staying: [{ threadId: "thread-3", title: "Orchestrator", reason: "orchestrator" }],
 };
 
 const view = (
