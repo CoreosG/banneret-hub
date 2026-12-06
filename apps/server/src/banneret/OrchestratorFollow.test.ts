@@ -210,7 +210,8 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
       folderForThread: () => Effect.succeedSome("/scratch/folder-for-thread"),
     }),
     Layer.mock(ThreadManagementService)({
-      getThreadShell: (id) => Effect.succeed(shell(id)),
+      // A thread an import is about to create is not there yet.
+      getThreadShell: (id) => Effect.succeed(id.startsWith("thread:import:") ? null : shell(id)),
       getThreadRecords: (id) =>
         Effect.succeed({
           thread: shell(id),
@@ -547,6 +548,24 @@ it.effect("a No project main follows into the other machine's No project, with i
       expect(yield* relayHeld(away)).toMatchObject([
         { environmentId: "machine-b", threadId: arrived },
       ]);
+    }),
+  ),
+);
+
+it.effect("a Personal claim from the company's machine lands unassigned, holding no role", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      const destination = yield* hub(origin, away);
+      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      const link = yield* destination.link("machine-a");
+      const imported = { count: 0 };
+      yield* importing(destination, { link, projectId: SCRATCH_DESTINATION }, imported);
+      expect(imported.count).toBe(1);
+      expect(Object.values(yield* destination.run(readScratchOwners))).toEqual(["unassigned"]);
+      expect((yield* designated(destination, origin)).main).toBeNull();
+      expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
     }),
   ),
 );

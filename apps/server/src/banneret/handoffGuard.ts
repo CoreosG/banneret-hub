@@ -474,45 +474,6 @@ export const importLayer = Layer.effect(
           ? (error as OrchestratorMcpFailure)
           : deny(fallback),
       );
-    /**
-     * A Personal claim nobody can vouch for lands owned by no workspace, and its agent does not
-     * continue until a person has assigned it: no continuation prompt goes with it.
-     */
-    const importUnassigned: ThreadImportService["Service"]["importThread"] = (input) => {
-      const { continuationPrompt: _held, ...held } = input;
-      const threadId = importedThreadId(input.source) as ThreadId;
-      // Read as no caller, so a hidden (unassigned) thread still reads as there.
-      const shell = asNoCaller(threads.getThreadShell(threadId));
-      // One attempt at a time per thread: a failed attempt settles only the mark it reserved.
-      return withImportLock(
-        threadId,
-        Effect.gen(function* () {
-          const there = yield* shell.pipe(
-            Effect.mapError(() => deny("This thread cannot be read.")),
-          );
-          // A retry that finds the thread leaves its owner alone; it may be a person's choice by now.
-          if (there !== null) return yield* imports.importThread(held);
-          // The mark is made before the thread exists, so no view ever shows it as Personal.
-          yield* withHubState(
-            reserveUnassigned(threadId),
-            "This machine cannot record who owns this thread.",
-          ).pipe(Effect.mapError(() => deny("This thread's workspace cannot be recorded.")));
-          return yield* imports.importThread(held).pipe(
-            Effect.onExit((exit) =>
-              Effect.gen(function* () {
-                const absent =
-                  exit._tag === "Failure" &&
-                  (yield* shell.pipe(
-                    Effect.map((found) => found === null),
-                    Effect.orElseSucceed(() => false),
-                  ));
-                yield* withHubState(settleReservation(threadId, absent), "no state");
-              }).pipe(Effect.ignore, Effect.uninterruptible),
-            ),
-          );
-        }),
-      ) as ReturnType<ThreadImportService["Service"]["importThread"]>;
-    };
     // The tool maps a failure it did not expect, so the denial reaches the sender as it is.
     const importThread = ((input) =>
       Effect.gen(function* () {
@@ -567,6 +528,45 @@ export const importLayer = Layer.effect(
             { environmentId: sender, workspaceId: claim },
             { environmentId },
           )).unassigned;
+        /**
+         * A Personal claim nobody can vouch for lands owned by no workspace, and its agent does not
+         * continue until a person has assigned it: no continuation prompt goes with it.
+         */
+        const importUnassigned = (input: typeof landing) => {
+          const { continuationPrompt: _held, ...held } = input;
+          const threadId = importedThreadId(input.source) as ThreadId;
+          // Read as no caller, so a hidden (unassigned) thread still reads as there.
+          const shell = asNoCaller(threads.getThreadShell(threadId));
+          // One attempt at a time per thread: a failed attempt settles only the mark it reserved.
+          return withImportLock(
+            threadId,
+            Effect.gen(function* () {
+              const there = yield* shell.pipe(
+                Effect.mapError(() => deny("This thread cannot be read.")),
+              );
+              // A retry that finds the thread leaves its owner alone; it may be a person's choice by now.
+              if (there !== null) return yield* imports.importThread(held);
+              // The mark is made before the thread exists, so no view ever shows it as Personal.
+              yield* withHubState(
+                reserveUnassigned(threadId),
+                "This machine cannot record who owns this thread.",
+              ).pipe(Effect.mapError(() => deny("This thread's workspace cannot be recorded.")));
+              return yield* imports.importThread(held).pipe(
+                Effect.onExit((exit) =>
+                  Effect.gen(function* () {
+                    const absent =
+                      exit._tag === "Failure" &&
+                      (yield* shell.pipe(
+                        Effect.map((found) => found === null),
+                        Effect.orElseSucceed(() => false),
+                      ));
+                    yield* withHubState(settleReservation(threadId, absent), "no state");
+                  }).pipe(Effect.ignore, Effect.uninterruptible),
+                ),
+              );
+            }),
+          );
+        };
         // An unassigned thread holds no company role: nobody has vouched for it.
         if (unassigned) return yield* importUnassigned(landing);
         // The roles the source thread holds are the relay's word for the machine this link was made with,
