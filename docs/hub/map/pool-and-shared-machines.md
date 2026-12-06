@@ -358,10 +358,13 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
 - Seats cannot be removed; suspension and "active" are documented but not built →
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
+- Sandboxes on a person's own machine, outside control mode (no sign-ins in the sandbox, the agent on the person's
+  machine) and bookings without a seat under a throwaway account are planned, not built →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
 - Seat port range, UID range and host paths are fixed in the host kit → no PRD.
 
 ## Decisions
 
 - [POOL-01 The relay records, the host enforces](../decisions/POOL-01-relay-records-host-enforces.md)
-- [POOL-02 Seats and on-request sandboxes on shared machines](../decisions/POOL-02-seats-and-sandboxes.md)
+- [POOL-02 Seats and on-request sandboxes on shared machines](../decisions/POOL-02-seats-and-sandboxes.md), amended for personal machines and outside control mode (planned, not built)

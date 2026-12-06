@@ -39,6 +39,7 @@ A stronger isolation tier for strangers (gVisor validation, VMs). That is not ap
 
 ## Settled points
 
+- A third switch, `noSeatBookings`, lets people with no seat book sandboxes on a host. It follows the same rule as the two above: `off` if either side says `off`. Its requirements are in [PRD-POOL-sandbox-sign-ins](PRD-POOL-sandbox-sign-ins.md#outside-control-mode).
 - The error code `level_not_offered` is renamed to `not_offered`, with the field.
 
 ## Open points
