@@ -119,6 +119,9 @@ export const scopedScheduledTasks = Layer.effect(
 
 type RunDetail = Effect.Success<ReturnType<Workflows.Workflows["Service"]["get"]>>;
 
+/** Past this many runs below one, the run is not shown: its threads are not all checked. */
+const MAX_CHILD_RUNS = 100;
+
 /** Agent steps' threads, and a thread the run is about or touched. */
 const threadsOfRun = ({ run, steps, references }: RunDetail) =>
   [
@@ -133,8 +136,44 @@ export const scopedWorkflows = Layer.effect(
   Effect.gen(function* () {
     const workflows = yield* Workflows.Workflows;
     const discoverable = discoverableBy(yield* ThreadDiscovery);
-    const shownAmong = (details: ReadonlyArray<RunDetail>) =>
-      discoverable(details.map(threadsOfRun));
+    const sql = yield* SqlClient.SqlClient;
+    /** The runs a run invoked, theirs in turn and so on; None past the bound or unreadable. */
+    const childRuns = (runId: string) =>
+      sql<{ readonly run_id: string }>`
+        WITH RECURSIVE below(run_id) AS (
+          SELECT run_id FROM workflow_runs WHERE parent_run_id = ${runId}
+          UNION
+          SELECT runs.run_id FROM workflow_runs AS runs
+          JOIN below ON runs.parent_run_id = below.run_id
+        )
+        SELECT run_id FROM below LIMIT ${MAX_CHILD_RUNS + 1}
+      `.pipe(
+        Effect.map((rows) =>
+          rows.length > MAX_CHILD_RUNS ? Option.none() : Option.some(rows.map((row) => row.run_id)),
+        ),
+        Effect.orElseSucceed(() => Option.none<ReadonlyArray<string>>()),
+      );
+    /** The threads a run and its child runs name; None when they cannot all be read. */
+    const threadsWithChildren = Effect.fn("Banneret.scopedWorkflows.threads")(function* (
+      detail: RunDetail,
+    ) {
+      const children = yield* childRuns(detail.run.runId);
+      if (Option.isNone(children)) return Option.none<ReadonlyArray<ThreadId>>();
+      const read = yield* Effect.forEach(children.value, (runId) =>
+        workflows.get(runId).pipe(Effect.option),
+      );
+      return Option.map(Option.all(read), (below) => [detail, ...below].flatMap(threadsOfRun));
+    });
+    // A parent's result and questions can quote its child runs' agents too.
+    const shownAmong = Effect.fn("Banneret.scopedWorkflows.shownAmong")(function* (
+      details: ReadonlyArray<RunDetail>,
+    ) {
+      const named = yield* Effect.forEach(details, threadsWithChildren);
+      const shown = yield* discoverable(
+        named.map((threads) => Option.getOrElse(threads, () => [])),
+      );
+      return shown.map((ok, index) => ok && Option.isSome(named[index]!));
+    });
     // A run is shown whole or not at all: its title, result and questions can quote its agents.
     const visibleRuns = Effect.fn("Banneret.scopedWorkflows.visibleRuns")(function* (
       runIds: ReadonlyArray<string>,

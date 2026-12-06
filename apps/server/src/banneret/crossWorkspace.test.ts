@@ -1078,7 +1078,14 @@ it.effect(
         run("plain", []),
         run("remote", [step(remoteThread, "elsewhere")]),
         run("about-company", [], companyThread),
+        // A run whose own steps name nothing, over a child run in the company thread.
+        run("parent", []),
+        run("child", [step(companyThread)]),
       ];
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, parent_run_id TEXT)`;
+      yield* sql`INSERT INTO workflow_runs (run_id, parent_run_id) VALUES
+        ('parent', NULL), ('child', 'parent')`;
       const questions = runs.map(
         ({ run }) => ({ runId: run.runId }) as unknown as WorkflowQuestion,
       );
