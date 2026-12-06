@@ -2,9 +2,10 @@ import type { MemoryRoundupRequest, MemoryRoundupView } from "@t3tools/contracts
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { SettingsPageContainer } from "../../components/settings/settingsLayout";
-import { useMemoryPanel } from "../chat/memoryPanel";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
+import { personKey, useSurfaceState } from "../orchestratorSurface/surfaceState";
 import { keepBrowserStorage } from "../test/browserStorage";
 import {
   expectNoPageScroll,
@@ -89,22 +90,36 @@ it("shows what waits in To review in the main chat when the roundup is due, and 
 it("opens To review from the card and lets it wait", async () => {
   using _storage = keepBrowserStorage();
   using _designated = designated("main-orchestrator");
-  arrange();
-  {
+  const surface = useSurfaceState.getState();
+  const before = surface.byPerson;
+  const panels = useRightPanelStore.getState().byThreadKey;
+  const personal = personKey("", undefined);
+  try {
+    surface.setTab(personal, "setup");
+    surface.toggleFolded(personal, "memory-review");
+    arrange();
+    {
+      await using screen = await render(<MemoryRoundupCard thread={thread} />);
+      await screen.getByRole("button", { name: "Open To review" }).click();
+      expect(useSurfaceState.getState().byPerson[personal]).toEqual({ tab: "memory", folded: [] });
+      expect(
+        Object.values(useRightPanelStore.getState().byThreadKey).flatMap((panel) => panel.surfaces),
+      ).toContainEqual({ id: "orchestrator", kind: "orchestrator" });
+      await expect
+        .element(screen.getByRole("region", { name: "Memory roundup" }))
+        .not.toBeInTheDocument();
+    }
+    useRightPanelStore.setState({ byThreadKey: panels });
     await using screen = await render(<MemoryRoundupCard thread={thread} />);
-    await screen.getByRole("button", { name: "Open To review" }).click();
-    expect(Object.keys(useMemoryPanel.getState())).toHaveLength(1);
+    await screen.getByRole("button", { name: "Later" }).click();
     await expect
       .element(screen.getByRole("region", { name: "Memory roundup" }))
       .not.toBeInTheDocument();
+    expect(useRightPanelStore.getState().byThreadKey).toEqual(panels);
+  } finally {
+    useRightPanelStore.setState({ byThreadKey: panels });
+    useSurfaceState.setState({ byPerson: before });
   }
-  useMemoryPanel.setState({}, true);
-  await using screen = await render(<MemoryRoundupCard thread={thread} />);
-  await screen.getByRole("button", { name: "Later" }).click();
-  await expect
-    .element(screen.getByRole("region", { name: "Memory roundup" }))
-    .not.toBeInTheDocument();
-  expect(Object.keys(useMemoryPanel.getState())).toHaveLength(0);
 });
 
 it("shows no card when it is not due, in any chat but the main one, or to anyone but a person", async () => {

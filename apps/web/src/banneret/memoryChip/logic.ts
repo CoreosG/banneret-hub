@@ -59,7 +59,7 @@ export function budgetNote(
   return `Fine. Memory warns at ${warnPercent}%. Past ${indexOnlyPercent}%, only note titles are sent.`;
 }
 
-export const BUDGET_PARTS: ReadonlyArray<{
+const BUDGET_PARTS: ReadonlyArray<{
   readonly key: keyof MemoryBudgetView["parts"];
   readonly label: string;
   readonly hint: string;

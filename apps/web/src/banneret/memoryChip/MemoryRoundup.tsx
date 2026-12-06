@@ -13,9 +13,9 @@ import { useEffect, useState } from "react";
 import { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { useChatRead } from "../chat/client";
-import { setMemoryPanel } from "../chat/memoryPanel";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
+import { showOrchestratorMemory } from "../orchestratorSurface/surface";
 import { callRoundup, useVerifiedPerson } from "./client";
 import { boxLabel, ROUNDUP_CHOICES, roundupModeText, waitingLine } from "./logic";
 
@@ -72,8 +72,12 @@ export function MemoryRoundupSetting(props: {
   );
 }
 
-function Roundup(props: { readonly thread: ScopedThreadRef; readonly view: MemoryRoundupView }) {
-  const { thread, view } = props;
+function Roundup(props: {
+  readonly thread: ScopedThreadRef;
+  readonly view: MemoryRoundupView;
+  readonly relayOrigin: string;
+}) {
+  const { thread, view, relayOrigin } = props;
   const [closed, setClosed] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server this roundup was shown, so a daily one does not come due again today
   useEffect(() => {
@@ -107,7 +111,7 @@ function Roundup(props: { readonly thread: ScopedThreadRef; readonly view: Memor
         <Button
           size="sm"
           onClick={() => {
-            setMemoryPanel(thread, true);
+            showOrchestratorMemory(thread, { relayOrigin });
             setClosed(true);
           }}
         >
@@ -124,23 +128,28 @@ function Roundup(props: { readonly thread: ScopedThreadRef; readonly view: Memor
 /** The roundup in the main orchestrator's chat, when it is due. Anywhere else it renders nothing. */
 export function MemoryRoundupCard({ thread }: { thread: ScopedThreadRef }) {
   const prefix = relayKey({ environmentId: thread.environmentId, relayOrigin: "" });
-  const main = useOrchestrators((state) =>
-    Object.entries(state.byRelay).some(
-      ([key, designations]) => key.startsWith(prefix) && designations.main === thread.threadId,
-    ),
+  const relayOrigin = useOrchestrators((state) =>
+    Object.entries(state.byRelay)
+      .find(
+        ([key, designations]) => key.startsWith(prefix) && designations.main === thread.threadId,
+      )?.[0]
+      .slice(prefix.length),
   );
-  const person = useVerifiedPerson(main ? thread.environmentId : null);
+  const person = useVerifiedPerson(relayOrigin !== undefined ? thread.environmentId : null);
   const key = `${thread.environmentId}:${thread.threadId}`;
-  const read = useChatRead(async () => {
-    if (!main || !person) return null;
-    const reply = await callRoundup(thread.environmentId, {
-      kind: "read",
-      threadId: thread.threadId,
-      opening: true,
-    });
-    return { key, view: reply.ok ? reply.value : null };
-  }, `${key}:${main}:${person}`);
+  const read = useChatRead(
+    async () => {
+      if (relayOrigin === undefined || !person) return null;
+      const reply = await callRoundup(thread.environmentId, {
+        kind: "read",
+        threadId: thread.threadId,
+        opening: true,
+      });
+      return { key, view: reply.ok ? reply.value : null };
+    },
+    JSON.stringify([key, relayOrigin, person]),
+  );
   const view = read.value?.key === key ? read.value.view : null;
-  if (!main || !person || !view?.due || view.items.length === 0) return null;
-  return <Roundup key={key} thread={thread} view={view} />;
+  if (relayOrigin === undefined || !person || !view?.due || view.items.length === 0) return null;
+  return <Roundup key={key} thread={thread} view={view} relayOrigin={relayOrigin} />;
 }

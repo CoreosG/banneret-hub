@@ -6,7 +6,7 @@ Approved PRD · 2026-12-01. Implementation in review for #206, including the app
 
 The section "Memory scopes and memory models" is an approved direction, 2026-12-06. The map describes the
 [memory boxes](../map/memory.md#memory-boxes), [proposal funnel](../map/memory.md#the-proposal-funnel),
-[Memory page](../map/memory.md), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
+[Memory page](../map/memory.md#change-memory-page-edits-and-undo-state-tables), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
 Summaries and reminders still need to use the memory models list (S18). The remaining memory behavior is
