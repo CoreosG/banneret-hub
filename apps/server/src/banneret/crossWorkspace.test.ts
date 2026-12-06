@@ -489,6 +489,52 @@ const notFound = {
   command: "OrchestratorProjectionError",
 };
 
+const peerAgent = ThreadId.make("peer-agent");
+it.effect("lets an agent in a thread a peer link started discover only what that link may", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    // The agent's own thread sits in the company workspace, as a local caller's would.
+    yield* recordScratchOwner(peerAgent, company.id);
+    const agentShell = {
+      ...liveThreadShell(peerAgent),
+      projectId: scratch,
+      linkOrigin: { sessionId: "peer", label: "Peer" },
+    };
+    const all = [...shells, agentShell];
+    const mocks = yield* Layer.build(
+      Layer.mock(ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(all.find((shell) => shell.id === id) ?? null),
+        listProjectThreads: () => Effect.succeed(all),
+      }),
+    );
+    const [threads, , , discoverableItems] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      {} as never,
+      { listShells: () => Effect.succeed([]) },
+    );
+    const agent = caller({
+      thread: {
+        threadId: peerAgent,
+        providerSessionId: "provider-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    });
+    const seen = Effect.gen(function* () {
+      const listed = yield* threads.listProjectThreads({ includeSubagents: false });
+      return {
+        listed: listed.map((thread) => thread.id).includes(companyThread),
+        read: (yield* threads.getThreadShell(companyThread)) !== null,
+        items: yield* discoverableItems(agent, [[companyThread], [peerThread]]),
+      };
+    }).pipe(Effect.provideService(McpInvocationContext, agent));
+    const asLink = { listed: false, read: false, items: [false, true] };
+    expect(yield* seen).toEqual(asLink);
+    // A grant naming the thread is a local caller's grant; this agent acts for the link.
+    yield* (yield* crossWorkspaceGrants).grant(peerAgent);
+    expect(yield* seen).toEqual(asLink);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
 it.effect("reaches another workspace's thread from a Full access link only with its grant", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;

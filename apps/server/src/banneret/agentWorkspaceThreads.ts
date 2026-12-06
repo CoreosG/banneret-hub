@@ -64,6 +64,27 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const linkOf = (caller: McpInvocationScope) =>
     caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
 
+  /**
+   * An agent in a thread a peer link started acts for that link: the link's discovery rule, never
+   * this machine's. Launches record no sending thread, so no link grant applies to it.
+   */
+  const actingFor = Effect.fn("Banneret.linkActingCaller")(function* (caller: McpInvocationScope) {
+    if (caller.thread === undefined) return caller;
+    const origin = (yield* callerShell(caller))?.linkOrigin;
+    if (origin === undefined) return caller;
+    return {
+      ...caller,
+      thread: undefined,
+      client: {
+        sessionId: origin.sessionId,
+        label: origin.label,
+        // An origin stamped before access was recorded stays fenced (linkOriginIsFenced).
+        access: origin.access ?? "approval-required",
+        linked: true,
+      },
+    } satisfies McpInvocationScope;
+  });
+
   /** Which of `targets` the caller may reach. Every read, write and search goes through here. */
   const visibleAmong = Effect.fn("Banneret.agentThreadMembership")(function* <
     T extends ThreadShell,
@@ -110,6 +131,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
+    caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
@@ -136,6 +158,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     threadIds: ReadonlyArray<ThreadId>,
   ) {
+    caller = yield* actingFor(caller);
     const shells = yield* Effect.forEach(new Set(threadIds), (id) =>
       threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
     );
@@ -152,6 +175,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     items: ReadonlyArray<ReadonlyArray<ThreadId>>,
   ) {
+    caller = yield* actingFor(caller);
     if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
     const ids = yield* discoverableIds(caller, items.flat());
     return items.map((threads) =>
@@ -345,7 +369,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         () => new LegacyV1ThreadImportError({ operation: "import", threadId: id }),
       ),
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
-      const caller = yield* scope;
+      const scoped = yield* scope;
+      const caller = scoped && (yield* actingFor(scoped));
       const listed = yield* threads.listProjectThreads(input);
       if (caller === undefined || (yield* reachesEveryWorkspace(caller))) return listed;
       if (linkOf(caller)) {
