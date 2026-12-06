@@ -459,20 +459,20 @@ export interface EnrolmentOptions {
   readonly counterSaveMs: number;
   readonly maxBackoffMs: number;
   readonly maxClockWaitMs: number;
+  /** The least time between on-demand heartbeats, and the longest a caller waits for one. */
+  readonly confirmMs: number;
   /** Tests: runs before every durable write; a defect here stands for a crash at that step. */
   readonly beforeWrite?: (step: string) => Effect.Effect<void>;
 }
 
 const REFUSAL_HOLD_MAX_MS = 10 * 60_000;
-/** How long an on-demand heartbeat may take, and the least time between two of them. */
-const CONFIRM_MS = 5000;
-
 const DEFAULT_OPTIONS: EnrolmentOptions = {
   pollFloorMs: 1000,
   healthIntervalMs: 30_000,
   counterSaveMs: 5000,
   maxBackoffMs: 60_000,
   maxClockWaitMs: 120_000,
+  confirmMs: 5000,
 };
 
 /** One relay's enrolment: the state machine of the table above, for that relay only. */
@@ -754,6 +754,8 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   /** Facts refusals since the last accepted facts call; a verified answer lifts them only after a hold. */
   let factsRefusals = 0;
   let liftAfterMs = 0;
+  /** Counts refusals, so a recovery read that began before the latest one cannot lift it. */
+  let refusals = 0;
   let unreachableSince: string | undefined;
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
@@ -770,9 +772,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let wakeSignal = Deferred.makeUnsafe<void>();
   let stepping = false;
   let stepsDone = 0;
-  let stepSignal = Deferred.makeUnsafe<void>();
   let lastConfirmMs = Number.NEGATIVE_INFINITY;
-  const confirms = yield* Semaphore.make(1);
+  /** The one on-demand heartbeat in flight: callers join it, and the driver ends it. */
+  let refresh: { readonly done: Deferred.Deferred<void>; readonly after: number } | undefined;
   const wake = Effect.sync(() => {
     const signal = wakeSignal;
     wakeSignal = Deferred.makeUnsafe<void>();
@@ -1144,7 +1146,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     } else if (error.status === 401) {
       // `unauthenticated` on a token that worked: the relay no longer knows this machine at all.
       health = error.code === "unauthenticated" ? "unknown_machine" : "refused";
-      if (health === "refused" && current.state === "configured") suspended = current.machineId;
+      if (health === "refused" && current.state === "configured") {
+        suspended = current.machineId;
+        refusals++;
+      }
     } else if (error.status === 403) health = "forbidden";
   }, Effect.ensuring(notify));
 
@@ -1537,6 +1542,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     from: Configured,
     reply: RelayReply,
     secretRevision: number,
+    startedAt: number,
   ) {
     const read = reply.status === 304 ? undefined : yield* readEnrolledCapabilities(from, reply);
     const lastOkAt = yield* nowIso;
@@ -1545,10 +1551,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         if (current.state !== "configured" || secretRevision !== secretPolicy.revision())
           return false;
-        // Only a full, decoded answer lifts a refusal: a 304 or a schema-invalid body proves nothing.
+        // Only a verified (signed) full answer, from a read that began after the latest refusal,
+        // lifts it; an unsigned machine can only join again.
         if (
           suspended === from.machineId &&
-          (reply.status === 304 || read === undefined || (yield* nowMs()) < liftAfterMs)
+          (reply.status === 304 ||
+            read?.stamp === undefined ||
+            startedAt !== refusals ||
+            (yield* nowMs()) < liftAfterMs)
         )
           return false;
         suspended = undefined;
@@ -1629,6 +1639,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         if (Option.isNone(latest) || latest.value.state !== "configured")
           return yield* invalidCapabilities();
         const secretRevision = secretPolicy.revision();
+        const startedAt = refusals;
         return yield* signedCall(
           latest.value,
           "GET",
@@ -1637,7 +1648,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           undefined,
           maxResponseBytes,
         ).pipe(
-          Effect.tap((reply) => applyCapabilities(from, reply, secretRevision)),
+          Effect.tap((reply) => applyCapabilities(from, reply, secretRevision, startedAt)),
           Effect.tapError((error) =>
             whileStill(
               from,
@@ -1785,9 +1796,10 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             Effect.sync(() => {
               stepping = false;
               stepsDone++;
-              const done = stepSignal;
-              stepSignal = Deferred.makeUnsafe<void>();
-              Deferred.doneUnsafe(done, Effect.void);
+              if (refresh && stepsDone >= refresh.after) {
+                Deferred.doneUnsafe(refresh.done, Effect.void);
+                refresh = undefined;
+              }
             }),
           ),
           Effect.tap(() => notify),
@@ -2438,22 +2450,30 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     snapshotEtag: Effect.sync(() => snapshotEtag),
     capabilitiesVersion: Effect.sync(() => capabilitiesVersion),
-    // The driver sends the heartbeat, so two facts calls never race; callers share one wait.
-    confirmCapabilitiesVersion: confirms.withPermits(1)(
-      Effect.gen(function* () {
-        const now = yield* nowMs();
-        if (current.state !== "configured" || backoffMs > 0 || now - lastConfirmMs < CONFIRM_MS)
-          return capabilitiesVersion;
+    // The driver sends the heartbeat, so two facts calls never race. Callers join one refresh, and
+    // each waits at most `confirmMs` from its own start.
+    confirmCapabilitiesVersion: Effect.gen(function* () {
+      const now = yield* nowMs();
+      const joined = yield* Effect.sync(() => {
+        if (refresh) return { done: refresh.done, started: false };
+        if (
+          current.state !== "configured" ||
+          backoffMs > 0 ||
+          now - lastConfirmMs < options.confirmMs
+        )
+          return undefined;
         lastConfirmMs = now;
-        const target = stepsDone + (stepping ? 2 : 1);
-        yield* wake;
-        const stepsReached = () => stepsDone >= target;
-        yield* Effect.gen(function* () {
-          while (!stepsReached()) yield* Deferred.await(stepSignal);
-        }).pipe(Effect.timeoutOrElse({ duration: CONFIRM_MS, orElse: () => Effect.void }));
-        return capabilitiesVersion;
-      }),
-    ),
+        const done = Deferred.makeUnsafe<void>();
+        refresh = { done, after: stepsDone + (stepping ? 2 : 1) };
+        return { done, started: true };
+      });
+      if (joined === undefined) return capabilitiesVersion;
+      if (joined.started) yield* wake;
+      yield* Deferred.await(joined.done).pipe(
+        Effect.timeoutOrElse({ duration: options.confirmMs, orElse: () => Effect.void }),
+      );
+      return capabilitiesVersion;
+    }),
     sandboxesRequired: Effect.sync(() => heldOf(current)?.sandboxesRequired === true),
     installFeatureChoices: (enabled) =>
       Effect.sync(() => {

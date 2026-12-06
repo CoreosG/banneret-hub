@@ -63,6 +63,36 @@ describe("readWorkflow", () => {
   );
 
   it.effect.each([
+    { live: "newer", admitted: false },
+    { live: undefined, admitted: false },
+    { live: "new", admitted: true },
+  ])(
+    "a retry admits only the version still live after its own read (live: $live)",
+    ({ live, admitted }) =>
+      Effect.gen(function* () {
+        let version: string | undefined = "old";
+        let reads = 0;
+        const relay = {
+          capabilitiesVersion: Effect.sync(() => version),
+          confirmCapabilitiesVersion: Effect.sync(() => (version = "new")),
+          signedGet: () =>
+            Effect.promise(async () => {
+              // The first read predates the heartbeat; during the second a newer rule arrives.
+              if (++reads === 2) version = live;
+              return {
+                status: 200,
+                etag: reads === 1 ? '"old-ish"' : '"new"',
+                body: { sections: [] },
+                bytes: new Uint8Array(),
+              };
+            }),
+        };
+        const result = yield* Effect.result(readSandboxPolicy(relay));
+        expect(result._tag === "Success").toBe(admitted);
+      }),
+  );
+
+  it.effect.each([
     { arrived: "c-2", admitted: true },
     { arrived: "c-3", admitted: false },
   ])("admission when the first heartbeat names $arrived: $admitted", ({ arrived, admitted }) =>

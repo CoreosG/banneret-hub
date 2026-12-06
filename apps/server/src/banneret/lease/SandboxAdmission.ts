@@ -34,9 +34,11 @@ export const readSandboxPolicy = Effect.fn("SandboxAdmission.policy")(function* 
   // A relay-side change shows here before the next heartbeat reports it: confirm it now, once.
   if (current !== undefined && reply.etag !== `"${current}"`) {
     if (!relay.confirmCapabilitiesVersion) return yield* unknownPolicy();
-    current = yield* relay.confirmCapabilitiesVersion;
+    yield* relay.confirmCapabilitiesVersion;
     reply = yield* read;
-    if (current !== undefined && reply.etag !== `"${current}"`) return yield* unknownPolicy();
+    // The live version after this read, not the one confirmed before it.
+    current = yield* relay.capabilitiesVersion;
+    if (current === undefined || reply.etag !== `"${current}"`) return yield* unknownPolicy();
   }
   const body = reply.body as { sections?: unknown; pool?: { sandboxes?: { required?: unknown } } };
   const required = body?.pool?.sandboxes?.required;

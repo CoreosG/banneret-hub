@@ -54,6 +54,7 @@ import {
   focus,
   signedCapability,
   type Forwarder,
+  type Interception,
   type Recorded,
   withFake,
 } from "./relayHarness.testkit.ts";
@@ -64,6 +65,7 @@ const FAST: Partial<Enrolment.EnrolmentOptions> = {
   maxBackoffMs: 100,
   counterSaveMs: 0,
 };
+const CONFIRM_TEST_MS = 400;
 const MEMBER_A: PersonInput = { login: "member-a", role: "founder" };
 
 /** Machine facts only: these tests cover enrolment; Facts.test.ts covers what the heartbeat reports. */
@@ -3013,7 +3015,7 @@ describe("signed capabilities rollout", () => {
   it.live.each([
     ["pinned", "token_revoked"],
     ["unsigned", "unknown_device"],
-  ] as const)("a refused %s device sends no data until a full answer decodes", ([pin, code]) =>
+  ] as const)("a refused %s device sends no data until a verified answer", ([pin, code]) =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
         relay.unsigned = pin === "unsigned";
@@ -3046,12 +3048,89 @@ describe("signed capabilities rollout", () => {
         expect(unverified.every((r) => r.url === CAPABILITIES_PATH)).toBe(true);
         expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
         relay.intercept = undefined;
+        if (pin === "unsigned") {
+          // A schema-valid answer proves nothing without a signature: only joining again lifts it.
+          const unsigned = yield* requestsDuring(relay, 600);
+          expect(unsigned.every((r) => r.url === CAPABILITIES_PATH)).toBe(true);
+          expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
+          return;
+        }
         yield* waitFor(status, (view) => view.health === "healthy");
         yield* waitFor(
           Effect.sync(() => relay.requests.some((r) => r.url === "/relay/v1/facts")),
           (sent) => sent,
         );
       }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("a capabilities read that began before a refusal cannot lift it", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        const old = yield* device.signedGet(CAPABILITIES_PATH);
+        const caps = old.body as { me: { id: string } };
+        const parked = Promise.withResolvers<Recorded>();
+        const release = Promise.withResolvers<Interception>();
+        let park = true;
+        let refuse = false;
+        relay.intercept = (request) => {
+          if (refuse && request.headers.authorization) return relayError(401, "token_revoked");
+          if (request.url === CAPABILITIES_PATH && park) {
+            park = false;
+            parked.resolve(request);
+            return release.promise;
+          }
+        };
+        const read = yield* device.signedGet(CAPABILITIES_PATH).pipe(Effect.forkScoped);
+        const request = yield* Effect.promise(() => parked.promise);
+        refuse = true;
+        yield* waitFor(status, (view) => view.health === "refused");
+        // Past the facts hold, so only the read's own start decides.
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the hold is real time; no event marks its end.
+        yield* Effect.sleep(400);
+        // The read began before the refusal and now returns a verified answer.
+        release.resolve(
+          signedCapability(fake, request, JSON.stringify(caps), {
+            memberId: caps.me.id,
+            etag: old.etag!,
+            revision: old.capabilitiesStamp!.revision,
+          }),
+        );
+        yield* Fiber.join(read);
+        expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
+        expect(
+          yield* device.signedChat("POST", "channels", { name: "x" }).pipe(Effect.flip),
+        ).toMatchObject({ code: "suspended" });
+      }).pipe(Effect.scoped, onFreshHub()),
+    ),
+  );
+
+  it.live("concurrent confirms share one heartbeat and each waits from its own start", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        const held = Promise.withResolvers<Interception>();
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/facts" ? held.promise : undefined;
+        relay.requests.length = 0;
+        const began = yield* Clock.currentTimeMillis;
+        yield* Effect.all(
+          [
+            device.confirmCapabilitiesVersion!,
+            device.confirmCapabilitiesVersion!,
+            device.confirmCapabilitiesVersion!,
+          ],
+          { concurrency: "unbounded" },
+        );
+        const waited = (yield* Clock.currentTimeMillis) - began;
+        expect(relay.requests.filter((r) => r.url === "/relay/v1/facts")).toHaveLength(1);
+        // Serial waits would take three times as long.
+        expect(waited).toBeLessThan(CONFIRM_TEST_MS * 2.5);
+        held.resolve({ status: 200, body: "{}" });
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000, confirmMs: CONFIRM_TEST_MS })),
     ),
   );
 
