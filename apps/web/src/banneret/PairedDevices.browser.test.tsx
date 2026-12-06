@@ -14,7 +14,6 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
-  useSearch,
 } from "@tanstack/react-router";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -199,21 +198,22 @@ function appWithNotice() {
       </ToastProvider>
     ),
   });
+  const accessRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/access",
+    validateSearch: (search: Record<string, unknown>) => ({
+      machine: typeof search.machine === "string" ? search.machine : undefined,
+    }),
+    // What Settings → Access mounts for the environment it shows.
+    component: function AccessPage() {
+      const { machine: machineId } = accessRoute.useSearch();
+      return <PairedDevices environmentId={machineId ? EnvironmentId.make(machineId) : null} />;
+    },
+  });
   const router = createRouter({
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/", component: () => null }),
-      createRoute({
-        getParentRoute: () => root,
-        path: "/settings/access",
-        validateSearch: (search: Record<string, unknown>) => ({
-          machine: typeof search.machine === "string" ? search.machine : undefined,
-        }),
-        // What Settings → Access mounts for the environment it shows.
-        component: function AccessPage() {
-          const machineId = useSearch({ strict: false, select: (search) => search.machine });
-          return <PairedDevices environmentId={machineId ? EnvironmentId.make(machineId) : null} />;
-        },
-      }),
+      accessRoute,
     ]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
@@ -225,6 +225,7 @@ it("tells a person once, after an update, and links to the devices", async () =>
   using _storage = keepBrowserStorage();
   using _toasts = closeToasts();
   machine(true);
+  canRead.value = true;
   const { router, view } = appWithNotice();
   await using _screen = await render(view);
   await expect.element(page.getByText("Some paired devices aren't confirmed")).toBeVisible();
