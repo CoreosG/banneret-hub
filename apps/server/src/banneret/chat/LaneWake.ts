@@ -10,6 +10,10 @@ import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 export const laneWakeKey = (origin: string, handle: string, id: string) =>
   "chat-lane:" + [origin, handle, id].map(encodeURIComponent).join(":");
 
+/** A recipe's run is a chat of this name: every tool call in it waits for approval (see approvals.ts). */
+export const RECIPE_THREAD_PREFIX = "recipe-run-";
+export const isRecipeRunThread = (threadId: string) => threadId.startsWith(RECIPE_THREAD_PREFIX);
+
 /** A thread message the Hub made from a lane delivery. */
 export const isLaneWake = (messageId: string) => messageId.startsWith("chat-lane:");
 

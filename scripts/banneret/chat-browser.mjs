@@ -212,6 +212,16 @@ export async function command(operation, arg) {
     sessions.delete(key);
     return;
   }
+  if (op === "recipe") {
+    // The handle the Hub registers when a person saves a recipe: its kind and name, on this machine.
+    await session.ada.call("PUT", "chat/handles/" + arg.handleId, {
+      kind: "recipe",
+      name: arg.name,
+      machineId: session.ada.me.machineId,
+      provider: "recipe",
+    });
+    return;
+  }
   if (op === "myAgents") {
     // Ada's own agents, in no channel yet. The last keeps its claim name.
     for (const [id, name] of [

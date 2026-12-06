@@ -1,0 +1,669 @@
+// Banneret Hub: the runs of recipes (PRD-ORCH-thread-header R63 to R67, R84 to R87). A lane delivery for a
+// recipe handle starts one run: a new chat in the recipe's project, the recipe's instructions as the brief,
+// the lane's words as quoted data. The run returns its result as data; the Hub posts it once, as the recipe.
+
+// State of a run, per delivery. A move is one conditional update, so only one caller wins it.
+//   (none)      | inside the window; OK needed or not   | awaiting_ok / queued | row saved, delivery unconsumed
+//   awaiting_ok | the owner says Run / Skip              | queued / skipped     | skipped: the delivery is refused
+//   queued      | project still here, slot and hour ok   | running              | chat made, turn sent, consumed
+
+//   queued, awaiting_ok | window or delivery expired     | expired              | delivery refused, slot freed
+//   queued      | project left the workspace             | failed               | delivery refused (project_moved)
+//   running     | result, posting `now`, not kept        | posting              | one relay call, then posted
+//   running     | posting `keep`, or the run keeps       | kept                 | owner posts (posting) or discards
+
+//   running     | no result, or the run failed           | failed               | a line says so; an ask ends unanswered
+//   running     | over 30 minutes                        | stopping             | interrupt retried, then failed
+//   posting     | relay refused / unreachable            | kept / posting       | kept when refused, retried otherwise
+
+// A post that lands but is not recorded is retried: the answer then finds its ask closed, which counts as posted.
+import {
+  type ChatDelivery,
+  CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  type BanneretRecipeRun,
+  type ModelSelection,
+} from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off - a stable synchronous hash for ids made from a delivery.
+import * as NodeCrypto from "node:crypto";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
+import { modelForNewThread } from "../Orchestrator.ts";
+import type { RelayEnrolment } from "../relay/Enrolment.ts";
+import { runReceipt } from "./AnswerTurn.ts";
+import { laneDeliveryText, laneNonce } from "./LaneText.ts";
+import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
+import { makeRecipes, recipeChecks, type RecipeRow } from "./Recipes.ts";
+
+const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+const failed = new Set(["failed", "cancelled", "interrupted", "stopped"]);
+
+/** A run that has not ended by now is stopped and failed. */
+export const RECIPE_RUN_MAX_MS = 30 * 60_000;
+const HOUR_MS = 3_600_000;
+const RESULT_MAX = 4000;
+const INVOCATION_MAX = 1000;
+
+/** What a run returns as data; the Hub posts `result` unless the run or the recipe keeps it. */
+const RECIPE_RESULT_SCHEMA = {
+  type: "object",
+  properties: {
+    result: { type: "string", description: "What to post in the lane, in plain words." },
+    keep: {
+      type: "boolean",
+      description: "true to keep the result back and ask the owner before anything posts.",
+    },
+    keepReason: { type: "string", description: "Why it is kept, when keep is true." },
+  },
+  required: ["result", "keep"],
+  additionalProperties: false,
+} as const;
+const decodeResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    result: Schema.String,
+    keep: Schema.Boolean,
+    keepReason: Schema.optionalKey(Schema.String),
+  }),
+);
+
+export interface RunRow {
+  readonly origin: string;
+  readonly delivery: string;
+  readonly handle: string;
+  readonly recipe: string;
+  readonly name: string;
+  readonly conversation: string;
+  readonly root: string;
+  readonly message: string;
+  readonly ask: string | null;
+  readonly state: BanneretRecipeRun["state"];
+  readonly created: number;
+  /** When the delivery stops being valid at the relay. */
+  readonly expires: number;
+  /** The recipe's start window as it was when the run was invoked. */
+  readonly window_ms: number;
+  readonly invoker: string | null;
+  readonly invocation: string | null;
+  readonly project: string;
+  readonly posting: "now" | "keep";
+  readonly thread: string | null;
+  readonly run: string | null;
+  readonly started: number | null;
+  /** Relay posts begun for this run; a retry may find its first one landed. */
+  readonly attempts: number;
+  readonly reason: string | null;
+  readonly draft: string | null;
+}
+
+const recipeRunId = (origin: string, delivery: string) =>
+  NodeCrypto.createHash("sha256")
+    .update(origin + "/" + delivery)
+    .digest("hex")
+    .slice(0, 32);
+const recipeThreadId = (origin: string, delivery: string) =>
+  ThreadId.make(RECIPE_THREAD_PREFIX + recipeRunId(origin, delivery));
+
+type NewRow = Omit<RunRow, "thread" | "run" | "started" | "attempts" | "reason" | "draft">;
+
+export const makeRecipeRunStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_runs (
+    origin TEXT NOT NULL, delivery TEXT NOT NULL, handle TEXT NOT NULL, recipe TEXT NOT NULL,
+    name TEXT NOT NULL, conversation TEXT NOT NULL, root TEXT NOT NULL, message TEXT NOT NULL,
+    ask TEXT, state TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+    window_ms INTEGER NOT NULL, invoker TEXT, invocation TEXT, project TEXT NOT NULL,
+    posting TEXT NOT NULL, thread TEXT, run TEXT, started INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+    reason TEXT, draft TEXT, updated INTEGER NOT NULL,
+    PRIMARY KEY (origin, delivery)
+  )`.pipe(Effect.orDie);
+  const get = (origin: string, delivery: string) =>
+    sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND delivery = ${delivery}`.pipe(
+      Effect.orDie,
+      Effect.map((rows) => rows[0]),
+    );
+  const count = <E>(query: Effect.Effect<ReadonlyArray<{ n: number }>, E>) =>
+    query.pipe(
+      Effect.orDie,
+      Effect.map((rows) => rows[0]?.n ?? 0),
+    );
+  return {
+    get,
+    list: (origin: string, recipe?: string) =>
+      (recipe === undefined
+        ? sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} ORDER BY created DESC LIMIT 200`
+        : sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND recipe = ${recipe} ORDER BY created DESC LIMIT 200`
+      ).pipe(Effect.orDie),
+    /** Runs that hold a slot of their recipe: a chat is running or being stopped. */
+    active: (origin: string, recipe: string) =>
+      count(sql<{ n: number }>`SELECT COUNT(*) AS n FROM banneret_recipe_runs
+        WHERE origin = ${origin} AND recipe = ${recipe} AND state IN ('running', 'stopping')`),
+    /** Runs the recipe started since `since`, for its hourly cap. */
+    startedSince: (origin: string, recipe: string, since: number) =>
+      count(sql<{ n: number }>`SELECT COUNT(*) AS n FROM banneret_recipe_runs
+        WHERE origin = ${origin} AND recipe = ${recipe} AND started >= ${since}`),
+    /** Runs that still need something done by this machine. */
+    open: (origin: string) =>
+      sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
+        AND state IN ('queued', 'awaiting_ok', 'running', 'stopping', 'posting')`.pipe(
+        Effect.orDie,
+      ),
+    insert: (row: NewRow, now: number) =>
+      sql`INSERT OR IGNORE INTO banneret_recipe_runs
+        (origin, delivery, handle, recipe, name, conversation, root, message, ask, state, created, expires,
+         window_ms, invoker, invocation, project, posting, updated)
+        VALUES (${row.origin}, ${row.delivery}, ${row.handle}, ${row.recipe}, ${row.name}, ${row.conversation},
+          ${row.root}, ${row.message}, ${row.ask}, ${row.state}, ${row.created}, ${row.expires},
+          ${row.window_ms}, ${row.invoker}, ${row.invocation}, ${row.project}, ${row.posting}, ${now})`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      ),
+    /** Counts a relay post begun, before the call, so a retry knows the first may have landed. */
+    attempt: (row: Pick<RunRow, "origin" | "delivery">) =>
+      sql`UPDATE banneret_recipe_runs SET attempts = attempts + 1
+        WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      ),
+    /**
+     * Moves a run to its next state only from the states the table allows, in one update. True for the
+     * caller whose update changed the row; any other caller gets false and does nothing.
+     */
+    move: (
+      row: Pick<RunRow, "origin" | "delivery">,
+      from: ReadonlyArray<RunRow["state"]>,
+      to: RunRow["state"],
+      now: number,
+      fields: Partial<Pick<RunRow, "thread" | "run" | "reason" | "draft" | "started">> = {},
+    ) =>
+      sql<{ delivery: string }>`UPDATE banneret_recipe_runs SET state = ${to}, updated = ${now},
+          thread = COALESCE(${fields.thread ?? null}, thread), run = COALESCE(${fields.run ?? null}, run),
+          started = COALESCE(${fields.started ?? null}, started),
+          reason = COALESCE(${fields.reason ?? null}, reason), draft = COALESCE(${fields.draft ?? null}, draft)
+        WHERE origin = ${row.origin} AND delivery = ${row.delivery}
+          AND state IN ${sql.in(from as string[])} RETURNING delivery`.pipe(
+        Effect.orDie,
+        Effect.map((rows) => rows.length > 0),
+      ),
+  };
+});
+type RunStore = Effect.Success<typeof makeRecipeRunStore>;
+
+export const toRecipeRun = (row: RunRow): BanneretRecipeRun => ({
+  deliveryId: row.delivery,
+  recipeId: row.recipe,
+  recipeName: row.name,
+  state: row.state,
+  conversationId: row.conversation,
+  ...(row.state === "awaiting_ok" &&
+    row.invoker !== null && {
+      invocation: { from: row.invoker, text: row.invocation ?? "" },
+    }),
+  ...(row.thread !== null && { threadId: row.thread }),
+  createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created)),
+  ...(row.reason !== null && { reason: row.reason }),
+  ...(row.draft !== null && { draft: row.draft }),
+});
+
+const closed = (e: { readonly code?: string }) =>
+  e.code === "ask_closed" || e.code === "not_found" || e.code === "ask_expired";
+
+/**
+ * Posts a run's result as the recipe's handle: the ask's answer when its ask is still open, else one
+ * message in the reply thread of the invocation (its key comes from the delivery, so a repeat is the same
+ * post). On a retry, an ask already closed means the first answer landed: nothing more is posted.
+ */
+const postResult = Effect.fn("RecipeRuns.post")(function* (
+  relay: RelayEnrolment,
+  row: RunRow,
+  text: string,
+  retry: boolean,
+  receipt?: unknown,
+) {
+  const body = text.slice(0, RESULT_MAX);
+  if (row.ask !== null) {
+    const answered = yield* relay
+      .signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/answer", {
+        asHandle: row.handle,
+        text: body,
+        ...(receipt !== undefined && { receipt }),
+      })
+      .pipe(
+        Effect.as("answered" as const),
+        Effect.catchIf(closed, () =>
+          Effect.succeed(retry ? ("landed" as const) : ("closed" as const)),
+        ),
+      );
+    if (answered !== "closed") return;
+  }
+  yield* relay.signedChat("POST", "messages", {
+    asHandle: row.handle,
+    conversationId: row.conversation,
+    threadRootId: row.root,
+    key: "recipe-run-" + row.delivery,
+    text: body,
+    card: {
+      title: "Recipe run",
+      tone: "ok",
+      fields: [{ label: "Run", value: row.name + " · " + row.delivery.slice(-6) }],
+      links: [],
+    },
+  });
+});
+
+/** A line in the invocation's thread, as the recipe, saying a run ended with nothing to post. */
+const postLine = (relay: RelayEnrolment, row: RunRow, text: string) =>
+  relay.signedChat("POST", "messages", {
+    asHandle: row.handle,
+    conversationId: row.conversation,
+    threadRootId: row.root,
+    key: "recipe-line-" + row.delivery,
+    text,
+  });
+
+/** An ask whose run produced nothing ends unanswered, so the asker hears why at once. */
+const endAsk = (relay: RelayEnrolment, row: RunRow, reason: string) =>
+  row.ask === null
+    ? Effect.void
+    : relay
+        .signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/answer", {
+          asHandle: row.handle,
+          none: true,
+          reason,
+        })
+        .pipe(
+          Effect.catchIf(closed, () => Effect.void),
+          Effect.asVoid,
+        );
+
+/** The relay refuses a delivery this machine will not run: the asker or poster hears `not_delivered`. */
+const refuseDelivery = (relay: RelayEnrolment, row: RunRow, reason: string) =>
+  relay
+    .signedChat("POST", "deliveries/" + encodeURIComponent(row.delivery) + "/refuse", {
+      asHandle: row.handle,
+      reason,
+    })
+    .pipe(Effect.ignore);
+
+/**
+ * One relay post of a result held in `posting`. Done: posted. Refused for good (a secret, a limit): kept for
+ * the owner. Unreachable: stays `posting` and is tried again.
+ */
+const sendPosting = Effect.fn("RecipeRuns.sendPosting")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  row: RunRow,
+  receipt?: unknown,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  yield* store.attempt(row);
+  yield* postResult(relay, row, row.draft ?? "", row.attempts >= 1, receipt).pipe(
+    Effect.matchEffect({
+      onSuccess: () => store.move(row, ["posting"], "posted", now),
+      onFailure: (e) =>
+        e.retryable === true
+          ? Effect.void
+          : store.move(row, ["posting"], "kept", now, {
+              reason: "post_refused:" + (e.code ?? "error"),
+            }),
+    }),
+  );
+});
+
+/**
+ * The owner decides on a kept result. Post and Discard are one conditional update each, so when both
+ * are clicked, or one twice, only the first wins and the other finds nothing waiting.
+ */
+export const settleKept = Effect.fn("RecipeRuns.settleKept")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  delivery: string,
+  decision: "post" | "discard",
+) {
+  const row = yield* store.get(relay.origin, delivery);
+  if (!row || row.state !== "kept") return false;
+  const now = yield* Clock.currentTimeMillis;
+  if (!(yield* store.move(row, ["kept"], decision === "post" ? "posting" : "discarded", now)))
+    return false;
+  if (decision === "post") {
+    const posting = (yield* store.get(relay.origin, delivery)) ?? row;
+    yield* sendPosting(store, relay, posting);
+  } else yield* endAsk(relay, row, "discarded");
+  return true;
+});
+
+/** The owner answers "Run <recipe>?": Run lets the run start, Skip refuses its delivery. */
+export const settleOk = Effect.fn("RecipeRuns.settleOk")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  delivery: string,
+  decision: "run" | "skip",
+) {
+  const row = yield* store.get(relay.origin, delivery);
+  if (!row || row.state !== "awaiting_ok") return false;
+  const now = yield* Clock.currentTimeMillis;
+  const won = yield* store.move(
+    row,
+    ["awaiting_ok"],
+    decision === "run" ? "queued" : "skipped",
+    now,
+    decision === "skip" ? { reason: "skipped" } : {},
+  );
+  if (won && decision === "skip") yield* refuseDelivery(relay, row, "skipped");
+  return won;
+});
+
+export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
+  /** The relay of the company a project belongs to now, read at the moment a run would start. */
+  projectRelay: (projectId: ProjectId) => Effect.Effect<string | null | undefined, PE>,
+) {
+  const store = yield* makeRecipeRunStore;
+  const recipes = yield* makeRecipes;
+  const threads = yield* ThreadManagementService;
+  // The services that choose a model for a new chat, read once so a run needs nothing more later.
+  const modelContext = yield* Effect.context<
+    ServerSettingsService | ProviderRegistry | ProjectService
+  >();
+
+  /** One run's first turn: the recipe's words as the brief, the lane's words as quoted data. */
+  const firstTurn = (d: ChatDelivery, recipe: RecipeRow) => {
+    const conditions = recipeChecks(recipe);
+    const brief =
+      recipe.instructions +
+      "\n\nReturn what to post as the result of this run. Set keep to true, with a keepReason, to hold the result back for your owner instead of posting it." +
+      (conditions === ""
+        ? ""
+        : "\nHold the result back too when any of these applies: " + conditions);
+    return laneDeliveryText(d, brief, laneNonce(), "recipe");
+  };
+
+  const canStart = Effect.fn("RecipeRuns.canStart")(function* (recipe: RecipeRow, now: number) {
+    return (
+      (yield* store.active(recipe.origin, recipe.id)) < recipe.max_concurrent &&
+      (yield* store.startedSince(recipe.origin, recipe.id, now - HOUR_MS)) < recipe.max_per_hour
+    );
+  });
+
+  /** "started"; "wait" (the guard, a read that failed, or a limit); "refuse" (the project left). */
+  const start = Effect.fn("RecipeRuns.start")(function* (
+    relay: RelayEnrolment,
+    row: RunRow,
+    recipe: RecipeRow,
+    d: ChatDelivery,
+  ) {
+    const project = ProjectId.make(recipe.project_id);
+    // The project must still belong to the company whose lane invoked this recipe.
+    const home = yield* Effect.result(projectRelay(project));
+    if (home._tag === "Failure") return "wait" as const;
+    if (home.success !== relay.origin) return "refuse" as const;
+    const threadId = recipeThreadId(relay.origin, row.delivery);
+    const chosen: ModelSelection | undefined =
+      recipe.model_instance && recipe.model
+        ? ({ instanceId: recipe.model_instance, model: recipe.model } as ModelSelection)
+        : undefined;
+    const { modelSelection } = yield* modelForNewThread(project, chosen).pipe(
+      Effect.provideContext(modelContext),
+    );
+    // The usage guard keeps a run from starting; the delivery stays pending inside its window.
+    if ((yield* (yield* UsageGuard).holds(project, modelSelection)) !== undefined)
+      return "wait" as const;
+    const create = CommandId.make("create-" + threadId);
+    if (!(yield* threads.hasReceipt(create)))
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: create,
+        threadId,
+        projectId: project,
+        title: "Recipe " + recipe.name,
+        modelSelection,
+        // Every tool call waits for its owner's approval (see approvals.ts).
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    // The relay's turn, never the person's: the same message id mark as a lane wake.
+    const key = laneWakeKey(relay.origin, row.handle, row.delivery);
+    const sent = yield* threads.sendToThread({
+      threadId,
+      projectId: project,
+      commandId: CommandId.make(key),
+      messageId: MessageId.make(key),
+      modelSelection,
+      text: firstTurn(d, recipe),
+      attachments: [],
+      mode: "queue",
+      outputSchema: RECIPE_RESULT_SCHEMA,
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const now = yield* Clock.currentTimeMillis;
+    yield* store.move(row, ["queued"], "running", now, {
+      thread: threadId,
+      run: sent.run.id,
+      started: now,
+    });
+    return "started" as const;
+  });
+
+  /**
+   * One pending delivery for a recipe handle. "consume": the run is saved as running (or past that), so
+   * the delivery may be consumed. "done": refused. "wait": left pending, inside its window.
+   */
+  const invoke = Effect.fn("RecipeRuns.invoke")(function* <E1, E2>(
+    relay: RelayEnrolment,
+    pending: ChatDelivery,
+    refuse: (reason: string) => Effect.Effect<void, E1>,
+    claim: Effect.Effect<ChatDelivery, E2>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const saved = yield* store.get(relay.origin, pending.id);
+    if (saved && saved.state !== "queued" && saved.state !== "awaiting_ok") {
+      if (saved.thread !== null) return "consume" as const;
+      // Refused or ended before it started: the refusal may not have reached the relay.
+      yield* refuse(saved.reason ?? "not_run").pipe(Effect.ignore);
+      return "done" as const;
+    }
+    const recipe = yield* recipes.byHandle(relay.origin, pending.handleId);
+    if (!recipe) {
+      if (saved)
+        yield* store.move(saved, ["queued", "awaiting_ok"], "failed", now, {
+          reason: "recipe_gone",
+        });
+      yield* refuse("recipe_gone");
+      return "done" as const;
+    }
+    const created = Date.parse(pending.message.createdAt);
+    const window = saved?.window_ms ?? recipe.start_window_minutes * 60_000;
+    if (
+      !Number.isFinite(created) ||
+      now - created > window ||
+      Date.parse(pending.expiresAt) <= now
+    ) {
+      if (saved)
+        yield* store.move(saved, ["queued", "awaiting_ok"], "expired", now, {
+          reason: "start_window",
+        });
+      yield* refuse("start_window_passed");
+      return "done" as const;
+    }
+    if (!pending.wakes) return "wait" as const;
+    // A run that waits for the owner's OK is left alone until they answer.
+    if (saved?.state === "awaiting_ok") return "wait" as const;
+    // Without an OK step a run takes a slot now, so a busy recipe is not even claimed.
+    if (!saved && recipe.ok_before_run !== 1 && !(yield* canStart(recipe, now)))
+      return "wait" as const;
+    if (saved && !(yield* canStart(recipe, now))) return "wait" as const;
+    const d = yield* claim;
+    if (
+      d.id !== pending.id ||
+      d.handleId !== pending.handleId ||
+      d.message.lane !== "agents" ||
+      d.message.author.kind === "system" ||
+      d.message.deleted ||
+      (d.reason !== "mention" && d.reason !== "ask")
+    ) {
+      yield* refuse("message_unavailable");
+      return "done" as const;
+    }
+    const row: RunRow = saved ?? {
+      origin: relay.origin,
+      delivery: d.id,
+      handle: d.handleId,
+      recipe: recipe.id,
+      name: recipe.name,
+      conversation: d.message.conversationId,
+      root: d.message.threadRootId ?? d.message.id,
+      message: d.message.id,
+      ask: d.reason === "ask" && d.message.ask ? d.message.ask.id : null,
+      state: recipe.ok_before_run === 1 ? "awaiting_ok" : "queued",
+      created,
+      expires: Date.parse(d.expiresAt),
+      window_ms: window,
+      invoker:
+        d.message.author.kind === "person"
+          ? d.message.author.login
+          : d.message.author.kind === "agent"
+            ? d.message.author.handle
+            : null,
+      invocation: (d.reason === "ask" && d.message.ask
+        ? d.message.ask.question
+        : d.message.text
+      ).slice(0, INVOCATION_MAX),
+      project: recipe.project_id,
+      posting: recipe.posting === "keep" ? "keep" : "now",
+      thread: null,
+      run: null,
+      started: null,
+      attempts: 0,
+      reason: null,
+      draft: null,
+    };
+    if (!saved) yield* store.insert(row, now);
+    if (row.state === "awaiting_ok") return "wait" as const;
+    const outcome = yield* start(relay, row, recipe, d).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not start a recipe run", cause).pipe(Effect.as("wait" as const)),
+      ),
+    );
+    if (outcome === "refuse") {
+      yield* store.move(row, ["queued"], "failed", now, { reason: "project_moved" });
+      yield* refuse("project_moved");
+      return "done" as const;
+    }
+    return outcome === "started" ? ("consume" as const) : ("wait" as const);
+  });
+
+  /** Stops a run for good: its chat stopped, then the ask ends and a line says why. */
+  const stopped = Effect.fn("RecipeRuns.stopped")(function* (
+    relay: RelayEnrolment,
+    row: RunRow,
+    now: number,
+  ) {
+    yield* endAsk(relay, row, "timed_out");
+    yield* postLine(relay, row, row.name + "'s run took too long and was stopped.").pipe(
+      Effect.ignore,
+    );
+    yield* store.move(row, ["stopping"], "failed", now, { reason: "timed_out" });
+  });
+
+  /** A run being stopped: terminal only once it has really stopped; a failed interrupt is retried. */
+  const settleStopping = Effect.fn("RecipeRuns.settleStopping")(function* (
+    relay: RelayEnrolment,
+    row: RunRow,
+    run: { readonly id: RunId } | undefined,
+    now: number,
+  ) {
+    if (run !== undefined) {
+      const interrupted = yield* threads
+        .interruptThread({
+          threadId: ThreadId.make(row.thread ?? ""),
+          projectId: ProjectId.make(row.project),
+          runId: run.id,
+          commandId: CommandId.make("stop-recipe:" + row.delivery),
+        })
+        .pipe(Effect.result);
+      if (interrupted._tag === "Failure")
+        yield* Effect.logWarning("Could not stop a recipe run yet", interrupted.failure);
+      return;
+    }
+    yield* stopped(relay, row, now);
+  });
+
+  /** A run in motion: settled once, by the move that changes its state. */
+  const finish = Effect.fn("RecipeRuns.finish")(function* (relay: RelayEnrolment, row: RunRow) {
+    const now = yield* Clock.currentTimeMillis;
+    if (row.state === "posting") return yield* sendPosting(store, relay, row);
+    const thread = ThreadId.make(row.thread ?? "");
+    const run = (yield* threads.getThreadRecords(thread, ["runs"], {
+      runIds: [RunId.make(row.run ?? "")],
+    })).runs[0];
+    const ended = run === undefined || !live.has(run.status);
+    if (row.state === "stopping")
+      return yield* settleStopping(relay, row, ended ? undefined : run, now);
+    if (!ended) {
+      if (now - row.created < RECIPE_RUN_MAX_MS) return;
+      if (yield* store.move(row, ["running"], "stopping", now, { reason: "timed_out" }))
+        yield* settleStopping(relay, row, run, now);
+      return;
+    }
+    const output = run?.output && Option.getOrUndefined(decodeResult(run.output.value));
+    if (!output || failed.has(run?.status ?? "failed")) {
+      if (yield* store.move(row, ["running"], "failed", now, { reason: "no_result" })) {
+        yield* endAsk(relay, row, "no_result");
+        yield* postLine(relay, row, row.name + "'s run ended with no result.").pipe(Effect.ignore);
+      }
+      return;
+    }
+    const draft = output.result.slice(0, RESULT_MAX);
+    if (row.posting === "keep" || output.keep) {
+      yield* store.move(row, ["running"], "kept", now, {
+        draft,
+        reason: output.keep ? (output.keepReason ?? "kept_by_run") : "kept_by_rule",
+      });
+      return;
+    }
+    // The result is recorded as being posted before the relay is called.
+    if (!(yield* store.move(row, ["running"], "posting", now, { draft }))) return;
+    const receipt = run && (yield* runReceipt(threads, run, row.handle));
+    yield* sendPosting(store, relay, { ...row, state: "posting", draft }, receipt);
+  });
+
+  const reconcile = Effect.fn("RecipeRuns.reconcile")(function* (relay: RelayEnrolment) {
+    for (const row of yield* store.open(relay.origin)) {
+      const now = yield* Clock.currentTimeMillis;
+      // A run that has not started when its delivery or window ends is expired, and frees its slot.
+      if (row.state === "queued" || row.state === "awaiting_ok") {
+        if (now - row.created > row.window_ms || now >= row.expires) {
+          if (
+            yield* store.move(row, ["queued", "awaiting_ok"], "expired", now, {
+              reason: now >= row.expires ? "delivery_expired" : "start_window",
+            })
+          )
+            yield* refuseDelivery(relay, row, "start_window_passed");
+        }
+        continue;
+      }
+      if (row.thread === null || row.run === null) continue;
+      yield* finish(relay, row).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("Could not settle a recipe run", cause)),
+      );
+    }
+  });
+
+  return { invoke, reconcile, store };
+});

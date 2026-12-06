@@ -53,4 +53,9 @@ export const rpcAggregates = {
   "server.banneretPeerGrantAct": "orchestration",
   "server.banneretLaneBriefs": "orchestration",
   "server.banneretLaneBriefSet": "orchestration",
+  "server.banneretRecipes": "orchestration",
+  "server.banneretRecipeSave": "orchestration",
+  "server.banneretRecipeDelete": "orchestration",
+  "server.banneretRecipeRuns": "orchestration",
+  "server.banneretRecipeKept": "orchestration",
 } as const;

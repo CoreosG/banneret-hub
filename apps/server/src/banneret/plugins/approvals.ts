@@ -7,6 +7,7 @@ import { unavailableMessage } from "../Features.ts";
 import { pluginToolAvailable } from "./features.ts";
 import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
+import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
@@ -145,12 +146,24 @@ const moveOutsideAnswers = (handle: Registration["handle"]) =>
 export function holdWrite(registration: Registration): Registration["handle"] {
   const options = withMemoryOption(registration);
   const tool = options.tool;
-  if (
-    tool.name === "banneret_agent_answer" ||
-    tool.name === "banneret_agent_ask" ||
-    (tool.annotations?.readOnlyHint === true && !tool.annotations.destructiveHint)
-  )
+  if (tool.annotations?.readOnlyHint === true && !tool.annotations.destructiveHint)
     return options.handle;
+  // Answering and asking run freely in an agent's own thread. A recipe's run is another's chat on the
+  // owner's machine: there they wait for approval like any write.
+  if (tool.name === "banneret_agent_answer" || tool.name === "banneret_agent_ask")
+    return (args) =>
+      Effect.gen(function* () {
+        const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+        if (!scope?.thread || !isRecipeRunThread(scope.thread.threadId))
+          return yield* options.handle(args);
+        return yield* (yield* approvalMachine(scope.environmentId)).submit(
+          scope,
+          toolkitSource,
+          tool.name,
+          args,
+          classify(tool) === "sensitive",
+        );
+      });
   // A move runs without a card. Its own rules check the workspace, and a self-move waits for the turn.
   if (tool.name === "banneret_thread_move") return moveOutsideAnswers(options.handle);
   // An open item only leaves a note for the person on this machine, so it needs no card. A turn that answers
@@ -412,7 +425,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const machine: Machine = {
         answering: (thread) =>
           activeRun(threads, thread).pipe(
-            Effect.map((run) => !!run && !!answeringAsk(run.userMessageId)),
+            Effect.map(
+              (run) => !!run && (!!answeringAsk(run.userMessageId) || isRecipeRunThread(thread)),
+            ),
             Effect.mapError((e) => error(e.message)),
           ),
         updates: SubscriptionRef.changes(revision),
@@ -466,9 +481,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             if ("refusal" in safe) return resultError(safe.refusal);
             // Auto and an always rule run a call without a card, only in a turn the person started.
             const card = alwaysNeedsCard(name, args);
+            // A recipe's run never runs a call without its card, whatever its first message's id says.
             const eligible =
               !card &&
               !safe.masked &&
+              !isRecipeRunThread(thread) &&
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
@@ -493,7 +510,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                     !safe.masked &&
                     !sensitive &&
                     own &&
-                    !(messageId && answeringAsk(messageId)),
+                    !(messageId && answeringAsk(messageId)) &&
+                    !isRecipeRunThread(thread),
                 },
                 original.args,
                 eligible && setting.value === "auto",

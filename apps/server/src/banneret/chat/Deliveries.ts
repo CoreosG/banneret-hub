@@ -61,6 +61,7 @@ import { readAsks, readDeliveries } from "./lenient.ts";
 import { makeLaneBriefs } from "./LaneBriefs.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { wakeFromLane, type LaneWakeOutcome } from "./LaneWake.ts";
+import { makeRecipeRuns } from "./RecipeRuns.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
@@ -375,7 +376,7 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    { forThread: resolve, workspaceRelay } = yield* makeThreadRelayResolvers,
+    { forThread: resolve, workspaceRelay, projectRelay } = yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
   const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
@@ -400,6 +401,9 @@ export const makeDeliveries = Effect.gen(function* () {
   // Bound by the feed that owns this (see `bindAgentLane`); until then no relay offers the lane.
   let laneOffered: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
   const agentLane = (relayOrigin: string) => Effect.suspend(() => laneOffered(relayOrigin));
+  let recipesFlag: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
+  const recipesOffered = (relayOrigin: string) => Effect.suspend(() => recipesFlag(relayOrigin));
+  const recipeRuns = yield* makeRecipeRuns(projectRelay);
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -825,12 +829,33 @@ export const makeDeliveries = Effect.gen(function* () {
       if (!(yield* featureEnabled("teamChat", relay.origin))) return;
       if (!(yield* featureEnabled(deliveryFeature(row), relay.origin))) continue;
       if (!row.wakes || Date.parse(row.expiresAt) <= (yield* Clock.currentTimeMillis)) continue;
-      // A recipe has no thread, and this Hub starts no recipe runs: say so now, so an ask ends unanswered at once.
+      // A recipe has no thread: its delivery starts a run of the recipe (see RecipeRuns.ts).
       if (row.threadRef === undefined) {
-        yield* call("POST", "deliveries/" + encodeURIComponent(row.id) + "/refuse", {
-          asHandle: row.handleId,
-          reason: "recipes_not_supported",
-        });
+        if (!(yield* recipesOffered(relay.origin))) continue;
+        const path = "deliveries/" + encodeURIComponent(row.id);
+        const body = { asHandle: row.handleId };
+        const outcome = yield* pause
+          .whenRunning(
+            recipeRuns.invoke(
+              relay,
+              row,
+              (reason) => call("POST", path + "/refuse", { ...body, reason }).pipe(Effect.asVoid),
+              call("POST", path + "/claim", body).pipe(
+                Effect.flatMap((r) => decodeDelivery(r.body)),
+              ),
+            ),
+            Effect.succeed("wait" as const),
+            relay,
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not handle a recipe delivery", cause).pipe(
+                Effect.as("wait" as const),
+              ),
+            ),
+          );
+        // Consumed only once the run is saved as running, so a restart replays from the saved row.
+        if (outcome === "consume") yield* call("POST", path + "/consume", body);
         continue;
       }
       // Without the relay's lane flag a lane message wakes nothing, claimed or not.
@@ -1012,6 +1037,7 @@ export const makeDeliveries = Effect.gen(function* () {
     }
     // Asks that name a person are routed only on a relay that takes them.
     if (taskKey) yield* routeWithoutClick(relay, taskKey);
+    yield* recipeRuns.reconcile(relay);
     yield* drain(relay);
   });
   const settings = Effect.fn("Chat.threadSettings")(function* (
@@ -1042,9 +1068,13 @@ export const makeDeliveries = Effect.gen(function* () {
   return {
     drainHeld,
     /** The feed tells deliveries which relays offer the agent lane. */
-    bindAgentLane: (offered: (relayOrigin: string) => Effect.Effect<boolean>) =>
+    bindAgentLane: (
+      offered: (relayOrigin: string) => Effect.Effect<boolean>,
+      recipes: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false),
+    ) =>
       Effect.sync(() => {
         laneOffered = offered;
+        recipesFlag = recipes;
       }),
     startReview: (relay: RelayEnrolment, id: string) =>
       lock

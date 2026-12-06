@@ -58,9 +58,7 @@ declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     companyChat: {
       (op: "outsideStart"): Promise<typeof import("@t3tools/contracts").RelayMe.Type>;
-      (
-        op: "start" | `${ChatScenario | "roles" | "wake" | "h1"}:start`,
-      ): Promise<{
+      (op: "start" | `${ChatScenario | "roles" | "wake" | "h1"}:start`): Promise<{
         id: string;
         root: string;
         people: BanneretTeamPerson[];
@@ -80,6 +78,7 @@ declare module "vite-plus/test/browser" {
       (op: "ask"): Promise<BanneretFeedNeedsItem>;
       (op: "chats:needs"): Promise<{ items: ReadonlyArray<BanneretFeedNeedsItem> }>;
       (op: "membership:myAgents"): Promise<void>;
+      (op: "lane:recipe", arg: { handleId: string; name: string }): Promise<void>;
       (op: "stop" | `${ChatScenario | "roles" | "wake" | "h1"}:stop`): Promise<void>;
     };
   }
@@ -97,6 +96,40 @@ const briefs = vi.hoisted(() => ({
   refuse: "",
   /** Every brief written, in order, so a write that was taken back shows. */
   writes: [] as string[],
+}));
+/** The recipes this person saved on the machine, and what their runs did. */
+const recipeStore = vi.hoisted(() => ({
+  items: [] as Array<Record<string, any>>,
+  runs: [] as Array<Record<string, any>>,
+  saves: [] as Array<Record<string, any>>,
+  decisions: [] as Array<[string, string]>,
+}));
+vi.mock("./recipeProjects", () => ({
+  useRecipeProjects: () => [{ id: "project-export", title: "export-api" }],
+}));
+vi.mock("./recipes", async (original) => ({
+  ...(await original<typeof import("./recipes")>()),
+  recipes: async () => recipeStore.items,
+  saveRecipe: async (_target: unknown, input: Record<string, any>) => {
+    recipeStore.saves.push(input);
+    const id = input.id ?? "r_" + input.name;
+    const recipe = { ...input, id, handleId: "h_recipe_" + input.name };
+    recipeStore.items = [...recipeStore.items.filter((r) => r.id !== id), recipe];
+    await commands.companyChat("lane:recipe", { handleId: recipe.handleId, name: input.name });
+    return recipe;
+  },
+  deleteRecipe: async (_target: unknown, id: string) => {
+    recipeStore.items = recipeStore.items.filter((r) => r.id !== id);
+  },
+  recipeRuns: async () => recipeStore.runs,
+  decideKept: async (_target: unknown, deliveryId: string, decision: string) => {
+    recipeStore.decisions.push([deliveryId, decision]);
+    recipeStore.runs = recipeStore.runs.map((r) =>
+      r.deliveryId === deliveryId
+        ? { ...r, state: decision === "post" ? "posted" : "discarded" }
+        : r,
+    );
+  },
 }));
 vi.mock("./lane", async (original) => ({
   ...(await original<typeof import("./lane")>()),
@@ -224,6 +257,8 @@ async function setupChannel(
     /** The relay refuses to add this agent. */
     refusedAgent: "",
     review: undefined as ChatAsk | undefined,
+    /** The relay offers recipes with the lane. */
+    recipes: true,
   };
   const emit = (sections: string[]) =>
     publish?.({
@@ -247,7 +282,7 @@ async function setupChannel(
             "others_agents",
             "agent_owner_dm_read",
             "agent_ask_policy_patch",
-            ...(scenario === "lane" ? ["agent_lane"] : []),
+            ...(scenario === "lane" ? ["agent_lane", ...(access.recipes ? ["recipes"] : [])] : []),
             ...(access.hiddenTask ? ["task_links"] : []),
             ...(access.systemLines ? ["search"] : []),
             ...(access.review ? ["reviews", "promote"] : []),
@@ -1156,6 +1191,10 @@ async function openLaneChannel(
   briefs.saved = [];
   briefs.refuse = "";
   briefs.writes = [];
+  recipeStore.items = [];
+  recipeStore.runs = [];
+  recipeStore.saves = [];
+  recipeStore.decisions = [];
   const setup = await setupChannel(resources, "lane", size);
   const screen = await render(<RouterProvider router={setup.router} />, { router: false });
   resources.use(screen);
@@ -1315,7 +1354,9 @@ it("offers only the agents of this machine for subscribing", async () => {
   await using resources = new AsyncDisposableStack();
   const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
   const env = EnvironmentId.make("local");
-  const here = useEnrolmentStore.getState().views[env]!.find((v) => v.relayOrigin === "https://chat.test")!;
+  const here = useEnrolmentStore
+    .getState()
+    .views[env]!.find((v) => v.relayOrigin === "https://chat.test")!;
   // The same person on another machine: the agents they own there are not this Hub's to wake or brief.
   storeEnrolmentView(env, { ...here, machineId: "m_another_machine" });
   await screen.getByRole("button", { name: "Subscribe my agent" }).click();
@@ -1366,6 +1407,116 @@ it("puts the brief back when subscribing fails", async () => {
   expect(briefs.writes).toEqual(["Never merge.", ""]);
   expect(briefs.saved).toEqual([]);
   expect(rpc.mock.calls.filter(([, action]) => action.kind === "subscribeLane")).toHaveLength(1);
+});
+
+it("adds a recipe to the lane, shows only its description to others, and lets the owner decide on a kept result", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, rpc, asLeo, channelId } = await openLaneChannel(resources, {
+    width: 1440,
+    height: 900,
+  });
+  const description = "Summarizes export failures when asked here.";
+  const instructions = "Read the export logs. Never change a file.";
+  recipeStore.runs = [
+    {
+      deliveryId: "d_kept",
+      recipeId: "r_export-bot",
+      state: "kept",
+      conversationId: channelId,
+      createdAt: "2026-12-06T12:00:00.000Z",
+      reason: "billing",
+      draft: "The export hit a bad row for the billing team.",
+    },
+    {
+      deliveryId: "d_done",
+      recipeId: "r_export-bot",
+      state: "posted",
+      conversationId: channelId,
+      createdAt: "2026-12-06T11:00:00.000Z",
+    },
+  ];
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("Only its runs see them")).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Save and subscribe" })).toBeDisabled();
+  await dialog.getByRole("textbox", { name: "Recipe name" }).fill("export-bot");
+  await dialog.getByRole("textbox", { name: "Instructions" }).fill(instructions);
+  await dialog.getByRole("textbox", { name: "Public description" }).fill(description);
+  await dialog.getByRole("radio", { name: "Keep for my approval" }).click();
+  await dialog.getByRole("checkbox", { name: "It changes code" }).click();
+  await proof("agent-lane-recipe");
+  await dialog.getByRole("button", { name: "Save and subscribe" }).click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+      kind: "subscribeLane",
+      id: channelId,
+      agent: "h_recipe_export-bot",
+      lane: { agentLane: true, description },
+    }),
+  );
+  expect(recipeStore.saves).toEqual([
+    expect.objectContaining({
+      name: "export-bot",
+      projectId: "project-export",
+      instructions,
+      maxConcurrent: 1,
+      startWindowMinutes: 15,
+      maxPerHour: 6,
+      okBeforeRun: true,
+      output: { posting: "keep", checkPresets: ["changes_code"], checkText: "" },
+    }),
+  ]);
+  // Another person sees the recipe's description and nothing it knows.
+  const roster = JSON.stringify((await asLeo({ kind: "members", id: channelId })) as unknown);
+  expect(roster).toContain(description);
+  expect(roster).not.toContain("Never change a file");
+  expect(roster).not.toContain("project-export");
+  const inLane = screen.getByRole("complementary", { name: "Agents lane" });
+  const row = inLane.getByRole("listitem").filter({ hasText: "export-bot" });
+  await expect.element(row.getByText("Recipe", { exact: true })).toBeVisible();
+  await expect.element(row.getByText(description)).toBeVisible();
+  // Its kept result waits for the owner: Post and Discard, never automatic.
+  await expect
+    .element(row.getByText("The export hit a bad row for the billing team."))
+    .toBeVisible();
+  await proof("agent-lane-recipe-kept");
+  await row.getByRole("button", { name: "Post" }).click();
+  await vi.waitFor(() => expect(recipeStore.decisions).toEqual([["d_kept", "post"]]));
+});
+
+it("asks before each run unless a person turns it off, and keeps the hourly cap", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  // On by default.
+  await expect.element(dialog.getByRole("checkbox", { name: "OK before each run" })).toBeChecked();
+  await dialog.getByRole("textbox", { name: "Recipe name" }).fill("quiet-bot");
+  await dialog.getByRole("textbox", { name: "Instructions" }).fill("Read only.");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Reads quietly.");
+  await dialog.getByRole("spinbutton", { name: "Most runs in an hour" }).fill("3");
+  await dialog.getByRole("checkbox", { name: "OK before each run" }).click();
+  await dialog.getByRole("button", { name: "Save and subscribe" }).click();
+  await vi.waitFor(() =>
+    expect(recipeStore.saves.at(-1)).toMatchObject({
+      name: "quiet-bot",
+      maxPerHour: 3,
+      okBeforeRun: false,
+    }),
+  );
+});
+
+it("offers no recipe when the relay does not offer them", async () => {
+  await using resources = new AsyncDisposableStack();
+  briefs.saved = [];
+  const setup = await setupChannel(resources, "lane", { width: 1440, height: 900 });
+  setup.access.recipes = false;
+  const screen = await render(<RouterProvider router={setup.router} />, { router: false });
+  resources.use(screen);
+  await setup.show(["chat"]);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+  await expect.element(screen.getByRole("button", { name: "Subscribe my agent" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add a recipe" }).elements()).toHaveLength(0);
 });
 
 it("shows one stream in the Combined view, marks agent posts, and posts to the lane only when told to", async () => {

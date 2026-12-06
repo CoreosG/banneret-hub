@@ -53,7 +53,7 @@ import {
   type ThreadManagementServiceShape,
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
-import { isLaneWake } from "../chat/LaneWake.ts";
+import { isLaneWake, isRecipeRunThread } from "../chat/LaneWake.ts";
 import { dispatchingTurn } from "../dispatchingTurns.ts";
 import * as AgentRelays from "../agents/AgentRelays.ts";
 import { toolFeatureAvailable, toolOffered } from "../agents/mcp.ts";
@@ -675,7 +675,7 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
   let current = threadId;
   let runId: RunId | null | undefined = turn;
   for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
-    if (current.startsWith("review-")) return false;
+    if (current.startsWith("review-") || isRecipeRunThread(current)) return false;
     const shell = yield* threads.getThreadShell(current);
     if (!shell || isLinkedThread(shell) || isDelegatedAppThread(shell)) return false;
     if (hops === 0) runId ??= shell.activeRunId;
