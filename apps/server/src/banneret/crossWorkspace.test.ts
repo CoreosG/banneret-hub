@@ -1287,8 +1287,8 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
     yield* run("list");
     expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
     expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
-    // A linked thread is granted through a link session here, which `--from` finds by the
-    // environment it named when it was paired.
+    // A linked thread is granted through a link session a pairing issued here, named with --link;
+    // the environment it claimed is the peer's own word and only narrows the list.
     const files = yield* fs.readDirectory(home, { recursive: true });
     const database = files.find((file) => file.endsWith("statev2.sqlite"));
     expect(database).toBeDefined();
@@ -1307,60 +1307,120 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       yield* link("link-laptop", "T3 Code · Laptop", "laptop");
       yield* link("link-desk-1", "T3 Code · Desk", "desk");
       yield* link("link-desk-2", "T3 Code · Desk again", "desk");
-      // Paired before environments were recorded: listed by its name only.
+      // A pairing handshake whose peer claimed no environment (an older Hub): still a link session.
       yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
         issued_at, expires_at) VALUES ('link-old', 'mcp-client', '', 'bearer-access-token',
         'T3 Code · Old', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+      yield* bindPeerLinkEnvironment("link-old", {
+        peerLink: true,
+        redirectUri: "http://127.0.0.1/t3code-peer-link",
+      });
+      // Sessions only named like links, whatever the name or when: no handshake recorded them.
+      for (const [id, label] of [
+        ["link-named", "T3 Code · Named"],
+        ["link-earlier", "Banneret Hub · Earlier PC"],
+      ] as const)
+        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+          issued_at, expires_at) VALUES (${id}, 'mcp-client', '', 'bearer-access-token', ${label},
+          '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+      // This machine's own link to another environment: a call out, never a session here.
+      yield* sql`INSERT INTO peer_environment_links (environment_id, secret_name, label, urls_json,
+        access, linked_at, expires_at, fenced) VALUES ('workstation', 'secret', 'Workstation',
+        '[]', 'full-access', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', 1)`;
     });
     yield* seeded.pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
       Effect.scoped,
     );
-    yield* run("grant", "--from", "laptop", "remote-orchestrator");
+    // --from never picks a link: the environment is the peer's own claim.
+    const fromOnly = yield* Effect.exit(run("grant", "--from", "laptop", "remote-orchestrator"));
+    const exitCodes: Array<number> = [];
+    Runtime.defaultTeardown(fromOnly, (code) => exitCodes.push(code));
+    expect(exitCodes).toEqual([1]);
+    const refused = yield* Effect.flip(run("grant", "--from", "laptop", "remote-orchestrator"));
+    expect(refused.message).toContain("--from does not pick a link");
+    expect(refused.message).toContain("--link <session id>");
+    // The error names no session or environment but the one typed.
+    for (const other of ["link-laptop", "link-desk", "link-old", "workstation", "Workstation"])
+      expect(refused.message).not.toContain(other);
+    yield* run("grant", "--link", "link-laptop", "remote-orchestrator");
     const listed = (yield* TestConsole.logLines).length;
     yield* run("list");
     const lines = (yield* TestConsole.logLines).slice(listed);
     expect(lines.slice(0, others.length + 1)).toEqual([
       ...others,
-      "remote-orchestrator  link link-laptop  T3 Code · Laptop  laptop",
+      "remote-orchestrator  link link-laptop  T3 Code · Laptop  claims environment laptop (the peer's own claim, not verified)",
     ]);
-    // Two live links named the same environment: the person picks one.
-    const ambiguous = yield* Effect.flip(run("grant", "--from", "desk", "remote-orchestrator"));
-    expect(ambiguous.message).toContain("Several links here came from desk");
-    expect(ambiguous.message).toContain("link-desk-2");
+    // --from narrows the list, with the claim labelled and when each session was paired.
+    const narrowed = (yield* TestConsole.logLines).length;
+    yield* run("list", "--from", "desk");
+    const desk = (yield* TestConsole.logLines).slice(narrowed).join("\n");
+    expect(desk).toContain(
+      "Incoming links that claim desk. The claim is the peer's own and is not verified",
+    );
+    expect(desk).toMatch(
+      /link-desk-1  T3 Code · Desk  claims environment desk \(the peer's own claim, not verified\)  paired \d{4}-/,
+    );
+    expect(desk).toContain("link-desk-2");
+    expect(desk.split("Incoming links that claim desk")[1]).not.toContain("link-laptop");
+    expect(desk).not.toContain("Outgoing links");
     yield* run("grant", "--from", "desk", "--link", "link-desk-2", "remote-orchestrator");
     const mismatched = yield* Effect.flip(
       run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
     );
-    expect(mismatched.message).toContain("did not come from laptop");
-    // No link records the environment: the command fails, names the way out and lists the links.
-    const unrecorded = yield* Effect.exit(run("grant", "--from", "old", "remote-orchestrator"));
-    const exitCodes: Array<number> = [];
-    Runtime.defaultTeardown(unrecorded, (code) => exitCodes.push(code));
-    expect(exitCodes).toEqual([1]);
-    const missing = yield* Effect.flip(run("grant", "--from", "old", "remote-orchestrator"));
-    expect(missing.message.split("\n")).toEqual(
-      expect.arrayContaining([
-        "No link on this machine records environment old. Re-pair that machine to record it, or grant with --link <id> from this list:",
-        "link-old  T3 Code · Old  not recorded",
-        "link-laptop  T3 Code · Laptop  laptop",
-      ]),
+    expect(mismatched.message).toContain("does not claim laptop");
+    for (const other of ["link-laptop", "link-desk-2", "link-old"])
+      expect(mismatched.message).not.toContain(other);
+    // A session only named like a link is neither listed nor grantable.
+    for (const named of ["link-named", "link-earlier"]) {
+      const unrecorded = yield* Effect.flip(run("grant", "--link", named, "remote-orchestrator"));
+      expect(unrecorded.message).toContain(`No live link session ${named} here`);
+    }
+    const all = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    const text0 = (yield* TestConsole.logLines).slice(all).join("\n");
+    expect(text0).not.toContain("link-named");
+    expect(text0).not.toContain("Banneret Hub · Earlier PC");
+    expect(text0).toContain("link-old  T3 Code · Old  claims no environment");
+    // This machine's own link to an environment is not a session here, and a grant cannot go on it.
+    const outgoing = yield* Effect.flip(
+      run("grant", "--link", "workstation", "remote-orchestrator"),
     );
-    // A link's name never stands in for the environment it did not record.
-    const byName = yield* Effect.flip(
-      run("grant", "--from", "T3 Code · Old", "remote-orchestrator"),
-    );
-    expect(byName.message).toContain("No link on this machine records environment T3 Code · Old");
+    expect(outgoing.message).toContain("one of this machine's own outgoing links");
+    expect(outgoing.message).not.toContain("Workstation");
     yield* run("grant", "--link", "link-old", "remote-orchestrator");
     yield* run("revoke", "--link", "link-old", "remote-orchestrator");
-    yield* run("revoke", "--from", "laptop", "remote-orchestrator");
+    expect(
+      (yield* Effect.flip(run("revoke", "--from", "laptop", "remote-orchestrator"))).message,
+    ).toContain("--from does not pick a link");
+    yield* run("revoke", "--link", "link-laptop", "remote-orchestrator");
     yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
     const revoked = (yield* TestConsole.logLines).length;
     yield* run("list");
     const after = (yield* TestConsole.logLines).slice(revoked);
     expect(after.slice(0, others.length)).toEqual(others);
     expect(after.join("\n")).not.toContain("remote-orchestrator");
-    expect(after.join("\n")).toContain("link-desk-1  T3 Code · Desk  desk");
+    expect(after.join("\n")).toContain(
+      "link-desk-1  T3 Code · Desk  claims environment desk (the peer's own claim, not verified)",
+    );
+    // The list says which way each link goes. A grant named after an outgoing link grants nothing.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id, title)
+        VALUES ('workstation', 'remote-orchestrator', 'Old grant')`;
+    }).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+      Effect.scoped,
+    );
+    const marked = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    const text = (yield* TestConsole.logLines).slice(marked).join("\n");
+    expect(text).toContain(
+      "remote-orchestrator  link workstation  (one of this machine's own outgoing links, not a session here: grants nothing)  Old grant",
+    );
+    expect(text).toContain("Incoming links: sessions a pairing here issued");
+    expect(text).toContain("Outgoing links: this machine's links to other environments");
+    expect(text).toContain("workstation  Workstation");
     expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe("CrossWorkspaceError");
   }).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
