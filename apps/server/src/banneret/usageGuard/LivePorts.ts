@@ -2,6 +2,7 @@
 // through ProjectService; a chat is moved with T3's provider switch (the `provider.switch` command).
 import {
   CommandId,
+  ProviderInstanceId,
   isProviderAvailable,
   type ModelSelection,
   type ProjectId,
@@ -18,12 +19,16 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { loadScopes } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
+import { isRecipeRunThread } from "../chat/LaneWake.ts";
+import { makeRecipes } from "../chat/Recipes.ts";
 import { isOwnThread } from "./ownership.ts";
+import type { PlanRecipe } from "./switchPlan.ts";
 import type { PortProject, SwitchPorts } from "./switching.ts";
 
 export const makeLivePorts = Effect.gen(function* () {
   const projects = yield* ProjectService;
   const providers = yield* ProviderRegistry;
+  const recipes = yield* makeRecipes;
   const settings = yield* ServerSettingsService;
   const threads = yield* ThreadManagementService;
   const context =
@@ -72,6 +77,7 @@ export const makeLivePorts = Effect.gen(function* () {
           (inWorkspace.has(thread.projectId) || orchestrators.has(thread.id)) &&
           // Only chats this workspace owns move: never one another machine's agent started, one
           // delegated from elsewhere, or one a guest shares.
+          !isRecipeRunThread(thread.id) &&
           isOwnThread(thread),
       );
       const owned = yield* Effect.forEach(
@@ -100,8 +106,45 @@ export const makeLivePorts = Effect.gen(function* () {
     Effect.orElseSucceed(() => []),
   );
 
+  const recipesOf = Effect.fn("UsageGuard.ports.recipes")(
+    function* (workspaceId: string) {
+      const scope = yield* scopeOf(workspaceId);
+      if (!scope?.relayOrigin) return [];
+      const inScope = new Set((yield* projectsOf(workspaceId)).map((project) => project.id));
+      return (yield* recipes.list(scope.relayOrigin)).flatMap((recipe): PlanRecipe[] =>
+        recipe.model_instance && recipe.model && inScope.has(recipe.project_id)
+          ? [
+              {
+                id: recipe.id,
+                title: recipe.name,
+                projectId: recipe.project_id,
+                own: {
+                  instanceId: ProviderInstanceId.make(recipe.model_instance),
+                  model: recipe.model,
+                },
+              },
+            ]
+          : [],
+      );
+    },
+    Effect.orElseSucceed(() => []),
+  );
+
   return {
     projects: projectsOf,
+    recipes: recipesOf,
+    switchRecipe: Effect.fn("UsageGuard.ports.switchRecipe")(
+      function* (input: Parameters<NonNullable<SwitchPorts["switchRecipe"]>>[0]) {
+        const origin = (yield* scopeOf(input.workspaceId))?.relayOrigin;
+        if (
+          !origin ||
+          !(yield* projectsOf(input.workspaceId)).some((project) => project.id === input.projectId)
+        )
+          return false;
+        return yield* recipes.switchModel({ ...input, origin, id: input.recipeId });
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     threads: threadsOf,
     setProjectDefault: (projectId, value, key) =>
       projects

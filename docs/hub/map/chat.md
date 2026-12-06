@@ -250,7 +250,9 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   and conditions to **check with me first**). A recipe is saved on this machine only; the relay learns its handle (kind
   `recipe`, a name, this machine) and the description of the subscription. Only a person saves, changes, deletes or
   decides, verified on the server (`isVerifiedPersonSession`). Editing changes future runs only; deleting retires the
-  handle and runs in progress finish. [apps/server/src/banneret/chat/RecipeRpc.ts]
+  handle and runs in progress finish. The form chooses the project's default model or a model available on this
+  machine. The recipe saves its memory boxes, named skills, project-relative files and optional report destination
+  in the local recipe store. [apps/server/src/banneret/chat/RecipeRpc.ts]
   [apps/web/src/banneret/chat/RecipeForm.tsx]
 - **A recipe run.** A mention (or an ask) in the lane for a recipe handle starts one run: a new chat in the recipe's
   project, on its model (the project's pick when none is set), `approval-required`, sent as the relay's turn (a
@@ -259,7 +261,8 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   approval: `banneret_agent_answer`, `banneret_agent_ask` and the other Banneret write tools included, no call runs
   by an automatic rule, and `personStartedTurn` is false whatever the message id says. The run returns its result as
   data and the Hub posts it once, in the invocation's reply thread, as the recipe's handle (an ask is answered while
-  it is open). [apps/server/src/banneret/chat/RecipeRuns.ts] [apps/server/src/banneret/plugins/approvals.ts]
+  it is open). A run card contains a label the local server resolves to the run chat for a verified owner. The
+  relay and other viewers receive the label. [apps/server/src/banneret/chat/RecipeRuns.ts] [apps/server/src/banneret/plugins/approvals.ts]
 - **OK before each run.** Unless a person turned it off for the recipe, an eligible delivery is claimed and kept as
   **Run <recipe>?** in Needs you, quoting the invocation as what someone wrote, with **Run** and **Skip**. Both are
   person-only and one conditional update each. Nothing starts until Run; Skip refuses the delivery. The start window
@@ -298,10 +301,16 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   is `owner_machine`, Settings says "Limits not active yet". Usage that cannot be read accepts nothing, for a recipe
   with no list too. [apps/server/src/banneret/chat/AutoBudgets.ts]
   [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
-- **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
-  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the guided setup chat, an
-  orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
-  it).
+- A run defaults to This chat and caps its selected memory boxes at the workspace rules before its first turn.
+  It resolves the named skills with the run's access and reads the selected files inside its project. The run
+  receives references as quoted data. An unavailable or unsafe reference keeps the run waiting inside its start window.
+- **Report to** picks no report, the main orchestrator, or a project orchestrator on this machine in the same
+  workspace. A finished run records one local report addressed to that role. The report opens in Work and can be
+  dismissed by a verified person. It neither sends a turn nor changes the run's public result.
+- The usage guard's switch preview includes recipes on the stopped account. Switch and Undo compare the saved
+  model before each change and affect future runs. A recipe that inherits its project model moves with the project.
+- **Not shipped:** Keep for the orchestrator's approval, a kept result in Needs you, guided setup chat, and an
+  orchestrator-drafted description or brief, and the brief on inbox items other than an ask's answer turn.
 
 ### Search
 

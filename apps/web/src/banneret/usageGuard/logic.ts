@@ -161,12 +161,15 @@ export const removeAt = <T>(list: ReadonlyArray<T>, index: number) =>
 /** A line saying what a switch moves, from its preview. */
 export function previewSummary(preview: {
   readonly projects: ReadonlyArray<unknown>;
+  readonly recipes?: ReadonlyArray<unknown>;
   readonly chats: ReadonlyArray<{ readonly when: "now" | "after_turn" }>;
 }) {
   const projects = preview.projects.length;
   const later = preview.chats.filter((chat) => chat.when === "after_turn").length;
   const now = preview.chats.length - later;
   const parts = [`${projects} ${projects === 1 ? "project" : "projects"}`];
+  if (preview.recipes?.length)
+    parts.push(`${preview.recipes.length} ${preview.recipes.length === 1 ? "recipe" : "recipes"}`);
   if (now > 0) parts.push(`${now} ${now === 1 ? "chat" : "chats"} now`);
   if (later > 0) parts.push(`${later} ${later === 1 ? "chat" : "chats"} after its turn`);
   return parts.join(", ");

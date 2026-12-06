@@ -78,6 +78,17 @@ const Marks = Schema.Struct({
 });
 const UndoState = Schema.Literals(["restored", "kept", "failed"]);
 const MovedRecord = Schema.Struct({
+  recipes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        recipeId: Schema.String,
+        projectId: Schema.String,
+        previous: ModelSelection,
+        state: Schema.Literals(["planned", "done", "skipped"]),
+        undo: Schema.optionalKey(Schema.Literals(["restored", "kept"])),
+      }),
+    ),
+  ),
   projects: Schema.Array(
     Schema.Struct({
       projectId: Schema.String,
@@ -445,10 +456,16 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
                   moved: {
                     projects: record.moved.projects.filter((entry) => entry.state === "done")
                       .length,
+                    ...(record.moved.recipes && {
+                      recipes: record.moved.recipes.filter((entry) => entry.state === "done")
+                        .length,
+                    }),
                     chats: record.moved.chats.filter((entry) => entry.state === "switched").length,
                     pendingChats: record.moved.chats.filter((entry) => entry.state === "pending")
                       .length,
-                    skipped: record.moved.chats.filter((entry) => entry.state === "skipped").length,
+                    skipped: [...record.moved.chats, ...(record.moved.recipes ?? [])].filter(
+                      (entry) => entry.state === "skipped",
+                    ).length,
                     failed: [...record.moved.projects, ...record.moved.chats].filter(
                       (entry) => entry.state === "failed" || entry.undo === "failed",
                     ).length,

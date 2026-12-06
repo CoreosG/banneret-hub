@@ -22,10 +22,12 @@ import {
   CommandId,
   MessageId,
   ProjectId,
+  RecipeContext,
   RunId,
   ThreadId,
   type BanneretRecipeRun,
   type ModelSelection,
+  type RecipeRunCard,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - a stable synchronous hash for ids made from a delivery.
 import * as NodeCrypto from "node:crypto";
@@ -46,7 +48,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { runReceipt } from "./AnswerTurn.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
-import { makeRecipes, recipeChecks, type RecipeRow } from "./Recipes.ts";
+import { makeRecipes, recipeChecks, recipeContext, type RecipeRow } from "./Recipes.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const failed = new Set(["failed", "cancelled", "interrupted", "stopped"]);
@@ -56,6 +58,9 @@ export const RECIPE_RUN_MAX_MS = 30 * 60_000;
 const HOUR_MS = 3_600_000;
 const RESULT_MAX = 4000;
 const INVOCATION_MAX = 1000;
+const StoredContext = Schema.fromJsonString(Schema.NullOr(RecipeContext));
+const encodeContext = Schema.encodeSync(StoredContext);
+const decodeContext = Schema.decodeSync(StoredContext);
 
 /** What a run returns as data; the Hub posts `result` unless the run or the recipe keeps it. */
 const RECIPE_RESULT_SCHEMA = {
@@ -67,6 +72,10 @@ const RECIPE_RESULT_SCHEMA = {
       description: "true to keep the result back and ask the owner before anything posts.",
     },
     keepReason: { type: "string", description: "Why it is kept, when keep is true." },
+    report: {
+      type: "string",
+      description: "A short report for the owner's orchestrator, when requested.",
+    },
   },
   required: ["result", "keep"],
   additionalProperties: false,
@@ -76,6 +85,7 @@ const decodeResult = Schema.decodeUnknownOption(
     result: Schema.String,
     keep: Schema.Boolean,
     keepReason: Schema.optionalKey(Schema.String),
+    report: Schema.optionalKey(Schema.String),
   }),
 );
 
@@ -113,6 +123,15 @@ const recipeRunId = (origin: string, delivery: string) =>
     .update(origin + "/" + delivery)
     .digest("hex")
     .slice(0, 32);
+// The relay sees a label, never a local chat id. The owner resolves it through the recipe RPC.
+const runLabel = (row: RunRow) =>
+  row.name +
+  " · " +
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(["recipe-card", row.origin, row.delivery]))
+    .digest("hex")
+    .slice(0, 12);
+
 const recipeThreadId = (origin: string, delivery: string) =>
   ThreadId.make(RECIPE_THREAD_PREFIX + recipeRunId(origin, delivery));
 
@@ -129,6 +148,18 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     reason TEXT, draft TEXT, updated INTEGER NOT NULL,
     PRIMARY KEY (origin, delivery)
   )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_run_context (
+    origin TEXT NOT NULL, delivery TEXT NOT NULL, configuration TEXT NOT NULL,
+    PRIMARY KEY (origin, delivery)
+  )`.pipe(Effect.orDie);
+  const configuration = (row: RunRow) =>
+    sql<{ configuration: string }>`SELECT configuration
+    FROM banneret_recipe_run_context WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
+      Effect.orDie,
+      Effect.map(([value]) =>
+        value === undefined ? undefined : decodeContext(value.configuration),
+      ),
+    );
   const get = (origin: string, delivery: string) =>
     sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND delivery = ${delivery}`.pipe(
       Effect.orDie,
@@ -141,11 +172,39 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     );
   return {
     get,
+    configuration,
+    snapshot: Effect.fn("RecipeRuns.snapshot")(function* (
+      row: RunRow,
+      context: RecipeContext | undefined,
+    ) {
+      yield* sql`INSERT OR IGNORE INTO banneret_recipe_run_context (origin, delivery, configuration)
+        VALUES (${row.origin}, ${row.delivery}, ${encodeContext(context ?? null)})`.pipe(
+        Effect.orDie,
+      );
+      return (yield* configuration(row)) ?? undefined;
+    }),
     list: (origin: string, recipe?: string) =>
       (recipe === undefined
         ? sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} ORDER BY created DESC LIMIT 200`
         : sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND recipe = ${recipe} ORDER BY created DESC LIMIT 200`
       ).pipe(Effect.orDie),
+    forCard: Effect.fn("RecipeRuns.forCard")(function* (origin: string, card: RecipeRunCard) {
+      const { match, conversationId } = card;
+      if (match.kind === "ask") {
+        const [row] = yield* sql<RunRow>`SELECT * FROM banneret_recipe_runs
+          WHERE origin = ${origin} AND conversation = ${conversationId} AND ask = ${match.askId}
+            AND state = 'posted' AND thread IS NOT NULL ORDER BY created DESC LIMIT 1`.pipe(
+          Effect.orDie,
+        );
+        return row;
+      }
+      if (!/ · [a-f0-9]{12}$/.test(match.label)) return undefined;
+      const rows = yield* sql<RunRow>`SELECT * FROM banneret_recipe_runs
+        WHERE origin = ${origin} AND conversation = ${conversationId} AND handle = ${match.handleId}
+          AND state = 'posted' AND thread IS NOT NULL`.pipe(Effect.orDie);
+      const found = rows.filter((row) => runLabel(row) === match.label);
+      return found.length === 1 ? found[0] : undefined;
+    }),
     /** Runs that hold a slot of their recipe: a chat is running or being stopped. */
     active: (origin: string, recipe: string) =>
       count(sql<{ n: number }>`SELECT COUNT(*) AS n FROM banneret_recipe_runs
@@ -257,7 +316,7 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
     card: {
       title: "Recipe run",
       tone: "ok",
-      fields: [{ label: "Run", value: row.name + " · " + row.delivery.slice(-6) }],
+      fields: [{ label: "Run", value: runLabel(row) }],
       links: [],
     },
   });
@@ -370,6 +429,19 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   projectRelay: (projectId: ProjectId) => Effect.Effect<string | null | undefined, PE>,
   /** The model this machine picked when it accepted an ask by rule, if it picked one. */
   chosenFor: (origin: string, askId: string) => Effect.Effect<ModelSelection | undefined>,
+  contextPorts?: {
+    readonly load: (input: {
+      relay: RelayEnrolment;
+      thread: ThreadId;
+      project: ProjectId;
+      context: RecipeContext | undefined;
+    }) => Effect.Effect<unknown, unknown>;
+    readonly report: (input: {
+      row: RunRow;
+      target: NonNullable<RecipeContext["reportTo"]>;
+      text: string;
+    }) => Effect.Effect<void, unknown>;
+  },
 ) {
   const store = yield* makeRecipeRunStore;
   const recipes = yield* makeRecipes;
@@ -380,7 +452,12 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   >();
 
   /** One run's first turn: the recipe's words as the brief, the lane's words as quoted data. */
-  const firstTurn = (d: ChatDelivery, recipe: RecipeRow) => {
+  const firstTurn = (
+    d: ChatDelivery,
+    recipe: RecipeRow,
+    context: RecipeContext | undefined,
+    references: unknown,
+  ) => {
     const conditions = recipeChecks(recipe);
     const brief =
       recipe.instructions +
@@ -388,7 +465,16 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       (conditions === ""
         ? ""
         : "\nHold the result back too when any of these applies: " + conditions);
-    return laneDeliveryText(d, brief, laneNonce(), "recipe");
+    return laneDeliveryText(
+      d,
+      brief +
+        (context?.reportTo
+          ? "\nInclude a short private report covering finished results, blockers, decisions, or effects on other projects. Put it in report, separate from the result for this lane."
+          : ""),
+      laneNonce(),
+      "recipe",
+      references,
+    );
   };
 
   const canStart = Effect.fn("RecipeRuns.canStart")(function* (recipe: RecipeRow, now: number) {
@@ -443,13 +529,18 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       });
     // The relay's turn, never the person's: the same message id mark as a lane wake.
     const key = laneWakeKey(relay.origin, row.handle, row.delivery);
+    const context = yield* store.snapshot(row, recipeContext(recipe));
+    const references =
+      contextPorts && !(yield* threads.hasReceipt(CommandId.make(key)))
+        ? yield* contextPorts.load({ relay, thread: threadId, project, context })
+        : undefined;
     const sent = yield* threads.sendToThread({
       threadId,
       projectId: project,
       commandId: CommandId.make(key),
       messageId: MessageId.make(key),
       modelSelection,
-      text: firstTurn(d, recipe),
+      text: firstTurn(d, recipe, context, references),
       attachments: [],
       mode: "queue",
       outputSchema: RECIPE_RESULT_SCHEMA,
@@ -573,12 +664,22 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
     return outcome === "started" ? ("consume" as const) : ("wait" as const);
   });
 
+  const reportFinished = Effect.fn("RecipeRuns.reportFinished")(function* (
+    row: RunRow,
+    text: string,
+  ) {
+    if (!contextPorts) return;
+    const context = yield* store.configuration(row);
+    if (context?.reportTo) yield* contextPorts.report({ row, target: context.reportTo, text });
+  });
+
   /** Stops a run for good: its chat stopped, then the ask ends and a line says why. */
   const stopped = Effect.fn("RecipeRuns.stopped")(function* (
     relay: RelayEnrolment,
     row: RunRow,
     now: number,
   ) {
+    yield* reportFinished(row, "The recipe run took too long and was stopped.");
     yield* endAsk(relay, row, "timed_out");
     yield* postLine(relay, row, row.name + "'s run took too long and was stopped.").pipe(
       Effect.ignore,
@@ -627,6 +728,10 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       return;
     }
     const output = run?.output && Option.getOrUndefined(decodeResult(run.output.value));
+    yield* reportFinished(
+      row,
+      output?.report?.trim() || output?.result?.trim() || "The recipe run ended without a result.",
+    );
     if (!output || failed.has(run?.status ?? "failed")) {
       if (yield* store.move(row, ["running"], "failed", now, { reason: "no_result" })) {
         yield* endAsk(relay, row, "no_result");

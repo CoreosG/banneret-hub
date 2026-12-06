@@ -37,6 +37,13 @@ type ByWindow<T> = Readonly<Record<string, T>>;
 
 /** What a switch moved, so Undo restores exactly that and nothing else. Each move is written down. */
 export interface Moved {
+  readonly recipes?: ReadonlyArray<{
+    readonly recipeId: string;
+    readonly projectId: string;
+    readonly previous: ModelSelection;
+    readonly state: "planned" | "done" | "skipped";
+    readonly undo?: "restored" | "kept";
+  }>;
   readonly projects: ReadonlyArray<{
     readonly projectId: string;
     /** The project's own default before; null when it inherited the machine's. */

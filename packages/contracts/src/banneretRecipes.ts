@@ -5,6 +5,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { MemoryBoxes } from "./banneretThreadSettings.ts";
 
 export const BANNERET_RECIPE_WS_METHODS = {
   list: "server.banneretRecipes",
@@ -33,7 +34,7 @@ export const RECIPE_CHECK_PRESETS = [
 
 export const RecipeName = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,31}$/));
 
-/** Output rules, all optional. Reporting to an orchestrator is not part of this version. */
+/** Output rules, all optional. */
 export const RecipeOutputRules = Schema.Struct({
   /** `now` posts the result as soon as the run ends; `keep` keeps every result for the owner's approval. */
   posting: Schema.Literals(["now", "keep"]),
@@ -43,11 +44,30 @@ export const RecipeOutputRules = Schema.Struct({
 });
 export type RecipeOutputRules = typeof RecipeOutputRules.Type;
 
+const RecipeReportTarget = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("main") }),
+  Schema.Struct({ kind: Schema.Literal("project"), projectId: Schema.String }),
+]);
+export const RecipeContext = Schema.Struct({
+  memoryBoxes: MemoryBoxes.check(Schema.isUnique()),
+  skills: Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/))).check(
+    Schema.isUnique(),
+    Schema.isMaxLength(8),
+  ),
+  files: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300))).check(
+    Schema.isUnique(),
+    Schema.isMaxLength(8),
+  ),
+  reportTo: Schema.optionalKey(RecipeReportTarget),
+});
+export type RecipeContext = typeof RecipeContext.Type;
+
 const RecipeFields = {
   name: RecipeName,
   projectId: Schema.String,
   /** The model the run uses; the project's pick on this machine when absent. */
   model: Schema.optionalKey(Schema.Struct({ instanceId: Schema.String, model: Schema.String })),
+  context: Schema.optionalKey(RecipeContext),
   instructions: Schema.String.check(
     Schema.isMinLength(1),
     Schema.isMaxLength(RECIPE_INSTRUCTIONS_MAX),
@@ -122,9 +142,19 @@ export const BanneretRecipeRun = Schema.Struct({
 });
 export type BanneretRecipeRun = typeof BanneretRecipeRun.Type;
 
+const RecipeRunCard = Schema.Struct({
+  conversationId: Schema.String,
+  match: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("run"), handleId: Schema.String, label: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal("ask"), askId: Schema.String }),
+  ]),
+});
+export type RecipeRunCard = typeof RecipeRunCard.Type;
+
 export const BanneretRecipeRunsInput = Schema.Struct({
   relayOrigin: Schema.String,
   recipeId: Schema.optionalKey(Schema.String),
+  card: Schema.optionalKey(RecipeRunCard),
 });
 export type BanneretRecipeRunsInput = typeof BanneretRecipeRunsInput.Type;
 

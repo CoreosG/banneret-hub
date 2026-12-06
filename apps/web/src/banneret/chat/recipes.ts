@@ -6,6 +6,7 @@ import {
   type BanneretRecipe,
   type BanneretRecipeRun,
   type BanneretRecipeSaveInput,
+  type RecipeRunCard,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 
@@ -88,6 +89,17 @@ export async function recipeRuns(
   });
   if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not read the runs."));
   return reply.value;
+}
+
+export async function recipeRunForCard(
+  { environmentId, relayOrigin }: RelayTarget,
+  card: RecipeRunCard,
+) {
+  const reply = await runAtomCommand(appAtomRegistry, runsCommand, {
+    environmentId,
+    input: { relayOrigin, card },
+  });
+  return reply._tag === "Success" ? reply.value[0] : undefined;
 }
 
 /** The owner decides: post or discard a kept result, or Run or Skip a run that waits for the OK. */
