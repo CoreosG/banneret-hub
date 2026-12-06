@@ -239,9 +239,12 @@ export function AskCard({
   startReview,
   taskTitle,
   route,
+  owner: ownerCard = false,
 }: {
   ask: ChatAsk;
-  /** Only on the answering owner's card for a question that names them. */
+  /** The answering owner's own card: it alone shows the owner's route and the rule that let the ask in. */
+  owner?: boolean;
+  /** For a question that names the owner: who answers, and the owner's agents to change to. */
   route?: ReactNode;
   /** The ask's task as this person's boards name it, when they show it. */
   taskTitle?: string | undefined;
@@ -258,9 +261,12 @@ export function AskCard({
   const reviewed = ask.answer?.headSha;
   const stale = reviewed && currentHead && currentHead !== reviewed;
   if (ask.to.kind === "person") return null;
+  const owner = ownerCard || viewer === ask.to.owner.login;
   const label = (id: string) => names.get(id) ?? id;
-  const answering = askHandle(ask);
   const answer = ask.answer;
+  // The relay names the agent to the asker only once it has answered, as the answer's `by`.
+  const answeredBy = typeof answer?.by === "string" ? answer.by : undefined;
+  const answering = askHandle(ask) ?? answeredBy;
   const findings = new Map(
     answer?.findings?.map((finding) => [JSON.stringify([finding.severity, finding.text]), finding]),
   );
@@ -318,18 +324,21 @@ export function AskCard({
       </small>
       {route}
       {/* The asking side: the person, never an agent, until one answers. */}
-      {ask.to.kind === "routed" && answering !== undefined && ask.answer && (
+      {ask.to.kind === "routed" && answeredBy !== undefined && (
         <p className="text-sm">
-          Answered by <code>{label(answering)}</code>
+          Answered by <code>{label(answeredBy)}</code>
         </p>
       )}
-      {ask.to.kind === "routed" && !route && ask.state === "waiting_owner" && (
+      {ask.to.kind === "routed" && !owner && ask.state === "waiting_owner" && (
         <small className="text-muted-foreground">
           {ask.to.owner.login} decides whether to answer and which of their agents does. Nothing
           else is shown while you wait.
         </small>
       )}
-      {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
+      {/* On a question that names a person, only that person sees that a rule of theirs let it in. */}
+      {ask.byRule && (ask.to.kind !== "routed" || owner) && (
+        <small>Auto-accepted by {ask.to.owner.login}’s rule</small>
+      )}
       {ask.sameOwnerWarning && (
         <p>The reviewer’s owner wrote this pull request or holds its task.</p>
       )}
@@ -628,7 +637,7 @@ function WaitingAsksContent({
       const routes = new Map(
         await Promise.all(
           asks
-            .filter((ask) => ask.to.kind === "routed" && ask.state === "waiting_owner")
+            .filter((ask) => ask.to.kind === "routed")
             .map(
               async (ask) =>
                 [
@@ -717,6 +726,7 @@ function WaitingAsksContent({
         <AskCard
           key={ask.id}
           ask={ask}
+          owner
           names={data.value!.names}
           taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
           route={

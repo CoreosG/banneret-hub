@@ -275,7 +275,9 @@ function setup(options: { issues?: boolean; localRepo?: boolean; server?: Linked
     finish: vi.spyOn(leaseRpc, "finish"),
     withdraw: vi.spyOn(leaseRpc, "withdraw"),
     // Nothing was chosen before: the dialog opens on Send to my orchestrator.
-    takeChoice: vi.spyOn(leaseRpc, "takeChoice").mockResolvedValue({ ok: true, value: null }),
+    takeChoice: vi
+      .spyOn(leaseRpc, "takeChoice")
+      .mockResolvedValue({ ok: true, value: { person: true, last: null } }),
   };
   const emit = (event: BanneretFeedState) =>
     act(() => {
@@ -607,7 +609,7 @@ describe("Take choices", () => {
 
   it("opens on the choice used last and says so", async () => {
     const { emit, rpc } = await openDialog();
-    rpc.takeChoice.mockResolvedValue(ok({ kind: "claim_only" }));
+    rpc.takeChoice.mockResolvedValue(ok({ person: true, last: { kind: "claim_only" } }));
     await using _task = await openTask(card());
     await emit(feed([card()]));
     await userEvent.click(button("Take on desk"));
@@ -682,6 +684,76 @@ describe("Take choices", () => {
         machine: LOCAL,
       },
     });
+  });
+
+  it("reads the last choice from the selected machine, and again when another is picked", async () => {
+    const { emit, rpc } = setup({ server: { me: ME, hasRepo: true } });
+    rpc.check.mockResolvedValue(ok(leaseStatus()));
+    // Each machine keeps its own last choice.
+    rpc.takeChoice.mockImplementation(async ({ environmentId }) =>
+      ok({ person: true, last: environmentId === SERVER ? { kind: "claim_only" } : null }),
+    );
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take…"));
+    await expect.element(page.getByRole("radio", { name: "desk" })).toBeChecked();
+    expect(rpc.takeChoice).toHaveBeenCalledWith(expect.objectContaining({ environmentId: LOCAL }));
+    await expect
+      .element(page.getByRole("radio", { name: /Send to my orchestrator/ }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByText("Last used")).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("radio", { name: "dev-server" }));
+    await vi.waitFor(() =>
+      expect(rpc.takeChoice).toHaveBeenCalledWith(
+        expect.objectContaining({ environmentId: SERVER }),
+      ),
+    );
+    await expect
+      .element(page.getByRole("radio", { name: /Just claim it/ }))
+      .toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByText("Last used")).toBeVisible();
+  });
+
+  it("offers no choices to a session that is not the person's, and takes with none", async () => {
+    const { emit, rpc } = await openDialog();
+    rpc.takeChoice.mockResolvedValue(ok({ person: false, last: null }));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    const dialog = page.getByTestId("lease-confirm-dialog");
+    await expect.element(dialog).toBeVisible();
+    await expect
+      .element(dialog.getByRole("radiogroup", { name: "What to do with the task" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Take on desk", exact: true }));
+    expect(rpc.take).toHaveBeenCalledWith(RELAY, expect.anything(), "desk", undefined);
+  });
+
+  it("is a radio group: the arrow keys move the choice and the focus, and one radio is tabbable", async () => {
+    const { emit } = await openDialog();
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    const send = page.getByRole("radio", { name: /Send to my orchestrator/ });
+    const start = page.getByRole("radio", { name: /Start working here/ });
+    const claim = page.getByRole("radio", { name: /Just claim it/ });
+    await expect.element(send).toHaveAttribute("aria-checked", "true");
+    await expect.element(send).toHaveAttribute("tabindex", "0");
+    await expect.element(start).toHaveAttribute("tabindex", "-1");
+    await expect.element(claim).toHaveAttribute("tabindex", "-1");
+    send.element().focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(start).toHaveAttribute("aria-checked", "true");
+    expect(document.activeElement).toBe(start.element());
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(claim).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(send).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(claim).toHaveAttribute("aria-checked", "true");
+    expect(document.activeElement).toBe(claim.element());
+    await expect.element(claim).toHaveAttribute("tabindex", "0");
+    await expect.element(send).toHaveAttribute("tabindex", "-1");
   });
 
   it("says what each choice left behind, including why nothing was sent", async () => {

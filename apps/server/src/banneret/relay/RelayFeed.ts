@@ -2402,20 +2402,30 @@ export const rpcHandlers = {
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.task(input.relayOrigin, input.taskId)),
 };
 
-/** A hand-off's choice of where the task goes is the person's: another kind of session is refused. */
+/** Whether an action is the person's own to take: where a hand-off goes, and deciding or routing an ask. */
+const personOnlyAction = (action: ChannelAction) =>
+  (action.kind === "acceptHandoff" && action.choice !== undefined) ||
+  action.kind === "askDecision" ||
+  action.kind === "askChoose" ||
+  action.kind === "askAddAgent";
+
+/**
+ * Where a hand-off goes, and approving an ask, changing its route or adding its agent to the channel, are
+ * the person's: another kind of session is refused before anything is forwarded under their enrolment.
+ */
 export const sessionRpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: (input: {
     relayOrigin: string;
     action: ChannelAction;
   }): Effect.Effect<ChannelResult> =>
-    input.action.kind === "acceptHandoff" && input.action.choice !== undefined
+    personOnlyAction(input.action)
       ? Effect.flatMap(isPerson, (person): Effect.Effect<ChannelResult> =>
           person
             ? rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input)
             : Effect.succeed({
                 ok: false as const,
                 code: "person_required",
-                message: "Only the person at the app can choose where a task goes.",
+                message: "Only the person at the app can do this.",
               }),
         )
       : rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input),

@@ -837,7 +837,9 @@ describe("Enterprise board", () => {
       return {
         check: vi.spyOn(leaseRpc, "check"),
         take: vi.spyOn(leaseRpc, "take"),
-        takeChoice: vi.spyOn(leaseRpc, "takeChoice").mockResolvedValue({ ok: true, value: null }),
+        takeChoice: vi
+          .spyOn(leaseRpc, "takeChoice")
+          .mockResolvedValue({ ok: true, value: { person: true, last: null } }),
       };
     }
 
@@ -1093,7 +1095,9 @@ function sourceChecks(stack: DisposableStack) {
   openLeaseConfirm(null);
   openReleaseDialog(null);
   stack.use(vi.spyOn(leaseRpc, "check")).mockResolvedValue({ ok: true, value: sourceStatus });
-  stack.use(vi.spyOn(leaseRpc, "takeChoice")).mockResolvedValue({ ok: true, value: null });
+  stack
+    .use(vi.spyOn(leaseRpc, "takeChoice"))
+    .mockResolvedValue({ ok: true, value: { person: true, last: null } });
   vi.mocked(useServerConfigs).mockReturnValue(
     new Map([
       [LOCAL, { environment: { capabilities: { issues: false } } }],

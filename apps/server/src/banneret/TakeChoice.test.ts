@@ -208,7 +208,10 @@ const world = (options: WorldOptions = {}) => {
     }),
   );
   const take = LeaseService.rpcHandlers[TASK_LEASE_WS_METHODS.take];
-  const lastChoice = LeaseService.rpcHandlers[TASK_LEASE_WS_METHODS.takeChoice];
+  const lastChoice = (payload: { readonly relayOrigin: string }) =>
+    LeaseService.rpcHandlers[TASK_LEASE_WS_METHODS.takeChoice](payload).pipe(
+      Effect.map((answer) => answer.last),
+    );
   const setUp = Effect.gen(function* () {
     yield* Workspaces.put({
       workspaces: [
@@ -267,6 +270,12 @@ const world = (options: WorldOptions = {}) => {
     rootsMade,
     take,
     sessionTake,
+    sessionLastChoice: (subject: string) =>
+      LeaseService.sessionHandlers(
+        { sessionId: "s1" } as never,
+        {} as never,
+        Effect.succeed(subject === "desktop-bootstrap"),
+      )[TASK_LEASE_WS_METHODS.takeChoice],
     lastChoice,
     input,
   };
@@ -538,6 +547,24 @@ it.effect("only the person's own session can choose where a task goes", () => {
   );
 });
 
+it.effect("only the person's own session is offered the choices and the last one used", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* w.take(w.input(claim));
+      expect(yield* w.sessionLastChoice("desktop-bootstrap")({ relayOrigin })).toEqual({
+        person: true,
+        last: claim,
+      });
+      for (const subject of ["cli-issued-session", "mcp-client", "peer-link:full-access"])
+        expect(yield* w.sessionLastChoice(subject)({ relayOrigin })).toEqual({
+          person: false,
+          last: null,
+        });
+    }),
+  );
+});
+
 it.effect("the person's own session takes with a choice", () => {
   const w = world();
   return w.run(
@@ -574,6 +601,43 @@ it.effect("a hand-off's choice is refused for a session that is not the person's
   }).pipe(
     Effect.provideService(RelayFeed.BanneretRelayFeed, RelayFeed.BanneretRelayFeed.defaultValue()),
   ),
+);
+
+it.effect(
+  "approving an ask, changing its route and adding its agent are refused for a session that is not the person's",
+  () =>
+    Effect.gen(function* () {
+      const actions = [
+        { kind: "askDecision" as const, id: "a1", decision: { allow: "once" as const } },
+        {
+          kind: "askDecision" as const,
+          id: "a1",
+          decision: { decline: true as const, reason: "no" },
+        },
+        { kind: "askChoose" as const, id: "a1", handle: "h_1" },
+        { kind: "askAddAgent" as const, id: "a1", handle: "h_1" },
+      ];
+      for (const action of actions) {
+        const refused = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+          BANNERET_RELAY_FEED_WS_METHODS.chat
+        ]({ relayOrigin, action });
+        expect(refused).toMatchObject({ ok: false, code: "person_required" });
+        const reached = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(true))[
+          BANNERET_RELAY_FEED_WS_METHODS.chat
+        ]({ relayOrigin, action });
+        expect(reached).not.toMatchObject({ code: "person_required" });
+      }
+      // Reading the proposed route changes nothing, so it stays open to any session.
+      const read = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+        BANNERET_RELAY_FEED_WS_METHODS.chat
+      ]({ relayOrigin, action: { kind: "askRoute", id: "a1" } });
+      expect(read).not.toMatchObject({ code: "person_required" });
+    }).pipe(
+      Effect.provideService(
+        RelayFeed.BanneretRelayFeed,
+        RelayFeed.BanneretRelayFeed.defaultValue(),
+      ),
+    ),
 );
 
 it.effect("start here refuses a link to a folder, and a folder another workspace holds", () => {

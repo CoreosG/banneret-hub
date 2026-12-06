@@ -763,17 +763,101 @@ it("shows the asker the person while the ask waits, and only the answering handl
   }
   await using answered = await render(
     <AskCard
+      // What the relay sends the asker: the person, no handle on the target, the answering handle in the answer.
       ask={{
         ...base,
         state: "answered",
-        to: { kind: "routed", owner, handle: "h_ans" },
         answer: { by: "h_ans", text: "upload.ts" },
       }}
       names={new Map([["h_ans", "agent-2@person-b"]])}
     />,
   );
   await expect.element(answered.getByText("agent-2@person-b")).toBeVisible();
+  expect(answered.container.textContent).toMatch(/Answered by\s*agent-2@person-b/);
   expect(answered.container.textContent).not.toMatch(/decides whether to answer/);
+});
+
+it("never tells the asker that a rule let a question through, only the person it names", async () => {
+  const asker = { id: "p_a", login: "person-a" };
+  const owner = { id: "p_b", login: "person-b" };
+  const ruled: ChatAsk = {
+    id: "a_ruled",
+    to: { kind: "routed", owner },
+    choices: [],
+    state: "open",
+    kind: "question",
+    question: "Which file holds the retry code?",
+    depth: 1,
+    byRule: true,
+    receipts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-02T00:00:00Z",
+    onBehalfOf: asker,
+    from: { handle: "h_from", owner: asker },
+  };
+  await using asked = await render(<AskCard ask={ruled} viewer="person-a" />);
+  await expect.element(asked.getByText("person-b", { exact: true })).toBeVisible();
+  expect(asked.container.textContent).not.toMatch(/Auto-accepted/);
+  await using owned = await render(<AskCard ask={ruled} viewer="person-b" />);
+  await expect.element(owned.getByText("Auto-accepted by person-b’s rule")).toBeVisible();
+});
+
+it("shows the owner's route on a question a rule let through as a draft", async () => {
+  const asker = { id: "p_a", login: "person-a" };
+  const owner = { id: "p_b", login: "person-b" };
+  const drafted: ChatAsk = {
+    id: "a_draft",
+    to: { kind: "routed", owner, handle: "h_main" },
+    choices: [],
+    state: "draft",
+    kind: "question",
+    question: "Which file holds the retry code?",
+    depth: 1,
+    byRule: true,
+    receipts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-02T00:00:00Z",
+    onBehalfOf: asker,
+    from: { handle: "h_from", owner: asker },
+  };
+  const item = { kind: "question", id: "n1", count: 1, owner: asker } as never;
+  const target = { environmentId: EnvironmentId.make("local"), relayOrigin: "https://relay.test" };
+  const routed: unknown[] = [];
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
+    switch (action.kind) {
+      case "ownerAsks":
+        return { items: action.state === "draft" ? [drafted] : [], nextCursor: null };
+      case "askRoute":
+        routed.push(action.id);
+        return {
+          current: { handle: "h_main", label: "person-b/main", why: "main", needsAdding: false },
+          changeable: false,
+          candidates: [],
+        };
+      case "dmSettings":
+        return {
+          agentsReadMyDms: false,
+          agentWakeDefault: "everyone",
+          agentsPaused: false,
+          preferencesEditable: true,
+          agentAsks: {
+            default: "approve",
+            effectiveAnswerMode: { mode: "read_only", source: "owner" },
+            auto: [],
+            maxTokens: 1000,
+            maxSeconds: 60,
+          },
+        };
+      case "handles":
+        return { items: [], nextCursor: null };
+      default:
+        return { items: [], nextCursor: null };
+    }
+  });
+  await using needs = await render(<WaitingAsks item={item} target={target} />);
+  await expect.element(needs.getByText("person-b/main")).toBeVisible();
+  expect(routed).toEqual(["a_draft"]);
+  await expect.element(needs.getByText("Auto-accepted by person-b’s rule")).toBeVisible();
 });
 
 forEachViewport("The owner's ask route and agent picker", async (at) => {

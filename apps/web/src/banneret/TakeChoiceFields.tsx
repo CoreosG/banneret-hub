@@ -3,7 +3,7 @@
 // picker above, so a chat is only ever started on the machine that takes the task.
 import type { EnvironmentId, ModelSelection, ProjectId, ServerSettings } from "@t3tools/contracts";
 import { FlagIcon, PlayIcon, SendIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type KeyboardEvent, useId, useState } from "react";
 
 import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 import { useEnvironmentSettings } from "../hooks/useSettings";
@@ -96,6 +96,31 @@ export function TakeChoiceFields(props: {
     .toSorted((a, b) => a.title.localeCompare(b.title));
   const kinds = TAKE_KINDS.filter((kind) => kind !== "send_to_orchestrator" || props.sendOffered);
   const { place } = draft;
+  // One radio is in the tab order, the selected one; the arrow keys move the choice and the focus together.
+  const tabbable = kinds.includes(draft.kind) ? draft.kind : kinds[0];
+  const onRadioKey = (event: KeyboardEvent<HTMLButtonElement>, from: TakeKind) => {
+    const step =
+      event.key === "ArrowDown" || event.key === "ArrowRight"
+        ? 1
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? -1
+          : null;
+    const next =
+      event.key === "Home"
+        ? kinds[0]
+        : event.key === "End"
+          ? kinds.at(-1)
+          : step === null
+            ? undefined
+            : kinds[(kinds.indexOf(from) + step + kinds.length) % kinds.length];
+    if (next === undefined) return;
+    event.preventDefault();
+    props.onChange({ ...draft, kind: next });
+    event.currentTarget
+      .closest('[role="radiogroup"]')
+      ?.querySelector<HTMLButtonElement>(`[data-take-radio="${next}"]`)
+      ?.focus();
+  };
   const where =
     place.kind === "project"
       ? (projects.find((project) => project.id === place.projectId)?.title ?? "the chosen project")
@@ -117,7 +142,10 @@ export function TakeChoiceFields(props: {
                 type="button"
                 role="radio"
                 aria-checked={on}
+                data-take-radio={kind}
+                tabIndex={kind === tabbable ? 0 : -1}
                 onClick={() => props.onChange({ ...draft, kind })}
+                onKeyDown={(event) => onRadioKey(event, kind)}
                 className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
               >
                 <span

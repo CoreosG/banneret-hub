@@ -466,13 +466,23 @@ function LeaseConfirmDialog() {
     useEnrolmentView(machine.environmentId, target.relay.relayOrigin)?.workspaceId ?? null;
   const orchestrators = useFeature(machine.environmentId, workspaceId, "orchestrators");
 
-  // The choice the dialog opens on is the last one used in this workspace on this device, which the server keeps.
-  const last = useChatRead(async () => {
-    const answer = await leaseRpc.takeChoice(target.relay);
-    return answer.ok ? answer.value : null;
-  }, relayKey(target.relay));
+  // The choice the dialog opens on is the last one used in this workspace on the selected machine, which
+  // that machine keeps; picking another machine reads that machine's own. A session that is not the
+  // person's own is told so, and is offered no choices.
+  const last = useChatRead(
+    async () => {
+      const answer = await leaseRpc.takeChoice({
+        ...target.relay,
+        environmentId: machine.environmentId,
+      });
+      return answer.ok ? answer.value : null;
+    },
+    `${machine.environmentId}\u0000${relayKey(target.relay)}`,
+  );
+  const person = last.value?.person !== false;
+  const lastChoice = last.value?.last ?? null;
   const [picked, setPicked] = useState<TakeDraft | null>(null);
-  const choice = picked ?? draftFrom(last.value ?? null, orchestrators);
+  const choice = picked ?? draftFrom(lastChoice, orchestrators);
   const justClaim = choice.kind === "claim_only";
   const feed = useEnvironmentFeed(target.relay);
   const sandboxRequired = !!feed.pool && ["take", "takeover"].includes(target.operation);
@@ -498,19 +508,19 @@ function LeaseConfirmDialog() {
   const words = CONFIRM_WORDS[target.operation];
   const draft = target.project?.selection.draftRepository;
   const showChoices =
-    !sandboxRequired && !draft && (target.operation === "take" || !!target.handoffId);
+    person && !sandboxRequired && !draft && (target.operation === "take" || !!target.handoffId);
   const triggerId = target.triggerId;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (takeoverOff || sandboxRequired) return;
     if (target.handoffId) {
-      const sent = toChoice(choice, machine.environmentId);
-      if (sent === null || (sent.kind === "send_to_orchestrator" && !orchestrators)) return;
+      const sent = showChoices ? toChoice(choice, machine.environmentId) : undefined;
+      if (sent === null || (sent?.kind === "send_to_orchestrator" && !orchestrators)) return;
       setSending(true);
       try {
         await chatRpc.run(
           { ...target.relay, environmentId: machine.environmentId },
-          { kind: "acceptHandoff", id: target.handoffId, choice: sent },
+          { kind: "acceptHandoff", id: target.handoffId, ...(sent && { choice: sent }) },
         );
         chooseLeaseMachine(target.relay.relayOrigin, machine.ref, machine.environmentId);
         openLeaseConfirm(null);
@@ -529,7 +539,7 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      !draft && target.operation === "take" && toChoice(choice, machine.environmentId)
+      showChoices && target.operation === "take" && toChoice(choice, machine.environmentId)
         ? { taskId: target.taskId, choice: toChoice(choice, machine.environmentId)! }
         : undefined,
       target.operation === "take" || target.operation === "finish"
@@ -615,7 +625,7 @@ function LeaseConfirmDialog() {
             <TakeChoiceFields
               draft={choice}
               onChange={setPicked}
-              last={last.value?.kind ?? null}
+              last={lastChoice?.kind ?? null}
               sendOffered={orchestrators}
               environmentId={machine.environmentId}
               machineLabel={machine.label}

@@ -108,11 +108,11 @@ export const leaseRpc = {
       }),
     ),
 
-  /** The choice this person made last in this workspace on this device: what the Take dialog opens on. */
+  /** The choice this person made last in this workspace on this machine, and whether the session is theirs. */
   takeChoice: ({
     environmentId,
     relayOrigin,
-  }: RelayTarget): Promise<LeaseCall<TakeChoice | null>> =>
+  }: RelayTarget): Promise<LeaseCall<{ person: boolean; last: TakeChoice | null }>> =>
     call(
       runAtomCommand(appAtomRegistry, takeChoiceCommand, { environmentId, input: { relayOrigin } }),
     ),

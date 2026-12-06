@@ -297,8 +297,10 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
 - **Where the work goes.** Take asks, in one dialog with three choices: **Send to my orchestrator** (the task and last
   release note go to the person's orchestrator on the chosen machine), **Start working here** (a project of that machine
   or a new folder, with a model; a new chat opens with the hand-off note, the branch and the context, and its first
-  turn starts) and **Just claim it**. The dialog opens on the choice used last in this workspace on this device, tagged
-  "Last used", which the server keeps; with none, on Send when the workspace offers an orchestrator. The card says what
+  turn starts) and **Just claim it**. The dialog opens on the choice used last in this workspace on the selected machine,
+  tagged "Last used", which that machine keeps and which is read again when another machine is picked; with none, on Send
+  when the workspace offers an orchestrator. The choices are the person's: another kind of session is shown none, and
+  the server refuses a choice from it. The card says what
   happened, or why nothing did (no orchestrator, no model, no folder). Continue on a hand-off takes the same dialog, with
   its note on top [apps/web/src/banneret/takeChoice.logic.ts], [apps/server/src/banneret/lease/LeaseService.ts:781-809].
   The claim also stays in place when Orchestrators is off for the workspace.

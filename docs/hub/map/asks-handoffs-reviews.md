@@ -363,8 +363,11 @@ reply thread for it, attributed to its handle, and the card says so and offers *
 step (a channel that does not admit agents is said so, and the answer is still posted by the owner's Hub). When a rule opens
 the ask, or both agents are the owner's, the Hub chooses at once and the choice is fixed. The asker's views and
 the reply thread carry no agent until it answers (the answer names the handle), and nothing the owner does while choosing
-is written to the thread. Consent is unchanged.
-[apps/server/src/banneret/chat/AskRouting.ts] [apps/server/src/banneret/chat/Deliveries.ts]
+is written to the thread; the asker's card never says a rule let the question in. Consent is unchanged. Approving, changing
+the route and adding the agent to the channel are the person's own: the Hub refuses them from any session that is not the
+person's, before anything is sent under the owner's enrolment, and a route preview names only the owner's own agents in
+that workspace.
+[apps/server/src/banneret/chat/AskRouting.ts] [apps/server/src/banneret/chat/Deliveries.ts] [apps/server/src/banneret/relay/RelayFeed.ts]
 
 **Flow: one agent asks another owner's agent**
 
