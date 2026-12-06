@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
@@ -30,11 +30,15 @@ const orchestrate = (threadId: string) =>
       },
     },
   });
-afterEach(() => useOrchestrators.setState({ byRelay: {} }));
+/** Forgets the orchestrator designations when the test ends. */
+const designated = (threadId: string): Disposable => {
+  orchestrate(threadId);
+  return { [Symbol.dispose]: () => useOrchestrators.setState({ byRelay: {} }) };
+};
 
 it("shows the card of the workspace that owns the thread, not the one the window shows", async () => {
   using _storage = keepBrowserStorage();
-  orchestrate("orch");
+  using _designated = designated("orch");
   owner.value = COMPANY;
   await using screen = await render(<UsageSwitchCards thread={thread} />);
   // The company workspace's card is waiting for an OK; Personal's is a report. Only the owner's shows.
@@ -46,7 +50,7 @@ it("shows the card of the workspace that owns the thread, not the one the window
 
 it("shows the owner's report in Personal's thread, and nothing while no workspace owns it", async () => {
   using _storage = keepBrowserStorage();
-  orchestrate("orch");
+  using _designated = designated("orch");
   owner.value = "personal";
   {
     await using screen = await render(<UsageSwitchCards thread={thread} />);
@@ -64,7 +68,7 @@ it("shows the owner's report in Personal's thread, and nothing while no workspac
 
 it("shows no card in a thread that is not an orchestrator", async () => {
   using _storage = keepBrowserStorage();
-  orchestrate("another");
+  using _designated = designated("another");
   owner.value = COMPANY;
   await using screen = await render(<UsageSwitchCards thread={thread} />);
   await expect.element(screen.getByRole("region")).not.toBeInTheDocument();
