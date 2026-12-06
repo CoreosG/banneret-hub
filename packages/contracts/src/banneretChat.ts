@@ -258,8 +258,11 @@ export const AgentAskPolicy = Schema.Struct({
   auto: Schema.Array(AgentAskRule),
   maxTokens: PositiveInt,
   maxSeconds: PositiveInt,
-  /** `relay` until the owner's machine takes the decision (a usage guard, a recipe's list or a daily cap). */
-  autoDecision: AutoDecision,
+  /**
+   * `relay` until the owner's machine takes the decision (a usage guard, a recipe's list or a daily cap). The relay
+   * always sends it; the Hub reads a missing one as `relay`, so a relay that predates the field still decodes.
+   */
+  autoDecision: Schema.optionalKey(AutoDecision),
 });
 export type AgentAskPolicy = typeof AgentAskPolicy.Type;
 
