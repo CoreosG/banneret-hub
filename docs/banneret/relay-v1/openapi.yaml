@@ -4071,11 +4071,10 @@ components:
       required: [limits, sizes, contention, workspaces, running]
       properties:
         control: {$ref: '#/components/schemas/PoolControlModes'}
-        mappedOwners:
-          description: People with a host-local mapped account. Only the relay sees this list. It contains no account names.
-          type: array
-          uniqueItems: true
-          items: {$ref: '#/components/schemas/Id'}
+        mappedAccountCount:
+          description: Count of eligible host-local account mappings. It contains no account or person identity.
+          type: integer
+          minimum: 0
         limits: {$ref: '#/components/schemas/PoolHostLimits'}
         sizes: { $ref: "#/components/schemas/PoolSizeCeilings" }
         contention: {$ref: '#/components/schemas/HostContention'}

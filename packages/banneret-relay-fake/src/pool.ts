@@ -237,12 +237,15 @@ export function createPool(
     const mode = request.control ?? "inside";
     if (!report.policy.control?.includes(mode)) return false;
     if (report.facts.control === undefined) return mode === "inside";
-    const hasAccount =
-      report.facts.workspaces.some(
-        (seat) =>
-          seat.personId === owner && (seat.state === "active" || seat.state === "ready_to_join"),
-      ) || report.facts.mappedOwners?.includes(owner);
-    return hasAccount || report.policy.limits.noSeatBookings === "on";
+    const hasAccount = report.facts.workspaces.some(
+      (seat) =>
+        seat.personId === owner && (seat.state === "active" || seat.state === "ready_to_join"),
+    );
+    return (
+      hasAccount ||
+      report.policy.limits.noSeatBookings === "on" ||
+      (report.facts.mappedAccountCount ?? 0) > 0
+    );
   };
   const owned = (owner: string, id: string) => {
     const b = bookings.get(id);
@@ -330,13 +333,13 @@ export function createPool(
       if (
         !config.sandbox_control &&
         (facts.control !== undefined ||
-          facts.mappedOwners !== undefined ||
+          facts.mappedAccountCount !== undefined ||
           facts.limits.noSeatBookings !== undefined)
       )
         fail("malformed", "Control facts require the sandbox_control Pool flag.");
       if (
         facts.control === undefined &&
-        (facts.mappedOwners !== undefined || facts.limits.noSeatBookings === "on")
+        (facts.mappedAccountCount !== undefined || facts.limits.noSeatBookings === "on")
       )
         fail("malformed", "Control facts require the host's supported modes.");
       refresh();

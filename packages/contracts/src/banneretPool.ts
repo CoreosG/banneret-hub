@@ -267,7 +267,7 @@ export type PoolSandboxRequest = {
 
 export type PoolHostFacts = {
   readonly control?: readonly PoolControlMode[];
-  readonly mappedOwners?: readonly string[];
+  readonly mappedAccountCount?: number;
   readonly limits: PoolHostLimits;
   readonly sizes: PoolConfig["sandboxes"]["sizes"];
   readonly contention: HostContention;
