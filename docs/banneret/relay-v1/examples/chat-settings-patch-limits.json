@@ -1,7 +1,6 @@
 {
   "agentAskPolicyEdit": {
     "kind": "limits",
-    "maxTokens": 100000,
-    "usageWindowBelowPercent": null
+    "maxTokens": 100000
   }
 }

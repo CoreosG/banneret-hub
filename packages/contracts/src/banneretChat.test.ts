@@ -88,7 +88,7 @@ it("carries a scoped policy edit across the Hub RPC as JSON", () => {
   const codec = Schema.toCodecJson(ChatAction);
   const action = {
     kind: "setDmSettings",
-    settings: { agentAskPolicyEdit: { kind: "limits", usageWindowBelowPercent: null } },
+    settings: { agentAskPolicyEdit: { kind: "autoDecision", value: "owner_machine" } },
   } as const;
   const wire = JSON.stringify(Schema.encodeSync(codec)(action));
   expect(Schema.decodeUnknownSync(codec)(JSON.parse(wire))).toEqual(action);

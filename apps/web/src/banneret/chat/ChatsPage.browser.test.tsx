@@ -937,7 +937,13 @@ forEachViewport("agents in company chat in Settings", async (at) => {
     agentWakeDefault: "owner",
     agentsPaused: false,
     preferencesEditable: true,
-    agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+    agentAsks: {
+      default: "approve",
+      auto: [],
+      maxTokens: 200000,
+      maxSeconds: 900,
+      autoDecision: "relay",
+    },
   };
   await mountHub(resources, {
     flags: [

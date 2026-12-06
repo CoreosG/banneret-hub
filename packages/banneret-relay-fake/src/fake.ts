@@ -3323,26 +3323,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     auto: [],
     maxTokens: 200000,
     maxSeconds: 900,
+    autoDecision: "relay",
   };
   const policies = new Map<string, AgentAskPolicy>();
   const policyFor = (id: string) => policies.get(id) ?? policyDefault;
-  const usageAllows = (
-    policy: AgentAskPolicy,
-    machineId: string | undefined,
-    provider?: string,
-  ) => {
-    const limit = policy.usageWindowBelowPercent;
-    if (limit === undefined) return true;
-    if (!machineId) return false;
-    const machine = machines.get(machineId);
-    if (!machine?.lastHeardAt || Date.now() - machine.lastHeardAt > NOT_HEARD_FROM_MS) return false;
-    const windows = machine.usage.filter(
-      (w) =>
-        (!provider || w.provider === provider) &&
-        (!w.resetsAt || Date.parse(w.resetsAt) > Date.now()),
-    );
-    return windows.length > 0 && windows.every((w) => w.usedPercent < limit);
-  };
   const paused = new Set<string>();
   let companyPaused = false;
   // Someone the relay does not know counts as outside.
@@ -3387,7 +3371,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
    * What a reader may see of a routed ask: the owner's choice stays with the owner until the agent answers, and
    * its answer names the agent.
    */
-  const askView = (ask: ChatAsk, personId: string): ChatAsk => {
+  const askView = (full: ChatAsk, personId: string): ChatAsk => {
+    // The rule match is the answering owner's own: nobody else reads it.
+    const ask: ChatAsk =
+      full.ruleMatch && askOwner(full) !== personId
+        ? (({ ruleMatch: _match, ...rest }) => rest)(full)
+        : full;
     if (ask.to.kind !== "routed" || ask.to.owner.id === personId) return ask;
     const { handle: _handle, conversationId: _home, ...to } = ask.to;
     // A rule's mark waits with the owner's Hub too, until the ask opens.
@@ -4098,6 +4087,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     line = true,
   ) {
     const ask = { ...message.ask!, ...patch };
+    // `ruleMatch` ends when the ask moves: a rule opened it, or the owner's click decided.
+    if (!ask.ruleMatch || ask.state !== "waiting_owner") delete ask.ruleMatch;
     if (ask.kind === "review" && ask.state === "answered") ask.answerMessageId = message.id;
     const channel = channels.get(message.conversationId)!;
     if (!activeAsk(ask)) {
@@ -5920,12 +5911,22 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   owner: personRef(person),
                 },
               );
-            const marked =
-              a.byRule === true &&
-              !!asker &&
-              autoRuleMatches(asker, a.onBehalfOf.id, a.from.handle, a.kind, person.id);
+            const stillMatches =
+              !!asker && autoRuleMatches(asker, a.onBehalfOf.id, a.from.handle, a.kind, person.id);
+            // The owner's machine accepts by rule: the relay checks the setting, the mark and the rule again.
+            if (
+              choice.byRule &&
+              (own || policy.autoDecision !== "owner_machine" || !a.ruleMatch || !stillMatches)
+            )
+              throw new RelayError(
+                "auto_accept_scope",
+                "Automatic acceptance requires a current rule, the setting that lets your machine decide, and a question that matched it. You can still accept manually.",
+                { account: account(person), owner: personRef(person) },
+              );
+            // With the relay deciding, the creation-time hint is read again now.
             const byRule =
-              marked && usageAllows(policy, picked.view.machine.id, picked.view.provider);
+              choice.byRule === true ||
+              (a.byRule === true && policy.autoDecision === "relay" && stillMatches);
             const next = changeAsk(
               m,
               {
@@ -5934,8 +5935,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                   ? {
                       state: "open" as const,
                       mode: "answer" as const,
+                      ...(byRule && { byRule: true, reason: "auto_accepted" }),
                     }
-                  : // The rule is gone or its usage window is closed: the owner's pick and click decide.
+                  : // The rule is gone: the owner's pick and click decide.
                     a.byRule
                     ? { byRule: false }
                     : {}),
@@ -5959,6 +5961,50 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           if (target && action === "decision") {
             if (a.state !== "waiting_owner") throw closed();
             const decision = parseJson(body, "ChatDecision", true) as ChatDecision;
+            if ("byRule" in decision) {
+              // The owner's machine accepts a `ruleMatch` ask. Everything is read again here, not trusted.
+              if (!target.handle)
+                throw new RelayError("malformed", "Choose the agent that answers first.");
+              if (companyPaused || paused.has(person.id))
+                throw new RelayError("agent_ask_paused", "The target is paused.", {
+                  account: account(person),
+                  asHandle: target.handle,
+                  owner: personRef(person),
+                });
+              const policy = policyFor(person.id);
+              const asker = people.get(a.from.owner.id);
+              if (
+                policy.default === "off" ||
+                policy.autoDecision !== "owner_machine" ||
+                !a.ruleMatch ||
+                !asker ||
+                !autoRuleMatches(asker, a.onBehalfOf.id, a.from.handle, a.kind, person.id)
+              )
+                throw new RelayError(
+                  "auto_accept_scope",
+                  "Automatic acceptance requires a current rule, the setting that lets your machine decide, and a question that matched it. You can still accept manually.",
+                  { account: account(person), owner: personRef(person) },
+                );
+              const c = channels.get(m.conversationId)!,
+                root = messages.get(m.threadRootId ?? "");
+              const next = changeAsk(
+                m,
+                { state: "open", mode: "answer", byRule: true, reason: "auto_accepted" },
+                undefined,
+                false,
+              );
+              if (root)
+                systemMessage(
+                  c,
+                  a.taskRef,
+                  "ask_auto_accepted",
+                  "Auto-accepted by " + person.login + "'s rule.",
+                  root,
+                  undefined,
+                  { actor: personRef(person), askId: a.id, byRule: true },
+                );
+              return send("ChatAsk", next);
+            }
             if ("decline" in decision) scanSecrets(decision.reason);
             if ("decline" in decision)
               return send(
@@ -6274,7 +6320,6 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 policy.default === "off" ||
                 paused.has(person.id) ||
                 companyPaused ||
-                !usageAllows(policy, input.machineId) ||
                 !policy.auto.some(
                   (r) =>
                     "person" in r.from &&
@@ -6284,7 +6329,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ) {
                 throw new RelayError(
                   "auto_accept_scope",
-                  "Automatic acceptance requires a current rule naming the giver, an eligible machine, available usage and unpaused agents. You can still accept manually.",
+                  "Automatic acceptance requires a current rule naming the giver, an eligible machine and unpaused agents. You can still accept manually.",
                   { account: account(person), owner: personRef(person) },
                 );
               }
@@ -6812,6 +6857,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             );
           let auto = false;
           let routedAuto = false;
+          let ruleMatch = false;
           let ownAsk = false;
           let round: number | undefined;
           if (target || routed) {
@@ -6915,14 +6961,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             pairWrites.set(pairKey, [...recent, Date.now()]);
             agentHops.set(root!.id, hops + 1);
             // A routed ask waits for its owner's Hub to choose the agent, which then applies any rule.
-            auto =
-              !!target &&
+            const matched =
+              (!!target || routed) &&
               !sameOwner &&
-              autoRuleMatches(person, origin.id, h.id, kind, to.id) &&
-              usageAllows(policy, target.machine.id, target.provider);
+              autoRuleMatches(person, origin.id, h.id, kind, to.id);
+            // With the owner's machine deciding, a match only marks the ask, which waits for that machine.
+            ruleMatch = matched && policy.autoDecision === "owner_machine";
+            auto = matched && !!target && policy.autoDecision === "relay";
             // A rule that opens a routed ask is marked now. It takes effect when the owner's Hub chooses the agent.
-            routedAuto =
-              routed && !sameOwner && autoRuleMatches(person, origin.id, h.id, kind, to.id);
+            routedAuto = matched && routed && policy.autoDecision === "relay";
           } else if (outside(person.id) && to.id !== person.id) {
             // An outsider's agent asks only whom its owner could DM, within the ask limits.
             if (!dmAllowed(person, new Set([person.id, to.id])))
@@ -6981,6 +7028,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               : routedAuto
                 ? { reason: "auto_accepted", byRule: true as const }
                 : {}),
+            ...(ruleMatch && { ruleMatch: true as const }),
             ...(ask.context !== undefined && { context: ask.context }),
             ...(ask.doneWhen && { doneWhen: ask.doneWhen }),
             ...(ask.pr && { pr: { ...ask.pr, headSha: ask.pr.headSha.toLowerCase() } }),
@@ -7204,12 +7252,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 "malformed",
                 "This relay does not support changing answer permissions.",
               );
-            const { kind: _kind, usageWindowBelowPercent, ...limits } = edit;
-            const updated = { ...policy, ...limits };
-            if (usageWindowBelowPercent === null) delete updated.usageWindowBelowPercent;
-            else if (usageWindowBelowPercent !== undefined)
-              updated.usageWindowBelowPercent = usageWindowBelowPercent;
-            policies.set(person.id, updated);
+            const { kind: _kind, ...limits } = edit;
+            policies.set(person.id, { ...policy, ...limits });
+          } else if (edit?.kind === "autoDecision") {
+            policies.set(person.id, { ...policy, autoDecision: edit.value });
           } else if (edit?.kind === "rule") {
             const { rule } = edit;
             const source = sourceOf(rule);

@@ -136,14 +136,17 @@ Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/
 | `default`                  | `approve`, `off`                                                              | `approve` (each ask from another owner waits for a click) |
 | `auto`                     | rules `{from: person \| agent \| role, kinds: question \| review \| handoff}` | empty                                                     |
 | `maxTokens` / `maxSeconds` | per answer turn                                                               | 200,000 / 900                                             |
-| `usageWindowBelowPercent`  | optional                                                                      | unset                                                     |
+| `autoDecision`             | `relay`, `owner_machine`                                                      | `relay` (a matching rule opens the ask at once)           |
 | `agentsPaused`             | on / off                                                                      | off                                                       |
 
 - A question rule may name a person, an agent or a role. Review and hand-off rules may name only a person. A rule
   never names an outside collaborator or a role for outside collaborators (`auto_accept_scope`).
   [relay enrolment/chat_asks.go:41-57] [relay chat/handles.go:61-114] [relay chat/asks.go:582-604]
-- `off` and pause come before every rule. A usage threshold that cannot be read falls back to a click.
-  [relay chat/asks.go:587-589] [relay-v1/README.md:1577]
+- `off` and pause come before every rule. The relay reads no usage for an ask. With `autoDecision: owner_machine` a
+  matching ask waits, marked `ruleMatch` for the owner only, and the owner's machine accepts it by rule with a signed
+  request (`byRule` on `decision`, or on `target` for a routed ask); the relay checks the setting, the mark, the rule,
+  `off`, pause and the chain again, and any failure leaves the ask for a click (`auto_accept_scope`).
+  [relay-v1/README.md, "Per-person ask policy"]
 - A company admin can pause relay-delivered wakes for everyone (`PUT /chat/agents/pause`). [relay chat/asks.go:189-202]
 - The Hub shows these in Settings → Chat (ask settings) and on the cards. [apps/web/src/banneret/chat/AskSettings.tsx]
 
@@ -408,9 +411,9 @@ that workspace.
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.
 - Several ask limits have no configuration key. →
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
-- Planned, not built: the single usage threshold goes. A recipe gets an ordered list of provider accounts, each with its
-  own limit, for auto-accepted runs, with overrides for a requester and a daily cap. The owner's machine decides, so
-  the relay holds no account → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part K.
+- The single usage threshold is gone from the relay contract (`autoDecision` and `ruleMatch` replace it). Planned, not
+  built in the Hub: a recipe gets an ordered list of provider accounts, each with its own limit, for auto-accepted
+  runs, with overrides for a requester and a daily cap. The owner's machine decides, so the relay holds no account → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part K.
 
 ## Decisions
 

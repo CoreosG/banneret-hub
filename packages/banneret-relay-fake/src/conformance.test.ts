@@ -5327,7 +5327,13 @@ describe("chat access and role administration", () => {
     const handle = "h_" + randomText(6);
     await call(creator, "PUT", chat + "me/settings", {
       agentWakeDefault: "owner",
-      agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+      agentAsks: {
+        default: "approve",
+        auto: [],
+        maxTokens: 200000,
+        maxSeconds: 900,
+        autoDecision: "relay",
+      },
       agentsPaused: false,
       agentsReadMyDms: false,
     });
@@ -5435,12 +5441,16 @@ describe("chat contract", () => {
         agentAsks: { auto: [{ from, kinds: ["question"] }] },
       });
       await edit(first, { kind: "rule", add: false, rule });
-      await edit(first, { kind: "limits", usageWindowBelowPercent: 0 });
+      await edit(first, { kind: "autoDecision", value: "owner_machine" });
+      expect(await read(second)).toMatchObject({ agentAsks: { autoDecision: "owner_machine" } });
       const saved = await patch(second, {
         agentsReadMyDms: true,
-        agentAskPolicyEdit: { kind: "limits", usageWindowBelowPercent: null },
+        agentAskPolicyEdit: { kind: "autoDecision", value: "relay" },
       });
-      expect(saved).toMatchObject({ agentsReadMyDms: true, agentAsks: { auto: [] } });
+      expect(saved).toMatchObject({
+        agentsReadMyDms: true,
+        agentAsks: { auto: [], autoDecision: "relay" },
+      });
       expect(saved).not.toHaveProperty("agentAsks.usageWindowBelowPercent");
       expectError(
         await call(second, "PATCH", settingsPath, {
@@ -6146,6 +6156,155 @@ describe("chat contract", () => {
     expect(none.body).not.toHaveProperty("decidedBy");
   });
 
+  describe("autoDecision: the owner's machine accepts a rule match", () => {
+    const setDecision = async (t: AskThread, value: "relay" | "owner_machine") =>
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "autoDecision", value },
+          })
+        ).status,
+      ).toBe(200);
+    const byRule = (t: AskThread, ask: AskRow) =>
+      call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { byRule: true });
+
+    it("defaults to the relay deciding, and stores the choice in the policy", async () => {
+      const t = await sharedAskThread();
+      expect((await call(t.answerer, "GET", t.chat + "me/settings")).body).toMatchObject({
+        agentAsks: { autoDecision: "relay" },
+      });
+      await setDecision(t, "owner_machine");
+      expect((await call(t.answerer, "GET", t.chat + "me/settings")).body).toMatchObject({
+        agentAsks: { autoDecision: "owner_machine" },
+      });
+      expectError(
+        await call(t.answerer, "PATCH", t.chat + "me/settings", {
+          agentAskPolicyEdit: { kind: "autoDecision", value: "somebody_else" },
+        }),
+        400,
+        "malformed",
+      );
+    });
+
+    it("keeps a matching ask waiting, marked for the owner only, until their machine accepts it by rule", async () => {
+      const t = await sharedAskThread();
+      await allowFrom(t);
+      await setDecision(t, "owner_machine");
+      const ask = await postAsk(t, { question: "Which file?", key: "rule-match" });
+      // Stored waiting, with no usage read and no decision made: the owner's machine decides.
+      expect(ask).toMatchObject({ state: "waiting_owner" });
+      expect(ask).not.toHaveProperty("byRule");
+      expect(ask).not.toHaveProperty("ruleMatch");
+      const owned = (await call(t.answerer, "GET", t.chat + "asks?role=answerer")).body as {
+        items: AskRow[];
+      };
+      expect(owned.items.find((a) => a.id === ask.id)).toMatchObject({
+        state: "waiting_owner",
+        ruleMatch: true,
+      });
+      expect(await waking(t, t.answerer)).toEqual([]);
+      const accepted = await byRule(t, ask);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+      expectSchema("ChatAsk", accepted.body);
+      expect(accepted.body).toMatchObject({
+        state: "open",
+        mode: "answer",
+        byRule: true,
+        reason: "auto_accepted",
+      });
+      expect(accepted.body).not.toHaveProperty("ruleMatch");
+      expect(accepted.body).not.toHaveProperty("decidedBy");
+      expect(await threadText(t)).toContain("Auto-accepted by " + t.to.owner.login + "'s rule.");
+      expect(await waking(t, t.answerer)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ reason: "ask" })]),
+      );
+      // It has moved: a second request finds nothing waiting.
+      expectError(await byRule(t, ask), 409, "ask_closed");
+    });
+
+    it("checks the setting, the mark, the rule and the owner's state again, and keeps the ask waiting on any failure", async () => {
+      const t = await sharedAskThread();
+      // No rule: nothing matched, so there is no mark to accept.
+      await setDecision(t, "owner_machine");
+      const plain = await postAsk(t, { question: "One?", key: "plain" });
+      expectError(await byRule(t, plain), 403, "auto_accept_scope");
+      expect(
+        (
+          (await call(t.answerer, "GET", t.chat + "asks?role=answerer")).body as { items: AskRow[] }
+        ).items.find((a) => a.id === plain.id),
+      ).toMatchObject({ state: "waiting_owner" });
+      await allowFrom(t);
+      await setDecision(t, "owner_machine");
+      const kept = async (key: string) => {
+        const ask = await postAsk(t, { question: key + "?", key });
+        expect(ask).toMatchObject({ state: "waiting_owner" });
+        return ask;
+      };
+      // Each stage frees its place: three open asks per pair is the limit.
+      const release = (ask: AskRow) => call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel");
+      await release(plain);
+      const stillWaiting = async (ask: AskRow) =>
+        expect(
+          (
+            (await call(t.answerer, "GET", t.chat + "asks?role=answerer")).body as {
+              items: AskRow[];
+            }
+          ).items.find((a) => a.id === ask.id),
+        ).toMatchObject({ state: "waiting_owner" });
+      // The setting went back to the relay.
+      const one = await kept("setting");
+      await setDecision(t, "relay");
+      expectError(await byRule(t, one), 403, "auto_accept_scope");
+      await stillWaiting(one);
+      await release(one);
+      // The rule is gone.
+      await setDecision(t, "owner_machine");
+      const two = await kept("rule");
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: {
+              kind: "rule",
+              add: false,
+              rule: { from: { agent: t.from.id }, kinds: ["question"] },
+            },
+          })
+        ).status,
+      ).toBe(200);
+      expectError(await byRule(t, two), 403, "auto_accept_scope");
+      await stillWaiting(two);
+      await release(two);
+      // The owner's asks went off, or the owner is paused.
+      await allowFrom(t);
+      await setDecision(t, "owner_machine");
+      const three = await kept("paused");
+      expect(
+        (
+          await call(t.answerer, "PUT", t.chat + "me/settings", {
+            ...((await call(t.answerer, "GET", t.chat + "me/settings")).body as object),
+            agentsPaused: true,
+          })
+        ).status,
+      ).toBe(200);
+      expectError(await byRule(t, three), 403, "agent_ask_paused");
+      await stillWaiting(three);
+      // Only the answering owner's machine accepts; the asker's cannot.
+      expectError(
+        await call(t.asker, "POST", t.chat + "asks/" + three.id + "/decision", { byRule: true }),
+        403,
+        "forbidden",
+      );
+    });
+
+    it("keeps the relay deciding by default: a matching ask opens at once, with no usage read", async () => {
+      const t = await sharedAskThread();
+      await allowFrom(t);
+      const ask = await postAsk(t, { question: "Now?", key: "relay-decides" });
+      expect(ask).toMatchObject({ state: "open", byRule: true, reason: "auto_accepted" });
+      expect(ask).not.toHaveProperty("ruleMatch");
+    });
+  });
+
   it("ends an ask as not_delivered as soon as its delivery is refused", async () => {
     const t = await sharedAskThread();
     const ask = await postAsk(t);
@@ -6666,6 +6825,57 @@ describe("chat contract", () => {
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
       expect(reply.body).toMatchObject({ state: "answered", answer: { text: "src/main.ts" } });
+    });
+
+    it("with the owner's machine deciding, a routed ask is marked and opens when that machine chooses the agent by rule", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const rule = { from: { person: t.from.owner }, kinds: ["question"] };
+      const settings = (mode: string) =>
+        call(t.answerer, "PATCH", t.chat + "me/settings", {
+          agentAskPolicyEdit:
+            mode === "rule"
+              ? { kind: "rule", add: true, rule }
+              : { kind: "autoDecision", value: mode },
+        });
+      expect((await settings("rule")).status).toBe(200);
+      expect((await settings("owner_machine")).status).toBe(200);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect(ask).toMatchObject({ state: "waiting_owner" });
+      expect(ask).not.toHaveProperty("ruleMatch");
+      expect(ask).not.toHaveProperty("byRule");
+      const mine = (await call(t.answerer, "GET", t.chat + "asks?role=answerer")).body as {
+        items: AskRow[];
+      };
+      expect(mine.items.find((a) => a.id === ask.id)).toMatchObject({ ruleMatch: true });
+      // A pick alone decides nothing: the ask still waits, still marked.
+      const picked = await target(t, ask, t.to.id);
+      expect(picked.body).toMatchObject({ state: "waiting_owner", to: { handle: t.to.id } });
+      const rulePick = await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/target", {
+        handle: t.to.id,
+        byRule: true,
+      });
+      expect(rulePick.status, JSON.stringify(rulePick.body)).toBe(200);
+      expect(rulePick.body).toMatchObject({
+        state: "open",
+        byRule: true,
+        reason: "auto_accepted",
+        to: { handle: t.to.id },
+      });
+      expect(rulePick.body).not.toHaveProperty("ruleMatch");
+      // With the relay deciding, the owner's machine cannot claim the rule.
+      expect((await settings("relay")).status).toBe(200);
+      const next = (
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, { question: "Another?" }))
+      ).body as AskRow;
+      expectError(
+        await call(t.answerer, "POST", t.chat + "asks/" + next.id + "/target", {
+          handle: t.to.id,
+          byRule: true,
+        }),
+        403,
+        "auto_accept_scope",
+      );
     });
 
     it("reads consent again when the agent is chosen: a rule that is gone no longer opens the ask", async () => {
@@ -8553,7 +8763,13 @@ describe("chat contract", () => {
       expect((await read()).status).toBe(404);
       for (const enabled of [true, false]) {
         await call(owner, "PUT", path + "me/settings", {
-          agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+          agentAsks: {
+            default: "approve",
+            auto: [],
+            maxTokens: 200000,
+            maxSeconds: 900,
+            autoDecision: "relay",
+          },
           agentsPaused: false,
           agentsReadMyDms: enabled,
           agentWakeDefault: "everyone",

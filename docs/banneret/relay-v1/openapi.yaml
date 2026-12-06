@@ -5091,6 +5091,7 @@ components:
       - auto
       - maxTokens
       - maxSeconds
+      - autoDecision
       properties:
         answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
         default:
@@ -5108,10 +5109,17 @@ components:
         maxSeconds:
           type: integer
           minimum: 1
-        usageWindowBelowPercent:
-          type: integer
-          minimum: 0
-          maximum: 100
+        autoDecision:
+          $ref: '#/components/schemas/AutoDecision'
+    AutoDecision:
+      type: string
+      enum:
+      - relay
+      - owner_machine
+      description: >-
+        Who accepts an ask that matches an auto rule. `relay` (the default): the relay opens it at once. `owner_machine`:
+        the relay stores it waiting for the owner, marked `ruleMatch`, and the owner's machine accepts it by rule with
+        a signed request.
     ChatDecision:
       oneOf:
       - type: object
@@ -5143,6 +5151,18 @@ components:
           reason:
             type: string
             minLength: 1
+      - type: object
+        additionalProperties: false
+        required:
+        - byRule
+        properties:
+          byRule:
+            const: true
+            description: >-
+              The owner's machine accepts a `ruleMatch` ask by rule. The relay checks again that the owner's
+              `autoDecision` is `owner_machine`, that a rule still matches, that the owner's asks are not off, that
+              nobody is paused and that no outside collaborator started the chain. Otherwise 403 `auto_accept_scope`
+              and the ask keeps waiting for a click.
     ChatAskTarget:
       type: object
       additionalProperties: false
@@ -5156,6 +5176,11 @@ components:
           description: >-
             Compare and set. With true the call applies only while the ask has no agent; when one is set it answers 200
             with the ask unchanged. Several Hubs of one owner can propose a route and the first wins.
+        byRule:
+          const: true
+          description: >-
+            The owner's machine accepts a `ruleMatch` ask by rule while it chooses the agent. The same checks as
+            `ChatDecision.byRule`; 403 `auto_accept_scope` when any fails, and the ask keeps waiting.
     ChatConfirm:
       oneOf:
       - type: object
@@ -5457,6 +5482,11 @@ components:
         byRule:
           description: True when an auto-accept rule of the answerer's owner (`to.owner`) opened this ask.
           type: boolean
+        ruleMatch:
+          description: >-
+            With `autoDecision: owner_machine`, an auto rule matched when the ask was made, and the ask waits for
+            the owner's machine to accept it by rule. On the answering owner's views only; it ends when the ask moves.
+          const: true
         reason:
           type: string
         answer:
@@ -6239,11 +6269,12 @@ components:
           answerMode: { $ref: '#/components/schemas/ChatAnswerMode' }
           maxTokens: { type: integer, minimum: 1 }
           maxSeconds: { type: integer, minimum: 1 }
-          usageWindowBelowPercent:
-            type: [integer, 'null']
-            minimum: 0
-            maximum: 100
-            description: Null clears the threshold. Omission preserves it.
+      - type: object
+        additionalProperties: false
+        required: [kind, value]
+        properties:
+          kind: { const: autoDecision }
+          value: { $ref: '#/components/schemas/AutoDecision' }
       - type: object
         additionalProperties: false
         required: [kind, add, rule]
