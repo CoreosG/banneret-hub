@@ -42,7 +42,11 @@ import { ToastProvider, toastManager } from "../components/ui/toast";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { makeThreadFixture } from "../test-fixtures";
 import { useScratchOwners } from "./scratchOwnership";
-import { repairCommand, scratchOwnersRepairRpc } from "./ScratchOwnersRepair";
+import {
+  repairCommand,
+  scratchOwnersRepairRpc,
+  useScratchOwnersRepair,
+} from "./ScratchOwnersRepair";
 import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 import { WorkspacesHost } from "./WorkspacesHost";
 import { useWorkspaceThreadRoute } from "./useWorkspaceThreadRoute";
@@ -467,6 +471,7 @@ describe("WorkspaceSwitcher", () => {
     useScratchOwners.setState({ unreadable: { [LOCAL]: true } });
     stack.defer(() => useScratchOwners.setState({ unreadable: {} }));
     stack.use(vi.spyOn(repairCommand, "permissionAtom")).mockImplementation(() => Atom.make(true));
+    stack.defer(() => useScratchOwnersRepair.setState({ open: false, busy: false, rows: [] }));
     const preview = {
       state: "preview",
       kept: 2,
@@ -489,15 +494,17 @@ describe("WorkspaceSwitcher", () => {
     await userEvent.click(page.getByRole("menuitem", { name: /could not be read .* Repair…/ }));
     const dialog = page.getByRole("alertdialog");
     await expect
-      .element(dialog)
-      .toHaveTextContent(
-        "2 owners recovered from the file; 1 unreadable entry dropped. The file is backed up next to itself first. Every other No project thread goes to Personal.",
-      );
+      .element(
+        dialog.getByText(
+          "2 owners recovered from the file; 1 unreadable entry dropped. The file is backed up next to itself first. Every other No project thread goes to Personal.",
+        ),
+      )
+      .toBeVisible();
     expect(call.mock.calls).toEqual([[LOCAL, undefined]]);
     await userEvent.click(dialog.getByRole("button", { name: "Repair" }));
     await expect
-      .element(dialog)
-      .toHaveTextContent("The old file is at /userdata/banneret/old.bak.");
+      .element(dialog.getByText(/The old file is at \/userdata\/banneret\/old\.bak\./))
+      .toBeVisible();
     expect(call.mock.calls).toEqual([
       [LOCAL, undefined],
       [LOCAL, "f1"],

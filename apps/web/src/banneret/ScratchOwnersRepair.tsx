@@ -36,7 +36,11 @@ type Row = {
   readonly result?: ScratchOwnersRepairResult;
   readonly message?: string;
 };
-const useRepair = create<{ open: boolean; busy: boolean; rows: ReadonlyArray<Row> }>(() => ({
+export const useScratchOwnersRepair = create<{
+  open: boolean;
+  busy: boolean;
+  rows: ReadonlyArray<Row>;
+}>(() => ({
   open: false,
   busy: false,
   rows: [],
@@ -63,7 +67,7 @@ async function call(environmentId: EnvironmentId, confirm?: string): Promise<Row
 }
 
 async function run(rows: ReadonlyArray<Row>, apply: boolean) {
-  useRepair.setState({ open: true, busy: true, rows });
+  useScratchOwnersRepair.setState({ open: true, busy: true, rows });
   const next = await Promise.all(
     rows.map((row) =>
       apply && row.result?.state !== "preview"
@@ -74,7 +78,7 @@ async function run(rows: ReadonlyArray<Row>, apply: boolean) {
           ),
     ),
   );
-  useRepair.setState({ busy: false, rows: next });
+  useScratchOwnersRepair.setState({ busy: false, rows: next });
 }
 
 /** The switcher's warning line, which opens the repair when this session may run it. */
@@ -101,10 +105,13 @@ export function ScratchOwnersRepairItem() {
 }
 
 export function ScratchOwnersRepairDialog() {
-  const { open, busy, rows } = useRepair();
+  const { open, busy, rows } = useScratchOwnersRepair();
   const pending = rows.some((row) => row.result?.state === "preview");
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !next && useRepair.setState({ open: false })}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => !next && useScratchOwnersRepair.setState({ open: false })}
+    >
       <AlertDialogPopup bottomStickOnMobile={false}>
         <AlertDialogHeader>
           <AlertDialogTitle>Repair No project ownership?</AlertDialogTitle>

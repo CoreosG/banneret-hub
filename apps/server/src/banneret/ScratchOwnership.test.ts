@@ -142,14 +142,13 @@ it.effect("repairs an unreadable ownership file only once a person confirms the 
     expect(yield* backups).toEqual([]);
 
     const seen = yield* Deferred.make<void>();
-    const changes = yield* scratchOwnershipRpcHandlers(Effect.succeed(true))
-      [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]()
-      .pipe(
-        Stream.tap(() => Deferred.succeed(seen, undefined)),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
+    const handlers = scratchOwnershipRpcHandlers(Effect.succeed(true));
+    const changes = yield* handlers[BANNERET_WORKSPACES_WS_METHODS.scratchOwners]().pipe(
+      Stream.tap(() => Deferred.succeed(seen, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
     yield* Deferred.await(seen);
     const repaired = yield* repair(true, preview.fingerprint);
     expect(repaired.state).toBe("repaired");
