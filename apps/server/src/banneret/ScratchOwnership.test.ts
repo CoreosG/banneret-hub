@@ -36,7 +36,12 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import { authorizeScratchLaunch, flaggedScratch, makeScratchCreation } from "./scratchCreation.ts";
+import {
+  authorizeScratchLaunch,
+  flaggedScratch,
+  makeScratchCommandOwnership,
+  makeScratchCreation,
+} from "./scratchCreation.ts";
 import {
   readScratchOwners,
   readScratchWorkspaceId,
@@ -503,6 +508,115 @@ it.effect("lets a full-access peer reach existing No project threads only with a
     expect(delivered).toEqual([personalThread, companyThread]);
     expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
   }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect(
+  "hides an unassigned No project thread from agents, granted peers and the local CLI",
+  () =>
+    Effect.gen(function* () {
+      yield* put({ workspaces: [company] });
+      yield* recordScratchOwner(companyThread, company.id);
+      yield* recordScratchOwner(lostThread, "unassigned");
+      const shells = [personalThread, companyThread, lostThread].map((id) => ({
+        ...liveThreadShell(id),
+        projectId: scratch,
+      }));
+      const delivered: ThreadId[] = [];
+      const mocks = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+            listProjectThreads: () => Effect.succeed(shells),
+            sendToThread: ({ threadId }) =>
+              Effect.sync(() => {
+                delivered.push(threadId);
+                return { delivery: "queued" } as ThreadManagementSendResult;
+              }),
+          }),
+          Layer.mock(OrchestratorV2)({}),
+        ),
+      );
+      const [threads] = yield* makeAgentWorkspaceThreads(
+        Context.get(mocks, ThreadManagementService),
+        Context.get(mocks, OrchestratorV2),
+        { listShells: () => Effect.succeed([]) },
+      );
+      const grants = yield* crossWorkspaceGrants;
+      yield* grants.ready;
+      yield* grants.grant(ThreadId.make("granted-orchestrator"));
+      const base = {
+        environmentId,
+        capabilities: new Set(["orchestration"] as const),
+        issuedAt: 0,
+      };
+      const callers: ReadonlyArray<McpInvocationContext["Service"]> = [
+        {
+          ...base,
+          requestNamespace: "personal",
+          thread: { threadId: personalThread } as never,
+          client: undefined,
+        },
+        {
+          ...base,
+          requestNamespace: "granted",
+          thread: { threadId: ThreadId.make("granted-orchestrator") } as never,
+          client: undefined,
+        },
+        {
+          ...base,
+          requestNamespace: "cli",
+          thread: undefined,
+          client: { sessionId: "cli", label: "t3 CLI", access: "full-access", localCli: true },
+        },
+      ];
+      for (const caller of callers)
+        yield* Effect.gen(function* () {
+          expect(yield* threads.getThreadShell(lostThread)).toBeNull();
+          const listed = (yield* threads.listProjectThreads({ includeSubagents: false })).map(
+            (shell) => shell.id,
+          );
+          expect(listed).not.toContain(lostThread);
+          const send = threads.sendToThread({
+            threadId: lostThread,
+            projectId: scratch,
+            commandId: CommandId.make("send"),
+            messageId: MessageId.make("hello"),
+            text: "Hello",
+            attachments: [],
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
+        }).pipe(Effect.provideService(McpInvocationContext, caller));
+      expect(delivered).toEqual([]);
+      // The people who may reach every workspace still reach the threads that have an owner.
+      yield* Effect.gen(function* () {
+        expect(yield* threads.getThreadShell(companyThread)).toMatchObject({ id: companyThread });
+      }).pipe(Effect.provideService(McpInvocationContext, callers[2]!));
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses a fork from an unassigned thread, and gives its children no owner", () =>
+  Effect.gen(function* () {
+    yield* recordScratchOwner(lostThread, "unassigned");
+    const shell = { ...liveThreadShell(lostThread), projectId: scratch };
+    const wrap = yield* makeScratchCommandOwnership(() => Effect.succeed(shell));
+    const fork = {
+      type: "thread.fork",
+      commandId: CommandId.make("fork"),
+      sourceThreadId: lostThread,
+    } as never;
+    const ran: string[] = [];
+    const refused = yield* Effect.flip(wrap(fork)(Effect.sync(() => ran.push("forked"))));
+    expect(refused._tag).toBe("OrchestratorCommandRejectedError");
+    expect(ran).toEqual([]);
+
+    const beforeCreation = yield* makeScratchCreation;
+    const child = ThreadId.make("child-of-lost");
+    yield* beforeCreation([event(child, lostThread)]);
+    expect((yield* readScratchOwners)[child]).toBe("unassigned");
+  }).pipe(Effect.provide(testLayer)),
 );
 
 const event = (id: ThreadId, parentThreadId: ThreadId | null) => {
