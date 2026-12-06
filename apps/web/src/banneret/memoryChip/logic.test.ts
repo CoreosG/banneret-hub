@@ -67,7 +67,7 @@ it("moves an entry down without leaving the list", () => {
 
 it("sends only what the person chose, not the status the server added", () => {
   expect(inputs([entry("codex-a", "gpt-5.5-mini", { status: "active" })])).toEqual([
-    { instanceId: "codex-a", model: "gpt-5.5-mini", local: false },
+    { instanceId: "codex-a", model: "gpt-5.5-mini" },
   ]);
 });
 
@@ -98,4 +98,17 @@ it("labels roundup modes, boxes and the waiting count", () => {
   expect(boxLabel("Elsewhere")).toBe("Elsewhere");
   expect(waitingLine(1)).toBe("1 note waits in To review");
   expect(waitingLine(3)).toBe("3 notes wait in To review");
+});
+
+it("says index only when the cost could not be measured, never a number under the limit", () => {
+  const unmeasured = budget({
+    measured: false,
+    tokens: 0,
+    window: null,
+    percent: null,
+    state: "indexOnly",
+  });
+  expect(budgetLabel(unmeasured)).toBe("Memory: index only");
+  expect(compactBudgetLabel(unmeasured)).toBe("Memory: index only");
+  expect(budgetNote("indexOnly", LIMITS, false)).toMatch(/could not be worked out/);
 });

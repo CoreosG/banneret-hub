@@ -13,6 +13,7 @@ export const ENVIRONMENT = "environment-test" as EnvironmentId;
 export const LIMITS: MemoryBudgetLimits = { warnPercent: 5, indexOnlyPercent: 10 };
 
 export const budget = (change: Partial<MemoryBudgetView> = {}): MemoryBudgetView => ({
+  measured: true,
   tokens: 7800,
   window: 200_000,
   percent: 3.9,

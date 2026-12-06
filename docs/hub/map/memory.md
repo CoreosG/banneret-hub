@@ -592,7 +592,6 @@ same check authorizes changes to limits, models and the roundup.
   notes whose origin chat is in this workspace. It adds to
   no badge. A daily roundup comes due once per day, after the client reports it shown. A read with no chat
   returns the mode alone, so Settings can show it.
-  returns the mode alone, so Settings can show it.
 
 ### The memory chip's screens
 
@@ -602,14 +601,15 @@ verified person (the status feed the usage guard already sends says so), the oth
 refuses a change from them regardless.
 
 - **The chip** sits beside the Banneret chip in the composer: "Memory: 7.8k tokens/turn (4%)", or "Memory 4%" in a
-  narrow composer, and only tokens when the provider reports no window. It turns amber over the warning limit. It
+  narrow composer, and only tokens when the provider reports no window. It shows "Memory: index only" when the
+  budget could not be measured. It turns amber over the warning limit. It
   re-reads every 30 seconds while the window is visible and when its popover opens. The popover shows the bar with
   the two limits marked, what the state means, and the four parts going in (rules, note titles, chat summary,
   path notes) with their tokens. The limit fields are not drawn; the shipped 5% and 10% are read from the server.
 - **Memory models** are a card under Settings › Memory, per machine, shown when memory is on: who answers now, the
   last fallback, the ordered list with each entry's status and reason (answering now, next in line, unavailable,
-  skipped), Move up, Move down and Remove, Add model with a "Runs on this machine" tick, and the Same provider only
-  switch. The list is reordered with buttons; there is no drag handle. With no entry able to answer, the card
+  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. The server identifies
+  entries that run on this machine. With no entry able to answer, the card
   shows the server's warning.
 - **The roundup** setting (Off, Once a day, When I open the main chat) sits under the memory models. The roundup
   card appears in the main orchestrator's chat only, when the server says one is due: the notes waiting in To

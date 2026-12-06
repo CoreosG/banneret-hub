@@ -88,7 +88,6 @@ function AddModel(props: {
   );
   const [instance, setInstance] = useState("");
   const [model, setModel] = useState("");
-  const [local, setLocal] = useState(false);
   const taken = props.entries.some((e) => e.instanceId === instance && e.model === model);
   return (
     <form
@@ -97,9 +96,8 @@ function AddModel(props: {
       onSubmit={(event) => {
         event.preventDefault();
         if (!instance || !model || taken) return;
-        props.onAdd({ instanceId: instance as MemoryModelInput["instanceId"], model, local });
+        props.onAdd({ instanceId: instance as MemoryModelInput["instanceId"], model });
         setModel("");
-        setLocal(false);
       }}
     >
       <select
@@ -134,15 +132,6 @@ function AddModel(props: {
           ),
         )}
       </select>
-      <label className="flex items-center gap-1.5 text-muted-foreground text-xs">
-        <input
-          type="checkbox"
-          checked={local}
-          onChange={(event) => setLocal(event.target.checked)}
-          className="size-3.5"
-        />
-        Runs on this machine
-      </label>
       <Button
         size="sm"
         variant="outline"

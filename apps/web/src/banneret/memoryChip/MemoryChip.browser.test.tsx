@@ -91,6 +91,27 @@ it("shows tokens alone when the provider reports no window, and the short form w
   await expect.element(screen.getByText("Memory 4%")).toBeVisible();
 });
 
+it("says index only when the cost could not be measured, and lists no parts", async () => {
+  using _storage = keepBrowserStorage();
+  arrange(
+    budgetResult({
+      budget: budget({
+        measured: false,
+        tokens: 0,
+        window: null,
+        percent: null,
+        state: "indexOnly",
+      }),
+    }),
+  );
+  await using screen = await render(<MemoryChip thread={thread} size="sm" />);
+  await screen.getByRole("button", { name: "Memory: index only" }).click();
+  await expect.element(screen.getByText(/could not be worked out/)).toBeVisible();
+  await expect
+    .element(screen.getByRole("list", { name: "What is going in" }))
+    .not.toBeInTheDocument();
+});
+
 it("draws nothing when memory adds nothing to this chat or the read fails", async () => {
   using _storage = keepBrowserStorage();
   arrange(budgetResult({ budget: null }));

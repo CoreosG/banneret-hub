@@ -90,9 +90,11 @@ function BudgetPopover(props: { result: MemoryBudgetResult }) {
     <div className="grid w-80 max-w-[calc(100vw-2rem)] gap-3 p-3 text-sm">
       <h3 className="font-medium">What memory adds to each turn</h3>
       <p className="text-muted-foreground text-xs leading-4">
-        {budget.window === null
-          ? `${tokensLabel(budget.tokens)} tokens a turn. This chat's provider does not say how large its context window is, so no share is shown.`
-          : `${tokensLabel(budget.tokens)} of ${tokensLabel(budget.window)} tokens in this chat's context window.`}
+        {!budget.measured
+          ? "Memory's cost for this chat could not be measured just now."
+          : budget.window === null
+            ? `${tokensLabel(budget.tokens)} tokens a turn. This chat's provider does not say how large its context window is, so no share is shown.`
+            : `${tokensLabel(budget.tokens)} of ${tokensLabel(budget.window)} tokens in this chat's context window.`}
       </p>
       <Bar result={props.result} />
       <p
@@ -102,19 +104,21 @@ function BudgetPopover(props: { result: MemoryBudgetResult }) {
           budget.state === "ok" ? "text-muted-foreground" : "text-warning-foreground",
         )}
       >
-        {budgetNote(budget.state, limits)}
+        {budgetNote(budget.state, limits, budget.measured)}
       </p>
-      <ul aria-label="What is going in" className="grid gap-1">
-        {budgetParts(budget).map((part) => (
-          <li key={part.key} className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0">
-              <span className="text-sm">{part.label}</span>
-              <span className="block text-muted-foreground text-xs leading-4">{part.hint}</span>
-            </span>
-            <span className="shrink-0 text-xs tabular-nums">{tokensLabel(part.tokens)}</span>
-          </li>
-        ))}
-      </ul>
+      {budget.measured && (
+        <ul aria-label="What is going in" className="grid gap-1">
+          {budgetParts(budget).map((part) => (
+            <li key={part.key} className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0">
+                <span className="text-sm">{part.label}</span>
+                <span className="block text-muted-foreground text-xs leading-4">{part.hint}</span>
+              </span>
+              <span className="shrink-0 text-xs tabular-nums">{tokensLabel(part.tokens)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="text-muted-foreground text-xs leading-4">
         Token counts are an estimate. Memory is read, never pushed: nothing here notifies you.
       </p>

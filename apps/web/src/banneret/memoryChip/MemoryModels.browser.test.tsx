@@ -34,7 +34,7 @@ vi.mock(import("./client"), async () => ({
     memory.view = {
       ...memory.view,
       sameProviderOnly: input.sameProviderOnly,
-      entries: input.entries.map((e) => entry(e.instanceId, e.model, { local: e.local })),
+      entries: input.entries.map((e) => entry(e.instanceId, e.model)),
     };
     return { ok: true as const, value: memory.view };
   },
@@ -132,7 +132,6 @@ it("lets a person reorder, remove and add, and saves what they chose", async () 
   expect(lastSet().entries.at(-1)).toEqual({
     instanceId: "codex-a",
     model: "gpt-5.5",
-    local: false,
   });
   await expect
     .element(

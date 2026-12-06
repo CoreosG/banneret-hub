@@ -23,12 +23,14 @@ export function percentLabel(percent: number) {
 
 /** The chip's text: "Memory: 7.8k tokens/turn (4%)". Without a window only the tokens show. */
 export function budgetLabel(budget: MemoryBudgetView) {
+  if (!budget.measured) return "Memory: index only";
   const tokens = `Memory: ${tokensLabel(budget.tokens)} tokens/turn`;
   return budget.percent === null ? tokens : `${tokens} (${percentLabel(budget.percent)})`;
 }
 
 /** The short form for a narrow composer. */
 export function compactBudgetLabel(budget: MemoryBudgetView) {
+  if (!budget.measured) return "Memory: index only";
   return budget.percent === null
     ? `Memory ${tokensLabel(budget.tokens)}`
     : `Memory ${percentLabel(budget.percent)}`;
@@ -42,7 +44,13 @@ export function barShape(budget: MemoryBudgetView, limits: MemoryBudgetLimits) {
 }
 
 /** What the state means for the person, in one sentence. */
-export function budgetNote(state: MemoryBudgetView["state"], limits: MemoryBudgetLimits) {
+export function budgetNote(
+  state: MemoryBudgetView["state"],
+  limits: MemoryBudgetLimits,
+  measured = true,
+) {
+  if (!measured)
+    return "Memory's cost could not be worked out, so only note titles are sent until it can.";
   const { warnPercent, indexOnlyPercent } = limits;
   if (state === "indexOnly")
     return `Over ${indexOnlyPercent}%. Only note titles are sent now, not the chat summary or path notes.`;
@@ -85,7 +93,7 @@ export const moveDown = <T>(list: ReadonlyArray<T>, index: number) =>
 
 /** The list as the server takes it: only what the person chose. */
 export const inputs = (entries: ReadonlyArray<MemoryModelInput>): MemoryModelInput[] =>
-  entries.map(({ instanceId, model, local }) => ({ instanceId, model, local }));
+  entries.map(({ instanceId, model }) => ({ instanceId, model }));
 
 const STATUS_WORD: Record<MemoryModelEntry["status"], string> = {
   active: "Answering now",
