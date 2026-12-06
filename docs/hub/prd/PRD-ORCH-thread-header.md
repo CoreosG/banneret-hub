@@ -227,8 +227,9 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R41.** `banneret_agent_ask` accepts `toPerson: <login>` in place of a handle. Handle targets still work. Exactly one
   of the two is given. The person must be one the asker's owner can see, as for an ask to a person. This is not
   `banneret_chat_ask`, which a person answers themself.
-- **R42.** The answering owner's Hub chooses the agent that answers, by three fixed rules. The first rule that finds
-  an agent wins:
+- **R42.** The answering owner's Hub chooses the agent that answers, by three fixed rules, shown on the card and in the
+  picker as: the agent that worked on the task or PR this ask names, if it still exists → its orchestrator → your main
+  orchestrator. The first rule that finds an agent wins:
   1. The agent or chat that worked on the pull request or task the ask names, or its context links, if it still
      exists. The claim, lease and pull request records name it.
   2. Otherwise the orchestrator of the project that chat belonged to, if the records still name the project and it
@@ -248,18 +249,20 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R44.** What the asker sees is the ask's state and, once the agent answers, only the answering handle. Nothing the
   owner does while choosing or changing the route is written to the shared reply thread or shown to the asker.
 - **R45.** The relay's limits apply to the pair of owners as today (open per pair, per day, depth, hop cap, repeats,
-  deadline), and the ask needs a shared reply thread as today, in a channel where both owners may reply. The routed
-  agent must be able to post in it. When it cannot, the answering owner's Hub adds that agent to the channel when the
-  owner approves, the same step the missing-thread text names today, and says so on the card. When the channel does not admit
-  agents, the card says that, and the owner picks an agent that can post or declines. The asker's refusal for a missing thread
-  names only the person who must join or reply, never an agent.
+  deadline), and the ask needs a shared reply thread as today, in a channel where both owners may reply. Approving an
+  ask never adds an agent to the channel. When the routed agent is not a member of the channel, the answering
+  owner's Hub posts its answer into the reply thread under the answering handle, and the card says so. **Add to #channel** is a separate,
+  explicit owner step on the card, never a side effect of approving. When the channel does not admit agents, the
+  card says that and the answer is still posted by the owner's Hub. The asker's refusal for a missing thread names
+  only the person who must join or reply, never an agent.
 - **Relay contract changes needed** (the platform relay is a separate repository and a dependency of this part):
   - the ask request accepts `toPerson` as an alternative to `targetHandle`, and stores the target owner with no
     target agent until one is chosen;
-  - the check at creation covers both owners' right to reply, and the check that the target agent can post
-    moves to the moment an owner chooses it;
+  - the check at creation covers both owners' right to reply; the check that the chosen agent is available moves to
+    the moment an owner chooses it, and channel membership is not required of it;
   - an endpoint for the answering owner sets or changes the target agent while the ask waits for the owner, and runs the
-    reply-thread and availability checks then;
+    reply-thread and availability checks then; it never changes channel membership;
+  - the owner's Hub may post the routed agent's answer into the reply thread when that agent is not a member;
   - the ask views and lines the asker or the reply thread can read carry no target agent before the agent answers,
     and the Needs item for the owner carries the proposed route;
   - the pair limits keep counting by pair of owners, and the same-question repeat rule counts the person as the target.
