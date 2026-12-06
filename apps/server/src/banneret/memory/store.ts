@@ -32,24 +32,28 @@ const correctionProposal =
   "confirmedAt is null and (notes.key in (select key from corrections) or notes.key in (select key from captured_proposals))";
 const allVisible = "(projectId is null or projectId = $project)";
 /**
- * Confirmed, undisputed notes of kind user or feedback with no project: the person's standing rules.
- * A pending proposal is not a rule yet, so it never reaches a "+ project" agent.
+ * Confirmed, undisputed notes of kind user or feedback: the person's standing rules. They are kept in
+ * the Personal store, where every note has no project. A pending proposal is not a rule yet.
  */
 const standingRule =
   "(projectId is null and kind in ('user','feedback') and confirmedAt is not null and disputeReason is null)";
 /**
- * What an agent may see under its thread's Memory value (docs/hub/map/memory.md#memory-scope).
- * `project`: the thread's project notes, plus standing rules read-only. `global`: personal notes.
- * Without a scope (the person's own screens) a thread sees both, as before.
+ * Which layers of a workspace store an agent may see under its thread's boxes
+ * (docs/hub/map/memory.md#memory-boxes). Without a scope (the person's own screens) a thread sees
+ * both. The Personal store is a file of its own, so it has no project layer to choose.
  */
-export type NoteScope = "project" | "global";
+export type NoteScope = { readonly project?: boolean; readonly workspace?: boolean };
 const readable = (scope: NoteScope | undefined) =>
-  scope === "project"
-    ? `(projectId = $project or ${standingRule})`
-    : scope === "global"
-      ? // Every statement binds $project, so the clause names it.
-        "(projectId is null and $project is not null)"
-      : allVisible;
+  scope === undefined
+    ? allVisible
+    : scope.project && scope.workspace
+      ? allVisible
+      : scope.project
+        ? "projectId = $project"
+        : scope.workspace
+          ? // Every statement binds $project, so the clause names it.
+            "(projectId is null and $project is not null)"
+          : "(0 and $project is not null)";
 const trust = `case
   when disputeReason is not null then 'disputed'
   when confirmedAt is null then 'proposed'
@@ -65,7 +69,7 @@ export interface Proposal {
   source: string;
   why?: string;
   kind: "user" | "feedback" | "project" | "reference" | "skill";
-  scope: "personal" | "project";
+  scope: "workspace" | "project" | "personal";
   pathGlobs?: readonly string[] | undefined;
   providers?: readonly string[] | undefined;
   file?: string | undefined;
@@ -73,6 +77,13 @@ export interface Proposal {
 }
 
 export type NoteStore = ReturnType<typeof notes>;
+export type ConflictSide = {
+  key: string;
+  version: string;
+  text: string;
+  source: string;
+  layer: string;
+};
 export type ModelNoteScope = {
   thread?: string;
   driver?: string | undefined;
@@ -88,6 +99,7 @@ export function withNotes<T>(
   waitForLock = true,
   scan = scanMemory,
   scope?: NoteScope,
+  personal = false,
 ) {
   const db = new NodeSqlite.DatabaseSync(file);
   try {
@@ -105,6 +117,7 @@ export function withNotes<T>(
       create table if not exists corrections(project text, key text, thread text, id text, sentence text, day integer, primary key(project,key,thread,id));
       create table if not exists proposal_origins(key text primary key references notes(key) on delete cascade, threadId text, title text, turn text);
       create table if not exists imports(key text primary key, batch text not null);
+      create table if not exists layer_wins(key text primary key, layer text not null);
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
@@ -127,7 +140,7 @@ export function withNotes<T>(
         delete from uses where key=old.key; delete from review where key=old.key; end;`);
     db.exec("begin immediate");
     removeApprovalTimes(db);
-    const result = run(notes(db, project, now, scan, scope));
+    const result = run(notes(db, project, now, scan, scope, personal));
     const wrote = changed && Number(db.prepare("select total_changes() as n").get()?.n) > 0;
     db.exec("commit");
     if (wrote) changed();
@@ -143,10 +156,14 @@ function notes(
   now: number,
   scan: typeof scanMemory,
   scope?: NoteScope,
+  personal = false,
 ) {
   const params = { project, now };
-  const visible = readable(scope);
-  const fields = `notes.*, case when projectId is null then 'personal' else 'project' end as scope, ${trust} as trust`;
+  const visible = personal ? allVisible : readable(scope);
+  const layer = personal
+    ? "'personal'"
+    : "case when projectId is null then 'workspace' else 'project' end";
+  const fields = `notes.*, ${layer} as scope, ${trust} as trust`;
   const scopes = `left join note_scope on note_scope.key=notes.key`;
   const read = (key: string) => {
     const row = db
@@ -174,6 +191,14 @@ function notes(
           .all(row.source!, row.projectId!, row.key!)
           .map(({ key }) => String(key))
       : [];
+  const readOnlyRule = (key: string) => {
+    if (
+      personal &&
+      scope !== undefined &&
+      db.prepare(`select 1 from notes where key=? and ${standingRule}`).get(key)
+    )
+      throw new Error("Standing rules are read-only in this chat.");
+  };
   const scopeFor = (key: string) => {
     const { globs, providers, file } =
       db.prepare("select globs,providers,file from note_scope where key=?").get(key) ?? {};
@@ -352,12 +377,7 @@ function notes(
         throw error;
       }
     },
-    proposeSkill(
-      text: string,
-      scope: "project" | "personal",
-      why: string,
-      origin?: Proposal["origin"],
-    ) {
+    proposeSkill(text: string, scope: Proposal["scope"], why: string, origin?: Proposal["origin"]) {
       const { name } = parseSkill(text);
       const key = "skill-" + NodeCrypto.randomUUID();
       const pending = this.list(true).some(
@@ -413,8 +433,7 @@ function notes(
     },
     flag(key: string, reason: string, actor = "Person") {
       scan(reason);
-      if (scope === "project" && read(key).scope === "personal")
-        throw new Error("Standing rules are read-only in this chat.");
+      readOnlyRule(key);
       this.reminders(actor).respond(
         key,
         String(db.prepare("select version from review where key=?").get(key)?.version ?? ""),
@@ -446,7 +465,7 @@ function notes(
         case when notes.kind='skill' and notes.confirmedAt is null then
           (select old.text from notes old where old.kind='skill' and old.source=notes.source
            and old.projectId is notes.projectId and old.confirmedAt is not null limit 1)
-        end as previousSkill,case when projectId is null then 'personal' else 'project' end as scope,
+        end as previousSkill,${layer} as scope,
         ${trust} as trust,source,coalesce(why,'') as why,coalesce(flaggedBy,'') as flaggedBy,
         coalesce(disputeReason,'') as reason,coalesce(version,'') as version from notes left join review using(key) left join imports using(key) left join repo_conflicts using(key) left join captured_proposals using(key) left join proposal_origins using(key)
         where (($main and ${correctionProposal}) or ${visible})
@@ -538,8 +557,62 @@ function notes(
       }
       return confirmation;
     },
+    hasUndo(thread: string, confirmationId: string) {
+      return !!db
+        .prepare("select 1 from proposal_confirmation_undo where thread=? and confirmationId=?")
+        .get(thread, confirmationId);
+    },
     undoProposals(thread: string, confirmationId: string) {
       proposalUndo(db, thread, now).restore(confirmationId);
+    },
+    /** Confirmed notes this view can read: the keys a layer can deliver. */
+    liveKeys() {
+      return db
+        .prepare(
+          `select key from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed')`,
+        )
+        .all(params)
+        .map(({ key }) => String(key));
+    },
+    /** The layer the person chose to win a key held in two layers, if they chose one. */
+    layerWinner(key: string) {
+      const row = db.prepare("select layer from layer_wins where key=?").get(key);
+      return row ? String(row.layer) : undefined;
+    },
+    settleLayers(key: string, layer: "workspace" | "project" | "personal") {
+      db.prepare("insert or replace into layer_wins values(?,?)").run(key, layer);
+    },
+    /** One note as a side of a contradiction card. */
+    conflictSide(key: string): ConflictSide {
+      const note = read(key);
+      return {
+        key,
+        version: String(
+          db.prepare("select version from review where key=?").get(key)?.version ?? "",
+        ),
+        text: String(note.text),
+        source: String(note.source),
+        layer: String(note.scope),
+      };
+    },
+    /** Flags a key held in two layers, once per thread, on the thread's existing contradiction card. */
+    raiseLayerConflict(thread: string, a: ConflictSide, b: ConflictSide) {
+      const id = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify(["layers", a.key, a.layer, b.layer]))
+        .digest("hex");
+      db.prepare(
+        "insert or ignore into contradictions(thread,project,id,event,a,b) values(?,?,?,?,?,?)",
+      ).run(thread, project, id, "layers", JSON.stringify(a), JSON.stringify(b));
+    },
+    /** The open card for keys held in two layers; it lists whatever notes are still live. */
+    layerConflicts(thread: string) {
+      return db
+        .prepare(
+          "select id,a,b from contradictions where thread=? and project=? and event='layers' and resolved=0 order by rowid desc",
+        )
+        .all(thread, project)
+        .map((r) => ({ id: String(r.id), a: JSON.parse(String(r.a)), b: JSON.parse(String(r.b)) }))
+        .filter((c) => this.layerWinner(c.a.key) === undefined);
     },
     openConflicts(thread: string) {
       const notes = this.list(false);
@@ -566,6 +639,17 @@ function notes(
       orchestrator: boolean,
       main: boolean,
     ) {
+      if (action.kind === "resolveConflict") {
+        // A key held in two layers is settled where it arises, in any thread, by the person.
+        const layered = this.layerConflicts(thread).find(
+          (c) => c.id === action.id && c.a.key === key && c.a.version === version,
+        );
+        if (layered) {
+          this.settleLayers(key, (action.choice === "keepA" ? layered.a : layered.b).layer);
+          this.reminders(thread).finish(layered.id);
+          return;
+        }
+      }
       if (
         !orchestrator &&
         (!this.correctionKeys(thread).has(key) ||
@@ -697,9 +781,8 @@ function notes(
       ).run(key, NodeCrypto.randomUUID());
     },
     use(key: string, thread: string) {
-      // Standing rules are read-only under "+ project": using one must not move its trust.
-      if (scope === "project" && read(key).scope === "personal")
-        throw new Error("Standing rules are read-only in this chat.");
+      // An agent only reads standing rules: using one must not move its trust.
+      readOnlyRule(key);
       this.reminders(thread).respond(
         key,
         String(db.prepare("select version from review where key=?").get(key)?.version ?? ""),
@@ -749,31 +832,41 @@ function notes(
         disputed: Number(row?.disputed),
       };
     },
-    index(context: ModelNoteScope = {}) {
-      const parts = [indexHeader];
-      let bytes = Buffer.byteLength(indexHeader);
+    /** Whether the key is a note this view can see. */
+    has(key: string) {
+      return !!db
+        .prepare(`select 1 from notes where key=$key and ${visible}`)
+        .get({ project, key });
+    },
+    /** `room` is the index budget still free; the Personal index follows the workspace's within one. */
+    index(context: ModelNoteScope = {}, room = 6144, first = true, skip = new Set<string>()) {
+      const parts = first ? [indexHeader] : [""];
+      let bytes = first ? Buffer.byteLength(indexHeader) : 0;
       let omitted = 0;
-      const standing = scope === "project" ? standingRule : "0";
+      const delivered: string[] = [];
+      const standing = personal ? standingRule : "0";
       let labelled = false;
       for (const { standing: isStanding, ...row } of db
         .prepare(`select key,substr(text,1,128) as excerpt,${standing} as standing from notes where ${visible}
         and (${trust}) in ('pinned','trusted','confirmed') order by standing,pinned desc,useCount desc,key`)
         .iterate(params)) {
-        if (!modelNote(String(row.key), context)) continue;
+        if (skip.has(String(row.key)) || !modelNote(String(row.key), context)) continue;
         const label = isStanding && !labelled ? "\n" + standingRulesLabel : "";
         const line = label + "\n" + JSON.stringify(row);
         const size = Buffer.byteLength(line);
-        if (omitted || bytes + size > 6144) {
+        if (omitted || bytes + size > room) {
           omitted++;
           continue;
         }
         const last = parts.length - 1;
-        if (Buffer.byteLength(parts[last]!) + size > 4000) parts.push(line.slice(1));
+        if (parts[last] === "") parts[last] = line.slice(1);
+        else if (Buffer.byteLength(parts[last]!) + size > 4000) parts.push(line.slice(1));
         else parts[last] += line;
         bytes += size;
+        delivered.push(String(row.key));
         if (label) labelled = true;
       }
-      return { parts, omitted };
+      return { parts: parts.filter(Boolean), omitted, bytes, keys: delivered };
     },
     pathRules(thread: string, driver: string, paths: readonly string[]) {
       return db

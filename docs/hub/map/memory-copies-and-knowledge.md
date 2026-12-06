@@ -50,9 +50,10 @@ Setting it up [docs/banneret/agents.md:523-530], [apps/server/src/banneret/memor
 
 What is copied [apps/server/src/banneret/memory/gitCopy.ts:166-276]:
 
-- Workspace notes go to `<storeHash>/personal/note-<key>.md`.
+- Workspace notes go to `<storeHash>/workspace/note-<key>.md`.
 - Project notes go to `<storeHash>/project/<projectHash>/note-<key>.md`. In a company workspace they are
   copied only when the person ticks project notes.
+- Personal notes are never copied, to Git or to the relay. They live in a store of their own ([Memory boxes](memory.md#memory-boxes)).
 - Each folder gets a `MEMORY.md` index of links.
 - The commit is "memory: update notes" by "Banneret Hub <memory@localhost>", pushed to the default branch.
 - Git runs with hooks off, redirects refused, no prompts, a 60 s timeout, in a temporary bare clone

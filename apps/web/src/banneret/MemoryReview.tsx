@@ -460,7 +460,7 @@ export function MemoryNotes({
             Scope{" "}
             <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value)}>
               <option value="">All scopes</option>
-              {["personal", "project"].map((k) => (
+              {["workspace", "project", "personal"].map((k) => (
                 <option key={k}>{k}</option>
               ))}
             </select>

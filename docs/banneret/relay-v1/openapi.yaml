@@ -8799,21 +8799,30 @@ components:
         properties:
           value: {type: string, enum: [auto, ask, off]}
           locked: {type: boolean}
-    MemoryScope:
+    MemoryBox:
       type: string
-      enum: ['off', chat, project, global]
+      enum: [chat, project, workspace, personal]
+    MemoryBoxes:
+      description: |
+        A list of memory boxes. An empty list is Off. A box is a layer of notes: this chat's own summary, the
+        project's notes, the workspace's notes, or the person's own Personal notes across every workspace.
+      type: array
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/MemoryBox'}
     MemoryRule:
       type: object
       additionalProperties: false
       properties:
-        default: {$ref: '#/components/schemas/MemoryScope'}
-        ceiling: {$ref: '#/components/schemas/MemoryScope'}
+        default: {$ref: '#/components/schemas/MemoryBoxes'}
+        allowed: {$ref: '#/components/schemas/MemoryBoxes'}
     MemoryPolicy:
       description: |
-        The company's default and ceiling for the Hub's per-thread Memory setting, by thread role. Values are
-        ordered off, chat, project, global; a value above the ceiling is lowered to it. Sent only with
-        `featureSwitchLocks: true`. A malformed map makes the whole policy unreadable, and the Hub then keeps
-        every thread at chat or below.
+        The company's default and allowed boxes for the Hub's per-thread Memory setting, by thread role. A box
+        outside `allowed` cannot be ticked, and a default or personal choice outside it is dropped. A company may
+        leave `personal` out of its own chats, but it never reads, copies or edits Personal notes: they stay on
+        the person's own machines. Sent only with `featureSwitchLocks: true`. A malformed map, or a rule that
+        still sends the retired `ceiling`, makes the whole policy unreadable, and the Hub then keeps every
+        thread at `chat` only.
       type: object
       additionalProperties: false
       properties:

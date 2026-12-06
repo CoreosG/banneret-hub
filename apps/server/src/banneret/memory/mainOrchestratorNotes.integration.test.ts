@@ -61,11 +61,11 @@ import { BanneretEnrolment, layerWith as enrolmentLayer } from "../relay/Enrolme
 import { BanneretFacts } from "../relay/Facts.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryAccess } from "./access.ts";
-import { agentMemoryScope } from "./agentAccess.ts";
+import { agentMemoryBoxes } from "./agentAccess.ts";
 import { setupMemoryMode } from "./mode.ts";
 import { claudeMemoryLaunch } from "./modeLaunch.ts";
 import { replayContextEntries } from "./promptHook.ts";
-import { standingRulesLabel } from "./store.ts";
+import { standingRulesLabel, type NoteStore, type Proposal } from "./store.ts";
 import { setupWatcher } from "./watcher.ts";
 
 const instanceId = ProviderInstanceId.make("claude");
@@ -279,41 +279,55 @@ it.effect("delivers notes to the main orchestrator's next turn when machine memo
       });
       yield* rpcHandlers["memory.setSetting"]({ enabled: true });
       expect(yield* rpcHandlers["memory.getSetting"]()).toBe(true);
-      yield* (yield* memoryAccess(main.id, environmentId)).open((store) => {
-        for (const note of [
-          {
-            key: "deploy",
-            text: "Deploy with the staging script.",
-            kind: "project",
-            scope: "project",
-          },
-          {
-            key: "dotfiles",
-            text: "Dotfiles live in the home repo.",
-            kind: "reference",
-            scope: "personal",
-          },
-          { key: "plain", text: "Answer in plain language.", kind: "feedback", scope: "personal" },
-        ] as const) {
-          store.propose({ ...note, source: "chat" });
-          const { version } = store.list(true).find((n) => n.key === note.key)!;
-          store.review(note.key, version, { kind: "confirm" });
-        }
+      const seeded = yield* memoryAccess(main.id, environmentId);
+      const confirm = (store: NoteStore, note: Proposal) => {
+        store.propose({ ...note, source: "chat" });
+        const { version } = store.list(true).find((n) => n.key === note.key)!;
+        store.review(note.key, version, { kind: "confirm" });
+      };
+      yield* seeded.open((store) => {
+        confirm(store, {
+          key: "deploy",
+          text: "Deploy with the staging script.",
+          kind: "project",
+          scope: "project",
+          source: "chat",
+        });
+        confirm(store, {
+          key: "dotfiles",
+          text: "Dotfiles live in the home repo.",
+          kind: "reference",
+          scope: "workspace",
+          source: "chat",
+        });
       });
+      // The person's standing rule lives in their Personal store, not in the workspace's.
+      yield* seeded.openPersonal(
+        (store) =>
+          confirm(store, {
+            key: "plain",
+            text: "Answer in plain language.",
+            kind: "feedback",
+            scope: "personal",
+            source: "chat",
+          }),
+        undefined,
+        false,
+      );
       yield* setupWatcher;
       yield* setupMemoryMode;
 
       // Each thread resolves to its role's default before anything is read.
-      expect(yield* agentMemoryScope(main.id, environmentId)).toEqual({
-        value: "global",
+      expect(yield* agentMemoryBoxes(main.id, environmentId)).toEqual({
+        boxes: ["chat", "workspace", "personal"],
         role: "globalOrchestrator",
       });
-      expect(yield* agentMemoryScope(ordinary.id, environmentId)).toEqual({
-        value: "chat",
+      expect(yield* agentMemoryBoxes(ordinary.id, environmentId)).toEqual({
+        boxes: ["chat"],
         role: "ordinary",
       });
-      expect(yield* agentMemoryScope(projectLead.id, environmentId)).toEqual({
-        value: "project",
+      expect(yield* agentMemoryBoxes(projectLead.id, environmentId)).toEqual({
+        boxes: ["chat", "project", "personal"],
         role: "projectOrchestrator",
       });
 

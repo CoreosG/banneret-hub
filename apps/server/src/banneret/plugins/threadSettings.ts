@@ -10,13 +10,18 @@ import {
   type CompanyMemoryRule,
   type EnvironmentId,
   type CompanyToolPolicy,
+  type MemoryBox,
+  MemoryBoxes,
   MemoryRole,
-  MemoryScope,
   type MemorySetting,
+  capMemoryBoxes,
+  memoryAllowed,
+  memoryBoxes,
   memoryChoices,
-  memoryCeiling,
   memorySettingId,
-  resolveMemoryScope,
+  normalizeBoxes,
+  resolveMemoryBoxes,
+  sameBoxes,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type RunId,
@@ -65,12 +70,12 @@ const Stored = Schema.Struct({
   /** Memory defaults by role, and Memory per thread. Optional: older files have neither. */
   memoryPersonal: Schema.optionalKey(
     Schema.Struct({
-      ordinary: Schema.optionalKey(MemoryScope),
-      projectOrchestrator: Schema.optionalKey(MemoryScope),
-      globalOrchestrator: Schema.optionalKey(MemoryScope),
+      ordinary: Schema.optionalKey(MemoryBoxes),
+      projectOrchestrator: Schema.optionalKey(MemoryBoxes),
+      globalOrchestrator: Schema.optionalKey(MemoryBoxes),
     }),
   ),
-  memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryScope)),
+  memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryBoxes)),
 });
 type Stored = typeof Stored.Type;
 const File = Schema.fromJsonString(Stored);
@@ -313,19 +318,19 @@ const contextFor = Effect.fn("ThreadSettings.context")(function* (
   } as Context;
 });
 
-/** Unreadable settings: This chat only, or lower when the company ceiling is lower. */
+/** Unreadable settings: This chat only, or fewer boxes when the company allows fewer. */
 const unreadableMemory = (company: CompanyMemoryRule | null | undefined) => ({
-  value: resolveMemoryScope({
+  boxes: resolveMemoryBoxes({
     role: "ordinary",
     company,
-    thread: "chat",
+    thread: ["chat"],
     takesDefaults: false,
     hasProject: false,
-  }).value,
+  }).boxes,
   source: "unavailable" as const,
 });
 
-/** The thread's Memory row (docs/hub/map/memory.md#memory-scope), or one row per role for defaults. */
+/** The thread's Memory row (docs/hub/map/memory.md#memory-boxes), or one row per role for defaults. */
 const memoryFor = (context: Context): MemorySetting[] => {
   const memory = context.memory;
   if (memory === undefined && context.unreadable)
@@ -338,28 +343,28 @@ const memoryFor = (context: Context): MemorySetting[] => {
     return MemoryRole.literals.map((role) => {
       const personal = context.stored.memoryPersonal?.[role];
       const layers = { role, company: undefined, personal, takesDefaults: true, hasProject: true };
-      const resolved = resolveMemoryScope(layers);
+      const resolved = resolveMemoryBoxes(layers);
       return {
         role,
         ...resolved,
         choices: memoryChoices(layers),
         ...(personal !== undefined && {
-          resetTo: resolveMemoryScope({ ...layers, personal: undefined }).value,
+          resetTo: resolveMemoryBoxes({ ...layers, personal: undefined }).boxes,
         }),
       };
     });
   const company = memory.policy === null ? null : memory.policy?.[memory.role];
-  if (context.unreadable) {
-    const ceiling = memoryCeiling(company);
+  const allowed = memoryAllowed(company);
+  const limited = allowed.length < memoryBoxes.length ? { allowed } : {};
+  if (context.unreadable)
     return [
       {
         role: memory.role,
         ...unreadableMemory(company),
         choices: [],
-        ...(ceiling !== "global" && { ceiling }),
+        ...limited,
       },
     ];
-  }
   const layers = {
     role: memory.role,
     company,
@@ -368,26 +373,24 @@ const memoryFor = (context: Context): MemorySetting[] => {
     takesDefaults: context.takesDefaults,
     hasProject: memory.hasProject,
   };
-  const resolved = resolveMemoryScope(layers);
-  const ceiling = memoryCeiling(company);
   return [
     {
       role: memory.role,
-      ...resolved,
+      ...resolveMemoryBoxes(layers),
       choices: memoryChoices(layers),
-      ...(ceiling !== "global" && { ceiling }),
+      ...limited,
       ...(layers.thread !== undefined && {
-        resetTo: resolveMemoryScope({ ...layers, thread: undefined }).value,
+        resetTo: resolveMemoryBoxes({ ...layers, thread: undefined }).boxes,
       }),
     },
   ];
 };
 
 /**
- * What a thread's agent may remember, for the memory hooks, tools and capture: the resolved Memory
- * value and the thread's role. An unreadable settings file or policy fails closed to This chat only.
+ * What a thread's agent may remember, for the memory hooks, tools and capture: the resolved boxes
+ * and the thread's role. An unreadable settings file or policy fails closed to This chat only.
  */
-export const threadMemoryScope = Effect.fn("ThreadSettings.memoryScope")(
+export const threadMemoryBoxes = Effect.fn("ThreadSettings.memoryBoxes")(
   function* (threadId: ThreadId, knownEnvironment?: EnvironmentId) {
     const context = yield* contextFor(
       yield* ThreadManagementService,
@@ -395,22 +398,58 @@ export const threadMemoryScope = Effect.fn("ThreadSettings.memoryScope")(
       knownEnvironment,
     );
     const [row] = memoryFor(context);
-    return { value: row!.value, role: row!.role };
+    return { boxes: row!.boxes as ReadonlyArray<MemoryBox>, role: row!.role };
   },
-  Effect.orElseSucceed(() => ({ value: "chat" as MemoryScope, role: "ordinary" as MemoryRole })),
+  Effect.orElseSucceed(() => ({
+    boxes: ["chat"] as ReadonlyArray<MemoryBox>,
+    role: "ordinary" as MemoryRole,
+  })),
 );
 
-/** Sets or clears (null) a thread's own Memory value. */
+/** Sets or clears (null) a thread's own boxes. `[]` is Off and stays distinct from no value. */
 export const saveThreadMemory = Effect.fn("ThreadSettings.saveThreadMemory")(function* (
   threadId: ThreadId,
-  scope: MemoryScope | null,
+  boxes: ReadonlyArray<MemoryBox> | null,
 ) {
-  if (((yield* read).memoryThreads?.[threadId] ?? null) === scope) return;
+  const current = (yield* read).memoryThreads?.[threadId];
+  if (boxes === null ? current === undefined : current !== undefined && sameBoxes(current, boxes))
+    return;
   yield* save((stored) => {
     const { [threadId]: _, ...rest } = stored.memoryThreads ?? {};
-    return { ...stored, memoryThreads: scope === null ? rest : { ...rest, [threadId]: scope } };
+    return {
+      ...stored,
+      memoryThreads: boxes === null ? rest : { ...rest, [threadId]: normalizeBoxes(boxes) },
+    };
   });
   notifyMemory();
+});
+
+/**
+ * The boxes an agent-made thread gets: what was asked, capped at the creator's own boxes and at what
+ * the company allows the new thread. Stored as the new thread's own setting; what was dropped is
+ * returned so the tool result can say so.
+ */
+export const grantCreatedMemory = Effect.fn("ThreadSettings.grantCreatedMemory")(function* (input: {
+  /** Absent for a call outside a thread: only the company's boxes cap it. */
+  readonly creator?: ThreadId | undefined;
+  readonly created: ThreadId;
+  readonly projectId: ProjectId | undefined;
+  readonly requested: ReadonlyArray<MemoryBox>;
+  readonly environment?: EnvironmentId;
+}) {
+  const creator =
+    input.creator === undefined
+      ? { boxes: memoryBoxes }
+      : yield* threadMemoryBoxes(input.creator, input.environment);
+  const company = yield* companyOf(input.created, input.projectId, input.environment);
+  const rule = company.memory === null ? null : company.memory?.[company.role];
+  const { boxes, dropped } = capMemoryBoxes(
+    input.requested,
+    creator.boxes,
+    memoryChoices({ company: rule, hasProject: company.hasProject }),
+  );
+  yield* saveThreadMemory(input.created, boxes);
+  return { boxes, dropped };
 });
 
 /** Drops a deleted thread's own Memory value. */
@@ -682,7 +721,7 @@ const groupPrefix = "group:";
 const setMemory = Effect.fn("ThreadSettings.setMemory")(function* (
   target: Target,
   id: string,
-  value: ToolSettingValue | MemoryScope | null,
+  value: ToolSettingValue | MemoryBoxes | null,
 ) {
   const role = id.slice(memorySettingId.length + 1);
   if ((target === null) !== (id !== memorySettingId)) return yield* unavailable();
@@ -690,19 +729,24 @@ const setMemory = Effect.fn("ThreadSettings.setMemory")(function* (
     (row) => target !== null || row.role === role,
   );
   if (!current) return yield* unavailable();
-  if (value !== null && !(current.choices as ReadonlyArray<string>).includes(value))
+  if (value !== null && !Array.isArray(value))
+    return yield* new BanneretSettingsError({ message: "Memory takes a list of boxes." });
+  const boxes = value === null ? null : normalizeBoxes(value as MemoryBoxes);
+  if (boxes !== null && !boxes.every((box) => current.choices.includes(box)))
     return yield* new BanneretSettingsError({
       message:
         current.source === "unavailable"
           ? "Company settings are unavailable, so Memory stays at This chat only."
           : "Your company does not allow this Memory setting here.",
     });
-  const scope = value as MemoryScope | null;
-  const apply = <K extends string>(values: Readonly<Partial<Record<K, MemoryScope>>>, key: K) => {
+  const apply = <K extends string>(
+    values: Readonly<Partial<Record<K, ReadonlyArray<MemoryBox>>>>,
+    key: K,
+  ) => {
     const { [key]: _, ...rest } = values;
-    return scope === null ? rest : { ...rest, [key]: scope };
+    return boxes === null ? rest : { ...rest, [key]: boxes };
   };
-  if (target !== null) yield* saveThreadMemory(target.threadId, scope);
+  if (target !== null) yield* saveThreadMemory(target.threadId, boxes);
   else
     yield* save((stored) => ({
       ...stored,
@@ -727,7 +771,7 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
     }: {
       readonly target: Target;
       readonly id: string;
-      readonly value: ToolSettingValue | MemoryScope | null;
+      readonly value: ToolSettingValue | MemoryBoxes | null;
     }) {
       if (!(yield* personSession))
         return yield* new BanneretSettingsError({
@@ -752,7 +796,10 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => ({
         return yield* new BanneretSettingsError({
           message: "Set by your company. Ask a workspace admin to change it.",
         });
-      if (value !== null && !(current.choices as ReadonlyArray<string>).includes(value))
+      if (
+        value !== null &&
+        (typeof value !== "string" || !(current.choices as ReadonlyArray<string>).includes(value))
+      )
         return yield* unavailable();
       const toolValue = value as ToolSettingValue | null;
       const apply = (values: Readonly<Record<string, ToolSettingValue>>) => {

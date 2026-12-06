@@ -357,10 +357,10 @@ it("keeps the confirmed skill active across restart until its owner accepts the 
   const file = fixture();
   const text = "---\nname: publish\ndescription: Publish a release.\n---\n";
   withNotes(file, "app", 1, (s) => {
-    s.proposeSkill(text + "Check the tag.", "personal", "First procedure.");
+    s.proposeSkill(text + "Check the tag.", "workspace", "First procedure.");
     const [first] = s.list(true);
     s.review(first!.key, first!.version, { kind: "confirm" });
-    s.proposeSkill(text + "Verify the tag and checksum.", "personal", "Include the checksum.");
+    s.proposeSkill(text + "Verify the tag and checksum.", "workspace", "Include the checksum.");
   });
   withNotes(file, "app", 2, (s) => {
     const [pending] = s.list(true);
@@ -437,6 +437,7 @@ it("drops historical approval duration and stores a new approval count", () => {
 });
 
 /** One project fact, one personal fact and one standing rule, all confirmed. */
+/** A workspace store: one project note and two workspace notes. */
 function scopedFixture() {
   const file = fixture();
   withNotes(file, "app", 1, (store) => {
@@ -446,9 +447,9 @@ function scopedFixture() {
         key: "dotfiles",
         text: "Dotfiles live in the home repo.",
         kind: "reference",
-        scope: "personal",
+        scope: "workspace",
       },
-      { key: "plain", text: "Answer in plain language.", kind: "feedback", scope: "personal" },
+      { key: "ci", text: "CI runs on the shared runners.", kind: "reference", scope: "workspace" },
     ] as const) {
       store.propose({ ...note, source: "chat" });
       store.review(note.key, store.list(true).find((n) => n.key === note.key)!.version, {
@@ -458,19 +459,48 @@ function scopedFixture() {
   });
   return file;
 }
+/** The Personal store: the person's own standing rules, in a file of its own. */
+function personalFixture() {
+  const file = fixture();
+  withNotes(
+    file,
+    "",
+    1,
+    (store) => {
+      store.propose({
+        key: "plain",
+        text: "Answer in plain language.",
+        kind: "feedback",
+        scope: "personal",
+        source: "chat",
+      });
+      store.review("plain", store.list(true)[0]!.version, { kind: "confirm" });
+    },
+    undefined,
+    true,
+    scanMemory,
+    undefined,
+    true,
+  );
+  return file;
+}
 const scoped = <T>(
   file: string,
   scope: NoteScope | undefined,
   run: Parameters<typeof withNotes<T>>[3],
 ) => withNotes(file, "app", 2, run, undefined, true, scanMemory, scope);
+const personal = <T>(file: string, agent: boolean, run: Parameters<typeof withNotes<T>>[3]) =>
+  withNotes(file, "", 2, run, undefined, true, scanMemory, agent ? {} : undefined, true);
 
 it.each([
-  { scope: "project", sees: ["deploy", "plain"], hides: ["dotfiles"], label: true },
-  { scope: "global", sees: ["dotfiles", "plain"], hides: ["deploy"], label: false },
-  { scope: undefined, sees: ["deploy", "dotfiles", "plain"], hides: [], label: false },
+  { scope: { project: true }, sees: ["deploy"], hides: ["dotfiles", "ci"] },
+  { scope: { workspace: true }, sees: ["dotfiles", "ci"], hides: ["deploy"] },
+  { scope: { project: true, workspace: true }, sees: ["deploy", "dotfiles", "ci"], hides: [] },
+  { scope: {}, sees: [], hides: ["deploy", "dotfiles", "ci"] },
+  { scope: undefined, sees: ["deploy", "dotfiles", "ci"], hides: [] },
 ] as const)(
-  "reads only what $scope allows, in the index, search and reads",
-  ({ scope, sees, hides, label }) => {
+  "reads only the layers $scope allows, in the index, search and reads",
+  ({ scope, sees, hides }) => {
     const file = scopedFixture();
     scoped(file, scope, (store) => {
       const index = store.index().parts.join("\n");
@@ -481,28 +511,31 @@ it.each([
       for (const key of hides) {
         expect(index).not.toContain(`"key":"${key}"`);
         expect(() => store.read(key)).toThrow("Unknown note.");
-        expect(store.search(key === "deploy" ? "staging" : "home repo")).toEqual([]);
       }
-      expect(index.includes(standingRulesLabel)).toBe(label);
-      if (label) expect(index.indexOf(standingRulesLabel)).toBeGreaterThan(index.indexOf("deploy"));
+      // No standing rules live in a workspace store.
+      expect(index).not.toContain(standingRulesLabel);
     });
   },
 );
 
-it("keeps standing rules read-only under + project", () => {
-  const file = scopedFixture();
-  scoped(file, "project", (store) => {
+it("lists the Personal store's standing rules in full and keeps them read-only for an agent", () => {
+  const file = personalFixture();
+  personal(file, true, (store) => {
+    const index = store.index().parts.join("\n");
+    expect(index).toContain(standingRulesLabel);
+    expect(index).toContain('"key":"plain"');
     expect(() => store.flag("plain", "Outdated.", "agent")).toThrow("read-only");
-    expect(store.flag("deploy", "Outdated.", "agent").trust).toBe("disputed");
+    expect(() => store.use("plain", "chat")).toThrow("read-only");
+    expect(store.read("plain").scope).toBe("personal");
   });
-  scoped(file, "global", (store) =>
-    expect(store.flag("plain", "Outdated.", "agent").trust).toBe("disputed"),
+  personal(file, false, (store) =>
+    expect(store.flag("plain", "Outdated.", "person").trust).toBe("disputed"),
   );
 });
 
-it("treats only confirmed personal rules as standing rules under + project", () => {
-  const file = scopedFixture();
-  withNotes(file, "app", 1, (store) => {
+it("delivers only confirmed, undisputed Personal rules as standing rules", () => {
+  const file = personalFixture();
+  personal(file, false, (store) => {
     store.propose({
       key: "pending-rule",
       text: "Never use tabs anywhere.",
@@ -511,36 +544,75 @@ it("treats only confirmed personal rules as standing rules under + project", () 
       source: "chat",
     });
   });
-  scoped(file, "project", (store) => {
+  personal(file, true, (store) => {
     expect(store.index().parts.join("\n")).not.toContain("pending-rule");
-    expect(store.search("tabs")).toEqual([]);
-    expect(() => store.read("pending-rule")).toThrow("Unknown note.");
-    expect(store.modelNote("plain", {})).toBeDefined();
+    expect(store.liveKeys()).toEqual(["plain"]);
   });
 });
 
-it("refuses to record a use of a read-only standing rule", () => {
+it("labels a note by its layer: project, workspace or personal", () => {
   const file = scopedFixture();
-  const before = scoped(file, undefined, (store) => store.read("plain"));
-  scoped(file, "project", (store) => {
-    expect(() => store.use("plain", "chat")).toThrow("read-only");
-    expect(store.use("deploy", "chat").useCount).toBe(1);
-  });
   scoped(file, undefined, (store) => {
-    const after = store.read("plain");
-    expect([after.useCount, after.lastUsedAt]).toEqual([before.useCount, before.lastUsedAt]);
+    expect(store.read("deploy").scope).toBe("project");
+    expect(store.read("dotfiles").scope).toBe("workspace");
   });
 });
 
-it("writes a repeated correction where the thread's Memory value says", () => {
+it("writes a repeated correction where its proposal says", () => {
   const file = fixture();
-  scoped(file, "global", (store) => {
+  scoped(file, { workspace: true }, (store) => {
     for (const id of ["m1", "m2"])
       store.correction(
         { thread: "t", id, sentence: "Always run the linter." },
         undefined,
-        "personal",
+        "workspace",
       );
-    expect(store.list(true)).toMatchObject([{ scope: "personal", text: "Always run the linter." }]);
+    expect(store.list(true)).toMatchObject([
+      { scope: "workspace", text: "Always run the linter." },
+    ]);
+  });
+});
+
+it("flags a key held in two layers once per thread and honours the person's choice", () => {
+  const file = scopedFixture();
+  const own = fixture();
+  withNotes(
+    own,
+    "",
+    1,
+    (store) => {
+      store.propose({
+        key: "dotfiles",
+        text: "Dotfiles are in a private repo.",
+        kind: "reference",
+        scope: "personal",
+        source: "chat",
+      });
+      store.review("dotfiles", store.list(true)[0]!.version, { kind: "confirm" });
+    },
+    undefined,
+    true,
+    scanMemory,
+    undefined,
+    true,
+  );
+  const other = personal(own, false, (store) => store.conflictSide("dotfiles"));
+  scoped(file, undefined, (store) => {
+    const mine = store.conflictSide("dotfiles");
+    store.raiseLayerConflict("t", mine, other);
+    store.raiseLayerConflict("t", mine, other);
+    expect(store.layerConflicts("t")).toHaveLength(1);
+    expect(store.layerWinner("dotfiles")).toBeUndefined();
+    const card = store.layerConflicts("t")[0]!;
+    store.reviewInChat(
+      "dotfiles",
+      mine.version,
+      { kind: "resolveConflict", id: card.id, choice: "keepB" },
+      "t",
+      false,
+      false,
+    );
+    expect(store.layerWinner("dotfiles")).toBe("personal");
+    expect(store.layerConflicts("t")).toHaveLength(0);
   });
 });

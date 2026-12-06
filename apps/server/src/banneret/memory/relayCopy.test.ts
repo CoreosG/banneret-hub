@@ -23,7 +23,7 @@ it("uploads confirmed personal notes only, encrypted, and stays quiet when nothi
   a.add("tools", "Use the targeted checks.");
   a.add("tabs", "Indent with two spaces.");
   a.open((s) =>
-    s.propose({ scope: "personal", key: "draft", text: "Unconfirmed", kind: "user", source: "x" }),
+    s.propose({ scope: "workspace", key: "draft", text: "Unconfirmed", kind: "user", source: "x" }),
   );
   a.open((s) =>
     s.propose({

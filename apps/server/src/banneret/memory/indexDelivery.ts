@@ -4,14 +4,16 @@ import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { setupChatMemory } from "./chatSummary.ts";
+import { readsNotes } from "./agentAccess.ts";
+import { layeredIndex } from "./layers.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { inlineIndexDrivers, type PromptHook } from "./promptHook.ts";
 
 type ChatMemory = Pick<Effect.Success<typeof setupChatMemory>, "deliver">;
 
 /**
- * The turn's memory context, by the thread's Memory value: the note index under "+ project" and
- * "+ global", and the chat's own summary once after a switch or compaction under any value but Off.
+ * The turn's memory context, by the thread's boxes: the note index when a note box is ticked, and
+ * the chat's own summary once after a switch or compaction when This chat is ticked.
  */
 export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(function* (
   chat: ChatMemory,
@@ -47,12 +49,13 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
       const result = yield* modelOutput(thread, environment, (access) =>
         Effect.gen(function* () {
           if (
-            !access.notes ||
+            !readsNotes(access.boxes) ||
             (epoch.instance ?? access.providerInstanceId) !== access.providerInstanceId
           )
             return [];
-          const { parts } = yield* access.open(
-            (store) => store.index({ thread, driver: epoch.driver }),
+          const { parts } = yield* layeredIndex(
+            access,
+            { thread, driver: epoch.driver },
             "watcher",
           );
           const updatedAt = DateTime.formatIso(yield* DateTime.now);

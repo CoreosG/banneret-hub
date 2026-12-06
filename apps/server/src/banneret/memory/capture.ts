@@ -1,5 +1,6 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  type MemoryBox,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -11,6 +12,8 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { hubServes, memoryAccess } from "./access.ts";
+import { agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
+import type { Proposal } from "./store.ts";
 import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
 import { personalMessage } from "./corrections.ts";
 import { safeMemoryPayload } from "./files.ts";
@@ -27,15 +30,20 @@ const proposals = Schema.Struct({
 const encodeTranscript = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /**
- * Where a captured note waits for review. Preferences, and corrections from any chat but a project
- * orchestrator, are personal, so the main orchestrator's review on "+ global" can name them; project
- * facts, and a project orchestrator's own corrections, stay with the project.
+ * Where a captured note waits for review: only a ticked note box. Preferences and corrections go to the
+ * widest ticked box (Personal, then Workspace, then Project); project facts and references to the
+ * narrowest (Project, then Workspace, then Personal).
  */
 export const capturedScope = (
   kind: "user" | "feedback" | "project" | "reference",
-  projectOrchestrator: boolean,
-): "personal" | "project" =>
-  kind === "user" || (kind === "feedback" && !projectOrchestrator) ? "personal" : "project";
+  ticked: ReadonlyArray<MemoryBox>,
+): Proposal["scope"] | undefined => {
+  const order =
+    kind === "user" || kind === "feedback"
+      ? (["personal", "workspace", "project"] as const)
+      : (["project", "workspace", "personal"] as const);
+  return order.find((box) => ticked.includes(box));
+};
 
 export const setupCapture = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
@@ -60,6 +68,8 @@ export const setupCapture = Effect.gen(function* () {
       if (!(yield* hubServes(thread, environment, "memory"))) return;
       const settings = yield* config;
       if (!settings.enabled || (ended && !settings.taskEnd)) return;
+      const { boxes } = yield* agentMemoryBoxes(thread, environment);
+      if (!readsNotes(boxes)) return;
       const access = yield* memoryAccess(thread, environment);
       const { messages, thread: shell } = yield* threads.getThreadRecords(thread, ["messages"]);
       const human = messages.filter(personalMessage);
@@ -121,22 +131,18 @@ export const setupCapture = Effect.gen(function* () {
       if (current.storeId !== access.storeId) return;
       const turn = event.type === "run.updated" ? event.payload.id : (user ?? human.at(-1))?.runId;
       const origin = { threadId: thread, title: shell.title, ...(turn ? { turn } : {}) };
-      yield* current.open(
-        (store) =>
-          store.capture(
-            thread,
-            result.notes
-              .filter(({ source, text }) => sources.has(source) && !!text.trim())
-              .map(({ source, kind, text }) => ({
-                kind,
-                text: text.trim(),
-                source,
-                scope: capturedScope(kind, current.orchestrator && !current.main),
-              })),
-            origin,
-          ),
-        "watcher",
-      );
+      const captured = result.notes
+        .filter(({ source, text }) => sources.has(source) && !!text.trim())
+        .flatMap(({ source, kind, text }) => {
+          const scope = capturedScope(kind, boxes);
+          return scope ? [{ kind, text: text.trim(), source, scope }] : [];
+        });
+      const own = captured.filter(({ scope }) => scope === "personal");
+      const shared = captured.filter(({ scope }) => scope !== "personal");
+      if (shared.length)
+        yield* current.open((store) => store.capture(thread, shared, origin), "watcher");
+      if (own.length)
+        yield* current.openPersonal((store) => store.capture(thread, own, origin), "watcher");
     },
     (effect) => Effect.ignoreCause(effect),
   );

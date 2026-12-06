@@ -20,7 +20,8 @@ import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { hubServes } from "./access.ts";
-import { agentAccess, agentMemoryScope } from "./agentAccess.ts";
+import { agentAccess, agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
+import { acrossNoteLayers } from "./layers.ts";
 import type { PromptHook } from "./promptHook.ts";
 import { switchNoteText } from "./switchNote.ts";
 
@@ -74,9 +75,10 @@ const indexedNotes = Effect.fn("BanneretMemory.indexedNotes")(
   function* (threadId: ThreadId, environment: EnvironmentId) {
     if (!(yield* hubServes(threadId, environment, "memory"))) return null;
     const access = yield* agentAccess(threadId, environment);
-    if (!access.notes) return null;
+    if (!readsNotes(access.boxes)) return null;
     // The watcher mode never waits for a lock, so a turn cannot stall here, and starts no git copy.
-    return yield* access.open((store) => store.counts().total, "watcher");
+    const counts = yield* acrossNoteLayers(access, (store) => store.counts().total, "watcher");
+    return counts.reduce((sum, { value }) => sum + value, 0);
   },
   Effect.catchCause(() => Effect.succeed(null)),
 );
@@ -169,11 +171,11 @@ export const setupSwitchNote = Effect.fn("BanneretMemory.setupSwitchNote")(funct
       const records = yield* threads.getThreadRecords(threadId, ["runs", "providerThreads"]);
       const change = runSwitch({ ...records, turnItems }, runId);
       if (!change) return [];
-      const scope = yield* agentMemoryScope(threadId, environment);
+      const { boxes } = yield* agentMemoryBoxes(threadId, environment);
       return switchContextNotes(
         change,
         (yield* indexedNotes(threadId, environment)) !== null,
-        scope.value !== "off" && chat.hasSummary(threadId),
+        boxes.includes("chat") && chat.hasSummary(threadId),
       );
     },
     Effect.catchCause(() => Effect.succeed([])),

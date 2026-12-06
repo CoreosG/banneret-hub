@@ -12,7 +12,10 @@ import {
   type BanneretSettingsState,
   type EnvironmentId,
   type MemoryRole,
-  type MemoryScope,
+  type MemoryBox,
+  type MemoryBoxes,
+  memoryBoxes,
+  normalizeBoxes,
   type MemorySetting,
   type ProjectId,
   type ScopedThreadRef,
@@ -62,7 +65,7 @@ async function save(
   environmentId: EnvironmentId,
   target: Target,
   id: string,
-  value: ToolSettingValue | MemoryScope | null,
+  value: ToolSettingValue | MemoryBoxes | null,
 ) {
   const reply = await runAtomCommand(appAtomRegistry, saveCommand, {
     environmentId,
@@ -108,28 +111,33 @@ function chipSuffix(state: BanneretSettingsState) {
   return `${count} ${count === 1 ? "change" : "changes"}`;
 }
 
-const memoryOptions: Record<MemoryScope, { label: string; short: string; description: string }> = {
-  off: {
-    label: "Off",
-    short: "Off",
-    description: "No notes and no chat summary.",
-  },
+const memoryOptions: Record<MemoryBox, { label: string; short: string; description: string }> = {
   chat: {
-    label: "This chat only",
+    label: "This chat",
     short: "Chat",
     description: "A summary of this chat, kept on this machine.",
   },
   project: {
-    label: "This chat + project",
-    short: "+ Project",
-    description: "Adds project notes; your standing rules read-only.",
+    label: "Project",
+    short: "Project",
+    description: "Notes for this project.",
   },
-  global: {
-    label: "This chat + global",
-    short: "+ Global",
-    description: "Adds your notes from this workspace.",
+  workspace: {
+    label: "Workspace",
+    short: "Workspace",
+    description: "Notes for everything in this workspace.",
+  },
+  personal: {
+    label: "Personal",
+    short: "Personal",
+    description: "Your own notes, kept on your machines for all your workspaces.",
   },
 };
+const boxList = (boxes: ReadonlyArray<MemoryBox>) =>
+  boxes.length ? boxes.map((box) => memoryOptions[box].label).join(" + ") : "Off";
+/** The boxes after one is ticked or cleared. */
+const toggled = (boxes: ReadonlyArray<MemoryBox>, box: MemoryBox) =>
+  normalizeBoxes(boxes.includes(box) ? boxes.filter((b) => b !== box) : [...boxes, box]);
 const memoryRoles: Record<MemoryRole, string> = {
   ordinary: "Ordinary chats",
   projectOrchestrator: "Project orchestrators",
@@ -140,7 +148,6 @@ const memoryRole: Record<MemoryRole, string> = {
   projectOrchestrator: "a project orchestrator",
   globalOrchestrator: "the main orchestrator",
 };
-const memoryOrder = ["off", "chat", "project", "global"] as const;
 
 /** Where the Memory value came from, with Reset when this level set it. */
 function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string }) {
@@ -178,7 +185,7 @@ function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string })
       return (
         <span className="inline-flex items-center gap-1 text-foreground">
           This thread<span aria-hidden="true">·</span>
-          {reset(row.resetTo ? `Reset to ${memoryOptions[row.resetTo].label}` : "Reset")}
+          {reset(row.resetTo ? `Reset to ${boxList(row.resetTo)}` : "Reset")}
         </span>
       );
     case "personal":
@@ -202,47 +209,52 @@ function MemorySourceLine(props: PaneProps & { row: MemorySetting; id: string })
 }
 
 /** Why a Memory value cannot be picked here. */
-function memoryBlocked(row: MemorySetting, value: MemoryScope, unreadable: boolean) {
-  if (row.choices.includes(value)) return undefined;
+function memoryBlocked(
+  row: MemorySetting,
+  box: MemoryBox,
+  unreadable: boolean,
+  company: string | undefined,
+) {
+  if (row.choices.includes(box)) return undefined;
   if (unreadable) return "Your settings could not be read.";
-  if (value === "project" && memoryOrder.indexOf(row.ceiling ?? "global") >= 2)
+  if (box === "project" && (row.allowed ?? memoryBoxes).includes("project"))
     return "This chat has no project.";
   return row.source === "unavailable"
     ? "Company settings are unavailable."
-    : "Your company does not allow this here.";
+    : `Not allowed by ${company ?? "your company"}`;
 }
 
 function MemorySection(props: PaneProps) {
   const row = props.state.memory?.[0];
   if (!row) return null;
   return (
-    <div data-banneret-section="memory" data-memory-value={row.value} data-source={row.source}>
-      <div role="radiogroup" aria-label="Memory" className="grid">
-        {memoryOrder.map((value) => {
-          const option = memoryOptions[value];
-          const blocked = memoryBlocked(row, value, !!props.state.warning);
+    <div
+      data-banneret-section="memory"
+      data-memory-value={row.boxes.join(",")}
+      data-source={row.source}
+    >
+      <div role="group" aria-label="Memory" className="grid">
+        {memoryBoxes.map((box) => {
+          const option = memoryOptions[box];
+          const blocked = memoryBlocked(row, box, !!props.state.warning, props.state.company);
+          const on = row.boxes.includes(box);
           return (
             <button
-              key={value}
+              key={box}
               type="button"
-              role="radio"
-              aria-checked={row.value === value}
+              role="checkbox"
+              aria-checked={on}
               disabled={!props.writable || blocked !== undefined}
               className="grid cursor-pointer grid-cols-[1fr_1rem] items-start gap-x-2 rounded-sm p-1.5 text-start hover:bg-accent disabled:cursor-default disabled:opacity-64 disabled:hover:bg-transparent"
-              onClick={() => {
-                if (row.value !== value)
-                  void save(props.environmentId, props.target, "memory", value);
-              }}
+              onClick={() =>
+                void save(props.environmentId, props.target, "memory", toggled(row.boxes, box))
+              }
             >
               <span className="inline-flex items-center gap-1.5 text-sm">
                 {option.label}
                 {blocked && <LockIcon aria-hidden="true" className="size-3" />}
               </span>
-              {row.value === value ? (
-                <CheckIcon aria-hidden="true" className="mt-0.5 size-3.5" />
-              ) : (
-                <span />
-              )}
+              {on ? <CheckIcon aria-hidden="true" className="mt-0.5 size-3.5" /> : <span />}
               <span className="text-muted-foreground text-xs leading-4">
                 {blocked ?? option.description}
               </span>
@@ -254,7 +266,7 @@ function MemorySection(props: PaneProps) {
         <MemorySourceLine {...props} row={row} id="memory" />
       </div>
       <p className="px-1.5 text-muted-foreground text-xs leading-4">
-        Off never changes the provider's own memory. Corrections still go to your review.
+        With no box ticked, memory is off. It never changes the provider's own memory.
       </p>
     </div>
   );
@@ -272,28 +284,32 @@ function MemoryDefaults(props: PaneProps) {
         >
           <span className="truncate text-sm">{memoryRoles[row.role]}</span>
           <span
-            role="radiogroup"
+            role="group"
             aria-label={`Memory for ${memoryRoles[row.role].toLowerCase()}`}
             className="inline-flex rounded-lg bg-input/40 p-0.5"
           >
-            {memoryOrder.map((value) => (
+            {memoryBoxes.map((box) => (
               <button
-                key={value}
+                key={box}
                 type="button"
-                role="radio"
-                aria-checked={row.value === value}
+                role="checkbox"
+                aria-checked={row.boxes.includes(box)}
                 disabled={!props.writable}
                 className={cn(
                   "inline-flex h-5.5 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-1.5 font-medium text-muted-foreground text-xs disabled:cursor-default",
-                  row.value === value &&
+                  row.boxes.includes(box) &&
                     "bg-background text-foreground shadow-xs dark:bg-input/72 dark:shadow-none",
                 )}
-                onClick={() => {
-                  if (row.value !== value)
-                    void save(props.environmentId, null, `memory:${row.role}`, value);
-                }}
+                onClick={() =>
+                  void save(
+                    props.environmentId,
+                    null,
+                    `memory:${row.role}`,
+                    toggled(row.boxes, box),
+                  )
+                }
               >
-                {memoryOptions[value].short}
+                {memoryOptions[box].short}
               </button>
             ))}
           </span>

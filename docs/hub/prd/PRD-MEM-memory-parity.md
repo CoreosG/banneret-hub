@@ -4,10 +4,11 @@
 
 Approved PRD · 2026-12-01. Implementation in review for #206, including the approved grouped proposal card and its six-size layout tests.
 
-The section "Memory scopes and memory models" is an approved direction, 2026-12-06. Not built. It replaces the
-Memory row ladder (Off, This chat only, + project, + global) described in
-[map/memory.md](../map/memory.md#memory-scope). The ladder stays in the map until this section ships. No
-decision record carries the ladder, so the replacement is recorded here. The review place and the Memory page are
+The section "Memory scopes and memory models" is an approved direction, 2026-12-06. Built on the server: the four
+boxes (S1-S12), Personal storage (S8), precedence (S9), the creation option (S11-S12) and the proposal target rule
+(S5), described in [map/memory.md](../map/memory.md#memory-boxes). Not built: the funnel (S24-S32), memory models
+(S14-S19), the budget, the Memory page and the screens (S20-S23, S33-S45). The Memory row shows one checkbox per
+box until the screens are approved. No decision record carries the ladder, so the replacement is recorded here. The review place and the Memory page are
 recorded in the amended [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md).
 
 ## Current behaviour
@@ -84,6 +85,7 @@ Memory boxes
     "plain language" or "small PRs").
 
   The person ticks any combination per thread. No box ticked is Off.
+
 - S2. The screen says "Workspace" where it says "global" today, and the word "global" is retired. "Personal" is a
   new layer, not a rename. Layers are labelled **Workspace · <name>** and **Personal · all your workspaces**, so
   the Personal box is never mistaken for the Personal workspace (the Solo workspace).
@@ -327,27 +329,27 @@ default is an agent decision. A person or company may change it.
 
 Each recommendation is an agent decision.
 
-| Question                                                                                  | Recommended answer                                                                                          |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Does correction capture (R4) use the memory model list too?                               | Yes. It is memory work, and it keeps one place to choose models.                                            |
-| Is a local model allowed when **Same provider only** is on?                               | Yes. Local models run on the person's own machine, so no text goes to another provider.                     |
-| Where does the conflict card show in an ordinary thread, which has no Memory strip?       | In that thread as a card, and in the main orchestrator's review. MEM-02 is amended for this. |
-| Is the model list set per machine or per workspace?                                       | Per machine. Sign-ins and local models belong to a machine.                                                 |
-| May a company limit which providers memory models can use?                                | Not in this change. Add it when a company asks.                                                             |
-| What happens to the confirmed `user` and `feedback` notes already in a workspace store?   | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
-| Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
-| What does the source link do when the message is no longer on this machine?              | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace. |
-| How long do dropped candidates stay visible?                                              | Seven days, then they are removed. A person or company may change the time.                                 |
-| What if a thread has no orchestrator above it and no main orchestrator is designated?     | The thread's "Sent to orchestrator" line says none is set up and links to **Set up orchestrator**.          |
-| May the orchestrator change a candidate's target layer?                                   | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.         |
-| What happens to standing rules past the 10% limit, when only the index is sent?            | Their titles stay in the index, marked as rules to open before acting. The cost is small and the rule is not lost. |
-| What is the budget when the model's context window size is not given?                              | Show tokens only, and keep the existing index size limits (R3).                                            |
-| How long is a chat idle before a memory model learns from it?                              | Thirty minutes. A person or company may change it.                                                         |
-| Is the usage guard defined here?                                                           | No. It is defined elsewhere. This section only uses its signal that allowance is low.                       |
-| Does the provider-file matching follow the same-provider-only rule (S17)?                  | Yes. A provider's file text goes to another provider's memory model only when the person allowed it.       |
-| How long does **Undo** last after a delete?                                                | Five seconds, as for confirming a grouped proposal.                                                         |
-| Where is the Memory page reached from?                                                     | The main orchestrator's panel and Settings › Memory.                                                       |
-| Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
+| Question                                                                                | Recommended answer                                                                                                                                                    |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Does correction capture (R4) use the memory model list too?                             | Yes. It is memory work, and it keeps one place to choose models.                                                                                                      |
+| Is a local model allowed when **Same provider only** is on?                             | Yes. Local models run on the person's own machine, so no text goes to another provider.                                                                               |
+| Where does the conflict card show in an ordinary thread, which has no Memory strip?     | In that thread as a card, and in the main orchestrator's review. MEM-02 is amended for this.                                                                          |
+| Is the model list set per machine or per workspace?                                     | Per machine. Sign-ins and local models belong to a machine.                                                                                                           |
+| May a company limit which providers memory models can use?                              | Not in this change. Add it when a company asks.                                                                                                                       |
+| What happens to the confirmed `user` and `feedback` notes already in a workspace store? | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
+| Where does the Personal store sit on a machine?                                         | One store per machine, outside every workspace's store, and never in a relay login's store.                                                                           |
+| What does the source link do when the message is no longer on this machine?             | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace.                                   |
+| How long do dropped candidates stay visible?                                            | Seven days, then they are removed. A person or company may change the time.                                                                                           |
+| What if a thread has no orchestrator above it and no main orchestrator is designated?   | The thread's "Sent to orchestrator" line says none is set up and links to **Set up orchestrator**.                                                                    |
+| May the orchestrator change a candidate's target layer?                                 | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.                                                                   |
+| What happens to standing rules past the 10% limit, when only the index is sent?         | Their titles stay in the index, marked as rules to open before acting. The cost is small and the rule is not lost.                                                    |
+| What is the budget when the model's context window size is not given?                   | Show tokens only, and keep the existing index size limits (R3).                                                                                                       |
+| How long is a chat idle before a memory model learns from it?                           | Thirty minutes. A person or company may change it.                                                                                                                    |
+| Is the usage guard defined here?                                                        | No. It is defined elsewhere. This section only uses its signal that allowance is low.                                                                                 |
+| Does the provider-file matching follow the same-provider-only rule (S17)?               | Yes. A provider's file text goes to another provider's memory model only when the person allowed it.                                                                  |
+| How long does **Undo** last after a delete?                                             | Five seconds, as for confirming a grouped proposal.                                                                                                                   |
+| Where is the Memory page reached from?                                                  | The main orchestrator's panel and Settings › Memory.                                                                                                                  |
+| Does a thread made without a memory option copy its creator's boxes?                    | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.                                                                    |
 
 ## Folds into
 

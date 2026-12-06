@@ -5,9 +5,10 @@ import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../OrchestratorThreadList.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
+import { advertiseMemoryOption } from "../memory/creationOption.ts";
 import { holdWrite, layer, pluginRoute, withSkillResources } from "./mcp.ts";
 
-export { holdWrite, withSkillResources };
+export { advertiseMemoryOption, holdWrite, withSkillResources };
 
 /**
  * Upstream's tool registrations see each caller's own scheduled tasks, workflows and milestones;

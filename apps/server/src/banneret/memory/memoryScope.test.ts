@@ -8,7 +8,7 @@ import {
   RunId,
   ThreadId,
   type MemoryRole,
-  type MemoryScope,
+  type MemoryBoxes,
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
@@ -31,13 +31,14 @@ import { saveThreadMemory } from "../plugins/threadSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { put } from "../Workspaces.ts";
-import { memoryAccess } from "./access.ts";
-import { agentAccess, agentMemoryScope, notesFor } from "./agentAccess.ts";
+import { memoryAccess, personalStoreName } from "./access.ts";
+import { agentAccess, agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
+import { chooseProposalBox } from "./layers.ts";
 import { chatMemory } from "./chatMemory.ts";
 import { chatMemoryDir, forgetDeletedThread, setupChatMemory } from "./chatSummary.ts";
 import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
-import { standingRulesLabel } from "./store.ts";
+import { standingRulesLabel, type NoteStore, type Proposal } from "./store.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { capturedScope } from "./capture.ts";
@@ -166,7 +167,7 @@ const layers = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "memory-scope-" }),
 ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
 
-/** A Personal workspace, the thread in `role`, and one project fact, one personal fact, one rule. */
+/** A Solo workspace, the thread in `role`, a project fact, a workspace fact and a Personal rule. */
 const world = (role: MemoryRole) =>
   Effect.gen(function* () {
     runs = [];
@@ -191,28 +192,41 @@ const world = (role: MemoryRole) =>
       projects: role === "projectOrchestrator" ? { [shell.projectId]: threadId } : {},
     });
     yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
-    yield* (yield* memoryAccess(threadId, environmentId)).open((store) => {
-      for (const note of [
-        {
-          key: "deploy",
-          text: "Deploy with the staging script.",
-          kind: "project",
-          scope: "project",
-        },
-        {
-          key: "dotfiles",
-          text: "Dotfiles live in the home repo.",
-          kind: "reference",
-          scope: "personal",
-        },
-        { key: "plain", text: "Answer in plain language.", kind: "feedback", scope: "personal" },
-      ] as const) {
-        store.propose({ ...note, source: "chat" });
-        store.review(note.key, store.list(true).find((n) => n.key === note.key)!.version, {
-          kind: "confirm",
-        });
-      }
+    const access = yield* memoryAccess(threadId, environmentId);
+    const confirm = (store: NoteStore, note: Proposal) => {
+      store.propose(note);
+      store.review(note.key, store.list(true).find((n) => n.key === note.key)!.version, {
+        kind: "confirm",
+      });
+    };
+    yield* access.open((store) => {
+      confirm(store, {
+        key: "deploy",
+        text: "Deploy with the staging script.",
+        kind: "project",
+        scope: "project",
+        source: "chat",
+      });
+      confirm(store, {
+        key: "dotfiles",
+        text: "Dotfiles live in the home repo.",
+        kind: "reference",
+        scope: "workspace",
+        source: "chat",
+      });
     });
+    yield* access.openPersonal(
+      (store) =>
+        confirm(store, {
+          key: "plain",
+          text: "Answer in plain language.",
+          kind: "feedback",
+          scope: "personal",
+          source: "chat",
+        }),
+      undefined,
+      false,
+    );
   });
 
 const noChat = { deliver: () => Effect.succeed([]) };
@@ -225,75 +239,170 @@ const hookText = Effect.gen(function* () {
 
 const table: ReadonlyArray<{
   role: MemoryRole;
-  value: MemoryScope | null;
-  resolved: MemoryScope;
+  boxes: MemoryBoxes | null;
+  resolved: MemoryBoxes;
   sees: ReadonlyArray<string>;
-  writes: "project" | "personal" | null;
 }> = [
-  { role: "ordinary", value: null, resolved: "chat", sees: [], writes: null },
-  { role: "ordinary", value: "off", resolved: "off", sees: [], writes: null },
+  { role: "ordinary", boxes: null, resolved: ["chat"], sees: [] },
+  { role: "ordinary", boxes: [], resolved: [], sees: [] },
+  // Project only: project notes, and no standing rules, no workspace notes, no chat summary.
+  { role: "ordinary", boxes: ["project"], resolved: ["project"], sees: ["deploy"] },
+  { role: "ordinary", boxes: ["workspace"], resolved: ["workspace"], sees: ["dotfiles"] },
+  // Personal delivers the standing rules, and nothing else.
+  { role: "ordinary", boxes: ["personal"], resolved: ["personal"], sees: ["plain"] },
   {
     role: "ordinary",
-    value: "project",
-    resolved: "project",
-    sees: ["deploy", "plain"],
-    writes: "project",
-  },
-  {
-    role: "ordinary",
-    value: "global",
-    resolved: "global",
-    sees: ["dotfiles", "plain"],
-    writes: "personal",
+    boxes: ["chat", "project", "workspace", "personal"],
+    resolved: ["chat", "project", "workspace", "personal"],
+    sees: ["deploy", "dotfiles", "plain"],
   },
   {
     role: "projectOrchestrator",
-    value: null,
-    resolved: "project",
+    boxes: null,
+    resolved: ["chat", "project", "personal"],
     sees: ["deploy", "plain"],
-    writes: "project",
   },
-  { role: "projectOrchestrator", value: "chat", resolved: "chat", sees: [], writes: null },
+  { role: "projectOrchestrator", boxes: ["chat"], resolved: ["chat"], sees: [] },
   {
     role: "globalOrchestrator",
-    value: null,
-    resolved: "global",
+    boxes: null,
+    resolved: ["chat", "workspace", "personal"],
     sees: ["dotfiles", "plain"],
-    writes: "personal",
   },
   {
     role: "globalOrchestrator",
-    value: "project",
-    resolved: "project",
-    sees: ["deploy", "plain"],
-    writes: "project",
+    boxes: ["project"],
+    resolved: ["project"],
+    sees: ["deploy"],
   },
 ];
 
 it.effect.each(table)(
-  "$role on $value: reads $sees and proposes to $writes",
-  ({ role, value, resolved, sees, writes }) =>
+  "$role with $boxes: ticks $resolved and reads $sees",
+  ({ role, boxes, resolved, sees }) =>
     Effect.gen(function* () {
       yield* world(role);
-      if (value !== null) yield* saveThreadMemory(threadId, value);
-      const scope = yield* agentMemoryScope(threadId, environmentId);
-      expect(scope).toEqual({ value: resolved, role });
-      // The five memory tools are offered exactly when the value reads notes.
-      expect(notesFor(scope.value) !== undefined).toBe(writes !== null);
+      if (boxes !== null) yield* saveThreadMemory(threadId, boxes);
+      const scope = yield* agentMemoryBoxes(threadId, environmentId);
+      expect(scope).toEqual({ boxes: resolved, role });
+      // The memory tools are offered exactly when a note box is ticked.
       const text = yield* hookText;
       for (const key of ["deploy", "dotfiles", "plain"])
         expect(text.includes(`"key":"${key}"`), key).toBe(sees.includes(key));
-      expect(text.includes(standingRulesLabel)).toBe(resolved === "project");
+      // The standing rules are labelled, and only Personal brings them.
+      expect(text.includes(standingRulesLabel)).toBe(resolved.includes("personal"));
       const access = yield* agentAccess(threadId, environmentId);
-      if (writes === null) {
+      expect(readsNotes(scope.boxes)).toBe(sees.length > 0);
+      if (!resolved.includes("project") && !resolved.includes("workspace"))
         expect(yield* Effect.flip(access.open((store) => store.list(false)))).toMatchObject({
           code: "capability_denied",
         });
-        return;
-      }
-      const forced = access.notes === "global" ? "personal" : "project";
-      expect(forced).toBe(writes);
+      if (!resolved.includes("personal"))
+        expect(yield* Effect.flip(access.openPersonal((store) => store.list(false)))).toMatchObject(
+          { code: "capability_denied" },
+        );
     }).pipe(Effect.provide(layers)),
+);
+
+it("refuses a proposal for any box that is not ticked, and names the ticked ones", () => {
+  expect(chooseProposalBox(["chat", "project"], "personal")).toEqual({
+    refused: expect.stringContaining("Personal is not ticked for this chat"),
+  });
+  expect(chooseProposalBox(["chat", "project"], "workspace")).toEqual({
+    refused: expect.stringContaining("Ticked note boxes: Project."),
+  });
+  expect(chooseProposalBox(["chat", "project"], "project")).toEqual({ box: "project" });
+  // With one note box ticked, it is used; with several, the agent must name one.
+  expect(chooseProposalBox(["chat", "personal"], undefined)).toEqual({ box: "personal" });
+  expect(chooseProposalBox(["project", "workspace"], undefined)).toEqual({
+    refused: expect.stringContaining("Name the box"),
+  });
+  // Nothing ticked: nowhere to propose.
+  expect(chooseProposalBox(["chat"], "project")).toEqual({
+    refused: expect.stringContaining("Ticked note boxes: none."),
+  });
+});
+
+it.effect(
+  "keeps Personal notes in a store of their own, away from the workspace and its copies",
+  () =>
+    Effect.gen(function* () {
+      yield* world("ordinary");
+      const access = yield* memoryAccess(threadId, environmentId);
+      // The Personal rule is in the Personal store only.
+      expect(yield* access.open((store) => store.list(false).map((note) => note.key))).toEqual(
+        expect.not.arrayContaining(["plain"]),
+      );
+      expect(
+        yield* access.openPersonal(
+          (store) => store.list(false).map((note) => note.key),
+          undefined,
+          false,
+        ),
+      ).toEqual(["plain"]);
+      // Every relay-copy and git-copy path reads the workspace store's file, so it holds nothing personal.
+      const copied = yield* access.open((store) =>
+        store.list(false).filter((note) => note.scope === "workspace"),
+      );
+      expect(copied.map((note) => note.key)).toEqual(["dotfiles"]);
+      // A workspace under a company is no different: the Personal file is not keyed by a login.
+      expect(personalStoreName).toBe("personal.sqlite");
+      expect(access.storeId).not.toBe("personal");
+    }).pipe(Effect.provide(layers)),
+);
+
+it.effect("follows the most specific box on a key held in two, and flags it in the thread", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const access = yield* memoryAccess(threadId, environmentId);
+    // The workspace and the person both hold "dotfiles", and disagree.
+    yield* access.openPersonal(
+      (store) => {
+        store.propose({
+          key: "dotfiles",
+          text: "Dotfiles live in a private repo.",
+          kind: "reference",
+          scope: "personal",
+          source: "chat",
+        });
+        store.review("dotfiles", store.list(true).find((n) => n.key === "dotfiles")!.version, {
+          kind: "confirm",
+        });
+      },
+      undefined,
+      false,
+    );
+    const text = yield* hookText;
+    // The workspace's note is delivered and the Personal one is not: workspace outranks personal.
+    expect(text.match(/"key":"dotfiles"/g)).toHaveLength(1);
+    expect(text).toContain("home repo");
+    expect(text).not.toContain("private repo");
+    const agent = yield* agentAccess(threadId, environmentId);
+    const cards = yield* agent.open((store) => store.layerConflicts(threadId));
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      a: { key: "dotfiles", layer: "workspace" },
+      b: { key: "dotfiles", layer: "personal" },
+    });
+    // The hook runs every turn, and the thread still has one card.
+    yield* hookText;
+    expect(yield* agent.open((store) => store.layerConflicts(threadId))).toHaveLength(1);
+    // The person's choice overrides the default, and settles the card.
+    yield* access.open((store) =>
+      store.reviewInChat(
+        "dotfiles",
+        cards[0]!.a.version,
+        { kind: "resolveConflict", id: cards[0]!.id, choice: "keepB" },
+        threadId,
+        false,
+        false,
+      ),
+    );
+    const settled = yield* hookText;
+    expect(settled).toContain("private repo");
+    expect(settled).not.toContain("home repo");
+    expect(yield* agent.open((store) => store.layerConflicts(threadId))).toHaveLength(0);
+  }).pipe(Effect.provide(layers)),
 );
 
 it.effect("writes chat memory every third material turn and delivers it once after a switch", () =>
@@ -333,8 +442,8 @@ it.effect("writes chat memory every third material turn and delivers it once aft
     expect(summaries).toHaveLength(2);
     expect(chat.hasSummary(threadId)).toBe(true);
 
-    // Off writes and delivers nothing.
-    yield* saveThreadMemory(threadId, "off");
+    // Off (no box ticked) writes and delivers nothing. This chat is its own box.
+    yield* saveThreadMemory(threadId, []);
     yield* play(chat, turn(7, [{ type: "file_change" }]));
     expect(yield* chat.deliver(threadId, RunId.make("run-8"), 80)).toEqual([]);
     expect(chats.read(threadId)!.pendingTurns).toBe(0);
@@ -355,7 +464,7 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
     // The summary reads only the turns that finished while the chat could have memory.
     expect(prompts.at(-1)).toContain("Ask 4 on codex");
     for (const n of [1, 2, 3]) expect(prompts.at(-1)).not.toContain(`Ask ${n} on`);
-    yield* saveThreadMemory(threadId, "global");
+    yield* saveThreadMemory(threadId, ["chat", "workspace"]);
     yield* forgetDeletedThread({
       type: "thread.deleted",
       id: EventId.make("deleted"),
@@ -364,35 +473,42 @@ it.effect("gives a guest-shared thread no chat memory, and removes it with the t
       payload: {},
     } as unknown as OrchestrationV2DomainEvent);
     expect(chats.read(threadId)).toBeNull();
-    expect(yield* agentMemoryScope(threadId, environmentId)).toMatchObject({ value: "chat" });
+    expect(yield* agentMemoryBoxes(threadId, environmentId)).toMatchObject({ boxes: ["chat"] });
   }).pipe(Effect.provide(layers)),
 );
 
 const skill = (name: string) => `---\nname: ${name}\ndescription: The ${name} steps.\n---\nDo it.`;
 
 it.effect.each([
-  { value: "off", stored: [] },
-  { value: "chat", stored: [] },
-  { value: "project", stored: ["team-release"] },
-  { value: "global", stored: ["home-routine"] },
-] as const)("lists stored skills only as $value allows: $stored", ({ value, stored }) =>
+  { boxes: [], stored: [] },
+  { boxes: ["chat"], stored: [] },
+  { boxes: ["project"], stored: ["team-release"] },
+  { boxes: ["workspace"], stored: ["home-routine"] },
+  { boxes: ["personal"], stored: ["my-habit"] },
+  { boxes: ["workspace", "personal"], stored: ["my-habit", "home-routine"] },
+] as const)("lists stored skills only as $boxes allows: $stored", ({ boxes, stored }) =>
   Effect.gen(function* () {
     yield* world("ordinary");
-    yield* (yield* memoryAccess(threadId, environmentId)).open((store) => {
-      for (const [name, scope] of [
-        ["team-release", "project"],
-        ["home-routine", "personal"],
-      ] as const) {
-        const { key } = store.proposeSkill(skill(name), scope, "test");
-        store.review(String(key), store.list(true).find((n) => n.key === key)!.version, {
-          kind: "confirm",
-        });
-      }
+    const access = yield* memoryAccess(threadId, environmentId);
+    const confirmSkill = (store: NoteStore, name: string, scope: Proposal["scope"]) => {
+      const { key } = store.proposeSkill(skill(name), scope, "test");
+      store.review(String(key), store.list(true).find((n) => n.key === key)!.version, {
+        kind: "confirm",
+      });
+    };
+    yield* access.open((store) => {
+      confirmSkill(store, "team-release", "project");
+      confirmSkill(store, "home-routine", "workspace");
     });
-    yield* saveThreadMemory(threadId, value);
+    yield* access.openPersonal(
+      (store) => confirmSkill(store, "my-habit", "personal"),
+      undefined,
+      false,
+    );
+    yield* saveThreadMemory(threadId, boxes);
     const catalog = yield* skillCatalog(threadId, environmentId);
     const notes = [...catalog.skills.values()].filter((s) => s.key !== undefined);
-    expect(notes.map((s) => s.name)).toEqual(stored);
+    expect(notes.map((s) => s.name).toSorted()).toEqual([...stored].toSorted());
     // The person's own screen still sees every stored skill.
     const person = yield* skillCatalog(threadId, environmentId, { person: true });
     expect(
@@ -400,7 +516,7 @@ it.effect.each([
         .filter((s) => s.key)
         .map((s) => s.name)
         .toSorted(),
-    ).toEqual(["home-routine", "team-release"]);
+    ).toEqual(["home-routine", "my-habit", "team-release"]);
   }).pipe(Effect.provide(layers)),
 );
 
@@ -408,12 +524,12 @@ it.effect("leaves out a skill the thread's tool switches turn off", () =>
   Effect.gen(function* () {
     yield* world("ordinary");
     yield* (yield* memoryAccess(threadId, environmentId)).open((store) => {
-      const { key } = store.proposeSkill(skill("home-routine"), "personal", "test");
+      const { key } = store.proposeSkill(skill("home-routine"), "workspace", "test");
       store.review(String(key), store.list(true).find((n) => n.key === key)!.version, {
         kind: "confirm",
       });
     });
-    yield* saveThreadMemory(threadId, "global");
+    yield* saveThreadMemory(threadId, ["chat", "workspace"]);
     skillSwitches = { "Home-Routine": false };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -496,25 +612,36 @@ it.effect(
     }).pipe(Effect.provide(layers)),
 );
 
-it.effect("queues an ordinary chat's captured correction where a + global review can name it", () =>
-  Effect.gen(function* () {
-    yield* world("globalOrchestrator");
-    const ordinary = ThreadId.make("ordinary-chat");
-    const access = yield* memoryAccess(ordinary, environmentId);
-    expect(access.orchestrator).toBe(false);
-    yield* access.open((store) =>
-      store.capture(ordinary, [
-        {
-          kind: "feedback",
-          text: "Always run the linter before pushing.",
-          source: "m1",
-          scope: capturedScope("feedback", access.orchestrator && !access.main),
-        },
-      ]),
-    );
-    expect(yield* agentMemoryScope(threadId, environmentId)).toMatchObject({ value: "global" });
-    const { report } = yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
-    expect(report?.proposalKey).toMatch(/^captured-/);
-    expect(report).not.toHaveProperty("paused");
-  }).pipe(Effect.provide(layers)),
+it.effect(
+  "queues an ordinary chat's captured correction where a Workspace review can name it",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      const ordinary = ThreadId.make("ordinary-chat");
+      const access = yield* memoryAccess(ordinary, environmentId);
+      expect(access.orchestrator).toBe(false);
+      // A captured note goes only to a ticked note box: preferences to the widest, facts to the narrowest.
+      expect(capturedScope("feedback", ["chat", "project", "workspace", "personal"])).toBe(
+        "personal",
+      );
+      expect(capturedScope("feedback", ["chat", "project"])).toBe("project");
+      expect(capturedScope("project", ["workspace", "personal"])).toBe("workspace");
+      expect(capturedScope("user", ["chat"])).toBeUndefined();
+      yield* access.open((store) =>
+        store.capture(ordinary, [
+          {
+            kind: "feedback",
+            text: "Always run the linter before pushing.",
+            source: "m1",
+            scope: "workspace",
+          },
+        ]),
+      );
+      expect(yield* agentMemoryBoxes(threadId, environmentId)).toMatchObject({
+        boxes: ["chat", "workspace", "personal"],
+      });
+      const { report } = yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
+      expect(report?.proposalKey).toMatch(/^captured-/);
+      expect(report).not.toHaveProperty("paused");
+    }).pipe(Effect.provide(layers)),
 );

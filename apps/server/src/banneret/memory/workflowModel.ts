@@ -3,7 +3,8 @@ import {
   isProviderAvailable,
   CommandId,
   MessageId,
-  type MemoryScope,
+  type MemoryBox,
+  sameBoxes,
   type ThreadId,
   WorkflowJudgment,
 } from "@t3tools/contracts";
@@ -16,7 +17,6 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { safeMemoryPayload, type MemoryScan } from "./files.ts";
 import { modelOutput } from "./modelOutput.ts";
-import { notesFor } from "./agentAccess.ts";
 import type { NoteStore } from "./store.ts";
 
 type Counts = Record<
@@ -72,14 +72,17 @@ const noteKey = (key: string | null | undefined, scan?: MemoryScan) =>
     : null;
 
 /**
- * Whether the main chat's Memory value covers every note the review names: a personal note needs
- * "+ global", a project note "+ project" in that same project. `store` is the main chat's unscoped
- * store, which reads only personal notes and its own project's.
+ * Whether the main chat's boxes cover every note the review names: a workspace note needs
+ * Workspace, a project note Project in that same project. `store` is the main chat's unscoped
+ * store, which reads only workspace notes and its own project's.
  */
-export function reviewKeysInScope(store: NoteStore, scope: MemoryScope, report: Evidence) {
+export function reviewKeysInScope(
+  store: NoteStore,
+  boxes: ReadonlyArray<MemoryBox>,
+  report: Evidence,
+) {
   const keys = [report.topRule, report.proposalKey].filter((key): key is string => !!key);
   if (!keys.length) return true;
-  const notes = notesFor(scope);
   return keys.every((key) => {
     let projectId: unknown;
     try {
@@ -87,7 +90,7 @@ export function reviewKeysInScope(store: NoteStore, scope: MemoryScope, report: 
     } catch {
       return false;
     }
-    return notes === "global" ? projectId == null : notes === "project" && projectId != null;
+    return boxes.includes(projectId == null ? "workspace" : "project");
   });
 }
 
@@ -114,8 +117,8 @@ export const dispatchWorkflowReview = Effect.fn(function* (
   threadId: ThreadId,
   store: string,
   report: Evidence & { created: number },
-  /** The Memory value `reviewKeysInScope` passed under; the prompt is not sent if it changed. */
-  scope: MemoryScope,
+  /** The boxes `reviewKeysInScope` passed under; the prompt is not sent if it changed. */
+  boxes: ReadonlyArray<MemoryBox>,
 ) {
   const threads = yield* ThreadManagementService;
   const shell = yield* threads.getThreadShell(threadId);
@@ -134,7 +137,7 @@ export const dispatchWorkflowReview = Effect.fn(function* (
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const prompt = yield* modelOutput(threadId, environment, (access) =>
     !access.main ||
-    access.scope !== scope ||
+    !sameBoxes(access.boxes, boxes) ||
     access.storeId !== store ||
     access.providerInstanceId !== shell.providerInstanceId
       ? Effect.succeed(null)

@@ -151,7 +151,7 @@ import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
 import * as BanneretRpc from "../rpc.ts";
-import type { MemoryScope } from "@t3tools/contracts";
+import type { MemoryBoxes } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -890,16 +890,16 @@ describe("agent toolkit listing", () => {
           Effect.map(({ skills }) => [...skills.keys()]),
           Effect.provide(Layer.mergeAll(local, enrolmentStub, feedStub)),
         ),
-        /** Memory on, with "+ global" for the test threads so the tool listings show memory. */
+        /** Memory on, with Workspace ticked for the test threads so the tool listings show memory. */
         setMemory: (enabled: boolean) =>
           Effect.andThen(
             memorySettingsHandlers["memory.setSetting"]({ enabled }),
             Effect.forEach(THREAD_PROJECTS.keys(), (thread) =>
-              ThreadSettings.saveThreadMemory(ThreadId.make(thread), "global"),
+              ThreadSettings.saveThreadMemory(ThreadId.make(thread), ["chat", "workspace"]),
             ),
           ).pipe(Effect.provide(local)),
-        setThreadMemory: (thread: ThreadId, scope: MemoryScope | null) =>
-          ThreadSettings.saveThreadMemory(thread, scope).pipe(Effect.provide(local)),
+        setThreadMemory: (thread: ThreadId, boxes: MemoryBoxes | null) =>
+          ThreadSettings.saveThreadMemory(thread, boxes).pipe(Effect.provide(local)),
         companyLevel: (level: "none" | "read" | "read_write") =>
           setLevel(COMPANY_THREAD, toolkitSource, level).pipe(Effect.provide(local)),
         parkCompany: turns.get(COMPANY_THREAD)!,
@@ -2569,7 +2569,7 @@ describe("agent toolkit listing", () => {
           const proposedSkill = (yield* solo.call("banneret_skills_propose", {
             text,
             why: "Reuse the release check.",
-            scope: "personal",
+            box: "workspace",
           })).result?.structuredContent as { key: string; status: string };
           expect(proposedSkill.status).toBe("proposed");
           expect((yield* solo.readSkill("release-test")).error).toBeDefined();
@@ -2606,35 +2606,54 @@ describe("agent toolkit listing", () => {
             key: "indent",
             why: "Keep formatting consistent.",
             text: "Use two spaces",
-            scope: "personal",
+            box: "workspace",
             kind: "feedback",
             source: "chat",
           });
           expect(proposed.result?.structuredContent).toEqual({
             data: '{"key":"indent"}',
           });
-          // The thread's Memory value, not the agent, decides the tools and where a proposal goes.
+          // The thread's boxes decide the tools, and a proposal may name only a ticked note box.
           const soloThread = ThreadId.make("thread-solo");
-          yield* setThreadMemory(soloThread, "project");
+          yield* setThreadMemory(soloThread, ["chat", "project"]);
+          const refusedBox = yield* solo.call("banneret_memory_propose", {
+            key: "tabs",
+            why: "Make needs them.",
+            text: "Use tabs in Makefiles",
+            box: "workspace",
+            kind: "feedback",
+            source: "chat",
+          });
+          expect(JSON.stringify(refusedBox)).toContain("Workspace is not ticked for this chat");
+          expect(refusedBox.result?.structuredContent).toBeUndefined();
+          const personalBox = yield* solo.call("banneret_memory_propose", {
+            key: "tabs",
+            why: "Make needs them.",
+            text: "Use tabs in Makefiles",
+            box: "personal",
+            kind: "feedback",
+            source: "chat",
+          });
+          expect(JSON.stringify(personalBox)).toContain("Personal is not ticked for this chat");
+          // With one note box ticked, it is used.
           const asProject = yield* solo.call("banneret_memory_propose", {
             key: "tabs",
             why: "Make needs them.",
             text: "Use tabs in Makefiles",
-            scope: "personal",
             kind: "feedback",
             source: "chat",
           });
           expect(asProject.result?.structuredContent).toEqual({ data: '{"key":"tabs"}' });
           expect(
             Object.fromEntries((yield* soloNotes).map((note) => [note.key, note.scope])),
-          ).toMatchObject({ indent: "personal", tabs: "project" });
-          for (const value of ["chat", "off"] as const) {
-            yield* setThreadMemory(soloThread, value);
+          ).toMatchObject({ indent: "workspace", tabs: "project" });
+          for (const boxes of [["chat"], []] as const) {
+            yield* setThreadMemory(soloThread, boxes);
             expect(yield* solo.tools).not.toContain("banneret_memory_search");
             const refused = yield* solo.call("banneret_memory_search", { query: "tabs" });
             expect(refused.error ?? refused.result?.isError).toBeTruthy();
           }
-          yield* setThreadMemory(soloThread, "global");
+          yield* setThreadMemory(soloThread, ["chat", "workspace"]);
           const companySearch = company.call("banneret_memory_search", { query: "spaces" });
           expect((yield* companySearch).result).toMatchObject({ isError: true });
           const scannerRelay: Pick<Enrolment.RelayEnrolment, "secretScanner"> = {
@@ -2847,12 +2866,12 @@ describe("agent toolkit listing", () => {
           "notifications/tools/list_changed",
         );
         expect(yield* toolNames).toContain("banneret_memory_search");
-        // The person's Memory value for the chat decides its memory tools, and a change relists them.
-        for (const [value, listed] of [
-          ["chat", false],
-          ["global", true],
+        // The person's boxes for the chat decide its memory tools, and a change relists them.
+        for (const [boxes, listed] of [
+          [["chat"], false],
+          [["chat", "personal"], true],
         ] as const) {
-          yield* setThreadMemory(COMPANY_THREAD, value);
+          yield* setThreadMemory(COMPANY_THREAD, boxes);
           expect(yield* Queue.take(notices).pipe(Effect.timeout("5 seconds"))).toBe(
             "notifications/tools/list_changed",
           );

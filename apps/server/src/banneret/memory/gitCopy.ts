@@ -165,10 +165,10 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
     const issues = new Set<string>();
     let dirty = false;
     const records: { folder: string; key: string; digest: string }[] = [];
-    for (const scope of ["personal", "project"] as const) {
+    for (const scope of ["workspace", "project"] as const) {
       if (scope === "project" && ctx.enterprise && !projects) continue;
       const folder =
-        ctx.workspace + "/" + (scope === "personal" ? scope : "project/" + ctx.projectFolder);
+        ctx.workspace + "/" + (scope === "workspace" ? scope : "project/" + ctx.projectFolder);
       const blobs = new Map<string, string>();
       if (head) {
         for (const entry of (await git(["ls-tree", "-z", head, folder + "/"])).split("\0")) {

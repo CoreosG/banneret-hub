@@ -38,6 +38,7 @@ import {
   registerBuiltinTool,
 } from "./threadSettings.ts";
 import { pluginsForThread } from "./session.ts";
+import { withMemoryOption } from "../memory/creationOption.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
@@ -124,7 +125,8 @@ const moveOutsideAnswers =
         return resultError("A thread cannot be moved while answering another agent's question.");
       return yield* handle(args);
     });
-export function holdWrite(options: Registration): Registration["handle"] {
+export function holdWrite(registration: Registration): Registration["handle"] {
+  const options = withMemoryOption(registration);
   const tool = options.tool;
   if (
     tool.name === "banneret_agent_answer" ||

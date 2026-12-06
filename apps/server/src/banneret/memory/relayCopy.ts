@@ -135,7 +135,7 @@ export async function syncRelayCopy(
     remote.set(id, { revision: note.revision });
     try {
       const copy = readCopy(openCopyNote(copyKey.key, copyKey.salt, id, note.envelope), ctx.scan);
-      if (copy.note.scope !== "personal") throw new CopyUnreadable();
+      if (copy.note.scope !== "workspace") throw new CopyUnreadable();
       fetched.set(id, copy);
     } catch (error) {
       if (!isCopyUnreadable(error) && !isMemoryFileError(error)) throw error;
@@ -151,7 +151,7 @@ export async function syncRelayCopy(
     const local = new Map<string, { copy?: Copy; version: string; proposed: boolean }>();
     const skipped = new Set<string>();
     for (const row of s.list(false)) {
-      if (row.scope !== "personal") continue;
+      if (row.scope !== "workspace") continue;
       const entry: { copy?: Copy; version: string; proposed: boolean } = {
         version: row.version,
         proposed: row.trust === "proposed",

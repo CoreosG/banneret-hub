@@ -22,7 +22,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { memoryAccess } from "./access.ts";
-import { agentMemoryScope } from "./agentAccess.ts";
+import { agentMemoryBoxes } from "./agentAccess.ts";
 import { saveThreadMemory } from "../plugins/threadSettings.ts";
 import { memorySettingsHandlers } from "./settings.ts";
 import { workflowHandlers } from "./workflowHandlers.ts";
@@ -119,8 +119,8 @@ const dispatch = (evidence: typeof report, available = true) =>
   inWorld(
     Effect.gen(function* () {
       const { storeId } = yield* memoryAccess(threadId, environmentId);
-      const { value } = yield* agentMemoryScope(threadId, environmentId);
-      yield* dispatchWorkflowReview(threadId, storeId, evidence, value);
+      const { boxes } = yield* agentMemoryBoxes(threadId, environmentId);
+      yield* dispatchWorkflowReview(threadId, storeId, evidence, boxes);
     }),
     available,
   ).pipe(Effect.map(({ sent }) => sent));
@@ -191,37 +191,38 @@ it.effect("drops instructions promoted from thread text into cards for an empty 
   }),
 );
 
-it("names a note to the main chat's provider only when its Memory value covers it", () => {
+it("names a note to the main chat's provider only when its boxes cover it", () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "workflow-scope-"));
   try {
     const file = NodePath.join(dir, "notes.sqlite");
-    const seed = (project: string, key: string, scope: "project" | "personal") =>
+    const seed = (project: string, key: string, scope: "project" | "workspace") =>
       withNotes(file, project, 1, (store) => {
         store.propose({ key, text: `Note ${key}.`, kind: "feedback", scope, source: "chat" });
       });
     seed("main-project", "here", "project");
-    seed("main-project", "mine", "personal");
+    seed("main-project", "mine", "workspace");
     seed("other-project", "elsewhere", "project");
     const check = (scope: Parameters<typeof reviewKeysInScope>[1], proposalKey: string | null) =>
       withNotes(file, "main-project", 2, (store) =>
         reviewKeysInScope(store, scope, { ...report, topRule: null, proposalKey }),
       );
-    expect(check("global", "mine")).toBe(true);
-    expect(check("global", "here")).toBe(false);
-    expect(check("project", "here")).toBe(true);
-    expect(check("project", "mine")).toBe(false);
-    expect(check("project", "elsewhere")).toBe(false);
-    expect(check("global", "elsewhere")).toBe(false);
-    expect(check("chat", "mine")).toBe(false);
-    expect(check("off", "here")).toBe(false);
+    expect(check(["chat", "workspace"], "mine")).toBe(true);
+    expect(check(["chat", "workspace"], "here")).toBe(false);
+    expect(check(["chat", "project"], "here")).toBe(true);
+    expect(check(["chat", "project"], "mine")).toBe(false);
+    expect(check(["project", "workspace"], "here")).toBe(true);
+    expect(check(["chat", "project"], "elsewhere")).toBe(false);
+    expect(check(["chat", "workspace"], "elsewhere")).toBe(false);
+    expect(check(["chat"], "mine")).toBe(false);
+    expect(check([], "here")).toBe(false);
     // Counts alone name no note.
-    expect(check("chat", null)).toBe(true);
+    expect(check(["chat"], null)).toBe(true);
   } finally {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-it.effect("pauses a review that would name a note outside the main chat's Memory value", () =>
+it.effect("pauses a review that would name a note outside the main chat's boxes", () =>
   Effect.gen(function* () {
     const { sent, result } = yield* inWorld(
       Effect.gen(function* () {
@@ -235,7 +236,7 @@ it.effect("pauses a review that would name a note outside the main chat's Memory
             source: "chat",
           }),
         );
-        yield* saveThreadMemory(threadId, "chat");
+        yield* saveThreadMemory(threadId, ["chat"]);
         return yield* workflowHandlers["memory.workflow"]({ threadId, action: "run" });
       }),
     );

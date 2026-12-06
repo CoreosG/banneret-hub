@@ -47,7 +47,7 @@ function setup() {
   const a = machine("a"),
     b = machine("b");
   a.open((s) =>
-    s.propose({ scope: "personal", key: "style", text: "first", kind: "user", source: "person" }),
+    s.propose({ scope: "workspace", key: "style", text: "first", kind: "user", source: "person" }),
   );
   return { a, b, url };
 }
@@ -71,7 +71,7 @@ it("pushes personal notes, pulls and keeps two edits for review", async () => {
     )
       .trim()
       .split("\n"),
-  ).toEqual(["common/personal/MEMORY.md", "common/personal/note-style.md"]);
+  ).toEqual(["common/workspace/MEMORY.md", "common/workspace/note-style.md"]);
   await b.sync();
   expect(b.open((s) => s.read("style").text)).toBe("first");
   a.open((s) =>
@@ -152,7 +152,7 @@ it("leaves a flagged secret local while copying other allowed notes", async () =
     { encoding: "utf8" },
   );
   expect(files).toContain("common/project/repo/note-safe.md");
-  expect(files).not.toContain("common/personal/note-style.md");
+  expect(files).not.toContain("common/workspace/note-style.md");
   expect(a.open((s) => s.read("style").trust)).toBe("disputed");
 });
 
@@ -160,7 +160,7 @@ it("keeps a newly matched key out of the git copy status", async () => {
   const { a } = setup();
   const key = ["fixture", "0000"].join("-");
   a.open((s) =>
-    s.propose({ scope: "personal", key, text: "A note", kind: "user", source: "person" }),
+    s.propose({ scope: "workspace", key, text: "A note", kind: "user", source: "person" }),
   );
   const scan = makeMemoryScan(
     compileSecretPatterns([{ id: "fixture", pattern: key, ignoreCase: false }]),

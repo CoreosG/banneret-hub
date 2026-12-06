@@ -1,10 +1,11 @@
 import { memorySettingChanges } from "../plugins/threadSettings.ts";
-import { agentMemoryScope, notesFor } from "../memory/agentAccess.ts";
+import { agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { approvalLifecycle } from "../plugins/approvals.ts";
+import { memoryOptionLifecycle } from "../memory/creationOption.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { levelFor, toolkitSource, parkedMessage, allows, denied } from "../plugins/levels.ts";
@@ -171,7 +172,7 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   const relays = yield* AgentRelays.BanneretAgentRelays;
   const memoryContext =
     yield* Effect.context<
-      Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+      Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryBoxes>>
     >();
   // Moving a thread and orchestrator roles belong to the person's own machine, not to a company relay.
   if (target === "banneret_orchestrator") {
@@ -206,11 +207,11 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
       !(yield* offersSkillProposals(thread.threadId, caller.environmentId).pipe(
         Effect.provideContext(memoryContext),
       )) ||
-      notesFor(
-        (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+      !readsNotes(
+        (yield* agentMemoryBoxes(thread.threadId, caller.environmentId).pipe(
           Effect.provideContext(memoryContext),
-        )).value,
-      ) === undefined
+        )).boxes,
+      )
     )
       return false;
   }
@@ -233,11 +234,11 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   if (memoryNames.includes(target))
     return (
       (yield* serves("memory")) &&
-      notesFor(
-        (yield* agentMemoryScope(thread.threadId, caller.environmentId).pipe(
+      readsNotes(
+        (yield* agentMemoryBoxes(thread.threadId, caller.environmentId).pipe(
           Effect.provideContext(memoryContext),
-        )).value,
-      ) !== undefined
+        )).boxes,
+      )
     );
   const offered = yield* relays.offered(thread.threadId);
   if (target === JOIN_URI && offered.size === 0) {
@@ -263,7 +264,7 @@ const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
     const context = yield* Effect.context<
       | AgentRelays.BanneretAgentRelays
-      | Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryScope>>
+      | Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof agentMemoryBoxes>>
     >();
     return ({ target, method }: McpServer.MiddlewareOptions) =>
       Effect.gen(function* () {
@@ -517,6 +518,7 @@ export const layer = (
   Layer.mergeAll(
     register(AgentToolkit, AgentHandlers.layer),
     approvalLifecycle(McpServer.McpServer),
+    memoryOptionLifecycle,
     joinResource,
     SandboxHandoff.lifecycle,
     relistOnOfferChange(options.relistEvery ?? "5 seconds"),

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { readBanneretFeaturePolicy } from "./banneretFeatures.ts";
 import {
+  capMemoryBoxes,
   memoryChoices,
-  resolveMemoryScope,
+  resolveMemoryBoxes,
   resolveSetting,
   settingChoices,
   threadChanges,
@@ -153,13 +154,20 @@ describe("readBanneretFeaturePolicy", () => {
   it("carries the company's Memory rules, and a malformed one makes the policy unreadable", () => {
     expect(
       readBanneretFeaturePolicy(
-        body({ featureLocks: {}, memoryPolicy: { ordinary: { ceiling: "chat" } } }),
+        body({ featureLocks: {}, memoryPolicy: { ordinary: { allowed: ["chat", "project"] } } }),
         0,
       ),
-    ).toEqual({ memoryScopes: { ordinary: { ceiling: "chat" } } });
+    ).toEqual({ memoryScopes: { ordinary: { allowed: ["chat", "project"] } } });
     expect(
       readBanneretFeaturePolicy(
-        body({ featureLocks: {}, memoryPolicy: { ordinary: { ceiling: "everything" } } }),
+        body({ featureLocks: {}, memoryPolicy: { ordinary: { allowed: ["everything"] } } }),
+        0,
+      ),
+    ).toBeNull();
+    // The retired ladder ceiling is never read as no limit: the policy is unreadable and fails closed.
+    expect(
+      readBanneretFeaturePolicy(
+        body({ featureLocks: {}, memoryPolicy: { ordinary: { ceiling: "chat" } } }),
         0,
       ),
     ).toBeNull();
@@ -196,7 +204,7 @@ describe("readBanneretFeaturePolicy", () => {
   });
 });
 
-describe("resolveMemoryScope", () => {
+describe("resolveMemoryBoxes", () => {
   const ordinary = {
     role: "ordinary" as const,
     company: undefined,
@@ -204,86 +212,114 @@ describe("resolveMemoryScope", () => {
     hasProject: true,
   };
 
-  it("starts each role at its built-in", () => {
-    expect(resolveMemoryScope(ordinary)).toEqual({ value: "chat", source: "builtin" });
-    expect(resolveMemoryScope({ ...ordinary, role: "projectOrchestrator" })).toEqual({
-      value: "project",
+  it("starts each role at its built-in boxes", () => {
+    expect(resolveMemoryBoxes(ordinary)).toEqual({ boxes: ["chat"], source: "builtin" });
+    expect(resolveMemoryBoxes({ ...ordinary, role: "projectOrchestrator" })).toEqual({
+      boxes: ["chat", "project", "personal"],
       source: "builtin",
     });
-    expect(resolveMemoryScope({ ...ordinary, role: "globalOrchestrator" })).toEqual({
-      value: "global",
+    expect(resolveMemoryBoxes({ ...ordinary, role: "globalOrchestrator" })).toEqual({
+      boxes: ["chat", "workspace", "personal"],
       source: "builtin",
     });
   });
 
   it("takes the thread, then the personal default, then the company default", () => {
-    const company = { default: "project" as const };
-    expect(resolveMemoryScope({ ...ordinary, company })).toEqual({
-      value: "project",
+    const company = { default: ["chat" as const, "project" as const] };
+    expect(resolveMemoryBoxes({ ...ordinary, company })).toEqual({
+      boxes: ["chat", "project"],
       source: "company",
     });
-    expect(resolveMemoryScope({ ...ordinary, company, personal: "off" })).toEqual({
-      value: "off",
+    expect(resolveMemoryBoxes({ ...ordinary, company, personal: [] })).toEqual({
+      boxes: [],
       source: "personal",
     });
-    expect(resolveMemoryScope({ ...ordinary, company, personal: "off", thread: "global" })).toEqual(
-      { value: "global", source: "thread" },
-    );
+    expect(
+      resolveMemoryBoxes({ ...ordinary, company, personal: [], thread: ["personal", "chat"] }),
+    ).toEqual({ boxes: ["chat", "personal"], source: "thread" });
     // Delegated, linked and agent-made threads skip both defaults.
     expect(
-      resolveMemoryScope({ ...ordinary, company, personal: "off", takesDefaults: false }),
-    ).toEqual({ value: "chat", source: "builtin" });
+      resolveMemoryBoxes({ ...ordinary, company, personal: [], takesDefaults: false }),
+    ).toEqual({ boxes: ["chat"], source: "builtin" });
   });
 
-  it("caps every layer at the company ceiling, and anything at or below it stays", () => {
-    const company = { ceiling: "chat" as const };
-    expect(resolveMemoryScope({ ...ordinary, company, thread: "global" })).toEqual({
-      value: "chat",
-      source: "lock",
-    });
-    expect(
-      resolveMemoryScope({
-        ...ordinary,
-        role: "globalOrchestrator",
-        company: { ceiling: "project" },
-      }),
-    ).toEqual({ value: "project", source: "lock" });
-    expect(resolveMemoryScope({ ...ordinary, company, thread: "off" })).toEqual({
-      value: "off",
+  it("keeps Off (no boxes) distinct from no value", () => {
+    expect(resolveMemoryBoxes({ ...ordinary, thread: [] })).toEqual({
+      boxes: [],
       source: "thread",
     });
-    expect(memoryChoices({ company, hasProject: true })).toEqual(["off", "chat"]);
   });
 
-  it("applies the ceiling before project availability: no project never resolves to project", () => {
-    const noProject = { ...ordinary, hasProject: false, company: { ceiling: "project" as const } };
-    expect(resolveMemoryScope({ ...noProject, thread: "global" })).toEqual({
-      value: "chat",
+  it("drops every box a company does not allow, and allows any combination inside", () => {
+    const company = { allowed: ["chat" as const, "project" as const] };
+    expect(
+      resolveMemoryBoxes({ ...ordinary, company, thread: ["chat", "workspace", "personal"] }),
+    ).toEqual({ boxes: ["chat"], source: "lock" });
+    expect(resolveMemoryBoxes({ ...ordinary, role: "globalOrchestrator", company })).toEqual({
+      boxes: ["chat"],
       source: "lock",
     });
-    expect(resolveMemoryScope({ ...noProject, role: "globalOrchestrator" })).toEqual({
-      value: "chat",
+    expect(resolveMemoryBoxes({ ...ordinary, company, thread: ["project"] })).toEqual({
+      boxes: ["project"],
+      source: "thread",
+    });
+    expect(memoryChoices({ company, hasProject: true })).toEqual(["chat", "project"]);
+  });
+
+  it("lets a company leave Personal out of its own chats", () => {
+    const company = { allowed: ["chat" as const, "project" as const, "workspace" as const] };
+    expect(resolveMemoryBoxes({ ...ordinary, role: "projectOrchestrator", company })).toEqual({
+      boxes: ["chat", "project"],
       source: "lock",
+    });
+    expect(memoryChoices({ company, hasProject: true })).not.toContain("personal");
+  });
+
+  it("applies the allowed boxes before project availability", () => {
+    const noProject = {
+      ...ordinary,
+      hasProject: false,
+      company: { allowed: ["project" as const] },
+    };
+    expect(resolveMemoryBoxes({ ...noProject, thread: ["project"] })).toEqual({
+      boxes: [],
+      source: "thread",
     });
   });
 
   it("fails closed to This chat only when the company policy is unreadable", () => {
-    expect(resolveMemoryScope({ ...ordinary, company: null, personal: "global" })).toEqual({
-      value: "chat",
+    expect(resolveMemoryBoxes({ ...ordinary, company: null, personal: ["personal"] })).toEqual({
+      boxes: [],
       source: "unavailable",
     });
-    expect(memoryChoices({ company: null, hasProject: true })).toEqual(["off", "chat"]);
+    expect(resolveMemoryBoxes({ ...ordinary, company: null })).toEqual({
+      boxes: ["chat"],
+      source: "builtin",
+    });
+    expect(memoryChoices({ company: null, hasProject: true })).toEqual(["chat"]);
   });
 
-  it("never offers or falls back to project in a chat with no project", () => {
-    expect(resolveMemoryScope({ ...ordinary, hasProject: false, thread: "project" })).toEqual({
-      value: "chat",
-      source: "thread",
-    });
+  it("never offers or keeps project in a chat with no project", () => {
+    expect(
+      resolveMemoryBoxes({ ...ordinary, hasProject: false, thread: ["chat", "project"] }),
+    ).toEqual({ boxes: ["chat"], source: "thread" });
     expect(memoryChoices({ company: undefined, hasProject: false })).toEqual([
-      "off",
       "chat",
-      "global",
+      "workspace",
+      "personal",
     ]);
+  });
+});
+
+describe("capMemoryBoxes", () => {
+  it("caps a request at every limit and names what was dropped", () => {
+    expect(
+      capMemoryBoxes(
+        ["workspace", "project", "chat"],
+        ["chat", "project", "personal"],
+        ["chat", "project", "workspace"],
+      ),
+    ).toEqual({ boxes: ["chat", "project"], dropped: ["workspace"] });
+    expect(capMemoryBoxes([], ["chat"])).toEqual({ boxes: [], dropped: [] });
   });
 });

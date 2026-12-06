@@ -1,16 +1,17 @@
 // Banneret Hub: the composer's Banneret chip and its settings popover, and Settings → Banneret.
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  memoryCeiling,
+  memoryAllowed,
+  memoryBoxes,
   memoryChoices,
-  resolveMemoryScope,
+  resolveMemoryBoxes,
   resolveSetting,
   settingChoices,
   type BanneretSettingsState,
   type CompanyMemoryRule,
   type CompanyToolRule,
   type MemoryRole,
-  type MemoryScope,
+  type MemoryBoxes,
   type MemorySetting,
   type SettingRow,
   type ToolSettingValue,
@@ -72,8 +73,8 @@ interface World {
     rules: Record<string, CompanyToolRule>;
     memory?: CompanyMemoryRule | null;
   };
-  thread: Record<string, ToolSettingValue | MemoryScope>;
-  personal: Record<string, ToolSettingValue | MemoryScope>;
+  thread: Record<string, ToolSettingValue | MemoryBoxes>;
+  personal: Record<string, ToolSettingValue | MemoryBoxes>;
   /** The thread's role; an ordinary chat unless a test says otherwise. */
   role?: MemoryRole;
   /** The server could not read the local settings file. */
@@ -91,22 +92,22 @@ function memoryOf(world: World, forThread: boolean): MemorySetting[] {
     const layers = {
       role,
       company,
-      thread: forThread ? (world.thread.memory as MemoryScope | undefined) : undefined,
-      personal: world.personal[`memory:${role}`] as MemoryScope | undefined,
+      thread: forThread ? (world.thread.memory as MemoryBoxes | undefined) : undefined,
+      personal: world.personal[`memory:${role}`] as MemoryBoxes | undefined,
       takesDefaults: true,
       hasProject: true,
     };
     const own = forThread ? layers.thread : layers.personal;
-    const ceiling = memoryCeiling(company);
+    const allowed = memoryAllowed(company);
     return {
       role,
-      ...resolveMemoryScope(layers),
+      ...resolveMemoryBoxes(layers),
       choices: memoryChoices(layers),
-      ...(ceiling !== "global" && { ceiling }),
+      ...(allowed.length < memoryBoxes.length && { allowed }),
       ...(own !== undefined && {
-        resetTo: resolveMemoryScope(
+        resetTo: resolveMemoryBoxes(
           forThread ? { ...layers, thread: undefined } : { ...layers, personal: undefined },
-        ).value,
+        ).boxes,
       }),
     };
   });
@@ -189,7 +190,7 @@ function serve(resources: DisposableStack, world: World) {
   resources.use(
     answerRpc(
       "server.banneretSettingsSet",
-      (input: { target: unknown; id: string; value: ToolSettingValue | MemoryScope | null }) =>
+      (input: { target: unknown; id: string; value: ToolSettingValue | MemoryBoxes | null }) =>
         Effect.sync(() => {
           saved.push({ thread: input.target !== null, id: input.id, value: input.value });
           const values = input.target === null ? world.personal : world.thread;
@@ -497,38 +498,42 @@ it("sets this chat's Memory from the rail, counting it as a change", async () =>
   const memory = page.getByRole("button", { name: "Memory", exact: true });
   await userEvent.click(memory);
   await expect
-    .element(page.getByRole("radio", { name: /^This chat only/ }))
+    .element(page.getByRole("checkbox", { name: /^This chat/ }))
     .toHaveAttribute("aria-checked", "true");
-  for (const label of ["Off", "This chat \\+ project", "This chat \\+ global"])
-    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeEnabled();
+  for (const label of ["This chat", "Project", "Workspace", "Personal"])
+    await expect
+      .element(page.getByRole("checkbox", { name: new RegExp(`^${label}`) }))
+      .toBeEnabled();
   expect(memorySection()?.textContent).toContain("Built-in for an ordinary chat");
-  expect(memorySection()?.textContent).toContain("Off never changes the provider's own memory.");
-  await userEvent.click(page.getByRole("radio", { name: /^This chat \+ project/ }));
-  expect(saved).toEqual([{ thread: true, id: "memory", value: "project" }]);
+  expect(memorySection()?.textContent).toContain("With no box ticked, memory is off.");
+  await userEvent.click(page.getByRole("checkbox", { name: /^Project/ }));
+  expect(saved).toEqual([{ thread: true, id: "memory", value: ["chat", "project"] }]);
   await expect.element(chip()).toHaveAccessibleName("Banneret settings, 1 change");
   expect(memory.element().querySelector("[data-banneret-changed]")).not.toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Reset to This chat only" }));
+  await userEvent.click(page.getByRole("button", { name: "Reset to This chat" }));
   await expect.element(chip()).toHaveAccessibleName("Banneret settings");
 });
 
-it("shows a company Memory ceiling as a lock row, with the values above it blocked", async () => {
+it("shows the boxes a company allows as a lock row, with the others blocked", async () => {
   using resources = new DisposableStack();
   const world = companyWorld();
-  world.company!.memory = { ceiling: "chat" };
-  world.personal["memory:ordinary"] = "global";
+  world.company!.memory = { allowed: ["chat", "project"] };
+  world.personal["memory:ordinary"] = ["chat", "personal"];
   const { saved, app } = await start(resources, world);
   await using _app = app;
   await userEvent.click(chip());
   await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
   await expect
-    .element(page.getByRole("radio", { name: /^This chat only/ }))
+    .element(page.getByRole("checkbox", { name: /^This chat/ }))
     .toHaveAttribute("aria-checked", "true");
   expect(memorySection()?.dataset.source).toBe("lock");
   expect(memorySection()?.textContent).toContain("Capped by Example Company");
-  for (const label of ["This chat \\+ project", "This chat \\+ global"])
-    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeDisabled();
-  expect(memorySection()?.textContent).toContain("Your company does not allow this here.");
-  await expect.element(page.getByRole("radio", { name: /^Off/ })).toBeEnabled();
+  for (const label of ["Workspace", "Personal"])
+    await expect
+      .element(page.getByRole("checkbox", { name: new RegExp(`^${label}`) }))
+      .toBeDisabled();
+  expect(memorySection()?.textContent).toContain("Not allowed by Example Company");
+  await expect.element(page.getByRole("checkbox", { name: /^Project/ })).toBeEnabled();
   expect(saved).toEqual([]);
 });
 
@@ -540,8 +545,10 @@ it("warns when the settings cannot be read, and blocks every change", async () =
   await userEvent.click(chip());
   await expect.element(popover().getByRole("alert")).toHaveTextContent(warning);
   await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
-  for (const label of ["Off", "This chat only", "This chat \\+ project", "This chat \\+ global"])
-    await expect.element(page.getByRole("radio", { name: new RegExp(`^${label}`) })).toBeDisabled();
+  for (const label of ["This chat", "Project", "Workspace", "Personal"])
+    await expect
+      .element(page.getByRole("checkbox", { name: new RegExp(`^${label}`) }))
+      .toBeDisabled();
   expect(saved).toEqual([]);
 });
 
@@ -550,34 +557,32 @@ it("sets each role's Memory default in Settings → Banneret", async () => {
   const { saved, app } = await start(resources, { thread: {}, personal: {} }, "/settings/banneret");
   await using _app = app;
   await expect.element(page.getByRole("heading", { name: "Memory per thread" })).toBeVisible();
-  const ordinary = page.getByRole("radiogroup", { name: "Memory for ordinary chats" });
+  const ordinary = page.getByRole("group", { name: "Memory for ordinary chats" });
   await expect
-    .element(ordinary.getByRole("radio", { name: "Chat" }))
+    .element(ordinary.getByRole("checkbox", { name: "Chat" }))
     .toHaveAttribute("aria-checked", "true");
+  const main = page.getByRole("group", { name: "Memory for main orchestrators" });
+  for (const label of ["Chat", "Workspace", "Personal"])
+    await expect
+      .element(main.getByRole("checkbox", { name: label }))
+      .toHaveAttribute("aria-checked", "true");
+  await userEvent.click(ordinary.getByRole("checkbox", { name: "Project" }));
+  expect(saved).toEqual([{ thread: false, id: "memory:ordinary", value: ["chat", "project"] }]);
   await expect
-    .element(
-      page
-        .getByRole("radiogroup", { name: "Memory for main orchestrators" })
-        .getByRole("radio", { name: "+ Global" }),
-    )
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.click(ordinary.getByRole("radio", { name: "+ Project" }));
-  expect(saved).toEqual([{ thread: false, id: "memory:ordinary", value: "project" }]);
-  await expect
-    .element(ordinary.getByRole("radio", { name: "+ Project" }))
+    .element(ordinary.getByRole("checkbox", { name: "Project" }))
     .toHaveAttribute("aria-checked", "true");
 });
 
 forEachViewport("Banneret settings Memory section", async (at) => {
   using resources = new DisposableStack();
   const world = companyWorld();
-  world.company!.memory = { ceiling: "project" };
-  world.thread.memory = "project";
+  world.company!.memory = { allowed: ["chat", "project"] };
+  world.thread.memory = ["chat", "project"];
   const { app } = await start(resources, world);
   await using _app = app;
   await userEvent.click(chip());
   await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
-  await expect.element(page.getByRole("radiogroup", { name: "Memory" })).toBeVisible();
+  await expect.element(page.getByRole("group", { name: "Memory" })).toBeVisible();
   const panel = document.querySelector<HTMLElement>("[data-banneret-settings]")!;
   expectUnclipped(panel, "Banneret settings popover");
   expectUnclipped(memorySection()!, "Memory section");

@@ -5,6 +5,7 @@ import {
   type ThreadId,
   type RunId,
   type OrchestrationV2DomainEvent,
+  sameBoxes,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,7 +18,7 @@ import { safeMemoryPayload } from "./files.ts";
 import { allowsLearnedRules } from "./modeLaunch.ts";
 import { providerRules } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
-import { agentAccess, agentMemoryScope, notesFor } from "./agentAccess.ts";
+import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAccess.ts";
 import { setupChatMemory } from "./chatSummary.ts";
 import { personalMessage } from "./corrections.ts";
 import {
@@ -165,7 +166,7 @@ export const setupWatcher = Effect.gen(function* () {
       const authorized = yield* agentAccess(thread, environment);
       if (
         !authorized.orchestrator ||
-        authorized.scope !== access.scope ||
+        !sameBoxes(authorized.boxes, access.boxes) ||
         !(yield* hubServes(thread, environment, "memory"))
       )
         return [];
@@ -269,12 +270,12 @@ export const setupWatcher = Effect.gen(function* () {
       if (!(yield* hubServes(event.threadId, environment, "memory"))) return;
       const access = yield* memoryAccess(event.threadId, environment);
       const touched = access.root ? touchedPaths(event, access.root) : [];
-      // Path rules are notes, so they reach only a thread whose Memory value reads notes.
-      const noteScope = touched.length
-        ? notesFor((yield* agentMemoryScope(event.threadId, environment)).value)
-        : undefined;
-      const paths = noteScope ? touched : [];
-      const scoped = [];
+      // Path rules are notes, so they reach only a thread whose boxes read notes.
+      const boxes = touched.length
+        ? (yield* agentMemoryBoxes(event.threadId, environment)).boxes
+        : [];
+      const paths = readsNotes(boxes) ? touched : [];
+      const scoped: { key: string; text: string; layer: "workspace" | "personal" }[] = [];
       let driver: string | undefined;
       if (paths.length) {
         const { runs, providerThreads } = yield* threads.getThreadRecords(
@@ -286,14 +287,24 @@ export const setupWatcher = Effect.gen(function* () {
         driver = providerThreads.find(
           (provider) => provider.providerInstanceId === instance,
         )?.driver;
-        if (driver && instance === access.providerInstanceId)
-          scoped.push(
-            ...(yield* access.open(
-              (store) => store.pathRules(event.threadId, driver!, paths),
-              "watcher",
-              noteScope,
-            )),
-          );
+        if (driver && instance === access.providerInstanceId) {
+          const scope = notesFor(boxes);
+          if (scope)
+            scoped.push(
+              ...(yield* access.open(
+                (store) => store.pathRules(event.threadId, driver!, paths),
+                "watcher",
+                scope,
+              )).map((note) => ({ ...note, layer: "workspace" as const })),
+            );
+          if (boxes.includes("personal"))
+            scoped.push(
+              ...(yield* access.openPersonal(
+                (store) => store.pathRules(event.threadId, driver!, paths),
+                "watcher",
+              )).map((note) => ({ ...note, layer: "personal" as const })),
+            );
+        }
       }
       const notes = yield* check(
         event.threadId,
@@ -309,15 +320,16 @@ export const setupWatcher = Effect.gen(function* () {
           text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
           summary: "Memory for this path",
           scoped: true,
+          layer: note.layer,
         })),
-        ...notes.map((note) => ({ ...note, scoped: false })),
+        ...notes.map((note) => ({ ...note, scoped: false, layer: "workspace" as const })),
       ]) {
         const id = note.scoped
           ? `memory-path:${run}:${event.payload.id}:${note.key}`
           : `memory:${run}:${event.payload.id}:${note.key}`;
         const messageId = MessageId.make(id);
         const resolve = modelOutput(event.threadId, environment, (current) =>
-          current.open((store) => {
+          (note.layer === "personal" ? current.openPersonal : current.open)((store) => {
             if (
               current.storeId !== access.storeId ||
               current.root !== access.root ||
@@ -348,7 +360,10 @@ export const setupWatcher = Effect.gen(function* () {
           ? memoryAccess(event.threadId, environment).pipe(
               Effect.flatMap((current) =>
                 current.storeId === access.storeId
-                  ? current.open((store) => store.markPathRule(event.threadId, note.key), "watcher")
+                  ? (note.layer === "personal" ? current.openPersonal : current.open)(
+                      (store) => store.markPathRule(event.threadId, note.key),
+                      "watcher",
+                    )
                   : Effect.void,
               ),
               Effect.ignoreCause,
