@@ -24,6 +24,8 @@ import { PLUGIN_RPCS, PLUGIN_SCOPES, PLUGIN_AGGREGATES } from "./banneretPlugins
 // the view below, which never carries either.
 import {
   SandboxAction,
+  SandboxControlMode,
+  SandboxControlSetting,
   SandboxReceipt,
   WorkspaceReceipt,
   FolderSizes,
@@ -69,6 +71,7 @@ export const BANNERET_RELAY_WS_METHODS = {
   resources: "banneret.resources",
   folders: "banneret.resourceFolders",
   sandbox: "banneret.sandbox",
+  sandboxControl: "banneret.sandboxControl",
   requestWorkspace: "banneret.requestWorkspace",
   officeEdit: "banneret.officeEdit",
   officeHeard: "banneret.officeHeard",
@@ -303,6 +306,11 @@ export const BANNERET_RELAY_RPCS = [
     success: FolderSizes,
     error: RelayRpcError,
   }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.sandboxControl, {
+    payload: SandboxControlSetting,
+    success: SandboxControlMode,
+    error: RelayRpcError,
+  }),
   Rpc.make(BANNERET_RELAY_WS_METHODS.sandbox, {
     payload: Schema.Struct({ ...RelayTarget, action: SandboxAction }),
     success: SandboxReceipt,
@@ -362,6 +370,7 @@ export const BANNERET_RELAY_RPC_SCOPES = {
   [BANNERET_RELAY_WS_METHODS.poolFounder]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.pool]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandbox]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_WS_METHODS.sandboxControl]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.probe]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.status]: AuthOrchestrationReadScope,
@@ -388,6 +397,7 @@ export const BANNERET_RELAY_RPC_AGGREGATES = {
   [BANNERET_RELAY_WS_METHODS.poolFounder]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.pool]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandbox]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.sandboxControl]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.probe]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.status]: "banneret-relay",

@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 from facts import collect, quota_rows
 from provision import HOMES, IMAGE, checked_seat_policy, filesystem, filesystem_uuid, mounted, provision, run
 from cryptography.exceptions import InvalidSignature
+from outside_control import control_facts
 from sandbox import Bookings, Podman
 from relay import join, pool_post, post, save, utc
 
@@ -108,14 +109,17 @@ def main():
             with (root / "etc/banneret-pool.json").open() as host_file:
                 config = json.load(host_file)
                 info = os.fstat(host_file.fileno())
-                if (config.get("runner") or {}).get("sign_ins") and (info.st_uid != 0 or info.st_mode & 0o022):
-                    raise ValueError("The host config for provider sign-ins must be writable only by root")
+                runner = config.get("runner") or {}
+                if any(key in runner for key in ("sign_ins", "control", "noSeatBookings", "throwaway")) and (
+                        info.st_uid != 0 or info.st_mode & 0o022):
+                    raise ValueError("Sandbox sign-in and control settings must be writable only by root")
             credentials = directory / "credential.json"
             if args.command == "join":
                 return join(credentials, config["origin"], config["limits"]["id"], config["hubVersion"])
             state = json.loads(credentials.read_text())
             if (state["host"], state["origin"]) != (config["limits"]["id"], config["origin"]):
                 raise ValueError("Configuration and host credential disagree")
+        runner = config.get("runner") or {}
         policy = directory / "policy.json"
         if args.command == "seat":
             return provision(root, directory, args.person, args.login, args.uid, args.port,
@@ -157,18 +161,31 @@ def main():
             if bookings:
                 slots = config["limits"]["sandbox_slots"] if config.get("runner") else {}
                 bookings.facts(facts, {size: slots.get(size, 0) for size in config["sizes"]})
+                if "sandbox_control" in flags and config.get("runner"):
+                    facts.update(control_facts(config["runner"], all_seats))
+                    if personal:
+                        facts["mappedAccountCount"] = 1
+                    facts["limits"] = {**facts["limits"], "noSeatBookings": "off" if personal else runner.get("noSeatBookings", "off")}
             try:
                 try:
                     effective = post(state, "facts", facts, enrolled=True)
                 except HTTPError as error:
-                    if error.code != 400 or not any(
-                            "oomKill" in seat["resources"]["warnings"] for seat in facts["workspaces"]):
+                    if error.code != 400:
+                        raise
+                    sent_flags = set()
+                    if "control" in facts:
+                        sent_flags.add("sandbox_control")
+                        facts.pop("control")
+                        facts.pop("mappedOwners")
+                        facts["limits"].pop("noSeatBookings")
+                    for seat in facts["workspaces"]:
+                        if seat["resources"]["warnings"].pop("oomKill", None) is not None:
+                            sent_flags.add("oom_kill")
+                    if not sent_flags:
                         raise
                     error.close()
-                    previous["flags"] = [flag for flag in previous["flags"] if flag != "oom_kill"]
+                    previous["flags"] = [flag for flag in flags if flag not in sent_flags]
                     save(policy, previous)
-                    for seat in facts["workspaces"]:
-                        seat["resources"]["warnings"].pop("oomKill", None)
                     effective = post(state, "facts", facts, enrolled=True)
                 save(policy, effective)
                 flags = effective.get("flags", ())

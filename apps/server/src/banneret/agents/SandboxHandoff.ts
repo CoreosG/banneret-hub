@@ -72,7 +72,10 @@ const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number) => {
     case "starting":
       return {
         key: "starting",
-        text: "Ask the owner to pair and join the sandbox Hub using their own sign-ins.",
+        text:
+          receipt.control === "outside"
+            ? "This is an outside booking. Keep the agent on the owner's machine while the sandbox starts."
+            : "Ask the owner to pair and join the sandbox Hub using their own sign-ins.",
       };
     case "running":
       if (receipt.endsAt && Date.parse(receipt.endsAt) - now <= 120_000)
@@ -82,7 +85,10 @@ const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number) => {
         };
       return {
         key: "running",
-        text: "Route the task and hand-off note to the owner's matching sandbox Hub thread. Take there with taskId and sandboxId.",
+        text:
+          receipt.control === "outside"
+            ? "This is an outside booking. Your machine runs the agent. Keep it connected. Wait for outside sandbox tools before claiming or editing files."
+            : "Route the task and hand-off note to the owner's matching sandbox Hub thread. Take there with taskId and sandboxId.",
       };
     case "ending":
     case "ended":

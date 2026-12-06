@@ -18,6 +18,8 @@ from urllib.parse import quote
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from relay import save
 import sandbox_network
+import throwaway
+from outside_control import INSIDE, OUTSIDE, control_facts, offer_mode, runtime_arguments, verify_outside
 
 SIGN_IN_ENV = {
     "claudeAgent": "CLAUDE_CONFIG_DIR",
@@ -226,7 +228,7 @@ class Podman:
         booking_account(job)
         result = subprocess.run(["systemd-run", "--user", "--machine", job["login"] + "@.host",
                                  "--quiet", "--pipe", "--wait", "--collect", "--", "/usr/bin/podman",
-                                 *args], text=True, capture_output=True, timeout=45, check=True)
+                                 *throwaway.podman_environment(job), *args], text=True, capture_output=True, timeout=45, check=True)
         return result.stdout.strip()
 
     def containers(self, job):
@@ -261,6 +263,7 @@ class Podman:
                 raise RuntimeError("Personal sandbox network changed")
             if running:
                 self.verify_personal_network(job)
+        verify_outside(job, info)
         expected = job.get("mount_inodes", {})
         configured = job.get("sign_ins", {})
         missing = job.get("missing_sign_ins", [])
@@ -354,7 +357,7 @@ class Podman:
                                "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
                                "--label", "banneret.booking=" + job["name"], *isolation,
                                "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
-                               *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+                               *runtime_arguments(job), *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
             job.update(container_id=cid, mount_inodes=identities, missing_sign_ins=missing)
             self.verify(job, running=False)
             if host_until is not None and time.time() >= host_until:
@@ -437,6 +440,7 @@ class Bookings:
             if personal_owner is not None else []
         )
         self.sign_ins = (config.get("runner") or {}).get("sign_ins", {})
+        control_facts(config.get("runner") or {})
         if not isinstance(self.sign_ins, dict) or any(
                 provider not in SIGN_IN_ENV or not isinstance(path, str) or any(
                     part in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9._-]+", part) for part in path.split("/")
@@ -466,7 +470,10 @@ class Bookings:
                     self.cleanup_ending(key)
 
     def persist(self):
-        save(self.path, self.jobs)
+        if any("account_phase" in job for job in self.jobs.values()):
+            throwaway.durable_save(self.path, self.jobs)
+        else:
+            save(self.path, self.jobs)
 
     def accept(self, offer, size, policy, seats):
         key = hashlib.sha256(json.dumps([offer["id"], offer["offerId"]]).encode()).hexdigest()
@@ -479,6 +486,7 @@ class Bookings:
         Ed25519PublicKey.from_public_bytes(base64.b64decode(offer["publicKey"], validate=True)).verify(
             base64.b64decode(offer["signature"], validate=True), header.encode() + raw)
         body = json.loads(raw)
+        control = offer_mode(body, cfg, policy)
         digest = body["image"]
         host = self.config["limits"]
         if body["hostId"] != host["id"] or policy["limits"]["id"] != host["id"] or body["size"] != size:
@@ -498,6 +506,9 @@ class Bookings:
             return int(value[:-1]) * 1024 ** ("KMG".index(value[-1]) + 1)
         if any(capacity(limits[k]) > capacity(ceiling[k]) for k in ("disk", "memory")):
             return
+        if control is None:
+            self.reject(key, offer, size, "not_offered")
+            return
         person = offer["personId"]
         accounts = cfg.get("accounts", {})
         seat = next((s for s in seats if s["person"] == person), None)
@@ -516,7 +527,9 @@ class Bookings:
                 else:
                     if account.pw_uid >= 1000:
                         seat = {"name": account.pw_name, "uid": account.pw_uid}
-        if seat and self.sign_ins and self.personal_owner is None:
+        if seat and self.personal_owner is None and seat["name"].startswith("br-sbx-"):
+            seat = None
+        if seat and self.personal_owner is None and (self.sign_ins or control == OUTSIDE):
             other_logins = {login for owner, login in accounts.items() if owner != person}
             other_logins.update(s["name"] for s in seats if s["person"] != person)
             for login in other_logins:
@@ -527,37 +540,68 @@ class Bookings:
                 if other.pw_uid == seat["uid"]:
                     seat = None
                     break
-        if not seat or not seat.get("ready", True):
-            self.jobs[key] = dict(id=offer["id"], offer=offer["offerId"], size=size, phase="offer",
-                                  reason="member_account_missing", machine=None)
-            self.persist()
-            return
         queue_policy = policy.get("queuePolicy")
         local_time = seconds(cfg.get("time_limit"))
         local_idle = seconds(cfg.get("idle_limit"))
         if queue_policy is None and (local_time is None or local_idle is None):
             raise ValueError("The host must set run and idle limits when the relay omits queuePolicy")
         runtime = queue_policy or {}
+        if (self.personal_owner is None and not seat and control == OUTSIDE
+                and cfg.get("noSeatBookings") == "on"
+                and policy["limits"].get("noSeatBookings") == "on"):
+            seat = throwaway.reserve(self.path.parent, cfg, size, seats)
+            if seat is None:
+                self.reject(key, offer, size, "sandbox_account_unavailable")
+                return
+        if not seat or not seat.get("ready", True):
+            self.reject(key, offer, size, "member_account_missing")
+            return
         self.jobs[key] = dict(id=offer["id"], offer=offer["offerId"], login=seat["name"], person=offer["personId"],
                               uid=seat["uid"], idle_limit=lower_limit(local_idle, seconds(runtime.get("idle_limit"))),
                               time_limit=lower_limit(local_time, seconds(runtime.get("time_limit"))),
                               size=size, limits=policy["sizes"][size], image=cfg["images"][digest]+"@"+digest,
                               name="banneret-"+key, origin=self.config["origin"], boot=self.boot, phase="offer",
-                              machine=None, reason=None, until=self.now()+180, idle=self.now())
+                              machine=None, reason=None, until=self.now()+180, idle=self.now(),
+                              control=control)
         if self.personal_owner is not None:
             self.jobs[key]["personal"] = host["id"]
             self.jobs[key]["network_allow"] = self.network_allow
-        if self.sign_ins:
+        if "throwaway" in seat:
+            self.jobs[key].update(throwaway=seat["throwaway"], account_phase="reserved")
+        if control == INSIDE and self.sign_ins:
             self.jobs[key]["sign_ins"] = self.sign_ins
         if queue_policy is not None:
             self.jobs[key]["host_time_limit"] = local_time
         self.persist()
 
+    def reject(self, key, offer, size, reason):
+        self.jobs[key] = dict(id=offer["id"], offer=offer["offerId"], size=size, phase="offer",
+                              reason=reason, machine=None)
+        self.persist()
+
+    def clean(self, job):
+        if "login" not in job:
+            return  # A rejected offer has no account or container to clean.
+        match job.get("account_phase"):
+            case None:
+                self.runtime.clean(job)
+                return
+            case "ready":
+                throwaway.start_manager(job)
+                self.runtime.clean(job)
+            case "reserved" | "removing":
+                pass
+            case _:
+                raise RuntimeError("Unknown sandbox account phase")
+        job["account_phase"] = "removing"
+        self.persist()
+        throwaway.remove(job)
+
     def retry_cleanup(self, sandbox_id, offer_id):
         for key, job in self.jobs.items():
             if (job["id"], job["offer"], job["phase"]) != (sandbox_id, offer_id, "quarantined"):
                 continue
-            self.runtime.clean(job)
+            self.clean(job)
             if job["stale"]:
                 del self.jobs[key]
             else:
@@ -626,7 +670,7 @@ class Bookings:
                 del self.jobs[key]
                 self.persist()
                 return
-            if j.get("reason") == "member_account_missing" and (reply or j["phase"] == "ending"):
+            if j["reason"] is not None and (reply or j["phase"] == "ending"):
                 j.update(phase="report_cleanup", outcome="ended")
                 self.persist()
             elif reply:
@@ -655,6 +699,10 @@ class Bookings:
                 j["until"] = lower_limit(j["until"], j["host_until"])
                 self.persist()
             try:
+                if j.get("account_phase") == "reserved":
+                    throwaway.provision(j)
+                    j["account_phase"] = "ready"
+                    self.persist()
                 missing = self.runtime.start(j)
                 if j.get("sign_ins"):
                     j["missing_sign_ins"] = missing
@@ -667,7 +715,7 @@ class Bookings:
                     j["machine"]=machine
                     sign_ins = (
                         {"missingSignIns": j.get("missing_sign_ins", [])}
-                        if "missing_sign_ins" in flags else {}
+                        if j.get("control") != OUTSIDE and "missing_sign_ins" in flags else {}
                     )
                     reply=self.send(j,"running", **sign_ins)
                     if reply:
@@ -709,8 +757,8 @@ class Bookings:
         job = self.jobs[key]
         stale = job["phase"] == "stale"
         try:
-            self.runtime.clean(job)
-        except (OSError, RuntimeError, subprocess.SubprocessError):
+            self.clean(job)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             outcome = "cleanup_failed"
         else:
             outcome = "ended"

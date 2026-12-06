@@ -497,7 +497,7 @@ const ChatInboxTool = writes(
   }),
 );
 const sandboxId = SandboxAction.members[1].fields.id;
-const { hostId, size, image, taskId } = SandboxAction.members[0].fields;
+const { hostId, size, image, taskId, control } = SandboxAction.members[0].fields;
 const poolOptions = { failure, failureMode: "return", dependencies } as const;
 
 const bounded = (max: number) => Schema.NonEmptyString.check(Schema.isMaxLength(max));
@@ -722,7 +722,7 @@ export const AgentToolkit = Toolkit.make(
   writes(
     Tool.make("banneret_sandbox_request", {
       ...poolOptions,
-      parameters: Schema.Struct({ hostId, size, image, taskId }),
+      parameters: Schema.Struct({ hostId, size, image, taskId, control }),
       success: SandboxReceipt,
       description:
         "Request a new sandbox for your person. Pass the board taskId for a Take. Show place in line. Wait for running before claiming or moving work.",

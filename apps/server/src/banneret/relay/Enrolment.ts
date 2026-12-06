@@ -1,3 +1,4 @@
+import { bookingControl } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -316,6 +317,15 @@ const EnrolledCapabilities = Schema.Struct({
   me: Schema.Struct({ ...RelayMe.fields, machineId: Schema.optional(Schema.String) }),
   team: Schema.optional(Schema.Struct({ preset: Schema.Literals(["company", "community"]) })),
 });
+const SandboxControlCapability = Schema.Struct({
+  sections: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      flags: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ),
+});
+const decodeSandboxControlCapability = Schema.decodeUnknownOption(SandboxControlCapability);
 const MachinesReply = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
@@ -2325,21 +2335,45 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       ),
     sandbox: (action) =>
       configuredNow.pipe(
-        Effect.flatMap((from) => {
-          const path = "/relay/v1/pool/sandboxes";
-          if (action.kind === "launch") {
-            const { hostId, size, image, taskId } = action;
-            return signedCall(from, "POST", path, undefined, { hostId, size, image, taskId });
-          }
-          const target = path + "/" + encodeURIComponent(action.id);
-          return signedCall(
-            from,
-            action.kind === "read" ? "GET" : action.kind === "extend" ? "POST" : "DELETE",
-            action.kind === "extend" ? target + "/extend" : target,
-          );
-        }),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (from) {
+            const path = "/relay/v1/pool/sandboxes";
+            if (action.kind === "launch") {
+              const { hostId, size, image, taskId, control } = action;
+              const capabilities = yield* readCapabilities(from);
+              const support = decodeSandboxControlCapability(capabilities.body);
+              const flag = Option.exists(support, ({ sections }) =>
+                sections.some(
+                  (section) => section.id === "pool" && section.flags?.includes("sandbox_control"),
+                ),
+              );
+              if (!flag && control === "outside")
+                return yield* new RelayCallError({
+                  status: 403,
+                  code: "not_offered",
+                  message: "This company does not offer outside sandbox control.",
+                  retryable: false,
+                });
+              return yield* signedCall(from, "POST", path, undefined, {
+                hostId,
+                size,
+                image,
+                taskId,
+                ...(flag && { control: control ?? "inside" }),
+              });
+            }
+            const target = path + "/" + encodeURIComponent(action.id);
+            return yield* signedCall(
+              from,
+              action.kind === "read" ? "GET" : action.kind === "extend" ? "POST" : "DELETE",
+              action.kind === "extend" ? target + "/extend" : target,
+            );
+          }),
+        ),
         Effect.flatMap((reply) => decodeReply(SandboxReceipt, reply)),
-        Effect.mapError((error) => new BanneretRelayError({ message: error.message })),
+        Effect.mapError(
+          (error) => new BanneretRelayError({ message: error.message, code: error.code }),
+        ),
       ),
     requestWorkspace: (hostId) =>
       configuredNow.pipe(
@@ -2712,16 +2746,19 @@ const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(func
     });
 });
 
-export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (input: {
-  relayOrigin: string;
-  action: typeof SandboxAction.Type;
-}) {
-  if (input.action.kind === "launch" || input.action.kind === "extend")
-    yield* requireSharedMachines(input.relayOrigin);
+export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
+  input: { relayOrigin: string; action: typeof SandboxAction.Type },
+  person: Effect.Effect<boolean> = Effect.succeed(false),
+) {
+  const { relayOrigin, action } = input;
+  if (action.kind === "launch" || action.kind === "extend")
+    yield* requireSharedMachines(relayOrigin);
   const service = yield* BanneretEnrolment;
-  const relay = yield* service.relay(input.relayOrigin);
+  const relay = yield* service.relay(relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
-  return yield* relay.sandbox(input.action);
+  if (action.kind !== "launch") return yield* relay.sandbox(action);
+  const control = yield* bookingControl(action.control, person);
+  return yield* relay.sandbox({ ...action, control });
 });
 
 export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (input: {
@@ -2793,7 +2830,8 @@ export const rpcHandlers = {
   ),
   // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
   ...seatRequestHandlers(Effect.succeed(false)),
-  [BANNERET_RELAY_WS_METHODS.sandbox]: sandboxBooking,
+  [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
+    sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(
     function* (input: { relayOrigin: string; hostId: string }) {
       yield* requireSharedMachines(input.relayOrigin);

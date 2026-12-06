@@ -107,6 +107,11 @@ const admitOnce = Effect.fn("SandboxAdmission.require")(function* (
     (proof.claimAgent !== undefined && proof.claimAgent !== bookingAgent(id))
   )
     return yield* missingBooking();
+  if (booking.control === "outside")
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "The outside sandbox tool connection is unavailable.",
+    });
   // A first heartbeat during admission may name the rule read; any other version change refuses.
   const latest = yield* relay.capabilitiesVersion;
   if (latest === undefined ? version !== undefined : `"${latest}"` !== etag)

@@ -13,7 +13,7 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```sh
    install -d /opt/banneret-pool
    install -m 755 scripts/banneret/pool/banneret /opt/banneret-pool/
-   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,outside_control,throwaway}.py /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
      --arg filesystemUuid "$(uuidgen)" \
@@ -25,7 +25,8 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    The host file and relay configuration must both set `workspaces: "on"` to offer seats, and both must set
    `showNames: "on"` to include person IDs in the relay's holder and queue lists. The Pool page shows
    counts. The
-   [sandbox-only host template](template-pack/pool-host-sandboxes-only.json) sets both switches off.
+   [sandbox-only host template](template-pack/pool-host-sandboxes-only.json) leaves seats and names off
+   and requests no-seat bookings.
    Seat ceilings go under `workspaceLimits`. Add sandbox names to `sizes` and give each name its own
    `sandbox_slots` limit. A host offers a size only when it also appears in the relay's size map and both sides
    allow slots for it.
@@ -105,6 +106,24 @@ environment variable. The sandbox cannot refresh a sign-in
 by writing to the mount. When the relay enables `missing_sign_ins`, the booking person sees which sign-ins
 were unavailable on the Booking card. Sign in from that person's account on the host before booking
 again.
+
+With relay support for sandbox control, `runner.control` lists the allowed modes. An omitted
+list allows inside and outside. The host checks both its own list and the policy in the relay's
+reply before it starts a container. Outside bookings never add sign-in mounts or inherit
+host proxy environment variables. Their sandbox Hub refuses provider turns.
+
+Set `runner.noSeatBookings` to `"on"` to allow a separate account for an outside booking
+when the person has no seat or mapped account. The relay's switch for the host must also be on.
+Set `runner.throwaway.uids` to a dedicated inclusive range within 60000–99999 that has
+never been used for any other account. Set `runner.throwaway.tasks` to a map of sandbox sizes
+to positive task ceilings. Set `runner.throwaway.image_store` to a root-controlled, readable
+Podman overlay image store preloaded with the approved digests. Podman adds it as a read-only
+store alongside the booking's private writable store. The host never pulls an image.
+
+Keep the owner-only host state directory on durable storage. The host records every allocated
+UID and reserves it permanently. It uses the UID’s own user manager, subordinate ID ranges,
+and XFS project quota. Cleanup removes the account only after verified container removal.
+If cleanup stops early, the slot stays reserved until the host administrator retries it.
 
 The idle timer uses only the presence of an active sandbox turn. It sends no
 activity sample to the relay. A cleanup failure reserves the slot for inspection.
