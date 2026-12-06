@@ -2382,7 +2382,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           Effect.flatMap((reply) => decodeReply(SandboxReceipt, reply)),
           Effect.mapError(unavailable),
         ),
-        loadKey,
+        loadKey.pipe(Effect.mapError(unavailable)),
       ]);
       const row = pool.bookings.find((booking) => booking.id === id);
       const host = pool.hosts.find((host) => host.reporting && host.hostId === row?.hostId);
@@ -2829,6 +2829,25 @@ const readPoolResources = (relay: RelayEnrolment) =>
     Effect.mapError(() => new BanneretRelayError({ message: "Pool resources are unavailable." })),
   );
 
+export const sandboxConnectHandler = (person: Effect.Effect<boolean>) =>
+  Effect.fn("BanneretEnrolment.sandboxConnectRpc")(function* ({
+    relayOrigin,
+    id,
+  }: {
+    relayOrigin: string;
+    id: string;
+  }) {
+    if (!(yield* person))
+      return yield* new BanneretRelayError({
+        code: "not_person",
+        message: "Connect to the outside sandbox from a confirmed device.",
+      });
+    yield* requireSharedMachines(relayOrigin);
+    const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
+    if (!relay?.connectSandbox) return yield* fail("This machine has not joined the company.");
+    return yield* relay.connectSandbox(id);
+  });
+
 export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
   input: { relayOrigin: string; action: typeof SandboxAction.Type },
   person: Effect.Effect<boolean> = Effect.succeed(false),
@@ -2938,14 +2957,7 @@ export const rpcHandlers = {
   ...seatRequestHandlers(Effect.succeed(false)),
   ...personalPoolHandlers(Effect.succeed(false)),
   ...localPoolHandlers(Effect.succeed(false)),
-  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: Effect.fn("BanneretEnrolment.sandboxConnectRpc")(
-    function* ({ relayOrigin, id }: { relayOrigin: string; id: string }) {
-      yield* requireSharedMachines(relayOrigin);
-      const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
-      if (!relay?.connectSandbox) return yield* fail("This machine has not joined the company.");
-      return yield* relay.connectSandbox(id);
-    },
-  ),
+  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: sandboxConnectHandler(Effect.succeed(false)),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
     sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(

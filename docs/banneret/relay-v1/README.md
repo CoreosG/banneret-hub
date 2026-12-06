@@ -2793,8 +2793,9 @@ an offer.
 
 The relay rejects any `missingSignIns` report for an outside booking. Outside tool
 traffic goes directly to one private TLS endpoint on the pool host. The enrolled machine
-key from the signed booking signs a fresh challenge bound to the booking, its requesting
-machine and the target endpoint. The direct connection adds no relay endpoint or tool records.
+key from the signed booking signs the challenge request and the fresh challenge. Both are
+bound to the booking, its requesting machine and the target endpoint. The direct connection
+adds no relay endpoint or tool records.
 With the sandbox control flag, a host with an active listener reports `outsideEndpoint`
 as an HTTPS origin and the SHA-256 hash of its leaf certificate in `certificateSha256`.
 The relay returns that pair in host policy when outside is offered. A host marks a running

@@ -1,10 +1,13 @@
 import base64
 import hashlib
 import json
+import secrets
+import socket
 import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -14,7 +17,7 @@ from urllib.request import build_opener, HTTPSHandler, Request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from outside_endpoint import BookingProof, _Server, signing_input
+from outside_endpoint import BookingProof, _Server, request_signing_input, signing_input
 
 
 class OutsideEndpointTest(unittest.TestCase):
@@ -42,6 +45,7 @@ class OutsideEndpointTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(runner.join, 5)
         self.addCleanup(server.shutdown)
+        tls_client = ssl.create_default_context(cafile=str(cert))
 
         job = dict(id="booking", boot="boot", control="outside", phase="running", requesting_machine="requester",
                    requesting_key=base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode(),
@@ -49,7 +53,7 @@ class OutsideEndpointTest(unittest.TestCase):
         def save_job(**changes):
             jobs_path.write_text(json.dumps({"job": {**job, **changes}}))
         save_job()
-        opener = build_opener(HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
+        opener = build_opener(HTTPSHandler(context=tls_client))
 
         def send(path, data):
             with opener.open(Request(proof.origin + "/outside/v1/" + path,
@@ -59,35 +63,103 @@ class OutsideEndpointTest(unittest.TestCase):
         def refused(path, data):
             with self.assertRaises(HTTPError) as error:
                 send(path, data)
-            self.assertEqual(error.exception.code, 403)
-            error.exception.close()
+            with error.exception as response:
+                self.assertEqual(response.code, 403)
+                self.assertEqual(response.headers["Server"], "Banneret")
+                self.assertEqual(response.headers["Content-Type"], "application/json")
+                self.assertEqual(json.load(response), {"error": "forbidden"})
 
         request = dict(bookingId="booking", requestingMachineId="requester", sandboxMachineId="sandbox")
-        refused("challenge", {**request, "requestingMachineId": "colleague"})
-        refused("challenge", {**request, "sandboxMachineId": "different"})
+
+        def initial(signer=key, **fields):
+            value = {**request, "requestedAt": str(clock[0]), "requestNonce": secrets.token_hex(32), **fields}
+            sig = signer.sign(request_signing_input(proof.origin, digest, value))
+            return {**value, "signature": base64.b64encode(sig).decode("ascii")}
+
+        for invalid in (
+            request,
+            initial(Ed25519PrivateKey.generate()),
+            initial(requestingMachineId="colleague"),
+            initial(bookingId="different-booking"),
+            initial(sandboxMachineId="different"),
+            initial(requestedAt="50"),
+            initial(requestedAt="120"),
+        ):
+            refused("challenge", invalid)
+        self.assertFalse(proof.pending)
+        self.assertFalse(proof.seen_requests)
+
+        issue_request = initial()
+        challenge = send("challenge", issue_request)
+        refused("challenge", issue_request)
+        refused("challenge", initial())
         def signed(challenge, signer=key, fingerprint=digest):
             signature = signer.sign(signing_input(proof.origin, fingerprint, challenge))
             return dict(nonce=challenge["nonce"], signature=base64.b64encode(signature).decode())
 
-        denied = signed(send("challenge", request), Ed25519PrivateKey.generate())
+        denied = signed(challenge, Ed25519PrivateKey.generate())
         refused("connect", denied)
-        refused("connect", signed(send("challenge", request), fingerprint="0" * 64))
-        changed = signed(send("challenge", request))
+        refused("challenge", issue_request)
+        refused("connect", signed(send("challenge", initial()), fingerprint="0" * 64))
+        changed = signed(send("challenge", initial()))
         save_job(container_id="b" * 64)
         refused("connect", changed)
         save_job()
-        expired = signed(send("challenge", request))
+        expired = signed(send("challenge", initial()))
         clock[0] += 15
         refused("connect", expired)
         probe.assert_not_called()
 
-        valid = signed(send("challenge", request))
+        valid = signed(send("challenge", initial()))
         self.assertEqual(send("connect", valid), {"bookingId": "booking", "sandboxMachineId": "sandbox"})
         probe.assert_called_once_with(job)
         refused("connect", valid)
-        ended = signed(send("challenge", request))
+        ended = signed(send("challenge", initial()))
         save_job(phase="ending")
         refused("connect", ended)
+
+
+    def test_partial_body_is_closed_on_idle_and_during_continuous_drips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cert, key = root / "cert.pem", root / "key.pem"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-keyout", key, "-out", cert], check=True, capture_output=True, timeout=15)
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            client = ssl.create_default_context(cafile=str(cert))
+            proof = Mock()
+            with _Server(("127.0.0.1", 0), tls, proof, idle_seconds=0.4, connection_seconds=1.1) as server:
+                runner = threading.Thread(target=server.serve_forever)
+                runner.start()
+                try:
+                    prefix = b"POST /outside/v1/challenge HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n{"
+                    with socket.create_connection(server.server_address, timeout=2) as raw:
+                        with client.wrap_socket(raw, server_hostname="127.0.0.1") as conn:
+                            conn.sendall(prefix)
+                            conn.settimeout(0.9)
+                            self.assertEqual(conn.recv(1), b"")
+                    with socket.create_connection(server.server_address, timeout=2) as raw:
+                        with client.wrap_socket(raw, server_hostname="127.0.0.1") as conn:
+                            conn.sendall(prefix)
+                            conn.settimeout(0.08)
+                            stop = time.monotonic() + 2.2
+                            while time.monotonic() < stop:
+                                try:
+                                    conn.sendall(b" ")
+                                    self.assertEqual(conn.recv(1), b"")
+                                    break
+                                except TimeoutError:
+                                    continue
+                                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                                    break
+                            else:
+                                self.fail("A connection transmitting partial data exceeded its total deadline")
+                finally:
+                    server.shutdown()
+                    runner.join(5)
+            proof.issue.assert_not_called()
 
 
 if __name__ == "__main__":

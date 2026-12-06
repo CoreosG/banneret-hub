@@ -124,10 +124,12 @@ on the private network, a `port`, and the HTTPS `origin` the owner's Hub reaches
 certificate's leaf SHA-256 pin alongside ordinary TLS validation. Keep the key readable
 only by root. The host advertises its endpoint only while its listener is active.
 
-The signed booking supplies the enrolled requester key. The endpoint issues a fresh
-challenge tied to the booking, requester, running sandbox and TLS certificate. It checks
-the response and probes the matching live container through its isolated runtime.
-A connection proof applies to the booking's requesting machine.
+The signed booking supplies the enrolled requester key. The endpoint verifies a signed,
+one-use request before issuing a fresh challenge tied to the booking, requester, running
+sandbox and TLS certificate. It checks the response and probes the matching live container
+through its isolated runtime. A connection proof applies to the booking's requesting machine.
+The listener closes idle connections and applies a separate deadline to the entire connection,
+including TLS negotiation.
 
 Set `runner.noSeatBookings` to `"on"` to allow a separate account for an outside booking
 when the person has no seat or mapped account. The relay's switch for the host must also be on.

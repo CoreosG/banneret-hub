@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttps from "node:https";
 import * as NodeTls from "node:tls";
 import { BanneretRelayError, type OutsideSandboxEndpoint } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { MachineKey } from "../relay/RelaySigning.ts";
@@ -90,10 +91,24 @@ export const connectOutsideSandbox = Effect.fn("SandboxOutsideConnection.connect
   booking: { bookingId: string; requestingMachineId: string; sandboxMachineId: string },
   key: MachineKey,
 ) {
+  const requestedAt = String(Math.floor((yield* Clock.currentTimeMillis) / 1000));
+  const requestNonce = NodeCrypto.randomBytes(32).toString("hex");
+  const sign = (fields: ReadonlyArray<string>) =>
+    NodeCrypto.sign(null, Buffer.from(fields.join("\n"), "utf8"), key.privateKey).toString(
+      "base64",
+    );
+  const binding = [
+    endpoint.origin,
+    endpoint.certificateSha256,
+    booking.bookingId,
+    booking.requestingMachineId,
+    booking.sandboxMachineId,
+  ];
   const challenge = yield* post(endpoint, "challenge", {
-    bookingId: booking.bookingId,
-    requestingMachineId: booking.requestingMachineId,
-    sandboxMachineId: booking.sandboxMachineId,
+    ...booking,
+    requestedAt,
+    requestNonce,
+    signature: sign(["banneret-outside/v1/challenge", ...binding, requestedAt, requestNonce]),
   }).pipe(Effect.flatMap(decodeChallenge), Effect.mapError(failure));
   if (
     challenge.bookingId !== booking.bookingId ||
@@ -101,19 +116,12 @@ export const connectOutsideSandbox = Effect.fn("SandboxOutsideConnection.connect
     challenge.sandboxMachineId !== booking.sandboxMachineId
   )
     return yield* failure();
-  const payload = [
-    "banneret-outside/v1",
-    endpoint.origin,
-    endpoint.certificateSha256,
-    challenge.bookingId,
-    challenge.requestingMachineId,
-    challenge.sandboxMachineId,
+  const signature = sign([
+    "banneret-outside/v1/connect",
+    ...binding,
     challenge.target,
     challenge.nonce,
-  ].join("\n");
-  const signature = NodeCrypto.sign(null, Buffer.from(payload, "ascii"), key.privateKey).toString(
-    "base64",
-  );
+  ]);
   const connected = yield* post(endpoint, "connect", { nonce: challenge.nonce, signature }).pipe(
     Effect.flatMap(decodeConnected),
     Effect.mapError(failure),
