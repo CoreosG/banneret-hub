@@ -189,7 +189,7 @@ it("hides empty sections and says so in one line when there is nothing", async (
   await page.getByRole("tab", { name: "Memory" }).click();
   await expect.element(screen.getByTestId("memory-tab")).toBeVisible();
   await page.getByRole("tab", { name: "Setup" }).click();
-  await expect.element(screen.getByTestId("tab-quiet")).toBeVisible();
+  await expect.element(screen.getByTestId("orchestrator-setup")).toBeVisible();
 });
 
 it("remembers the tab and the folded sections for this person, and moves between tabs with the arrow keys", async () => {
