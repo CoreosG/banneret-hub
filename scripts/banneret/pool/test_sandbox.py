@@ -86,7 +86,8 @@ class SandboxTest(unittest.TestCase):
         self.policy["control"] = ["outside"]
         self.policy["limits"]["noSeatBookings"] = "on"
         self.jobs.config["runner"].update(noSeatBookings="on", throwaway={
-            "uids": [61001, 61002], "tasks": {"gpu": 50}, "image_store": "/approved/images",
+            "uids": [61001, 61002], "subids": [300000, 499999],
+            "tasks": {"gpu": 50}, "image_store": "/approved/images",
         })
         self.seats = []
         def missing(_identity):
@@ -96,6 +97,9 @@ class SandboxTest(unittest.TestCase):
               patch("throwaway.grp.getgrgid", side_effect=missing),
               patch("throwaway.grp.getgrnam", side_effect=missing),
               patch("throwaway.HOMES", str(self.jobs.path.parent)),
+              patch("throwaway.subid_rows", return_value=[]),
+              patch("throwaway.pwd.getpwall", return_value=[]),
+              patch("throwaway.grp.getgrall", return_value=[]),
               patch("throwaway.provision") as provision,
               patch("throwaway.start_manager"),
               patch("throwaway.remove", side_effect=[RuntimeError("busy"), None]) as remove):
@@ -103,6 +107,7 @@ class SandboxTest(unittest.TestCase):
             self.jobs.step(key, [])
             self.assertEqual(self.jobs.jobs[key]["uid"], 61001)
             self.assertEqual(self.jobs.jobs[key]["account_phase"], "ready")
+            self.assertEqual(self.jobs.jobs[key]["throwaway"]["subid"], 300000)
             provision.assert_called_once()
             self.jobs.step(key, [dict(sandboxId="sandbox", offerId="first", action="cancel")])
             self.assertEqual(self.jobs.jobs[key]["phase"], "quarantined")
@@ -113,7 +118,9 @@ class SandboxTest(unittest.TestCase):
             self.runtime.clean.assert_called_once()
             self.assertFalse(self.jobs.jobs)
             self.offer["offerId"] = "second"
-            self.assertEqual(self.jobs.jobs[self.accept()]["uid"], 61002)
+            second = self.jobs.jobs[self.accept()]
+            self.assertEqual(second["uid"], 61002)
+            self.assertEqual(second["throwaway"]["subid"], 365536)
 
     def test_throwaway_requires_outside_and_both_switches(self):
         self.seats = []

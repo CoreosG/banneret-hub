@@ -115,15 +115,19 @@ host proxy environment variables. Their sandbox Hub refuses provider turns.
 Set `runner.noSeatBookings` to `"on"` to allow a separate account for an outside booking
 when the person has no seat or mapped account. The relay's switch for the host must also be on.
 Set `runner.throwaway.uids` to a dedicated inclusive range within 60000–99999 that has
-never been used for any other account. Set `runner.throwaway.tasks` to a map of sandbox sizes
+never been used for any other account. Set `runner.throwaway.subids` to a separate inclusive
+range reserved for throwaway subordinate user and group IDs. The runner reserves 65,536
+consecutive IDs for each account and excludes active ranges for other accounts. Keep this
+range separate from the system's automatic subordinate ID allocation. Set `runner.throwaway.tasks` to a map of sandbox sizes
 to positive task ceilings. Set `runner.throwaway.image_store` to a root-controlled, readable
 Podman overlay image store preloaded with the approved digests. Podman adds it as a read-only
 store alongside the booking's private writable store. The host never pulls an image.
 
 Keep the owner-only host state directory on durable storage. The host records every allocated
-UID and reserves it permanently. It uses the UID’s own user manager, subordinate ID ranges,
+UID and subordinate range and reserves them permanently. It uses the UID’s own user manager, subordinate ID ranges,
 and XFS project quota. Cleanup removes the account only after verified container removal.
-If cleanup stops early, the slot stays reserved until the host administrator retries it.
+Cleanup checks both the account and its subordinate IDs for processes and for files in the
+homes filesystem and temporary directories. If cleanup stops early, the slot stays reserved until the host administrator retries it.
 
 The idle timer uses only the presence of an active sandbox turn. It sends no
 activity sample to the relay. A cleanup failure reserves the slot for inspection.

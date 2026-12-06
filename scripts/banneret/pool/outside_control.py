@@ -28,8 +28,8 @@ def control_facts(runner, seats=()):
         owners_by_uid.setdefault(uid, set()).add(owner)
     for seat in seats:
         owners_by_uid.setdefault(seat["uid"], set()).add(seat["person"])
-    return dict(control=modes, mappedOwners=sorted(
-        owner for owner, uid in uids.items() if owners_by_uid[uid] == {owner}
+    return dict(control=modes, mappedAccountCount=sum(
+        owners_by_uid[uid] == {owner} for owner, uid in uids.items()
     ))
 
 

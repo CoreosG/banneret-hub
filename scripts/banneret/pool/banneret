@@ -176,7 +176,7 @@ def main():
                     if "control" in facts:
                         sent_flags.add("sandbox_control")
                         facts.pop("control")
-                        facts.pop("mappedOwners")
+                        facts.pop("mappedAccountCount")
                         facts["limits"].pop("noSeatBookings")
                     for seat in facts["workspaces"]:
                         if seat["resources"]["warnings"].pop("oomKill", None) is not None:
