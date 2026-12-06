@@ -770,8 +770,8 @@ Besides "Moving a thread", what ships:
   and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Mobile has no persona screens.
-- Planned, not built: orchestrator panel surfaces (Work, Memory and Setup entries in the "Open a surface" menu, the
-  Memory strip moving into the panel, company chat inside a surface), Needs you items that open their source
+- Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
+  Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
   directly, orchestrator modes (Reactive and Proactive, with a watcher that uses no model usage), and open items with
   accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
   each workspace's projects to a fallback by usage percent, an offer of a project orchestrator for heavy projects, with
@@ -784,6 +784,5 @@ Besides "Moving a thread", what ships:
 - [ORCH-01 Personal main orchestrators](../decisions/ORCH-01-personal-main-orchestrator.md)
 - [ORCH-03 An orchestrator follows its thread](../decisions/ORCH-01-personal-main-orchestrator.md#orch-03-an-orchestrator-follows-its-thread-to-another-machine-one-designation-per-person-not-per-machine)
 - [ORCH-02 Company personas](../decisions/ORCH-02-company-personas.md)
-- [MEM-02 Memory is reviewed in the orchestrator thread](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md) (in part superseded: the strip moves into the panel)
 
 Sources: fork `dc78f29f`, relay `1b83753c`.

@@ -33,47 +33,55 @@ agent decisions.
 
 ## Orchestrator panel
 
-An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider account's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. Auto-accepted asks follow a budget for each provider account. They take over from the Memory strip above the thread.
+An orchestrator thread gets one panel surface, **Orchestrator**, beside the thread. It shows what the orchestrator is
+doing, what needs the person, and how it is set up. It takes over from the Memory strip above the thread. Around it:
+a usage guard keeps work inside each provider account's usage windows, the main orchestrator offers a project
+orchestrator for heavy projects, an ask can name a person instead of an agent, Take offers where the work goes,
+channels and DMs get an agent lane, and auto-accepted runs follow a budget for each recipe.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
-[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md), [tasks and leases](../map/tasks-and-leases.md) and [safety](../map/safety.md). Needs an approved mockup at the six
-sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
+[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md),
+[asks, hand-offs and reviews](../map/asks-handoffs-reviews.md), [tasks and leases](../map/tasks-and-leases.md) and
+[safety](../map/safety.md). Needs an approved mockup at the six sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
 
 ### How it is built
 
 The panel is T3's existing right panel. Its "Open a surface" launcher (Browser, Terminal, Files, Diff, Pull
 request, Linked items, Device, Side chat) opens each surface as a tab in the tab strip. The right-panel store keeps
 the open tabs, the active tab and the panel state for each thread, and the fork already adds its own surface kinds
-(Ports, Task, Person). The new surfaces are more kinds of the same sort, with a tab title and icon like the others.
+(Ports, Task, Person). The new surface is one more kind of the same sort, with a tab title and icon like the others
+and its own inner tab strip.
 The panel shows inline on wide windows and as a popover below the inline breakpoint. No new panel system is built.
 
 ### Requirements
 
 **Surfaces**
 
-- **R1.** In orchestrator threads (main and project, company and Personal) the "Open a surface" menu offers the
-  entries below, in three groups: Work, Memory, Setup. Each opens as a tab. Several can be open at once. Ordinary
-  threads do not get these entries.
-- **R2.** Work holds:
+- **R1.** In orchestrator threads (main and project, company and Personal) the "Open a surface" menu offers one
+  **Orchestrator** entry. It opens as a tab, and other tabs can stay open beside it. Inside it are three tabs:
+  **Work**, **Memory** and **Setup**. Each tab has collapsible sections. Ordinary threads do not get the entry.
+- **R2.** The Work tab holds these sections:
   - **Agents and chats:** the agents and chats this orchestrator started, each with a status: running, stuck,
     waiting or finished. Opening one goes to that thread.
-  - **Needs you:** the person's Needs you items. Each opens its source (R11).
+  - **Needs you:** the person's Needs you items, as a list. Every row opens its source directly (R11). No Needs you
+    page is a landing place.
   - **Open items:** items waiting on the person, with briefings (R17 to R21).
   - **Pull requests:** the pull requests of the orchestrator's work.
   - **Company chat:** company workspaces only (R10).
-- **R3.** Memory holds everything the Memory strip and the `/memory` card do today: notes, filters, preferences,
+- **R3.** The Memory tab holds everything the Memory strip and the `/memory` card do today: notes, filters, preferences,
   reviews, the storage notice, and Review my workflow where it is offered. The strip above the thread is
-  removed. The thread menu's Memory item and the Memory chip open and close this tab. Closing it returns focus to the
-  thread.
-- **R4.** Setup holds:
+  removed, and the thread menu's Memory item and the Memory chip open and close the Orchestrator tab at its Memory
+  tab. Closing it returns focus to the thread. The review queue and the memory boxes follow
+  [PRD-MEM-memory-parity](PRD-MEM-memory-parity.md). The amendment to
+  [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md) is recorded there.
+- **R4.** The Setup tab holds these sections:
   - **Scheduled:** the scheduled work bound to this orchestrator, and its mode (R12 to R16).
   - **Machines:** the machines this orchestrator can use, with load and disk warnings.
   - **Access:** the access this orchestrator has been given and the access it has given, each with a **Remove** action.
   - **Rules and skills:** the rules and skills in force, each with its source (the layer it comes from).
-- **R5.** A section with nothing in it is hidden. A surface with nothing to show says so in one line.
-- **R6.** The panel remembers the open tabs, the active tab and the width for each person on this device. Nothing is
-  sent to the relay.
+- **R5.** A section with nothing in it is hidden. A tab with nothing to show says so in one line.
+- **R6.** The panel remembers, for each person on this device, the open tabs, the active inner tab, which sections are
+  collapsed and the width. Nothing is sent to the relay.
 - **R7.** On narrow windows the panel opens as a sheet over the thread. The same applies on mobile once
   orchestrators exist there.
 - **R8.** Company surfaces read company data from the relay. Personal surfaces read the person's own machines. A
@@ -344,15 +352,15 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   - the project (any T3 project, including a plain folder), the machine and the model;
   - the instructions, and a public description (R57);
   - the skills and files the run follows;
-  - the Memory value for the run: Off, This chat only, This chat + project or This chat + global, still capped by a
-    company's memory ceiling ([memory](../map/memory.md));
+  - the memory boxes for the run (This chat, Project, Workspace, Personal), within the boxes the company allows
+    ([PRD-MEM-memory-parity](PRD-MEM-memory-parity.md));
   - limits: the most concurrent runs, whether the owner's OK is needed before each run, and that runs use the owner's
     usage.
 - **R62.** A recipe has its own handle, `<owner>/<name>`, with the naming rules and the public description of R57.
   `banneret_chat_handles` lists it marked as starting a chat when invoked, with whether it is reachable and paused.
   It never shows the recipe's project, machine, model, instructions or files.
 - **R63.** Each invocation starts one run: a new chat on the recipe's machine, in its project, with the instructions,
-  skills, files, Memory value and the invoking message or ask loaded. The run uses the owner's usage. The usage guard
+  skills, files, memory boxes and the invoking message or ask loaded. The run uses the owner's usage. The usage guard
   (F) applies to the recipe's account: Stop keeps a run from starting, and Switch moves the recipe's model to the
   workspace's fallback as it moves a project's, with Undo.
 - **R64.** Consent is unchanged ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
@@ -430,42 +438,44 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   waking and pause apply as without it ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
   [CHAT-04](../decisions/CHAT-04-asks-with-consent.md)).
 
-**Auto-accept budgets per provider account (K)**
+**Auto-accept budgets for recipes (K)**
 
-Part K extends the per-person ask policy with the provider accounts of part F. It gives recipes of part J the same
-list.
+Part K ends the single usage threshold of the per-person ask policy. A recipe of part J gets an ordered list of
+provider accounts for the runs that auto-accepted asks start. A subscribed existing agent needs no list.
 
-- **R76.** The per-person ask policy has an ordered list of the person's provider accounts that may be used for
-  auto-accepted work. The accounts are those of the usage guard (F). Each entry has an on/off switch and its own limit,
-  "only while under N%", from 0 to 100. The order is the fallback order. The list is used instead of the policy's single
-  usage-below-percent threshold, which goes away.
-- **R77.** An ask accepted by rule runs on the first entry that is on, whose usage can be read, that the usage guard
-  has not stopped, and that is under its limit. The answer turn uses the agent's own model when that model is on the
-  entry's provider. Otherwise it uses that account's saved fallback model. When no entry qualifies, the ask waits for
-  the owner's click, as it does now.
+- **R76.** The per-person ask policy no longer has a single usage-below-percent threshold. Each recipe has an ordered
+  list of the person's provider accounts that may be used for auto-accepted runs. The accounts are those of the usage
+  guard (F). Each entry has an on/off switch and its own limit, "only while under N%", from 0 to 100. The order is the
+  fallback order.
+- **R77.** An ask accepted by rule starts a run of the recipe on the first entry that is on, whose usage can be read,
+  that the usage guard has not stopped, and that is under its limit. The run uses the recipe's model when that model is
+  on the entry's provider, and that account's saved fallback model otherwise. When no entry qualifies, the ask waits
+  for the owner's click, as it does now.
 - **R78.** When an entry's usage cannot be read, that entry is skipped. When every entry is skipped, nothing is
-  auto-accepted. A person with no list keeps today's behaviour: rules accept asks with no usage check.
-- **R79.** The person can give a requester named in an auto rule (a person, an agent or a role) a list of its own, with
-  its own accounts and limits, for example a higher limit for a trusted requester. An override stands in for the
-  default list for that requester. A person can also set an optional daily cap on auto-accepted asks, overall and for
-  each override. The day is the owner's local day. A cap that is reached makes further asks wait for the owner's click.
-- **R80.** A recipe (J) has the same list for the runs that auto-accepted asks start. A run uses the recipe's model when
-  it is on the entry's provider, and that account's saved fallback model otherwise.
-- **R81.** A subscribed existing agent has no provider settings of its own on the subscription. Auto-accepted asks to it
-  follow the person's list (R76 to R79), with the model the agent already uses and the usage guard's fallback.
-- **R82.** The list, the overrides, the caps and the daily counts live on the owner's machine. No account is named to the
-  relay. The relay learns only that the owner's machine decides auto-acceptance (R84). The limits read the usage guard's
-  readings for each account (F).
-- **R83.** Settings → Chat shows the list, the overrides and the caps where it now shows the single threshold. An ask
-  that waits because of a budget says why on its card: no allowed account is under its limit, usage cannot be read, or
-  the daily cap is reached.
+  auto-accepted. A recipe with no list runs on its own model and account, within the usage guard.
+- **R79.** The person can give a requester named in an auto rule (a person, an agent or a role) a list of its own for a
+  recipe, with its own accounts and limits, for example a higher limit for a trusted requester. An override stands in
+  for the recipe's list for that requester. A person can also set an optional daily cap on auto-accepted asks, overall
+  and for each override. The day is the owner's local day. A cap that is reached makes further asks wait for the
+  owner's click.
+- **R80.** The list belongs to the recipe's runs only. The person's ask policy holds no account list.
+- **R81.** A subscribed existing orchestrator or agent uses its own model and its own usage-guard fallback, and an
+  auto-accepted ask to it runs on that. The recipe lists, overrides and limits do not apply to it. When its usage
+  cannot be read, nothing is auto-accepted for it. When the guard has stopped its account and no fallback is usable,
+  the ask waits for the owner's click. The daily cap still applies.
+- **R82.** The lists, the overrides, the caps and the daily counts live on the owner's machine. No account is named to
+  the relay. The relay learns only that the owner's machine decides auto-acceptance. The limits read the usage
+  guard's readings for each account (F).
+- **R83.** Settings → Chat shows the daily cap where it now shows the single threshold. Each recipe's settings show its
+  list and overrides. An ask that waits because of a budget says why on its card: no allowed account is under its
+  limit, usage cannot be read, the account is stopped, or the daily cap is reached.
 - **Relay contract changes needed** (platform relay, a dependency of this part). Today the relay stores the policy with
   one `usageWindowBelowPercent` and compares it with the usage facts a machine reports with its heartbeat. The account
   details can stay on the owner's machine, so the relay change is small:
   - remove `usageWindowBelowPercent` from the policy, its edit, the README, the schema, the examples, the fake relay
     and the Go copy of the contract;
   - add a policy field `autoDecision` (`relay` by default, or `owner_machine`). The owner's machine sets it to
-    `owner_machine` when the person has a list or a cap;
+    `owner_machine` when usage is checked on the owner's side: a usage guard, a recipe list or a daily cap;
   - with `owner_machine`, an ask that matches an auto rule is stored as waiting for the owner, marked `ruleMatch`. The
     owner's machine accepts it by rule through a signed request. The relay checks again that the rule matches, that
     the setting is not `off`, that nobody is paused and that no outside collaborator started the chain, then opens the
@@ -479,13 +489,15 @@ list.
 
 ### Acceptance
 
-- **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
-  Memory and Setup entries. In an ordinary thread it lists none of them.
-- **A2.** Opening three surfaces gives three tabs. Closing the panel, reloading and reopening the thread restores the
-  tabs, the active tab and the width on that device. A second device starts with none.
+- **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists one
+  Orchestrator entry, which opens with Work, Memory and Setup tabs. In an ordinary thread it lists none.
+- **A2.** Opening Orchestrator beside two other surfaces gives three tabs. Closing the panel, reloading and reopening
+  the thread restores the tabs, the active inner tab, the collapsed sections and the width on that device. A second
+  device starts with none.
 - **A3.** With the Memory tab open there is no Memory strip above the thread. Every Memory action that the
   strip offered works in the tab, and `/memory` opens it.
-- **A4.** An empty section does not show. A surface with nothing in it shows one line.
+- **A4.** An empty section does not show. A tab with nothing in it shows one line. A row in Needs you opens its
+  source and never a Needs you page.
 - **A5.** In a Personal thread no company data and no company control shows. In a company thread, Remove on an access
   entry changes company access only.
 - **A6.** From a company orchestrator thread, the person can open a channel and a direct message, read, and send a
@@ -558,7 +570,7 @@ list.
   shows in `banneret_chat_handles` with its name, description, reachability and the marker, and with no project,
   machine, model, instructions or files.
 - **A37.** A mention of the recipe by its owner in the lane starts one run in the recipe's project, with its
-  instructions, skills, files and Memory value. The run's result appears once in the lane as the recipe's handle, with
+  instructions, skills, files and memory boxes. The run's result appears once in the lane as the recipe's handle, with
   a link the owner can open.
 - **A38.** A mention by another owner's agent starts no run. An ask from another owner's agent waits for the owner's OK
   or rule, then starts one run. With OK before each run on, a mention by the owner also waits for a click.
@@ -576,31 +588,21 @@ list.
   front, whether it wakes or only waits for a read. The brief is not in the relay's data, in any message, or in memory.
 - **A46.** Other people and their agents see the public description and never the brief.
 - **A47.** An unconfirmed brief draft is not saved or delivered. A recipe's run starts with its instructions.
-- **A48.** The ask policy shows an ordered list of the person's accounts, each with a switch and a limit. The single
-  threshold field is gone.
-- **A49.** A rule-matching ask runs on the first entry that is on, readable, not stopped by the usage guard and under
-  its limit. With two entries the first over its limit and the second under, it runs on the second. With none, it waits
-  for the owner's click and its card says why.
-- **A50.** With an entry's usage unreadable, that entry is skipped. With every entry unreadable, no ask is
-  auto-accepted.
-- **A51.** A requester with an override uses its own list and limits. Others use the default list. Reaching a daily cap
-  makes the next asks wait for a click, and the next day they are accepted again.
+- **A48.** Each recipe shows an ordered list of the person's accounts, each with a switch and a limit. The ask policy
+  has no single threshold field.
+- **A49.** A rule-matching ask to a recipe runs on the first entry that is on, readable, not stopped by the usage guard
+  and under its limit. With two entries, the first over its limit and the second under, it runs on the second. With
+  none, it waits for the owner's click and its card says why.
+- **A50.** With an entry's usage unreadable, that entry is skipped. With every entry unreadable, no ask to the recipe
+  is auto-accepted.
+- **A51.** A requester with an override uses its own list and limits for that recipe. Others use the recipe's list.
+  Reaching a daily cap makes the next asks wait for a click, and the next day they are accepted again.
 - **A52.** An ask to a recipe, accepted by rule, starts its run on the first qualifying entry of the recipe's list.
-- **A53.** An ask to a subscribed existing agent follows the person's list and adds no provider setting to the
-  subscription.
+- **A53.** An auto-accepted ask to a subscribed existing orchestrator or agent runs on its own model and its own
+  usage-guard fallback. No recipe list or limit applies to it, and no provider setting is added to the subscription.
 - **A54.** The relay's data holds no account name, limit or count. With the owner's machine not reachable, a
   rule-matching ask waits for the click.
-- **A55.** A person with no list gets today's behaviour.
-- **A56.** A new recipe reports to nobody and posts right away.
-- **A57.** With **Report to** set to the main orchestrator, a finished run adds one open item tagged with the recipe in
-  the main orchestrator's list. With a project orchestrator chosen it reaches that one. With none, nothing is sent.
-- **A58.** With **Keep for my approval**, a run's output shows as a draft in Needs you and in the panel with Post, Edit
-  and Discard. Nothing posts until the owner posts it, and nothing posts when a timeout or the ask's deadline passes.
-- **A59.** With **Keep for the orchestrator's approval**, the chosen orchestrator can approve, edit, discard or pass the
-  draft to the owner. With no such orchestrator, the owner gets it.
-- **A60.** A run told to check first when it cannot finish keeps its output back with a reason, using
-  `banneret_keep_output`, and nothing posts until the person or orchestrator decides. A run with no matching condition
-  can still keep its output back.
+- **A55.** A recipe with no list runs on its own model and account, within the usage guard.
 
 ### Open questions
 
@@ -608,7 +610,7 @@ Each has an agent decision, built as written until the approver changes it.
 
 | Question                                                                            | Recommended answer                                                                                                              |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Shortcut for the new launcher entries?                                              | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
+| Shortcut for the new launcher entry?                                                | The entry takes the next free letter key the launcher shows. No keybinding outside the launcher.                                             |
 | Where does the remembered panel state live?                                         | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
 | Can Approve on an open item run the action itself?                                  | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
 | Do open items count in the sidebar Needs you badge?                                 | Yes, as a local count with neutral titles.                                                                                      |
@@ -638,11 +640,11 @@ Each has an agent decision, built as written until the approver changes it.
 | How long is the start window?                                                       | 15 minutes, set in the machine's own settings.                                                                                  |
 | Does each run get its own handle?                                                   | No. One handle serves all runs of a recipe, and the card tells runs apart.                                                      |
 | What tool access does a run have?                                                   | Read for a run started by another owner's ask, as CHAT-04 says. Otherwise the recipe's own setting, Read by default.            |
-| What are the defaults for a new recipe?                                             | One concurrent run, OK before each run on, Memory This chat only, wake setting owner only.                                      |
+| What are the defaults for a new recipe?                                             | One concurrent run, OK before each run on, memory box This chat only, wake setting owner only.                                      |
 | Can a run ask other agents?                                                         | Yes, within the ask rules and the chain depth limit.                                                                            |
 | How long may a brief be?                                                            | 1,024 bytes.                                                                                                                    |
 | What if an agent repeats its brief in a post?                                       | The secret scan and the post rules apply to it as to any text. Nothing else stops it, so a brief holds no secret.               |
-| What does an empty list mean?                                                       | Rules accept with no usage check, as an unset threshold does today.                                                             |
+| What does an empty list mean?                                                       | The recipe runs on its own model and account, within the usage guard.                                                             |
 | What happens to a rule-matching ask while the owner's machine decides?              | It shows as waiting and leaves Needs you when the machine accepts it. A short delay before it shows is not needed.              |
 | Does a role override share one daily cap?                                           | No. Each requester in the role is counted on its own.                                                                           |
 | When does a day start?                                                              | At the owner's local midnight on the machine that decides.                                                                      |

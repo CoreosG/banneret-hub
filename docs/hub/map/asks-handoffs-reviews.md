@@ -390,9 +390,9 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
 - Planned, not built: **Continue** on a hand-off card offers the same choice as Take, in place of **Where it continues**.
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part I.
-- Planned, not built: auto-accept by an ordered list of provider accounts, each with its own limit, with overrides for a
-  requester and a daily cap, in place of the single usage threshold; the owner's machine decides, so the relay holds no
-  account → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part K.
+- Planned, not built: the single usage threshold goes. A recipe gets an ordered list of provider accounts, each with its
+  own limit, for auto-accepted runs, with overrides for a requester and a daily cap. The owner's machine decides, so
+  the relay holds no account → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part K.
 
 ## Decisions
 
