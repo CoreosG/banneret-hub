@@ -5,7 +5,7 @@
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { DroppedByOrchestrator, layerCounts } from "../MemoryFunnel";
+import { DroppedByOrchestrator, HeldByOrchestrator, layerCounts } from "../MemoryFunnel";
 import { MemoryNotes } from "../MemoryReview";
 import { MemoryPage } from "../memoryPage/MemoryPage";
 import { useMemoryView } from "../memoryView";
@@ -65,6 +65,11 @@ export function MemoryTab(props: {
         <p className="px-3 py-2 text-muted-foreground text-xs" data-memory-pointer>
           Proposals are reviewed at the main orchestrator, in its Memory tab.
         </p>
+      )}
+      {!props.main && (
+        <div className="px-1.5 py-1.5">
+          <HeldByOrchestrator {...props.threadRef} place={view.place} revision={view.revision} />
+        </div>
       )}
       <div className="px-1.5 py-1.5">
         <DroppedByOrchestrator

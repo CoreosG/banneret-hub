@@ -1043,6 +1043,83 @@ it.effect("does not offer or accept Personal for a proposal that points at a pro
 );
 
 it.effect(
+  "lists what a project orchestrator holds, its own project only, and only to a person",
+  () =>
+    Effect.gen(function* () {
+      yield* world("projectOrchestrator");
+      const access = yield* memoryAccess(threadId, environmentId);
+      const origin = { role: "chat" as const, threadId: "sender-chat", title: "Sender" };
+      yield* access.open((s) => {
+        // One held by this project's orchestrator, one by another project's, one by the main orchestrator.
+        for (const [key, holder] of [
+          ["mine", `project:${shell.projectId}`],
+          ["other-project", "project:another"],
+          ["main-held", "main"],
+        ] as const)
+          s.raiseCandidate({
+            holder,
+            proposal: {
+              key,
+              text: `Rule ${key} is distinct.`,
+              kind: "feedback",
+              scope: "workspace",
+              source: "chat",
+            },
+            chain: [origin],
+            projectId: undefined,
+          });
+      });
+      const held = yield* rpcHandlers["memory.held"]({ threadId });
+      expect(held.map((c) => c.key)).toEqual(["mine"]);
+      expect(held[0]).toMatchObject({ seen: 1, chain: [{ title: "Sender" }] });
+      expect(held[0]?.place).toContain(shell.projectId);
+      // Read-only: there is no write handler for it, and a bot session is refused.
+      const as = (subject: string) =>
+        sessionHandlers(
+          { sessionId: "session-1" } as never,
+          {
+            listClientSessions: () =>
+              Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }]),
+          } as never,
+          Effect.succeed(subject === "desktop-bootstrap"),
+        );
+      expect(
+        yield* Effect.flip(as("cli-issued-session")["memory.held"]({ threadId })),
+      ).toMatchObject({
+        detail: expect.stringContaining("Only a person"),
+      });
+      expect(
+        (yield* as("desktop-bootstrap")["memory.held"]({ threadId })).map((c) => c.key),
+      ).toEqual(["mine"]);
+    }).pipe(Effect.provide(layers)),
+);
+
+it.effect("reads this chat's own summary for the Memory page, and nothing for another chat", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const chats = chatMemory(yield* chatMemoryDir);
+    expect(yield* rpcHandlers["memory.chatSummary"]({ threadId })).toBeNull();
+    chats.write(threadId, "Goal: ship the release.", "codex", 1, 4);
+    chats.write("another-chat", "Goal: somebody else's.", "codex", 1, 1);
+    const summary = yield* rpcHandlers["memory.chatSummary"]({ threadId });
+    expect(summary?.text).toBe("Goal: ship the release.");
+    expect(summary?.place).toContain(":");
+    const as = (subject: string) =>
+      sessionHandlers(
+        { sessionId: "session-1" } as never,
+        {
+          listClientSessions: () =>
+            Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }]),
+        } as never,
+        Effect.succeed(subject === "desktop-bootstrap"),
+      );
+    expect(
+      yield* Effect.flip(as("cli-issued-session")["memory.chatSummary"]({ threadId })),
+    ).toMatchObject({ detail: expect.stringContaining("Only a person") });
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect(
   "keeps a project orchestrator read-only: create, delete, undo, Change and Restore need the main orchestrator",
   () =>
     Effect.gen(function* () {

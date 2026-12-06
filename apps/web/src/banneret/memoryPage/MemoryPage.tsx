@@ -28,6 +28,26 @@ const KINDS = [
 const groupName = (layer: string) =>
   layer === "personal" ? "Personal · all your workspaces" : layerLabel(layer);
 
+/** Notes grouped by where they came from, in the order they were listed. */
+function bySource(notes: readonly MemoryReviewNote[]) {
+  const groups = new Map<string, { id: string; label: string; rows: MemoryReviewNote[] }>();
+  for (const note of notes) {
+    const { id, label } = sourceGroup(note);
+    const group = groups.get(id) ?? { id, label, rows: [] };
+    group.rows.push(note);
+    groups.set(id, group);
+  }
+  return [...groups.values()];
+}
+
+/** The chat a note came from, or how else it got here (added by you, imported), as a group name. */
+function sourceGroup(note: MemoryReviewNote) {
+  if (note.origin)
+    return { id: `chat:${note.origin.threadId}`, label: `From chat · ${note.origin.title}` };
+  const how = note.source.trim() || "Other";
+  return { id: `source:${how}`, label: how.charAt(0).toUpperCase() + how.slice(1) };
+}
+
 function NewNoteDialog(props: {
   readonly open: boolean;
   readonly hasProject: boolean;
@@ -249,6 +269,7 @@ export function MemoryPage(props: {
   const { view } = props;
   const [query, setQuery] = useState("");
   const [layer, setLayer] = useState("");
+  const [groupBy, setGroupBy] = useState<"layer" | "source">("layer");
   const [adding, setAdding] = useState(false);
   const [deleted, setDeleted] = useState<Deleted>();
   const [busy, setBusy] = useState(false);
@@ -271,6 +292,17 @@ export function MemoryPage(props: {
   );
   const counts = new Map<string, number>();
   for (const note of settled) counts.set(note.scope, (counts.get(note.scope) ?? 0) + 1);
+  const showChat = !!view.chat && (!query || view.chat.toLowerCase().includes(query.toLowerCase()));
+  const groups =
+    groupBy === "layer"
+      ? LAYERS.filter((option) => !layer || option === layer)
+          .map((option) => ({
+            id: option as string,
+            label: groupName(option),
+            rows: shown.filter((note) => note.scope === option),
+          }))
+          .filter((group) => group.rows.length)
+      : bySource(shown);
   async function remove(note: MemoryReviewNote) {
     setBusy(true);
     setError(false);
@@ -324,38 +356,65 @@ export function MemoryPage(props: {
       </div>
       {view.error && <p role="alert">Could not load notes.</p>}
       {error && <p role="alert">Could not delete the note. It may have changed.</p>}
-      {LAYERS.filter((option) => !layer || option === layer).map((option) => {
-        const rows = shown.filter((note) => note.scope === option);
-        if (!rows.length) return null;
-        return (
-          <section
-            key={option}
-            aria-label={groupName(option)}
-            className="min-w-0 rounded-lg border bg-card p-3"
+      <div
+        role="radiogroup"
+        aria-label="Group by"
+        className="flex flex-wrap items-center gap-1.5 text-xs"
+      >
+        <span className="text-muted-foreground">Group by</span>
+        {(["layer", "source"] as const).map((by) => (
+          <Button
+            key={by}
+            size="xs"
+            variant={groupBy === by ? "default" : "outline"}
+            role="radio"
+            aria-checked={groupBy === by}
+            onClick={() => setGroupBy(by)}
           >
-            <h3 className="font-medium">
-              {groupName(option)}{" "}
-              <span className="text-muted-foreground text-xs">{rows.length}</span>
-            </h3>
-            {option === "personal" && (
-              <p className="text-muted-foreground text-xs">Stays on your own machines.</p>
-            )}
-            <ul className="mt-1 min-w-0 divide-y">
-              {rows.map((note) => (
-                <Row
-                  key={note.key + ":" + note.version}
-                  note={note}
-                  writable={view.writable}
-                  apply={view.apply}
-                  busy={busy}
-                  remove={() => void remove(note)}
-                />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
-      {!shown.length && !view.error && <p>No matching notes.</p>}
+            {by === "layer" ? "Layer" : "Source chat"}
+          </Button>
+        ))}
+      </div>
+      {groupBy === "layer" && !layer && showChat && (
+        <section
+          aria-label="This chat"
+          data-memory-chat
+          className="min-w-0 rounded-lg border bg-card p-3"
+        >
+          <h3 className="font-medium">
+            This chat <span className="text-muted-foreground text-xs">1</span>
+          </h3>
+          <p className="text-muted-foreground text-xs">Read-only: written by memory.</p>
+          <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{view.chat}</p>
+        </section>
+      )}
+      {groups.map((group) => (
+        <section
+          key={group.id}
+          aria-label={group.label}
+          className="min-w-0 rounded-lg border bg-card p-3"
+        >
+          <h3 className="font-medium">
+            {group.label} <span className="text-muted-foreground text-xs">{group.rows.length}</span>
+          </h3>
+          {group.id === "personal" && (
+            <p className="text-muted-foreground text-xs">Stays on your own machines.</p>
+          )}
+          <ul className="mt-1 min-w-0 divide-y">
+            {group.rows.map((note) => (
+              <Row
+                key={note.key + ":" + note.version}
+                note={note}
+                writable={view.writable}
+                apply={view.apply}
+                busy={busy}
+                remove={() => void remove(note)}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {!shown.length && !showChat && !view.error && <p>No matching notes.</p>}
       {deleted && (
         <div
           role="status"

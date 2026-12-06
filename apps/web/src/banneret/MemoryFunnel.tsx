@@ -21,9 +21,16 @@ const restoreDropped = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "memory.restoreDropped",
 });
 
+const held = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-held",
+  tag: "memory.held",
+});
+
 /** The layer a note saves into, as the review screens name it. */
 export function layerLabel(scope: string) {
   switch (scope) {
+    case "chat":
+      return "This chat";
     case "personal":
       return "Personal · all your workspaces";
     case "workspace":
@@ -232,6 +239,54 @@ export function DroppedByOrchestrator({
           Could not restore it. It may have changed or expired.
         </p>
       )}
+    </details>
+  );
+}
+
+/**
+ * What an orchestrator is still holding, before it forwards or drops it. Read-only: the person reviews
+ * what is forwarded, so there is nothing to confirm here. Only this workspace and project's rows show.
+ */
+export function HeldByOrchestrator({
+  environmentId,
+  threadId,
+  place,
+  revision,
+}: ScopedThreadRef & { place: string | undefined; revision: number }) {
+  const list = useChatRead(async () => {
+    const result = await runAtomCommand(appAtomRegistry, held, {
+      environmentId,
+      input: { threadId },
+    });
+    if (result._tag !== "Success") throw new Error("Could not load held items.");
+    return result.value;
+  }, [environmentId, threadId, revision].join(":"));
+  const items =
+    list.error || place === undefined || !Array.isArray(list.value)
+      ? []
+      : list.value.filter((item) => item.place === place);
+  if (!items.length) return null;
+  return (
+    <details data-memory-held className="rounded-lg border bg-card p-3 text-sm">
+      <summary className="cursor-pointer font-medium">
+        Held by this orchestrator ({items.length})
+      </summary>
+      <ul className="mt-2 divide-y">
+        {items.map((item) => (
+          <li key={item.key} className="grid min-w-0 gap-1 py-2">
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</p>
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {chainLabel(item.chain)}
+              {item.seen > 1 && ` · came up ${item.seen}×`}
+            </p>
+            {item.reason && (
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                Why it is here: {item.reason}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
     </details>
   );
 }

@@ -42,6 +42,7 @@ function fake(over: Partial<MemoryView> = {}): MemoryView {
     counts: undefined,
     place: "p",
     notes,
+    chat: undefined,
     error: undefined,
     writable: true,
     revision: 0,
@@ -140,6 +141,56 @@ it("takes Undo away once the server's five seconds have passed", async () => {
   expect(view.undo).not.toHaveBeenCalled();
 });
 
+it("shows this chat's own summary as a read-only group, with no Pin, Edit or Delete", async () => {
+  await using screen = await render(
+    <MemoryPage view={fake({ chat: "Goal: ship the release.\nNext: write the notes." })} />,
+  );
+  const group = screen.getByRole("region", { name: "This chat" });
+  await expect.element(group).toBeVisible();
+  await expect.element(group.getByText("Read-only: written by memory.")).toBeVisible();
+  await expect.element(group.getByText(/Goal: ship the release\./)).toBeVisible();
+  expect(group.getByRole("button").query()).toBeNull();
+  // Not a layer a note can be written into, and searched like the rest.
+  await screen.getByLabelText("Search notes").fill("staging");
+  expect(screen.getByRole("region", { name: "This chat" }).query()).toBeNull();
+  await screen.getByLabelText("Search notes").fill("ship the release");
+  await expect.element(screen.getByRole("region", { name: "This chat" })).toBeVisible();
+  // Without a summary there is no group.
+  await using bare = await render(<MemoryPage view={fake()} />);
+  expect(bare.getByRole("region", { name: "This chat" }).query()).toBeNull();
+});
+
+it("groups notes by the chat they came from, or how else they got here", async () => {
+  const from = (id: string, title: string) => ({ origin: { threadId: id, title } });
+  const view = fake({
+    notes: [
+      note("a", "project", "From the build chat.", from("t1", "Fix the build")),
+      note("b", "workspace", "Also from the build chat.", from("t1", "Fix the build")),
+      note("c", "workspace", "From the release chat.", from("t2", "Plan the release")),
+      note("d", "personal", "Written by hand.", { source: "added by you" }),
+    ] as never,
+  });
+  await using screen = await render(<MemoryPage view={view} />);
+  await userEvent.click(screen.getByRole("radio", { name: "Source chat" }));
+  const build = screen.getByRole("region", { name: "From chat · Fix the build" });
+  await expect.element(build).toBeVisible();
+  await expect.element(build.getByText("From the build chat.")).toBeVisible();
+  await expect.element(build.getByText("Also from the build chat.")).toBeVisible();
+  await expect
+    .element(screen.getByRole("region", { name: "From chat · Plan the release" }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Added by you" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Project" }).query()).toBeNull();
+  // The layer filter still narrows it, and the controls are the same ones.
+  await screen.getByLabelText("Layer").selectOptions("workspace");
+  expect(screen.getByRole("region", { name: "Added by you" }).query()).toBeNull();
+  await expect.element(build.getByText("Also from the build chat.")).toBeVisible();
+  expect(build.getByText("From the build chat.").query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Pin b" })).toBeVisible();
+  // Back to layers.
+  await userEvent.click(screen.getByRole("radio", { name: "Layer" }));
+});
+
 forEachViewport("memory page with notes per layer", async ({ screenshot }) => {
   await using screen = await render(
     <div className="chat-content-lane">
@@ -149,6 +200,7 @@ forEachViewport("memory page with notes per layer", async ({ screenshot }) => {
             ...(notes as unknown as object[]),
             note("long", "personal", "w".repeat(220)),
           ] as never,
+          chat: "c".repeat(220),
         })}
       />
     </div>,
@@ -168,6 +220,7 @@ forEachViewport("memory page with notes per layer", async ({ screenshot }) => {
       expect(page.getBoundingClientRect().right).toBeLessThanOrEqual(windowRect().right);
       expectUnclipped(page, "memory page", "x");
       expectUnclipped(screen.getByText("w".repeat(220)).element(), "the long note", "x");
+      expectUnclipped(screen.getByText("c".repeat(220)).element(), "the chat summary", "x");
       expect(page.scrollWidth, "the page does not scroll sideways").toBeLessThanOrEqual(
         page.clientWidth + 1,
       );

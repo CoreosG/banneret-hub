@@ -20,6 +20,10 @@ const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-list",
   tag: "memory.list",
 });
+const chatSummary = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-chat-summary",
+  tag: "memory.chatSummary",
+});
 const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-review",
   tag: "memory.review",
@@ -73,12 +77,25 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     if (result._tag !== "Success") throw new Error("Could not load notes.");
     return result.value;
   }, key);
+  const chat = useChatRead(async () => {
+    const result = await runAtomCommand(appAtomRegistry, chatSummary, {
+      environmentId,
+      input: { threadId },
+    });
+    if (result._tag !== "Success") throw new Error("Could not load the chat summary.");
+    return result.value;
+  }, key);
   const place = counts.error ? undefined : counts.value?.place;
   // Only what was read for this workspace and project, and nothing after a failed read.
   const notes: readonly MemoryReviewNote[] =
     rows.error || place === undefined || !Array.isArray(rows.value)
       ? []
       : rows.value.filter((note) => note.place === place);
+  // This chat's own summary, read-only; shown only when it was read for this place.
+  const chatText =
+    chat.error || place === undefined || !chat.value || chat.value.place !== place
+      ? undefined
+      : chat.value.text;
   const person = !counts.error && counts.value?.person === true;
   const writable = granted && person;
   const apply = async (
@@ -115,6 +132,8 @@ export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
     counts: counts.error ? undefined : counts.value,
     place,
     notes,
+    /** This chat's running summary, written by memory; the page shows it and never edits it. */
+    chat: chatText,
     error: counts.error ?? rows.error,
     writable,
     revision,
