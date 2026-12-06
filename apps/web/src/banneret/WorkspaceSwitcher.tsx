@@ -41,7 +41,7 @@ import { effectiveWorkspaceId } from "./workspaces.logic";
 import { selectWorkspaceTab } from "./tabs/workspaceTabsActions";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useThreadTargetProject } from "./useRouteProject";
-import { ScratchOwnersRepairItem } from "./ScratchOwnersRepair";
+import { ScratchOwnersRepairItems } from "./ScratchOwnersRepair";
 import { useWorkspaceRouteDecision } from "./WorkspacesHost";
 import {
   openWorkspaceDialog,
@@ -192,7 +192,7 @@ export function WorkspaceSwitcher(props: {
           {pending.map((view) => (
             <PendingJoinItem key={view.relayOrigin} view={view} />
           ))}
-          <ScratchOwnersRepairItem />
+          <ScratchOwnersRepairItems />
           {active?.relay !== undefined ? (
             <>
               <MenuSeparator />

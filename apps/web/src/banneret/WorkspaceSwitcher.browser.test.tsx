@@ -8,6 +8,7 @@ import {
   ProjectId,
   ThreadId,
   type BanneretWorkspace,
+  type ScratchOwnersRepairResult,
 } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -464,53 +465,73 @@ describe("WorkspaceSwitcher", () => {
     await userEvent.keyboard("{Escape}");
   });
 
-  it("repairs unreadable No project ownership only after the person confirms", async () => {
+  it("assigns threads that lost their owner only to the owner the person picks", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
     setup();
-    useScratchOwners.setState({ unreadable: { [LOCAL]: true } });
-    stack.defer(() => useScratchOwners.setState({ unreadable: {} }));
+    useScratchOwners.setState({
+      unreadable: { [LOCAL]: true },
+      byEnvironment: { [LOCAL]: { t3: "unassigned" } as never },
+    });
+    stack.defer(() => useScratchOwners.setState({ unreadable: {}, byEnvironment: {} }));
     stack.use(vi.spyOn(repairCommand, "permissionAtom")).mockImplementation(() => Atom.make(true));
     stack.defer(() => useScratchOwnersRepair.setState({ open: false, busy: false, rows: [] }));
-    const preview = {
+    const preview: ScratchOwnersRepairResult = {
       state: "preview",
       kept: 2,
       dropped: 1,
       seeded: 0,
       fingerprint: "f1",
-    } as const;
+      unassigned: [
+        { threadId: ThreadId.make("t1"), title: "Notes" },
+        { threadId: ThreadId.make("t2"), title: "Plan" },
+      ],
+      targets: [
+        { id: "personal", name: "Personal" },
+        { id: "client", name: "Client work" },
+      ],
+    };
     const call = stack
       .use(vi.spyOn(scratchOwnersRepairRpc, "call"))
-      .mockImplementation(async (environmentId, confirm) => ({
-        environmentId,
-        result:
-          confirm === undefined
-            ? preview
-            : { ...preview, state: "repaired", backup: "/userdata/banneret/old.bak" },
-      }));
+      .mockImplementation(async (_environmentId, input) =>
+        input.confirm === undefined
+          ? { result: preview }
+          : {
+              result: {
+                ...preview,
+                state: "repaired" as const,
+                unassigned: [{ threadId: ThreadId.make("t2"), title: "Plan" }],
+                backup: "/userdata/banneret/old.bak",
+              },
+            },
+      );
     const router = createThreadRouter();
     await using _screen = await render(<RouterProvider router={router} />, { router: false });
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+    await expect
+      .element(page.getByRole("menuitem", { name: /1 No project thread is unassigned .* Assign…/ }))
+      .toBeVisible();
     await userEvent.click(page.getByRole("menuitem", { name: /could not be read .* Repair…/ }));
     const dialog = page.getByRole("alertdialog");
     await expect
-      .element(
-        dialog.getByText(
-          "2 owners recovered from the file; 1 unreadable entry dropped. The file is backed up next to itself first. Every other No project thread goes to Personal.",
-        ),
-      )
+      .element(dialog.getByText(/2 owners recovered from the file; 1 unreadable entry dropped/))
       .toBeVisible();
-    expect(call.mock.calls).toEqual([[LOCAL, undefined]]);
-    await userEvent.click(dialog.getByRole("button", { name: "Repair" }));
+    // Nothing is chosen by default: every thread starts as "Leave unassigned".
+    await expect
+      .element(dialog.getByRole("combobox", { name: "Owner of Plan" }))
+      .toHaveTextContent("Leave unassigned");
+    expect(call.mock.calls).toEqual([[LOCAL, {}]]);
+    await userEvent.click(dialog.getByRole("combobox", { name: "Owner of Notes" }));
+    await userEvent.click(page.getByRole("option", { name: "Client work" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Apply" }));
     await expect
       .element(dialog.getByText(/The old file is at \/userdata\/banneret\/old\.bak\./))
       .toBeVisible();
     expect(call.mock.calls).toEqual([
-      [LOCAL, undefined],
-      [LOCAL, "f1"],
+      [LOCAL, {}],
+      [LOCAL, { confirm: "f1", assign: { t1: "client" } }],
     ]);
   });
-
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {
     setup();
     const scratch = { ...project("scratch"), isScratch: true as const };
