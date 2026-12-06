@@ -573,17 +573,28 @@ part E), through `banneret_open_item`. The store is local SQLite on the machine,
 company), and never reaches a relay. This part is the server only; the panel and cards follow after the mockup is approved.
 
 - **Who.** Only the main orchestrator or a project orchestrator of the thread's own workspace creates, updates,
-  closes or lists. A linked or guest thread is refused, and so is a thread without the role. Read-only access is
-  refused as for the other write tools. The call runs without an approval card.
-- **What is visible.** The main sees every item of its workspace. A project orchestrator sees and changes only its own,
-  and its items carry its project (a main may name one). Another workspace's items read as missing.
+  closes, reads or lists. A linked or guest thread is refused, and so is a thread without the role. Read-only access is
+  refused as for the other write tools, and so is a turn that answers another agent's question. The call runs without
+  an approval card.
+- **Bound to the role.** An item belongs to its workspace and to the role that raised it, the main or one project's
+  orchestrator, not to a thread. A thread that moved to another workspace or lost the role reads and changes nothing
+  of it. The main sees the whole workspace but changes only the main's items; a project orchestrator sees and changes
+  only its project's. The person's choice goes to the thread that holds the role now, and the item stays open when
+  none does.
 - **Briefing.** Entries only ever add: what happened, findings, options (at most one recommended; a later `options`
-  replaces the current set), actions taken, links. An update bumps the item, so it shows as Updated until the person
-  opens it or acts.
-- **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session; a CLI or
-  MCP session never answers. Actions: answer, approve, decide later, dismiss, reopen, seen. Answer, approve and dismiss
-  reach the raising thread as a user message under the command id `open-item-<id>-<round>`, then save, so a crash
-  leaves the item open and the retry de-duplicates. An unreachable thread leaves the item open.
+  replaces the current set), actions taken, links. Option ids are stable: a label already offered keeps its id and a
+  number is never reused. An update bumps the item's revision, so it shows as Updated until the person opens it or acts.
+  Past 60 entries the middle folds into one summary entry; the first entry, the one holding the current options and
+  the latest 30 stay.
+- **Lists.** A list returns a page of summaries (no briefing), newest change first. The full briefing is read with
+  `get` (tool) or the `open` action (person, which also clears the marker). A closed item is removed with its briefing
+  30 days after it closed.
+- **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session, judged from
+  the subject the server gave the session (desktop, pairing link, startup link, T3 Connect), never from the device type
+  a client claims. A CLI, MCP or peer session never answers. Actions: open, answer, approve, decide later, dismiss,
+  reopen, seen. Every decision names the revision the person saw and is refused as stale when the item changed.
+  Answer, approve and dismiss reach the role's thread as a user message under the command id
+  `open-item-<id>-<round>-<thread>`, then save, so a crash leaves the item open and the retry de-duplicates.
 
 | State                         | Person acts                            | Orchestrator acts                          |
 | ----------------------------- | -------------------------------------- | ------------------------------------------ |

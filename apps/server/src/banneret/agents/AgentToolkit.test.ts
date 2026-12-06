@@ -882,10 +882,14 @@ describe("agent toolkit listing", () => {
         setPersonalDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("personal", state).pipe(Effect.provide(local)),
         /** A person's (or, with `person` false, any other session's) Open items calls, as ws.ts serves them. */
-        listOpenItems: (workspaceId: string, person = true) =>
+        listOpenItems: (
+          workspaceId: string,
+          person = true,
+          show: "open" | "closed" | "all" = "open",
+        ) =>
           asPerson(
             Effect.flatMap(openItemRpcHandlers(Effect.succeed(person)), (rpc) =>
-              rpc["server.banneretOpenItems"]({ workspaceId }),
+              rpc["server.banneretOpenItems"]({ workspaceId, show }),
             ),
           ),
         actOnOpenItem: (
@@ -1709,6 +1713,7 @@ describe("agent toolkit listing", () => {
         workspace: string;
         project: string | null;
         status: string;
+        revision: number;
         updated: boolean;
         briefing: ReadonlyArray<{ seq: number }>;
         options: ReadonlyArray<{ label: string }>;
@@ -1802,12 +1807,14 @@ describe("agent toolkit listing", () => {
               workspaceId: "personal",
               id: created.id as never,
               action: "approve",
+              revision: updated.revision,
             }).pipe(Effect.flip);
             expect(wrongWorkspace).toMatchObject({ code: "not_found" });
             const approved = yield* actOnOpenItem({
               workspaceId: "ent-company",
               id: created.id as never,
               action: "approve",
+              revision: updated.revision,
             });
             expect(approved).toMatchObject({
               status: "approved",
@@ -1846,6 +1853,7 @@ describe("agent toolkit listing", () => {
             workspaceId: "ent-company",
             id: created.id as never,
             action: "answer",
+            revision: created.revision,
           } as const;
           expect(
             yield* actOnOpenItem({ ...input, text: "A" }, false).pipe(Effect.flip),
@@ -1865,7 +1873,7 @@ describe("agent toolkit listing", () => {
           );
           expect(closed.status).toBe("dismissed");
           expect(sandboxNotices).toEqual([]);
-          const [stored] = (yield* listOpenItems("ent-company")).items;
+          const [stored] = (yield* listOpenItems("ent-company", true, "all")).items;
           expect(stored).toMatchObject({ status: "dismissed", resolution: { by: "orchestrator" } });
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1954,6 +1962,87 @@ describe("agent toolkit listing", () => {
           );
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+  });
+
+  describe("open items and roles", () => {
+    const project = PROJECTS.get("project-company")!;
+    const reply = (value: { readonly result?: Record<string, unknown> | undefined }) =>
+      value.result?.structuredContent as { id: string; items: ReadonlyArray<{ title: string }> };
+
+    it.live("gives a turn that answers another agent's question no access to open items", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { listOpenItems } = yield* serveAgents({ threadServices: answeringTurn });
+          const company = yield* (yield* mcpSessions)("scratch-main");
+          for (const args of [
+            { action: "list" },
+            { action: "get", id: "oi_000000000000000000000000" },
+            { action: "create", title: "T", kind: "answer", happened: "x" },
+          ]) {
+            const refused = yield* company.call("banneret_open_item", args);
+            expect(refused.result).toMatchObject({
+              isError: true,
+              content: [
+                {
+                  text: "Open items are not available while answering another agent's question.",
+                },
+              ],
+            });
+          }
+          expect((yield* listOpenItems("ent-company")).items).toEqual([]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live(
+      "a thread that loses its role, or whose role passes on, keeps no access to its items",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { setCompanyDesignations, listOpenItems, actOnOpenItem } = yield* serveAgents({
+              projectShells: [project],
+            });
+            const sessions = yield* mcpSessions;
+            const old = yield* sessions("scratch-main");
+            const created = reply(
+              yield* old.call("banneret_open_item", {
+                action: "create",
+                title: "Before the change",
+                kind: "answer",
+                happened: "A finding.",
+              }),
+            );
+            // Another thread becomes the main: the old one is refused, and the person's answer goes to the new one.
+            yield* setCompanyDesignations({ main: COMPANY_THREAD, projects: {} });
+            for (const args of [
+              { action: "list" },
+              { action: "get", id: created.id },
+              { action: "update", id: created.id, title: "x" },
+              { action: "close", id: created.id },
+            ]) {
+              const refused = yield* old.call("banneret_open_item", args);
+              expect(JSON.stringify(refused.result)).toContain("Only the main orchestrator");
+            }
+            const current = yield* sessions("company");
+            expect(
+              reply(yield* current.call("banneret_open_item", { action: "list" })).items.map(
+                (row) => row.title,
+              ),
+            ).toEqual(["Before the change"]);
+            const [row] = (yield* listOpenItems("ent-company")).items;
+            expect(row).not.toHaveProperty("briefing");
+            sandboxNotices.length = 0;
+            yield* actOnOpenItem({
+              workspaceId: "ent-company",
+              id: created.id as never,
+              action: "answer",
+              revision: row!.revision,
+              text: "Go ahead.",
+            });
+            expect(sandboxNotices).toEqual([expect.stringContaining("Go ahead.")]);
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
     );
   });
 

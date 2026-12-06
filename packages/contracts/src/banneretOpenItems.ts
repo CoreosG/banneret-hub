@@ -44,6 +44,12 @@ export const OpenItemOptionInput = Schema.Struct({
 });
 export type OpenItemOptionInput = typeof OpenItemOptionInput.Type;
 
+/** An option as stored: its id is stable, so a later entry cannot give it to another label. */
+export const OpenItemStoredOption = Schema.Struct({
+  id: Schema.String,
+  ...OpenItemOptionInput.fields,
+});
+
 export const OpenItemLink = Schema.Struct({
   title: bounded(200),
   url: Schema.String.check(Schema.isPattern(/^https?:\/\/\S{1,2000}$/)),
@@ -63,11 +69,14 @@ export const OpenItemEntry = Schema.Struct({
   seq: Schema.Number,
   at: Schema.String,
   ...OpenItemEntryInput.fields,
+  options: Schema.optionalKey(Schema.Array(OpenItemStoredOption)),
+  /** Older entries folded into this one when a briefing grew past its cap. */
+  summarised: Schema.optionalKey(Schema.Boolean),
 });
 export type OpenItemEntry = typeof OpenItemEntry.Type;
 
 export const OpenItemOption = Schema.Struct({
-  /** o1, o2, … by position in the current options. */
+  /** o1, o2, …: given once, when the option first appears, and kept while its label is offered. */
   id: Schema.String,
   label: Schema.String,
   detail: Schema.optionalKey(Schema.String),
@@ -84,12 +93,18 @@ export const OpenItemResolution = Schema.Struct({
 });
 export type OpenItemResolution = typeof OpenItemResolution.Type;
 
-export const OpenItem = Schema.Struct({
+/** The main orchestrator of the workspace, or the orchestrator of one project. */
+export const OpenItemRole = Schema.Literals(["main", "project"]);
+export type OpenItemRole = typeof OpenItemRole.Type;
+
+/** What a list shows: no briefing and no options, which an open item reads in full. */
+export const OpenItemSummary = Schema.Struct({
   id: OpenItemId,
   /** `personal`, or a company workspace's id. */
   workspace: Schema.String,
-  /** The orchestrator thread that raised it, and that receives the person's choice. */
+  /** The orchestrator thread that raised it. The item belongs to its role, not to this thread. */
   thread: ThreadId,
+  role: OpenItemRole,
   /** The project it reports on, when it has one. */
   project: Schema.NullOr(ProjectId),
   title: Schema.String,
@@ -99,17 +114,29 @@ export const OpenItem = Schema.Struct({
   updatedAt: Schema.String,
   /** The orchestrator changed it since the person last opened or acted on it. */
   updated: Schema.Boolean,
+  /** Changes with every orchestrator update. A decision names the revision the person saw. */
+  revision: Schema.Int,
+  entries: Schema.Int,
+  resolution: Schema.NullOr(OpenItemResolution),
+});
+export type OpenItemSummary = typeof OpenItemSummary.Type;
+
+export const OpenItem = Schema.Struct({
+  ...OpenItemSummary.fields,
   /** The latest options an entry gave. */
   options: Schema.Array(OpenItemOption),
   briefing: Schema.Array(OpenItemEntry),
-  resolution: Schema.NullOr(OpenItemResolution),
 });
 export type OpenItem = typeof OpenItem.Type;
 
-export const OpenItemList = Schema.Struct({ items: Schema.Array(OpenItem) });
+export const OpenItemList = Schema.Struct({
+  items: Schema.Array(OpenItemSummary),
+  nextCursor: Schema.NullOr(Schema.String),
+});
 export type OpenItemList = typeof OpenItemList.Type;
 
 export const OpenItemAction = Schema.Literals([
+  "open",
   "answer",
   "approve",
   "decideLater",
@@ -119,11 +146,19 @@ export const OpenItemAction = Schema.Literals([
 ]);
 export type OpenItemAction = typeof OpenItemAction.Type;
 
-export const OpenItemListInput = Schema.Struct({ workspaceId: Schema.String });
+export const OpenItemListInput = Schema.Struct({
+  workspaceId: Schema.String,
+  show: Schema.optionalKey(Schema.Literals(["open", "closed", "all"])),
+  cursor: Schema.optionalKey(Schema.String),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type OpenItemListInput = typeof OpenItemListInput.Type;
 export const OpenItemActInput = Schema.Struct({
   workspaceId: Schema.String,
   id: OpenItemId,
   action: OpenItemAction,
+  /** The revision the person saw. A decision on a changed item is refused. */
+  revision: Schema.Int,
   /** The person's answer, or a note with an approval. */
   text: Schema.optionalKey(bounded(OPEN_ITEM_TEXT_MAX)),
   /** The option chosen, by its `id`. */
@@ -136,6 +171,7 @@ export class OpenItemError extends Schema.TaggedError<OpenItemError>()("OpenItem
     "not_person",
     "not_found",
     "closed",
+    "stale",
     "invalid",
     "delivery_failed",
     "feature_unavailable",

@@ -80,7 +80,7 @@ export const isOrchestratorRead = (name: string, args: unknown) =>
 const readActions: Record<string, readonly unknown[]> = {
   [ThreadMoveTool.name]: ["plan"],
   [OrchestratorTool.name]: ["get"],
-  [OpenItemTool.name]: ["list"],
+  [OpenItemTool.name]: ["list", "get"],
 };
 export const isReadAction = (name: string, args: unknown) =>
   typeof args === "object" &&
