@@ -85,10 +85,11 @@ it("cancels the import offer without saving or importing", async () => {
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await expect.element(mode).toBeEnabled();
   (mode.element() as HTMLElement).focus();
-  // Keys sent before the popup has mounted and highlighted an item are dropped.
+  // An ArrowDown before the popup highlights the selected item leaves Layered picked.
   await userEvent.keyboard("{Enter}");
+  const layered = page.getByRole("option", { name: "Layered" });
+  await expect.element(layered).toHaveAttribute("data-highlighted");
   const banneretOnly = page.getByRole("option", { name: "Banneret-only" });
-  await expect.element(banneretOnly).toBeVisible();
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(banneretOnly).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
