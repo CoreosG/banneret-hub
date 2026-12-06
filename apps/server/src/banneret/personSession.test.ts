@@ -456,8 +456,11 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
       row("person", "desktop-bootstrap", "desktop"),
       row("agent", "one-time-token", "desktop"),
     ];
+    const config = yield* ServerConfig.ServerConfig;
     const setting = (id: string) =>
-      personGatedHandlers(as(id, rows))[BANNERET_RELAY_WS_METHODS.sandboxControl];
+      personGatedHandlers(
+        as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      )[BANNERET_RELAY_WS_METHODS.sandboxControl];
     const refusal = { code: "not_person" };
     expect(yield* setting("person")({ kind: "read" })).toBe("inside");
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(

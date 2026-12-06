@@ -354,6 +354,8 @@ const make = Effect.gen(function* () {
   const watchContext = yield* Effect.context<Effect.Services<ReturnType<typeof follow>>>();
   const poolFailure = (error: { message: string }) =>
     new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+  const sandboxContext =
+    yield* Effect.context<Effect.Services<ReturnType<typeof sandboxBooking>>>();
   const sandbox = Effect.fn("BanneretAgentTools.sandbox")(function* (
     action: typeof SandboxAction.Type,
   ) {
@@ -361,7 +363,7 @@ const make = Effect.gen(function* () {
     return yield* sandboxBooking({
       relayOrigin: relay.relayOrigin,
       action,
-    }).pipe(Effect.provideService(BanneretEnrolment, enrolment), Effect.mapError(poolFailure));
+    }).pipe(Effect.provideContext(sandboxContext), Effect.mapError(poolFailure));
   });
   const pauseDatabase = yield* Effect.serviceOption(SqlClient.SqlClient);
   const memoryContext =
