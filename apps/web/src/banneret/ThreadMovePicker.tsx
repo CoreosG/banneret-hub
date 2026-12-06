@@ -83,16 +83,19 @@ function MovePickerPopup({
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const plans = useMovePicker((state) => state.plans);
-  const plan = askMovePlan;
 
   const known = (place: MovePlace): ThreadMovePlan | undefined => plans[place.key];
+  // A refusal is the whole workspace's when its No project and its first project refuse alike.
   const groups = source.groups.map((workspace): MoveWorkspace => {
-    const first = known(workspace.places[0]!);
-    const refusal =
-      workspace.id !== source.sourceWorkspace && first?.mode === "refused"
-        ? first.reason
-        : undefined;
-    return refusal && !workspace.reason ? { ...workspace, reason: refusal } : workspace;
+    const [first, second] = workspace.places.slice(0, 2).map(known);
+    const whole =
+      workspace.id !== source.sourceWorkspace &&
+      first?.mode === "refused" &&
+      second?.mode === "refused" &&
+      first.reason === second.reason;
+    return whole && !workspace.reason && first.reason
+      ? { ...workspace, reason: first.reason }
+      : workspace;
   });
   const needle = query.trim().toLowerCase();
   const visible = groups
@@ -115,9 +118,14 @@ function MovePickerPopup({
     .find((place) => place.key === highlighted);
   const highlightedPlan = highlightedPlace ? known(highlightedPlace) : undefined;
 
-  const choose = (workspace: MoveWorkspace, place: MovePlace) => {
+  const choose = async (workspace: MoveWorkspace, place: MovePlace) => {
+    const wasKnown = known(place) !== undefined;
+    const answer = await askMovePlan(place);
+    // The picker closed, or the answer refuses: a refused row now says why.
+    if (useMovePicker.getState().ref !== threadRef || answer.mode === "refused") return;
+    // A copy is never a surprise: it needs a second Enter, with the footer reading Copy here.
+    if (answer.mode === "copy" && !wasKnown) return;
     closeMovePicker();
-    const answer = known(place);
     const label = `${workspace.name} · ${place.label}`;
     const back = groups.flatMap((group) =>
       group.places.filter((row) => row.current).map((row) => ({ group, row })),
@@ -126,7 +134,7 @@ function MovePickerPopup({
       threadRef,
       { ...place.target, label },
       {
-        ...(answer ? { plan: answer } : {}),
+        plan: answer,
         undo: {
           ...undoTarget({
             environmentId: threadRef.environmentId,
@@ -152,14 +160,23 @@ function MovePickerPopup({
         aria-label="Move thread"
         autoHighlight="always"
         footerActionLabel={highlightedPlan?.mode === "copy" ? "Copy here" : "Move"}
-        inputProps={{ placeholder: `Move “${source.title}” to…` }}
+        inputProps={{
+          placeholder: `Move “${source.title}” to…`,
+          onKeyDown: (event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229))
+              // Confirming an IME candidate must not choose a row.
+              (
+                event as typeof event & { preventBaseUIHandler?: () => void }
+              ).preventBaseUIHandler?.();
+          },
+        }}
         items={items}
         mode="none"
         onItemHighlighted={(value) => {
           const key = typeof value === "string" ? value : null;
           setHighlighted(key);
           const place = groups.flatMap((workspace) => workspace.places).find((p) => p.key === key);
-          if (place) plan(place);
+          if (place) void askMovePlan(place);
         }}
         onValueChange={setQuery}
         panelSize="fill"
@@ -188,7 +205,7 @@ function MovePickerPopup({
                       aria-label={place.label}
                       aria-description={place.path}
                       onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => choose(workspace, place)}
+                      onClick={() => void choose(workspace, place)}
                     >
                       <PlaceRow
                         place={place}

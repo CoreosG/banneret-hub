@@ -152,40 +152,49 @@ export const useMovePicker = create<{
   source: MoveSource | null;
   plans: Readonly<Record<string, ThreadMovePlan>>;
 }>(() => ({ ref: null, source: null, plans: {} }));
-let asked = new Set<string>();
-export const closeMovePicker = () => useMovePicker.setState({ ref: null, source: null, plans: {} });
+let asked = new Map<string, Promise<ThreadMovePlan>>();
+export const closeMovePicker = () => {
+  asked = new Map();
+  useMovePicker.setState({ ref: null, source: null, plans: {} });
+};
 
-/** Opens the picker. It asks once per other workspace whether the whole workspace refuses the thread. */
+/**
+ * Opens the picker. It asks once per other workspace, about its No project and its first project,
+ * whether the whole workspace refuses the thread.
+ */
 export async function openMovePicker(ref: ScopedThreadRef) {
   const source = moveSource(ref);
   if (!source) return;
   // Opened from the command palette, the picker waits until the palette's focus return is done.
   await paletteGone();
-  asked = new Set();
+  asked = new Map();
   useMovePicker.setState({ ref, source, plans: {} });
   for (const workspace of source.groups)
     if (workspace.id !== source.sourceWorkspace && !workspace.reason)
-      askMovePlan(workspace.places[0]!);
+      for (const place of workspace.places.slice(0, 2)) void askMovePlan(place);
 }
 
-/** Asks the server what moving to a place would do, once per place while the picker is open. */
-export function askMovePlan(place: MovePlace) {
+/** What moving to a place would do. It asks the server once per place while the picker is open. */
+export function askMovePlan(place: MovePlace): Promise<ThreadMovePlan> {
   const { ref } = useMovePicker.getState();
-  if (!ref || asked.has(place.key)) return;
   const round = asked;
-  round.add(place.key);
-  void planThreadMove(
+  const known = round.get(place.key);
+  if (known) return known;
+  if (!ref) return Promise.resolve({ mode: "refused", endedRoles: [] });
+  const pending = planThreadMove(
     ref.environmentId,
     ref.threadId,
     place.target.projectId,
     place.target.destinationWorkspace,
     true,
   ).then((answer) => {
-    if (asked !== round) return;
-    useMovePicker.setState((state) => ({
-      plans: { ...state.plans, [place.key]: answer ?? { mode: "refused", endedRoles: [] } },
-    }));
+    const plan: ThreadMovePlan = answer ?? { mode: "refused", endedRoles: [] };
+    if (asked === round)
+      useMovePicker.setState((state) => ({ plans: { ...state.plans, [place.key]: plan } }));
+    return plan;
   });
+  round.set(place.key, pending);
+  return pending;
 }
 
 /**
@@ -195,7 +204,12 @@ export function askMovePlan(place: MovePlace) {
 export async function moveThread(
   ref: ScopedThreadRef,
   target: MoveTarget & { readonly label: string },
-  options: { readonly plan?: ThreadMovePlan; readonly undo?: MoveTarget & { label: string } } = {},
+  options: {
+    readonly plan?: ThreadMovePlan;
+    readonly undo?: MoveTarget & { label: string };
+    /** Undo restores the original move; a copy would leave the thread where it is. */
+    readonly neverCopy?: boolean;
+  } = {},
 ) {
   const { projectId, destinationWorkspace } = target;
   const plan =
@@ -207,6 +221,14 @@ export async function moveThread(
       type: "error",
       title: "Could not move the thread",
       description: plan.reason ?? "This thread cannot move.",
+    });
+    return;
+  }
+  if (plan.mode === "copy" && options.neverCopy) {
+    toastManager.add({
+      type: "error",
+      title: "Could not undo the move",
+      description: "This thread has files in its own folder. Move it from Move to… instead.",
     });
     return;
   }
@@ -234,7 +256,12 @@ export async function moveThread(
     ...(copying
       ? { actionProps: { children: "Open the copy", onClick: () => openThread?.(opened) } }
       : undo
-        ? { actionProps: { children: "Undo", onClick: () => void moveThread(ref, undo) } }
+        ? {
+            actionProps: {
+              children: "Undo",
+              onClick: () => void moveThread(ref, undo, { neverCopy: true }),
+            },
+          }
         : {}),
   });
 }

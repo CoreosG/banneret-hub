@@ -11,10 +11,10 @@ when the move makes a copy or ends an orchestrator role, and a workspace or proj
 why.
 
 A move on the same machine never changes the folder a thread works in, so the agent's own memory of that
-folder carries over. Moving into **No project** keeps the thread's folder, including one from T3 Code's or an
-earlier install's No project, and never makes a new one. A workspace move of a thread that started without a
-project lands in the destination's **No project**; otherwise it appears in the destination's project for that
-folder. If the folder already belongs to a different workspace, move the project to change its workspace.
+folder carries over. Moving into **No project**, in this workspace or another, keeps the thread's folder,
+including one from T3 Code's or an earlier install's No project, and never makes a new folder or a project for
+it. A machine that has no No project yet refuses the move until you start a No project thread on it. To put a
+thread into a project of another workspace, pick that project. If the folder already belongs to a different workspace, move the project to change its workspace.
 
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.

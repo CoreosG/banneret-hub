@@ -91,6 +91,9 @@ menuOf.build = withBanneretItems;
 
 let planFor: (input: ThreadMoveInput) => ThreadMovePlan = () => ({ mode: "move", endedRoles: [] });
 const moves: ThreadMoveInput[] = [];
+const copies: ThreadMoveInput[] = [];
+/** Holds a plan answer back until the test releases it. */
+let planGate: ((input: ThreadMoveInput) => Promise<void> | undefined) | null = null;
 
 /** Fresh stores and mocks for one test, put back when it ends. */
 function setup() {
@@ -98,16 +101,20 @@ function setup() {
   projects = baseProjects;
   planFor = () => ({ mode: "move", endedRoles: [] });
   moves.length = 0;
+  copies.length = 0;
+  planGate = null;
   vi.spyOn(toastManager, "add");
   vi.mocked(runAtomCommand).mockImplementation((async (
     _registry: unknown,
     command: { label: string },
     args: { input: ThreadMoveInput },
   ) => {
-    if (command.label === "banneret:thread-move-plan")
+    if (command.label === "banneret:thread-move-plan") {
+      await planGate?.(args.input);
       return AsyncResult.success(planFor(args.input));
+    }
     if (command.label === "banneret:thread-move" || command.label === "banneret:thread-copy") {
-      moves.push(args.input);
+      (command.label === "banneret:thread-copy" ? copies : moves).push(args.input);
       return AsyncResult.success({ threadId: "t1" });
     }
     return AsyncResult.success({ workspaces: [], main: null, projects: {} });
@@ -244,7 +251,8 @@ it("skips the current place with the arrows, moves on Enter, and Undo moves it b
 it("shows a whole-workspace refusal once on the group label and skips its rows", async () => {
   using _world = setup();
   planFor = (input) =>
-    input.destinationWorkspace?.workspaceId === "company"
+    input.destinationWorkspace?.workspaceId === "company" ||
+    ["billing", "docs"].includes(input.projectId ?? "")
       ? { mode: "refused", reason: "Release the task first", endedRoles: [] }
       : { mode: "move", endedRoles: [] };
   await using _screen = await render(<ThreadMovePicker />);
@@ -255,6 +263,65 @@ it("shows a whole-workspace refusal once on the group label and skips its rows",
     .toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("{End}");
   await expect.element(option("Notes", "Personal")).toHaveAttribute("data-highlighted");
+});
+
+it("scopes a refusal of one workspace's No project to its row, not the whole workspace", async () => {
+  using _world = setup();
+  planFor = (input) =>
+    input.destinationWorkspace?.workspaceId === "company"
+      ? { mode: "refused", reason: "Already there", endedRoles: [] }
+      : { mode: "move", endedRoles: [] };
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  const row = page.getByRole("option", { name: "No project" }).nth(1);
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByText("Already there")).toBeVisible();
+  await expect.element(option("Billing", "Company workspace")).not.toHaveAttribute("aria-disabled");
+});
+
+it("Enter waits for a plan that is still pending and never makes a copy unseen", async () => {
+  using _world = setup();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  planGate = (input) => (input.projectId === "docs-site" ? held : undefined);
+  planFor = (input) =>
+    input.projectId === "docs-site"
+      ? { mode: "copy", endedRoles: [] }
+      : { mode: "move", endedRoles: [] };
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(option("Docs site", "Personal")).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Enter}");
+  expect(moves).toEqual([]);
+  expect(copies).toEqual([]);
+  await expect.element(dialog()).toBeVisible();
+  release();
+  await expect.element(dialog().getByText("Copy here")).toBeVisible();
+  expect(copies).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(copies).toHaveLength(1));
+  expect(moves).toEqual([]);
+});
+
+it("an IME candidate's Enter does not choose a row", async () => {
+  using _world = setup();
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  const input = search().element();
+  input.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 13,
+      which: 13,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await expect.element(dialog()).toBeVisible();
+  expect(moves).toEqual([]);
+  expect(toast()).toBeUndefined();
 });
 
 it("notes a copy or a lost role on the highlighted row, and the footer reads Copy here", async () => {

@@ -10,8 +10,6 @@ import {
   RunId,
   ThreadId,
   type RepositoryIdentity,
-  repositoryGroupingKeyOf,
-  withWorkspaceClaims,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2DomainEvent,
@@ -107,7 +105,7 @@ function world(options: Options = {}) {
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
   /** Scheduled tasks bound to a thread, and the project each points at. */
   const tasks: Array<{ threadId: string; projectId: string }> = [];
-  const control = { failTasks: false, folders: 0, failReadback: false, promoted: false };
+  const control = { failTasks: false, folders: 0, homes: 0, failReadback: false, promoted: false };
   const projects = [
     shellOf(company, "/company/app"),
     shellOf(other, "/company/other"),
@@ -161,7 +159,10 @@ function world(options: Options = {}) {
     }),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
-      ensureScratchProject: Effect.succeed({ projectId: scratch }),
+      ensureScratchProject: Effect.sync(() => {
+        control.homes += 1;
+        return { projectId: scratch };
+      }),
       isScratchProject: (projectId) => Effect.succeed(projectId === scratch),
       scratchRoot: Effect.succeedSome("/scratch"),
       folderForThread: ({ threadId }) =>
@@ -926,6 +927,71 @@ const destination = (name: string, workspaceId = studio.id as string, environmen
   destinationWorkspace: { environmentId, workspaceId },
 });
 
+it.effect(
+  "another workspace's No project never makes a project for a project thread's folder",
+  () => {
+    const w = world();
+    w.patch("in-personal", { worktreePath: "/studio/unregistered", branch: "feature" });
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        const input = destination("in-personal");
+        expect(yield* plan(input, moveSession)).toMatchObject({ mode: "move" });
+        yield* move(input, moveSession);
+        expect(w.projects).toHaveLength(4);
+        expect(w.threads.get("in-personal")).toMatchObject({
+          projectId: scratch,
+          worktreePath: "/studio/unregistered",
+        });
+        expect(yield* readScratchOwners).toMatchObject({ "in-personal": "studio" });
+        expect(w.tasksMoved).toEqual([{ threadIds: ["in-personal"], projectId: scratch }]);
+        expect(w.control.folders).toBe(0);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a project thread with no folder of its own keeps its project's root in No project",
+  () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        yield* move(destination("in-personal"), moveSession);
+        expect(w.threads.get("in-personal")).toMatchObject({
+          projectId: scratch,
+          worktreePath: "/me/app",
+        });
+      }),
+    );
+  },
+);
+
+it.effect("a machine without a No project home refuses a move into it and makes none", () => {
+  const w = world();
+  w.projects.splice(
+    w.projects.findIndex((project) => project.id === scratch),
+    1,
+  );
+  return w.run(
+    Effect.gen(function* () {
+      yield* Workspaces.put({ workspaces: [studio] });
+      const reason = "No project is not set up on this machine yet.";
+      for (const [input, session] of [
+        [{ threadId: id("in-company"), projectId: null }, undefined],
+        [destination("in-personal"), moveSession],
+      ] as const) {
+        expect(yield* plan(input, session)).toMatchObject({ mode: "refused", reason });
+        expect(yield* Effect.flip(move(input, session))).toHaveProperty("message", reason);
+      }
+      expect(w.commands).toEqual([]);
+      expect(w.control.homes).toBe(0);
+      expect(w.projects.map((project) => project.id)).not.toContain(scratch);
+    }),
+  );
+});
+
 it.effect("retags No project on the same machine and updates workspace visibility", () => {
   const w = world();
   return w.run(
@@ -1088,100 +1154,49 @@ it.effect.each(earlierRoots)(
   },
 );
 
-it.effect("adopts the destination workspace's existing project for the working folder", () => {
+it.effect("refuses different machines, and sessions without access to both workspaces", () => {
   const w = world();
-  const projectId = ProjectId.make("studio-app");
-  w.projects.push(shellOf(projectId, "/studio/app"));
-  w.patch("in-personal", { worktreePath: "/studio/app", branch: "feature" });
   return w.run(
     Effect.gen(function* () {
-      yield* Workspaces.put({ workspaces: [studio] });
-      const input = destination("in-personal");
-      expect(yield* plan(input, moveSession)).toMatchObject({ mode: "move" });
-      yield* move(input, moveSession);
-      expect(w.threads.get("in-personal")).toMatchObject({
-        projectId,
-        worktreePath: null,
-        branch: "feature",
+      yield* Workspaces.put({
+        workspaces: [
+          studio,
+          {
+            ...studio,
+            id: "inaccessible",
+            name: "Inaccessible",
+            kind: "enterprise",
+            relay: { origin: "https://other.example.test", displayName: "Inaccessible" },
+          },
+        ],
       });
-      expect(w.commands.map((command) => command.type)).toEqual(["thread.project.adopt-folder"]);
-      expect(w.tasksMoved).toEqual([{ threadIds: ["in-personal"], projectId }]);
-    }),
-  );
-});
-
-it.effect("creates and claims a project when the working folder is unregistered", () => {
-  const w = world();
-  w.patch("in-personal", { worktreePath: "/studio/unregistered" });
-  return w.run(
-    Effect.gen(function* () {
-      yield* Workspaces.put({ workspaces: [studio] });
-      const input = destination("in-personal");
-      expect(yield* plan(input, moveSession)).toMatchObject({ mode: "move" });
+      const cases = [
+        {
+          input: destination("in-scratch", studio.id, EnvironmentId.make("remote")),
+          session: moveSession,
+          reason: "Different machine",
+        },
+        {
+          input: destination("in-scratch"),
+          session: { scopes: [AuthOrchestrationOperateScope] },
+          reason: "This session cannot move threads between those workspaces.",
+        },
+        {
+          input: destination("in-scratch", "inaccessible"),
+          session: moveSession,
+          reason: "This session cannot move threads between those workspaces.",
+        },
+      ];
+      for (const { input, session, reason } of cases) {
+        expect(yield* plan(input, session)).toMatchObject({ mode: "refused", reason });
+        expect(yield* Effect.flip(move(input, session))).toMatchObject({ message: reason });
+      }
+      expect(w.commands).toEqual([]);
       expect(w.projects).toHaveLength(4);
-      yield* move(input, moveSession);
-      const created = w.projects.at(-1)!;
-      expect(created.workspaceRoot).toBe("/studio/unregistered");
-      expect(w.threads.get("in-personal")?.projectId).toBe(created.id);
-      expect(
-        (yield* Workspaces.list()).workspaces.find((workspace) => workspace.id === studio.id)
-          ?.projectKeys,
-      ).toContain("path:local:/studio/unregistered");
+      expect(yield* readScratchOwners).toEqual({});
     }),
   );
 });
-
-it.effect(
-  "refuses shared folders, different machines, and sessions without access to both workspaces",
-  () => {
-    const w = world();
-    return w.run(
-      Effect.gen(function* () {
-        yield* Workspaces.put({
-          workspaces: [
-            studio,
-            {
-              ...studio,
-              id: "inaccessible",
-              name: "Inaccessible",
-              kind: "enterprise",
-              relay: { origin: "https://other.example.test", displayName: "Inaccessible" },
-            },
-          ],
-        });
-        const cases = [
-          {
-            input: destination("in-personal"),
-            session: moveSession,
-            reason: "This folder belongs to Personal; move the project instead.",
-          },
-          {
-            input: destination("in-scratch", studio.id, EnvironmentId.make("remote")),
-            session: moveSession,
-            reason: "Different machine",
-          },
-          {
-            input: destination("in-scratch"),
-            session: { scopes: [AuthOrchestrationOperateScope] },
-            reason: "This session cannot move threads between those workspaces.",
-          },
-          {
-            input: destination("in-scratch", "inaccessible"),
-            session: moveSession,
-            reason: "This session cannot move threads between those workspaces.",
-          },
-        ];
-        for (const { input, session, reason } of cases) {
-          expect(yield* plan(input, session)).toMatchObject({ mode: "refused", reason });
-          expect(yield* Effect.flip(move(input, session))).toMatchObject({ message: reason });
-        }
-        expect(w.commands).toEqual([]);
-        expect(w.projects).toHaveLength(4);
-        expect(yield* readScratchOwners).toEqual({});
-      }),
-    );
-  },
-);
 
 it.effect("cannot bypass workspace access by calling copy directly", () => {
   const w = world();
@@ -1248,120 +1263,6 @@ it.effect(
   },
 );
 
-it.effect(
-  "keeps the target claim after a committed project fails read-back and adopts it on retry",
-  () => {
-    const w = world();
-    const folder = "/studio/recoverable";
-    w.patch("in-personal", { worktreePath: folder });
-    w.control.failReadback = true;
-    return w.run(
-      Effect.gen(function* () {
-        yield* Workspaces.put({ workspaces: [studio] });
-        const input = destination("in-personal");
-        yield* Effect.flip(move(input));
-        const project = w.projects.at(-1)!;
-        expect(project.workspaceRoot).toBe(folder);
-        const workspace = (yield* Workspaces.list()).workspaces.find(
-          (entry) => entry.id === studio.id,
-        )!;
-        expect(workspace.projectKeys).toContain(`path:local:${folder}`);
-        expect(workspace.projectClaims?.["path:local:/studio/app"]?.updatedAt).toBe(
-          studio.updatedAt,
-        );
-        yield* Workspaces.put({
-          workspaces: [
-            withWorkspaceClaims(
-              workspace,
-              new Map([[`path:local:${folder}`, true]]),
-              "2099-01-01T00:00:00.000Z",
-            ),
-          ],
-        });
-        yield* move(input);
-        expect(
-          (yield* Workspaces.list()).workspaces.find((entry) => entry.id === studio.id)
-            ?.projectKeys,
-        ).toContain(`path:local:${folder}`);
-        expect(w.threads.get("in-personal")?.projectId).toBe(project.id);
-        expect(w.projects.filter((entry) => entry.workspaceRoot === folder)).toHaveLength(1);
-      }),
-    );
-  },
-);
-
-it.effect("a Personal folder project made by a move is not taken over by a later move", () => {
-  const w = world();
-  const folder = "/shared/folder";
-  w.patch("in-company", { worktreePath: folder });
-  return w.run(
-    Effect.gen(function* () {
-      yield* Workspaces.put({ workspaces: [studio] });
-      yield* move(destination("in-company", "personal"));
-      const project = w.projects.find((entry) => entry.workspaceRoot === folder)!;
-      expect(w.threads.get("in-company")?.projectId).toBe(project.id);
-      w.patch("in-other", { projectId: project.id });
-      const input = destination("in-company");
-      const reason = "This folder belongs to Personal; move the project instead.";
-      expect(yield* plan(input)).toMatchObject({ mode: "refused", reason });
-      expect(yield* Effect.flip(move(input))).toHaveProperty("message", reason);
-      expect(w.threads.get("in-other")?.projectId).toBe(project.id);
-      expect(w.threads.get("in-company")?.projectId).toBe(project.id);
-      for (const workspace of (yield* Workspaces.list()).workspaces)
-        expect(workspace.projectKeys).not.toContain(`path:local:${folder}`);
-    }),
-  );
-});
-
-it.effect(
-  "a move recorded before its folder project is never finished on another's project",
-  () => {
-    const w = world();
-    const folder = "/shared/folder";
-    w.patch("in-personal", { worktreePath: folder });
-    w.patch("in-company", { worktreePath: folder });
-    return w.run(
-      Effect.gen(function* () {
-        yield* Workspaces.put({ workspaces: [studio] });
-        const fs = yield* FileSystem.FileSystem;
-        const pending = (yield* Workspaces.workspacesFilePath).replace(
-          /workspaces\.json$/,
-          "thread-workspace-moves.json",
-        );
-        const recordA = (projectId: string) =>
-          fs.writeFileString(
-            pending,
-            JSON.stringify({ "in-personal": { workspaceId: studio.id, projectId } }),
-          );
-        const retryA = Effect.gen(function* () {
-          expect(yield* Effect.flip(move(destination("in-personal")))).toHaveProperty(
-            "message",
-            "This folder belongs to Personal; move the project instead.",
-          );
-          expect(JSON.parse(yield* fs.readFileString(pending))).toEqual({});
-          expect(w.threads.get("in-personal")?.projectId).toBe(personal);
-          for (const workspace of (yield* Workspaces.list()).workspaces)
-            expect(workspace.projectKeys).not.toContain(`path:local:${folder}`);
-        });
-        // A recorded its move into Studio with a folder-derived id, then stopped before reserving.
-        // The id earlier builds derived from the folder: sha256 of "path:local:/shared/folder".
-        yield* recordA(
-          "workspace-folder:c77f503a0a1d75d26e37da911abc99657331dff16ea7d8e2841e1c7e18598f07",
-        );
-        // B then made the folder's project in Personal.
-        yield* move(destination("in-company", "personal"));
-        const project = w.projects.find((entry) => entry.workspaceRoot === folder)!;
-        expect(w.threads.get("in-company")?.projectId).toBe(project.id);
-        yield* retryA;
-        // Even a record naming B's project does not adopt it while B's thread is in it.
-        yield* recordA(project.id);
-        yield* retryA;
-        expect(w.threads.get("in-company")?.projectId).toBe(project.id);
-      }),
-    );
-  },
-);
-
 it.effect("refuses to move a No project thread while its ownership cannot be read", () => {
   const w = world();
   return w.run(
@@ -1375,37 +1276,6 @@ it.effect("refuses to move a No project thread while its ownership cannot be rea
         "This machine's workspace records (workspaces.json or scratch-owners.json) could not be read. Repair them before moving threads.";
       expect(yield* plan(destination("in-scratch"))).toMatchObject({ mode: "refused", reason });
       expect(yield* Effect.flip(move(destination("in-scratch")))).toHaveProperty("message", reason);
-      expect(w.commands).toEqual([]);
-    }),
-  );
-});
-
-it.effect("refuses a move when a project's path and repository have different owners", () => {
-  const identity = {
-    canonicalKey: "github.com/acme/project",
-    locator: { remoteUrl: "https://github.com/acme/project.git" },
-  } as RepositoryIdentity;
-  const w = world({ repositoryIdentity: (folder) => (folder === "/studio/app" ? identity : null) });
-  const studioProject = ProjectId.make("studio-app");
-  w.projects.push(shellOf(studioProject, "/studio/app"));
-  w.patch("in-personal", { worktreePath: "/studio/app" });
-  return w.run(
-    Effect.gen(function* () {
-      yield* Workspaces.put({
-        workspaces: [
-          studio,
-          {
-            ...studio,
-            id: "repo-owner",
-            projectKeys: [`repo:${repositoryGroupingKeyOf(identity)}`],
-          },
-        ],
-      });
-      const result = yield* plan(destination("in-personal"));
-      expect(result).toMatchObject({
-        mode: "refused",
-        reason: "This folder has conflicting workspace owners.",
-      });
       expect(w.commands).toEqual([]);
     }),
   );

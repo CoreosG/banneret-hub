@@ -43,6 +43,20 @@ it("moves at once and offers Undo, which moves the thread back the same way", as
   expect(toast(1)?.actionProps).toBeUndefined();
 });
 
+it("Undo never copies: a thread with its own folder is told to move it by hand", async () => {
+  answer({ mode: "move", endedRoles: [] });
+  answer({ threadId: "t1" });
+  await moveThread(ref, target, {
+    undo: { projectId: "p0" as ProjectId, label: "Personal · Old" },
+  });
+  answer({ mode: "copy", endedRoles: [] });
+  (toast()!.actionProps as { onClick: () => void }).onClick();
+  await vi.waitFor(() => expect(toast(1)).toMatchObject({ type: "error" }));
+  expect(toast(1)).toMatchObject({ title: "Could not undo the move" });
+  // The move and its plan, then the undo's plan: no copy command ran.
+  expect(vi.mocked(runAtomCommand)).toHaveBeenCalledTimes(3);
+});
+
 it("uses a plan the picker already has instead of asking again", async () => {
   answer({ threadId: "t1" });
   await moveThread(ref, target, { plan: { mode: "move", endedRoles: [] } });

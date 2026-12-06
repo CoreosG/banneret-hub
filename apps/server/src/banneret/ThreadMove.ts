@@ -32,7 +32,6 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { designationLock, dropThreadRoles, readDesignations } from "./OrchestratorState.ts";
 import {
   authorizeWorkspaceTransfer,
-  clearPendingMove,
   workspaceDestination,
   type MoveSession,
 } from "./workspaceThreadMove.ts";
@@ -61,6 +60,15 @@ interface Target {
   readonly title: string;
 }
 
+/** This machine's No project home, if one exists. A move never makes one; a new thread does. */
+const scratchHome = Effect.gen(function* () {
+  const folders = yield* ManagedProjectFolders;
+  for (const project of yield* (yield* ProjectService).listShells())
+    if (yield* folders.isScratchProject(project.id)) return Option.some(project.id);
+  return Option.none<ProjectId>();
+});
+const noHome = () => refuse("No project is not set up on this machine yet.");
+
 const resolveTarget = Effect.fn("BanneretThreadMove.resolveTarget")(function* (
   projectId: ProjectId | null,
   create: boolean,
@@ -75,7 +83,7 @@ const resolveTarget = Effect.fn("BanneretThreadMove.resolveTarget")(function* (
           ? (yield* folders.ensureScratchProject.pipe(
               Effect.mapError(() => refuse("No project is not available on this machine.")),
             )).projectId
-          : null
+          : Option.getOrNull(yield* scratchHome)
         : null;
   const id = projectId ?? scratchProjectId;
   if (id === null) return null;
@@ -220,6 +228,13 @@ const checkWorkspaceMove = Effect.fn("BanneretThreadMove.checkWorkspaceMove")(fu
   if (thread.archivedAt) return denied("Restore this thread before moving it.");
   if (destination.kind === "current" && endedRoles.length === 0 && !(yield* tasksBehind(thread)))
     return denied("This thread is already there.");
+  if (
+    destination.kind === "scratch" &&
+    !(yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId)) &&
+    !(yield* isScratchThread(thread)) &&
+    Option.isNone(yield* scratchHome)
+  )
+    return denied(noHome().message);
   if (destination.kind !== "current") {
     const records = yield* (yield* ThreadManagementService)
       .getThreadRecords(thread.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
@@ -256,6 +271,7 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
   const target = yield* resolveTarget(input.projectId, false);
   const base = { endedRoles: [] } as const;
   const refused = (reason: string): ThreadMovePlan => ({ mode: "refused", reason, ...base });
+  if (target === null && input.projectId === null) return refused(noHome().message);
   if (thread.archivedAt) return refused("Restore this thread before moving it.");
   const progress = yield* progressOf(thread, target);
   const endedRoles = yield* endedRolesOf(input.threadId, {
@@ -295,28 +311,32 @@ const moveTasks = (threadId: ThreadId, projectId: ProjectId) =>
   ).pipe(Effect.mapError(failed("The thread moved, but its scheduled tasks did not.")));
 
 /**
- * A No project thread in an earlier root joins the home's No project and keeps its own folder.
- * Without a home on this machine it stays where it is. Returns the project it is in.
+ * The thread joins this machine's No project home and keeps the folder it works in. A thread already in
+ * a No project project (home or an earlier root) stays in it. Returns the project it is in.
  */
 const joinHomeScratch = Effect.fn("BanneretThreadMove.joinHomeScratch")(function* (
   thread: OrchestrationV2ThreadShell,
 ) {
   const folders = yield* ManagedProjectFolders;
-  if (thread.worktreePath === null || (yield* folders.isScratchProject(thread.projectId)))
-    return thread.projectId;
-  const home = yield* folders.ensureScratchProject.pipe(Effect.option);
-  if (Option.isNone(home)) return thread.projectId;
+  if (yield* folders.isScratchProject(thread.projectId)) return thread.projectId;
+  const scratch = yield* isScratchThread(thread);
+  const home = yield* scratchHome;
+  if (Option.isNone(home)) return scratch ? thread.projectId : yield* noHome();
+  const current = yield* (yield* ProjectService).getById(thread.projectId).pipe(Effect.option);
+  const folder =
+    thread.worktreePath ?? Option.getOrUndefined(Option.flatten(current))?.workspaceRoot;
+  if (folder === undefined) return yield* refuse("Could not read the thread's folder.");
   const random = yield* SecureRandom.SecureRandom;
   yield* (yield* ThreadManagementService)
     .dispatch({
       type: "thread.project.adopt-folder",
       commandId: CommandId.make(`thread-workspace-move:${yield* random.uuidV4()}`),
       threadId: thread.id,
-      projectId: home.value.projectId,
-      folder: thread.worktreePath,
+      projectId: home.value,
+      folder,
     })
     .pipe(Effect.mapError(failed("Could not move the thread.")));
-  return home.value.projectId;
+  return home.value;
 });
 
 const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(function* (
@@ -327,31 +347,17 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
   const target = yield* workspaceDestination(thread, input, session);
   const result = yield* checkWorkspaceMove(thread, target);
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
-  let projectId = target.projectId ?? thread.projectId;
+  let projectId = thread.projectId;
   if (target.kind === "scratch") {
-    yield* moveScratchOwner(thread.id, target.workspaceId);
     projectId = yield* joinHomeScratch(thread);
-  } else if (target.kind !== "current") {
-    if (target.kind === "create") projectId = (yield* target.create).id;
-    const random = yield* SecureRandom.SecureRandom;
-    yield* (yield* ThreadManagementService)
-      .dispatch({
-        type: "thread.project.adopt-folder",
-        commandId: CommandId.make(`thread-workspace-move:${yield* random.uuidV4()}`),
-        threadId: thread.id,
-        projectId,
-      })
-      .pipe(Effect.mapError(failed("Could not move the thread.")));
+    yield* moveScratchOwner(thread.id, target.workspaceId);
   }
-  yield* clearPendingMove(thread.id).pipe(Effect.ignore);
-  if (target.kind === "project" || target.kind === "create") yield* clearScratchOwner(thread.id);
   yield* dropThreadRoles(
     thread.id,
     (workspace, role) =>
       workspace === target.workspaceId && (role === "main" || role.project === projectId),
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
-  if (target.kind !== "scratch" || projectId !== thread.projectId)
-    yield* moveTasks(thread.id, projectId);
+  if (projectId !== thread.projectId) yield* moveTasks(thread.id, projectId);
   return { threadId: thread.id };
 });
 
@@ -437,8 +443,9 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
   const thread = yield* readThread(input.threadId);
   const access = yield* authorizeWorkspaceTransfer(thread, input, session, workspaceId);
-  const target = yield* resolveTarget(input.projectId, true);
-  if (target === null) return yield* refuse("That project no longer exists.");
+  const target = yield* resolveTarget(input.projectId, false);
+  if (target === null)
+    return yield* input.projectId === null ? noHome() : refuse("That project no longer exists.");
   const fromScratch = yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId);
   if (target.scratch && !fromScratch) {
     yield* moveScratchOwner(thread.id, access.target?.id ?? "personal");
