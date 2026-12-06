@@ -166,11 +166,14 @@ describe("company search in the app", () => {
     ] as const;
     for (const [row, path] of pages) {
       const before = pageMain();
-      await userEvent.click(
-        page
-          .getByRole("navigation", { name: "Threads" })
-          .getByRole("button", { name: row, exact: true }),
-      );
+      // The sidebar's Needs you opens the orchestrator surface (or its setup card), so that page is reached by address.
+      if (row === "Needs you") await router.navigate({ href: path });
+      else
+        await userEvent.click(
+          page
+            .getByRole("navigation", { name: "Threads" })
+            .getByRole("button", { name: row, exact: true }),
+        );
       await vi.waitFor(() => expect(router.state.location.pathname).toBe(path));
       // Each page draws its own main area; wait for this one, not the page it replaces.
       await vi.waitFor(() => expect(pageMain()).not.toBe(before));
