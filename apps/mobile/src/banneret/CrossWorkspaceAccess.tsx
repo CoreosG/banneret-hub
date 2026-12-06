@@ -28,9 +28,9 @@ const peerGrantCommands = {
     label: "environment-data:banneret:peer-grants",
     tag: CROSS_WORKSPACE_WS_METHODS.list,
   }),
-  revoke: createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: "environment-data:banneret:peer-grant-revoke",
-    tag: CROSS_WORKSPACE_WS_METHODS.revoke,
+  act: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:banneret:peer-grant-act",
+    tag: CROSS_WORKSPACE_WS_METHODS.act,
   }),
   devices: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:banneret:person-devices",
@@ -48,11 +48,18 @@ const grantKey = (grant: BanneretPeerGrant) => `${grant.linkId}/${grant.threadId
 type Loaded =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
-  | { readonly kind: "ready"; readonly grants: ReadonlyArray<BanneretPeerGrant> };
+  | {
+      readonly kind: "ready";
+      readonly grants: ReadonlyArray<BanneretPeerGrant>;
+      /** Whether this session is a person's: any other is sent no grant, only how many requests wait. */
+      readonly person: boolean;
+      /** Requests from the CLI that a person confirms in the web app. */
+      readonly waiting: number;
+    };
 
 export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
-  const canRevoke = useAtomValue(peerGrantCommands.revoke.permissionAtom(environmentId));
+  const canRevoke = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [revoking, setRevoking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -83,7 +90,12 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       setLoaded(
         AsyncResult.isFailure(reply)
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
-          : { kind: "ready", grants: reply.value },
+          : {
+              kind: "ready",
+              grants: reply.value.grants,
+              person: reply.value.person,
+              waiting: reply.value.waiting,
+            },
       );
     });
     return () => {
@@ -96,9 +108,9 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     const key = grantKey(grant);
     setRevoking(key);
     setProblem(null);
-    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.revoke, {
+    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.act, {
       environmentId,
-      input: { linkId: grant.linkId, threadId: grant.threadId },
+      input: { kind: "revoke", linkId: grant.linkId, threadId: grant.threadId },
     });
     setRevoking(null);
     if (AsyncResult.isFailure(reply)) {
@@ -107,18 +119,28 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     }
     setLoaded((previous) =>
       previous.kind === "ready"
-        ? { kind: "ready", grants: previous.grants.filter((row) => grantKey(row) !== key) }
+        ? { ...previous, grants: previous.grants.filter((row) => grantKey(row) !== key) }
         : previous,
     );
   };
 
   return (
     <SettingsSection title="Cross-workspace access">
+      {loaded.kind === "ready" && loaded.waiting > 0 ? (
+        <Text className="px-4 pt-3 text-sm text-foreground-muted">
+          {loaded.waiting} request{loaded.waiting === 1 ? "" : "s"} from a terminal wait for a
+          person to confirm in the web app.
+        </Text>
+      ) : null}
       {loaded.kind === "loading" ? (
         <Text className="p-4 text-sm text-foreground-muted">Loading grants…</Text>
       ) : loaded.kind === "failed" ? (
         <Text selectable className="p-4 text-sm text-danger-foreground">
           {loaded.message}
+        </Text>
+      ) : !loaded.person ? (
+        <Text className="p-4 text-sm text-foreground-muted">
+          Grants and the names they carry show on a device the person has confirmed in Settings.
         </Text>
       ) : loaded.grants.length === 0 ? (
         <View className="gap-1 p-4">
@@ -126,8 +148,9 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             No thread on another machine has cross-workspace access here
           </Text>
           <Text className="text-sm text-foreground-muted">
-            Grant one with: t3 thread cross-workspace grant --from &lt;environment&gt;
-            &lt;thread&gt;. Without one, a linked thread reaches only its own link's work.
+            Ask for one with: t3 thread cross-workspace grant --link &lt;session&gt; &lt;thread&gt;,
+            then confirm it in the web app. Without one, a linked thread reaches only its own link's
+            work.
           </Text>
         </View>
       ) : (

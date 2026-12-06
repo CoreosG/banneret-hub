@@ -1,50 +1,22 @@
-// Banneret Hub: `thread cross-workspace grant|revoke|list`. A person runs these on this machine;
-// no MCP tool grants or revokes, so an agent cannot widen its own reach. A linked thread's grant
-// names the link session here it calls through: `--link` names it, `--from` finds it by the
-// environment it said it comes from when it was paired.
-import { type AuthSessionId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+// Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
+// `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
+// A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
-import { SessionStore } from "../auth/SessionStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { type LinkSession, type OutgoingLink, linkSessions } from "./peerLinkEnvironment.ts";
-
-/**
- * A local CLI session lives five minutes (EnvironmentAuth's `localCli` issue). The command moves
- * that out each minute while it runs, so a crashed command leaves at most five minutes behind.
- * Where no session store is provided (tests with mocked auth), the session just ends on time.
- */
-export const keepLocalCliSessionAlive = (sessionId: AuthSessionId) =>
-  Effect.serviceOption(SessionStore).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (sessions) =>
-          DateTime.now.pipe(
-            Effect.flatMap((now) =>
-              sessions.extend(sessionId, DateTime.add(now, { minutes: 5 }), Duration.seconds(30)),
-            ),
-            Effect.ignore,
-            Effect.delay(Duration.minutes(1)),
-            Effect.repeat(Schedule.forever),
-            Effect.forkScoped,
-          ),
-      }),
-    ),
-  );
+import { personRequests } from "./personRequests.ts";
 
 class CrossWorkspaceError extends Schema.TaggedError<CrossWorkspaceError>()("CrossWorkspaceError", {
   detail: Schema.String,
@@ -76,6 +48,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
     run: (
       grants: Effect.Success<typeof crossWorkspaceGrants>,
       links: Effect.Success<typeof linkSessions>,
+      requests: Effect.Success<typeof personRequests>,
     ) => Effect.Effect<A, CrossWorkspaceError | SqlError.SqlError>,
   ) {
     const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
@@ -83,8 +56,9 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
     });
     return yield* Effect.gen(function* () {
       const grants = yield* crossWorkspaceGrants;
-      yield* grants.ready;
-      return yield* run(grants, yield* linkSessions);
+      const requests = yield* personRequests;
+      yield* requests.ready;
+      return yield* run(grants, yield* linkSessions, requests);
     }).pipe(
       Effect.provide(
         SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
@@ -166,6 +140,10 @@ const named = (threadId: ThreadId, link: Pick<LinkSession, "linkId" | "label"> |
     ? threadId
     : `${threadId} through link ${link.linkId} (${link.label ?? "no name"})`;
 
+/** The one thing a shell may do for a person: ask. The app asks the person, and the answer is theirs. */
+const waiting = (what: string) =>
+  Console.log(`Waiting for confirmation in the app: ${what}. The request expires in 24 hours.`);
+
 const grantCommand = Command.make("grant", {
   ...projectLocationFlags,
   from: fromFlag,
@@ -176,16 +154,12 @@ const grantCommand = Command.make("grant", {
     "Let one thread list, read, message and wait on threads in every workspace on this machine.",
   ),
   Command.withHandler((flags) =>
-    withGrants(flags, (grants, links) =>
+    withGrants(flags, (_grants, links, requests) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
         const link = yield* resolveLink(links, flags);
-        yield* grants.grant(threadId, link?.linkId);
-        yield* Console.log(
-          link === undefined
-            ? `${threadId} can now reach threads in every workspace here.`
-            : `${named(threadId, link)} can now reach threads by id in every workspace here.`,
-        );
+        yield* requests.ask("grant", threadId, link?.linkId);
+        yield* waiting(`grant ${named(threadId, link)} access to every workspace here`);
       }),
     ),
   ),
@@ -199,15 +173,15 @@ const revokeCommand = Command.make("revoke", {
 }).pipe(
   Command.withDescription("Return a thread to its own workspace."),
   Command.withHandler((flags) =>
-    withGrants(flags, (grants, links) =>
+    withGrants(flags, (_grants, links, requests) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
         // A link that ended can still hold a grant; `--link` revokes it whether or not it is live.
         const link = Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
-        yield* grants.revoke(threadId, link?.linkId);
-        yield* Console.log(`${named(threadId, link)} now reaches only its own workspace.`);
+        yield* requests.ask("revoke", threadId, link?.linkId);
+        yield* waiting(`return ${named(threadId, link)} to its own workspace`);
       }),
     ),
   ),

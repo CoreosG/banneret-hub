@@ -21,21 +21,6 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
 
-/**
- * Whether an MCP client session is the person's own local CLI: the test that lets `t3 thread
- * cross-workspace` and `t3 thread scratch-owners` act for the person. A thread's agent, a linked
- * environment or a lesser grant is never that.
- */
-export const isLocalCliPerson = (
-  client:
-    | {
-        readonly localCli?: boolean | undefined;
-        readonly linked?: boolean | undefined;
-        readonly access: string;
-      }
-    | undefined,
-) => client?.localCli === true && client.linked !== true && client.access === "full-access";
-
 // Subjects that need no confirmation: the desktop launch and the startup link. A CLI-issued session is a `bot`
 // and never counts, whatever subject it was given.
 const ROOT_SUBJECTS = new Set(["desktop-bootstrap", "administrative-bootstrap"]);

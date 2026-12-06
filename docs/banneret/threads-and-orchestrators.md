@@ -72,11 +72,13 @@ ends the role.
 
 ## Reach other workspaces
 
-An agent works in its own workspace. To let one thread reach threads in every workspace on a machine, run this on
-that machine: `t3 thread cross-workspace grant <thread>`. For a thread on a linked environment, add the environment:
+An agent works in its own workspace. To let one thread reach threads in every workspace on a machine, ask on that
+machine: `t3 thread cross-workspace grant <thread>`. The command only asks and prints "Waiting for confirmation in the
+app": a person confirms or declines it in **Settings → Environments → Cross-workspace access**, under **Waiting for
+you**. An unanswered request expires after 24 hours. For a thread on a linked environment, add the environment:
 `t3 thread cross-workspace grant --from <environment id> <thread>`. The grant belongs to that environment's link
 to this machine. If it has several links here, the command lists them: pick one with `--link <link id>`. `revoke`
-takes the same arguments, and `t3 thread cross-workspace list` shows every grant and the live links in two groups:
+asks with the same arguments, and `t3 thread cross-workspace list` shows every grant and the live links in two groups:
 **incoming** links, which are environments that link to this machine (a grant goes on one of these), and **outgoing**
 links, which are this machine's own links to others (a grant never goes on these). No agent tool grants access.
 

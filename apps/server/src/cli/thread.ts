@@ -30,7 +30,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { banneretThreadCommands, keepLocalCliSessionAlive } from "../banneret/threadCommands.ts";
+import { banneretThreadCommands, keepCliSessionAlive } from "../banneret/threadCommands.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
@@ -277,13 +277,13 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
-        localCli: true,
+        shortLived: true,
         client: { deviceType: "bot" },
       }),
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    yield* keepLocalCliSessionAlive(issued.sessionId);
+    yield* keepCliSessionAlive(issued.sessionId);
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
