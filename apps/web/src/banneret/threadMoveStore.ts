@@ -1,6 +1,8 @@
 // Banneret Hub: moving a thread, and the question dialog the orchestrator changes use. A question is
 // closed, then open; its button makes it busy; it closes when the button's work ends. Nothing stays
 // open after a failure: the work reports its own toast.
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthEnvironmentMaintainScope,
@@ -141,7 +143,11 @@ export function moveSource(ref: ScopedThreadRef) {
     enabled: (id) => readFeature(ref.environmentId, id, "threadTransfer"),
     canCrossWorkspaces: readEnvironmentScope(ref.environmentId, AuthEnvironmentMaintainScope),
   });
-  return { title: thread.title, project, sourceWorkspace, groups };
+  // Half of the thread menu's condition for "Continue on another machine…"; the picker adds whether this
+  // client may move threads over links, which the thread's own state does not say.
+  const canContinue =
+    threadCanStartHandoff(thread.handoff) && threadRuntimeCanArchive(thread.runtime);
+  return { title: thread.title, project, sourceWorkspace, groups, canContinue };
 }
 
 export type MoveSource = NonNullable<ReturnType<typeof moveSource>>;

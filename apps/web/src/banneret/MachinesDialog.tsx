@@ -2,8 +2,14 @@ import { useServerConfigs } from "../state/entities";
 import { MachineResources, usePoolResources } from "./ui/MachineResources";
 import { WorktreeDiskLine } from "./WorktreeDiskLine";
 import { useEnvironmentFeed } from "./relayFeedStore";
-import type { BanneretRelayMachine, EnvironmentId } from "@t3tools/contracts";
+import type {
+  BanneretRelayMachine,
+  EnvironmentId,
+  OrchestratorElsewhere,
+} from "@t3tools/contracts";
 import { useEffect, useState } from "react";
+
+import { openThreadHandoffDialog } from "../state/threadHandoff";
 
 import { Button } from "../components/ui/button";
 import {
@@ -26,12 +32,14 @@ import {
   machineEnrolment,
   peerUpdateMessage,
 } from "./enterprise.logic";
+import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import {
   enrolmentRpc,
   storeEnrolmentView,
   useEnrolmentStore,
   useJoinedElsewhere,
   useEnrolmentView,
+  relayKey,
 } from "./enrolmentStore";
 import {
   openWorkspaceDialog,
@@ -147,6 +155,7 @@ export function MachinesPanel(props: { readonly origin: string; readonly onClose
             origin={props.origin}
             environmentId={roster.environmentId}
             primary={primary}
+            onClose={props.onClose}
           />
         )}
       </DialogPanel>
@@ -163,9 +172,18 @@ function CompanyMachines(props: {
   readonly origin: string;
   readonly environmentId: EnvironmentId;
   readonly primary: EnvironmentId | null;
+  readonly onClose: () => void;
 }) {
   const { environmentId } = props;
   const target = { environmentId, relayOrigin: props.origin };
+  const roles = useOrchestrators((state) => state.byRelay[relayKey(target)])?.elsewhere ?? [];
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads which of the person's orchestrators the relay names on each machine
+  useEffect(() => {
+    void selectOrchestrator(
+      { environmentId, relayOrigin: props.origin },
+      { relayOrigin: props.origin, action: "get" },
+    );
+  }, [environmentId, props.origin]);
   const feed = useEnvironmentFeed(target);
   const me = useEnrolmentView(environmentId, props.origin)?.me;
   const outside = me?.admission === "outside";
@@ -260,6 +278,19 @@ function CompanyMachines(props: {
                       .filter((part) => part !== "")
                       .join(" \u00b7 ")}
                   </p>
+                  {confirming === machine.id && machine.revokedAt === undefined ? (
+                    <HeldOrchestrators
+                      roles={roles.filter((role) => role.machineId === machine.id)}
+                      onMove={(role) => {
+                        setConfirming(null);
+                        props.onClose();
+                        openThreadHandoffDialog({
+                          environmentId: role.environmentId,
+                          threadId: role.threadId,
+                        });
+                      }}
+                    />
+                  ) : null}
                   {machine.revokedAt === undefined && (
                     <MachineResources
                       target={target}
@@ -299,6 +330,36 @@ function CompanyMachines(props: {
         </Button>
       ) : null}
     </>
+  );
+}
+
+/** Removing a machine strands the orchestrators the relay names on it: say so, and offer to move them. */
+function HeldOrchestrators(props: {
+  readonly roles: ReadonlyArray<OrchestratorElsewhere>;
+  readonly onMove: (role: OrchestratorElsewhere) => void;
+}) {
+  const [first] = props.roles;
+  const connected = useConnectedEnvironmentIds();
+  if (first === undefined) return null;
+  const count = props.roles.length;
+  return (
+    <div role="alert" className="mt-1 text-warning text-xs">
+      {count === 1
+        ? "An orchestrator lives on this machine."
+        : `${count} orchestrators live on this machine.`}{" "}
+      Removing it leaves {count === 1 ? "it" : "them"} without a home.
+      {connected.includes(first.environmentId) ? (
+        <Button
+          size="xs"
+          type="button"
+          variant="outline"
+          className="mt-1 block"
+          onClick={() => props.onMove(first)}
+        >
+          Move them first
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

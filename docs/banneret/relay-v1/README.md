@@ -30,6 +30,7 @@ All under `/relay/v1`.
 | `POST /facts` | The heartbeat: machine facts plus activity facts, every 30 seconds. |
 | `GET /today` | Needs you, shipped, working, stuck and optionally health. `?since=...` filters shipped work (see below). |
 | `GET /needs` | Needs-you items, paged, most urgent first. |
+| `GET /orchestrators`; `PUT`, `DELETE` on `/orchestrators/{slot}` | The caller's own orchestrator designations: which machine and thread hold the main orchestrator and each project orchestrator. See "Orchestrator designations". |
 | `GET /memory/notes`; `GET`, `PUT`, `DELETE` on `/memory/notes/{id}` | [Private encrypted memory copies](memory-copies.md), scoped to the authenticated person ID, when advertised in enrolled capabilities. |
 | `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. |
 | `GET /repositories` | The company's repository list, paged: `projectKey`, `name`, optional `url`. |
@@ -288,6 +289,25 @@ revoked machine is listed only to its owner and to founders, with `revokedAt` se
 `revocable` false; nobody else sees it. Live machines come first, newest heartbeat first; revoked machines follow,
 most recently revoked first. `DELETE /machines/{machineId}` answers 404 `not_found` for a malformed id or an unknown or hidden
 machine. A colleague who can see the machine receives 403 `forbidden`. Owners and founders can revoke it. [Orchestrator]
+
+## Orchestrator designations
+
+A person has at most one main orchestrator per company and one project orchestrator per repository. The relay keeps
+one record per person and `slot`: `main`, or `project-` and the 64 hex digits of the repository's project key. Each
+record names the holder's `machineId`, `environmentId` and `threadId`, a random `revision`, and `previous`, the holder it
+replaced. Only the caller's own records are listed or changed; there is no way to read a colleague's.
+
+`PUT /orchestrators/{slot}?revision=<current>|absent` takes `{ "threadId": "…" }`, and optionally `"settle": true`,
+which `previous` then repeats: the person chose to settle the thread this one replaces, and the machine that holds it
+does so when it reads the record. The holder is always the calling
+machine: a machine cannot name another machine as holder. `DELETE` takes the current `revision`. The condition is a
+query parameter so the request signature covers it; the rules are those of [memory copies](memory-copies.md): 428
+`revision_required` without it, 412 `revision_mismatch` when it does not match, 201 for a new record, and no tombstone
+after a delete. A DELETE of an empty slot is 404 `not_found`. The record holds no title, path or project name.
+
+The relay does not know whether a machine still holds the thread. A Hub that reads a record whose holder is not
+connected (see `GET /machines`) shows it as offline and never replaces it by itself. A relay that has not built these
+routes answers 404 `not_found`; the Hub then keeps designations on the machine, as before.
 
 ## Repositories
 

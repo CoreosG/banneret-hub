@@ -1,9 +1,17 @@
 // Banneret Hub: the one-step Move to… picker. One searchable list of every place on the thread's own
 // machine; Enter moves (or copies, for a thread with a folder of its own) and the toast offers Undo.
 import type { ScopedThreadRef, ThreadMovePlan } from "@t3tools/contracts";
-import { CheckIcon, FolderIcon, FolderInputIcon, InboxIcon, LockIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderIcon,
+  FolderInputIcon,
+  InboxIcon,
+  LockIcon,
+  MonitorUpIcon,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
 import { useParams } from "@tanstack/react-router";
@@ -73,6 +81,9 @@ export function ThreadMovePicker() {
   );
 }
 
+const CONTINUE_ELSEWHERE_KEY = "banneret-continue-elsewhere";
+const CONTINUE_ELSEWHERE_LABEL = "Continue on another machine…";
+
 function MovePickerPopup({
   threadRef,
   source,
@@ -110,9 +121,19 @@ function MovePickerPopup({
   };
   const selectable = (workspace: MoveWorkspace, place: MovePlace) =>
     !workspace.reason && !place.current && !refusedRow(place);
-  const items = visible.flatMap(({ workspace, places }) =>
-    places.filter((place) => selectable(workspace, place)).map((place) => place.key),
-  );
+  // The same row, under the same conditions, as the thread menu's: upstream's move to a linked machine.
+  const showContinue =
+    source.canContinue &&
+    readCanMoveThreads(threadRef.environmentId) &&
+    (needle === "" ||
+      ["continue", "another machine", "move", "link"].some((term) => term.includes(needle)) ||
+      CONTINUE_ELSEWHERE_LABEL.toLowerCase().includes(needle));
+  const items = [
+    ...visible.flatMap(({ workspace, places }) =>
+      places.filter((place) => selectable(workspace, place)).map((place) => place.key),
+    ),
+    ...(showContinue ? [CONTINUE_ELSEWHERE_KEY] : []),
+  ];
   const highlightedPlace = groups
     .flatMap((workspace) => workspace.places)
     .find((place) => place.key === highlighted);
@@ -159,7 +180,13 @@ function MovePickerPopup({
       <CommandPaletteContent
         aria-label="Move thread"
         autoHighlight="always"
-        footerActionLabel={highlightedPlan?.mode === "copy" ? "Copy here" : "Move"}
+        footerActionLabel={
+          highlighted === CONTINUE_ELSEWHERE_KEY
+            ? "Continue"
+            : highlightedPlan?.mode === "copy"
+              ? "Copy here"
+              : "Move"
+        }
         inputProps={{
           placeholder: `Move “${source.title}” to…`,
           onKeyDown: (event) => {
@@ -183,7 +210,7 @@ function MovePickerPopup({
         testId="thread-move-picker"
         value={query}
       >
-        {visible.length === 0 ? (
+        {visible.length === 0 && !showContinue ? (
           <div className="py-10 text-center text-sm text-muted-foreground">
             No matching destinations.
           </div>
@@ -239,6 +266,25 @@ function MovePickerPopup({
                 )}
               </CommandGroup>
             ))}
+            {showContinue ? (
+              <CommandGroup>
+                <CommandGroupLabel>Another machine</CommandGroupLabel>
+                <CommandItem
+                  value={CONTINUE_ELSEWHERE_KEY}
+                  aria-label={CONTINUE_ELSEWHERE_LABEL}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    closeMovePicker();
+                    openThreadHandoffDialog(threadRef);
+                  }}
+                >
+                  <MonitorUpIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate text-sm text-foreground">
+                    {CONTINUE_ELSEWHERE_LABEL}
+                  </span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
           </CommandList>
         )}
       </CommandPaletteContent>

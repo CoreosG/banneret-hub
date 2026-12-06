@@ -39,6 +39,8 @@ change while the fake runs: it validates the new owners and sources as a start w
 version and sends `capabilities.changed`. Chat and health keep the owners they started with, because their routes are
 fixed at start; a change to either is refused.
 
+The orchestrator designation routes (README, "Orchestrator designations") are always on and keep their records in memory, per person, so two machines of one person see the same records.
+
 The snapshot (README, "Snapshot") is built in memory. Files are stored once by the hash of their bytes, and each
 person has a list of heads. The fake rebuilds every existing head whenever facts, needs, repositories or machines
 change, and on every read of the head, so a head it serves is always current and it never answers 503. A read of

@@ -51,7 +51,15 @@ import {
 } from "./orchestratorSetupStore";
 import { useEnvironmentFeed } from "./relayFeedStore";
 import { toolLevelCommands } from "./toolLevelCommands";
-import { designateMain, designationsOf, pickableThreads, scopeOf, type Scope } from "./threadMenu";
+import {
+  askAboutRemoteMain,
+  designateMain,
+  designationsOf,
+  pickableThreads,
+  remoteMainOf,
+  scopeOf,
+  type Scope,
+} from "./threadMenu";
 import { QuietLine } from "./ui/QuietLine";
 import { useRouteProject } from "./useRouteProject";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
@@ -225,12 +233,16 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
     setBusy(null);
   };
 
-  async function create() {
+  async function create(replace?: "settle" | "keep") {
+    // A main on another of the person's machines is never replaced unasked.
+    const remote = remoteMainOf(scope);
+    if (remote && !replace) return askAboutRemoteMain(remote, create);
     setBusy("create");
     setError(null);
     const made = await callOrchestrator(target, {
       ...base,
       action: "create",
+      ...(replace ? { replace } : {}),
       ...(model ? { model } : {}),
       toolLevel: levelShown,
     });

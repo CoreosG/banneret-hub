@@ -4,6 +4,9 @@
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 >
+> "Following a move", the picker's **Continue on another machine…** row, the elsewhere line of "The sidebar row",
+> and the relay record in "What it is" describe the ORCH-03 change (relay contract: orchestrator designations).
+>
 > The section "Default model for a new orchestrator thread", and the rows that name `no_model`, cite fork
 > `3435387e59`.
 >
@@ -22,7 +25,10 @@ most one of each role per workspace, in Personal and in each company workspace:
   (scratch) folder. It receives tasks the person takes and routes them.
 - **Project orchestrator:** one per project, optional. It receives tasks for that project's repository.
 
-Designation is a local record on the machine. Nothing about it is sent to the relay. The thread itself stays a
+Designation is a local record on the machine. A company's relay also keeps one record per person and role (which
+machine and thread hold it, and which holder it replaced), so the person's other machines can show where it is
+[relay contract](../../banneret/relay-v1/README.md#orchestrator-designations). Personal has no relay and stays per
+machine. The thread itself stays a
 normal T3 thread: same composer, same provider session, same settle and archive actions. Designation adds
 behaviour around it: it receives tasks on Take, it gets the company tools even in a No project folder (main of a
 company only), it gets the memory and workflow-review features that belong to orchestrators, and T3's automatic
@@ -239,9 +245,59 @@ end of that row, and a copy or an ended role shows as one muted line under it, w
 here** for a copy. A workspace the person may not move into without the environment-maintain scope shows
 **Workspace access required**; one with thread moves turned off shows **Moving threads is off here**.
 
-**Agent decision.** The approved picker links **Continue on another machine…** to upstream's handoff dialog. That
-dialog arrived in upstream v0.1.14 and this fork is on v0.1.13, so the picker leaves the link out until the fork
-takes v0.1.14.
+The picker ends with a group **Another machine** holding **Continue on another machine…**. It opens upstream's
+handoff dialog for the thread (a move to a linked machine, with its conversation and Git work) and closes the
+picker. The row shows under the thread menu's own conditions: the thread is not already moving, this person may
+move threads over links, and no turn is running. Searching "machine" or "continue" finds it
+[apps/web/src/banneret/ThreadMovePicker.tsx] [apps/web/src/banneret/threadMoveStore.ts].
+
+### Following a move
+
+An orchestrator follows upstream's move to another machine; there is no second way to move one
+[apps/server/src/banneret/handoffGuard.ts] [apps/server/src/banneret/OrchestratorRelay.ts].
+
+- **The relay record.** In a company, every role set here is also written to the relay's record for the person
+  (`main`, or one per repository), naming this machine and the thread. A relay without the routes answers 404 and
+  changes nothing. The machine keeps acting on its own `orchestrators.json`; every five minutes, and after a
+  settle, archive, delete or move, it brings the two alike. It removes a record naming a thread it no longer holds,
+  and publishes a role the relay lacks. It never replaces a record naming another machine unless the person just
+  set the role here.
+- **Before the move.** A thread holding a company role moves only when the relay's record names it; the Hub
+  publishes it first. Otherwise the move is refused before anything is packed: "`<company>`'s relay can't keep an
+  orchestrator across machines yet…" or "Could not confirm this orchestrator with `<company>`…". A Personal role
+  is refused ("A Personal orchestrator can't move to another machine yet…"). A company thread keeps to its
+  workspace (the existing rule). A No project thread offers the other machine's No project as its one
+  destination, in the same workspace.
+- **On arrival.** The machine the thread lands on checks the sender against its own record of the link, never the
+  payload's claim; with no record of the sending machine no role follows and a company's thread is refused. It
+  reads the relay record before it imports, and refuses before importing when this machine already has a main for
+  that company, or when the project is not the repository a project orchestrator is for. After the import the
+  relay record is rewritten first, with the revision read before; only then does this machine act on the role. A
+  record another machine changed meanwhile, or a relay that cannot be reached, fails the move: the thread stays
+  an ordinary one here and the role stays where the relay says. A retry of the same move finishes the job. A No
+  project thread lands in this machine's No project, in its own folder, with its workspace recorded; the
+  company must be joined here and its relay must list the sending machine.
+- **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it. It gives
+  up its roles only once the relay names the thread it moved to as their holder; until then the role stays, so it
+  never vanishes between two machines (a destination that wrote nothing, or wrote as another person, leaves it).
+- **A moved thread is local** when it arrived over a full-access link or its person adopted it: memory, the
+  Memory value, tool levels, the plugin session and discovery follow the machine's own rules. A thread a linked
+  agent started stays linked, and one moved over a link below full access stays fenced until adopted
+  [apps/server/src/banneret/linkedThread.ts].
+- **Other machines.** A machine with no main of its own shows the main the relay names on another machine
+  (see "The sidebar row"). Setting up a main here, by **Create my main orchestrator** or by picking a thread,
+  first asks **Settle the main orchestrator on `<machine>`?** with **Settle**, **Keep both** and Cancel; the
+  server refuses the call without that answer, an agent's call too (an agent can only keep). The relay record is
+  then replaced and names the holder it replaced; when that machine reads it, it drops the role and, for
+  Settle, settles the thread, or waits while the thread is still working.
+- **Remove machine.** In Machines, the first click on **Remove** for a machine the relay names as a holder shows
+  that orchestrators live there and offers **Move them first**, which opens upstream's handoff dialog for the
+  first of them when this window is connected to that machine. **Remove for good** still works
+  [apps/web/src/banneret/MachinesDialog.tsx].
+
+Not built: carrying the role's other state (Memory value, tool levels, lease entries) and the summary, a Personal
+role following a move, hiding the stale source copy, waking a dead machine
+→ [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3.
 
 **Agent decision, pending approval.** The server marks a project with `legacyScratch` when its normalized saved
 path exactly matches the `scratch` folder under the server account’s `.t3` directory. The server recognizes
@@ -362,6 +418,11 @@ shows it [apps/web/src/banneret/sidebarOrchestrators.ts]. The command palette st
 A project's orchestrator is shown the same way, once, as an **Orchestrator** row under its project's folder header
 while the folder is open [apps/web/src/banneret/ProjectOrchestratorRow.tsx]; with the folder closed, or without
 folders, it stays in the list with its tag.
+When this machine has no main and the company's relay names the person's main on another of their machines, the
+row reads **Main orchestrator · on `<machine>`** instead, with **· offline** when the relay has not heard from that
+machine in 90 seconds, and a button **Set up here instead** that opens the usual setup card. The row opens the
+thread on that machine only when this window is connected to it; nothing wakes or replaces it
+[apps/web/src/banneret/OrchestratorElsewhere.tsx].
 An empty slot shows **Orchestrator** before the first answer and **Set up orchestrator** after deferring,
 declining, or clearing a main. If a window sees that the main was settled, archived or deleted, it refreshes
 the designation without waiting for a click. Clicking the row reads the designation and opens the thread or
@@ -696,8 +757,9 @@ Besides "Moving a thread", what ships:
 - A hand-off that is accepted by rule takes the task in the background. With no orchestrator the task stays claimed
   and the Hub only logs it; the person sees the **Set up orchestrator** notice from **Take now** on the hand-off card
   and from a sandbox request, not from the background take → no PRD.
-- Designation is per machine. A person with three machines can have three main orchestrators in one company; the
-  relay does not hold the person's designation → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md).
+- Personal designation is per machine: a person with three machines can have three Personal mains, and a Personal
+  role cannot follow a move → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R3. Two company mains
+  that nobody took over from each other, set before the relay held them, are both left alone.
 - A move lands in the project's root even when the project's settings ask for a worktree for new threads
   → [PRD-ORCH-move-thread-to](../prd/PRD-ORCH-move-thread-to.md) R2.
 - Mobile has no orchestrator, setup card or Move to… item.
@@ -712,6 +774,7 @@ Besides "Moving a thread", what ships:
 ## Decisions
 
 - [ORCH-01 Personal main orchestrators](../decisions/ORCH-01-personal-main-orchestrator.md)
+- [ORCH-03 An orchestrator follows its thread](../decisions/ORCH-01-personal-main-orchestrator.md#orch-03-an-orchestrator-follows-its-thread-to-another-machine-one-designation-per-person-not-per-machine)
 - [ORCH-02 Company personas](../decisions/ORCH-02-company-personas.md)
 
 Sources: fork `dc78f29f`, relay `1b83753c`.

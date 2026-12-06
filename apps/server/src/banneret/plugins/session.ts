@@ -1,4 +1,5 @@
 import { featureEnabled } from "../Features.ts";
+import { isLinkedThread } from "../linkedThread.ts";
 import type {
   BanneretWorkspace,
   OrchestrationV2AppThread,
@@ -38,7 +39,7 @@ export type ThreadPlugin =
   | (Effect.Success<ReturnType<typeof readPlugins>>[number] & { readonly company?: undefined })
   | ThreadSource;
 const offersPlugins = (thread: OrchestrationV2AppThread) =>
-  !thread.guestShare && !thread.linkOrigin && !thread.deletedAt && !thread.archivedAt;
+  !thread.guestShare && !isLinkedThread(thread) && !thread.deletedAt && !thread.archivedAt;
 
 const pluginsForOwner = Effect.fn(function* (owner: BanneretWorkspace | undefined) {
   if (!(yield* featureEnabled("plugins", owner?.relay?.origin, owner?.id))) return [];

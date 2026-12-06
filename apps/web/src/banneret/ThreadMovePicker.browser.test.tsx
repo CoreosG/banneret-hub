@@ -29,15 +29,22 @@ vi.mock(import("../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
 }));
-const { env, ref, menuOf } = vi.hoisted(() => {
+const { env, ref, menuOf, handoff } = vi.hoisted(() => {
   const env = "local" as EnvironmentId;
   return {
     env,
     ref: { environmentId: env, threadId: "t1" as ThreadId },
     // The thread menu, set once the test file's imports have loaded.
     menuOf: {} as { build?: typeof import("./threadMenu").withBanneretItems },
+    // Upstream's "Continue on another machine…": whether this client may start it, and the dialog it opens.
+    handoff: { canMove: true, open: vi.fn() },
   };
 });
+vi.mock(import("../state/threadHandoff"), async (original) => ({
+  ...(await original()),
+  readCanMoveThreads: () => handoff.canMove,
+  openThreadHandoffDialog: handoff.open,
+}));
 vi.mock(import("../threadRoutes"), async (original) => ({
   ...(await original()),
   resolveThreadRouteRef: () => ref,
@@ -68,7 +75,7 @@ const duplicates = [
   project("mobile-app", "App", "/co/mobile/app"),
 ];
 let projects = baseProjects;
-const thread = {
+const thread: Record<string, unknown> = {
   environmentId: env,
   id: "t1" as ThreadId,
   projectId: "website" as ProjectId,
@@ -99,6 +106,9 @@ let planGate: ((input: ThreadMoveInput) => Promise<void> | undefined) | null = n
 function setup() {
   const storage = keepBrowserStorage();
   projects = baseProjects;
+  delete thread.handoff;
+  handoff.canMove = false;
+  handoff.open.mockReset();
   planFor = () => ({ mode: "move", endedRoles: [] });
   moves.length = 0;
   copies.length = 0;
@@ -385,4 +395,37 @@ forEachViewport("the move picker shows every place without scrolling", async (at
   );
   expectUnclipped(dialog().element(), "the picker");
   await at.screenshot();
+});
+
+const continueRow = () => page.getByRole("option", { name: "Continue on another machine…" });
+
+it("offers Continue on another machine… and opens upstream's dialog for the thread", async () => {
+  using _world = setup();
+  handoff.canMove = true;
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  await expect.element(page.getByRole("group", { name: "Another machine" })).toBeVisible();
+  await expect.element(continueRow()).toBeVisible();
+  // Searching for it finds it, and it needs no place to match.
+  await search().fill("another machine");
+  await expect.element(continueRow()).toBeVisible();
+  await expect.element(page.getByText("No matching destinations.")).not.toBeInTheDocument();
+  await continueRow().click();
+  await expect.element(dialog()).not.toBeInTheDocument();
+  expect(handoff.open).toHaveBeenCalledWith(ref);
+  expect(moves).toEqual([]);
+});
+
+it("leaves Continue on another machine… out where the thread menu leaves it out", async () => {
+  using _world = setup();
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  await expect.element(option("Billing", "Company workspace")).toBeVisible();
+  await expect.element(continueRow()).not.toBeInTheDocument();
+  closeMovePicker();
+  handoff.canMove = true;
+  Object.assign(thread, { handoff: { state: "departing" } });
+  await openMovePicker(ref);
+  await expect.element(option("Billing", "Company workspace")).toBeVisible();
+  await expect.element(continueRow()).not.toBeInTheDocument();
 });

@@ -4,6 +4,7 @@ import {
   type ThreadId,
   type ThreadMoveInput,
 } from "@t3tools/contracts";
+import { isLinkedThread } from "../linkedThread.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -36,7 +37,7 @@ export const reason = (error: unknown) =>
 /** A linked, delegated-by-link or guest-shared thread is someone else's, not this machine's person's. */
 const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (id: ThreadId) {
   const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(id, []);
-  return !!(thread.linkOrigin || thread.delegatedFrom || thread.guestShare);
+  return !!(isLinkedThread(thread) || thread.delegatedFrom || thread.guestShare);
 });
 
 /** A linked or shared thread acts for someone else's session, not for this machine's person. */
@@ -162,7 +163,7 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const slot = input.projectId ? { projectId: input.projectId } : {};
   if (input.action === "get") {
     const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(caller, []);
-    if (thread.linkOrigin || thread.guestShare)
+    if (isLinkedThread(thread) || thread.guestShare)
       return yield* threadDesignation(scope, caller, thread.projectId);
     return yield* selection({ ...base, action: "get" });
   }
@@ -175,7 +176,10 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   });
   if (input.action === "create") {
     yield* declined();
-    return yield* selection({ ...base, action: "create" }, "agent");
+    return yield* selection(
+      { ...base, action: "create", ...(input.replace ? { replace: input.replace } : {}) },
+      "agent",
+    );
   }
   if (input.action === "clear") {
     const current = yield* selection({ ...base, action: "get" });

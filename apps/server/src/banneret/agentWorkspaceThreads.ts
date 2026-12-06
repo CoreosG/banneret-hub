@@ -6,6 +6,7 @@ import {
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isLinkedThread } from "./linkedThread.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,8 +77,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
    */
   const actingFor = Effect.fn("Banneret.linkActingCaller")(function* (caller: McpInvocationScope) {
     if (caller.thread === undefined) return caller;
-    const origin = (yield* callerShell(caller))?.linkOrigin;
-    if (origin === undefined) return caller;
+    const shell = yield* callerShell(caller);
+    const origin = shell?.linkOrigin;
+    // A thread moved here over a full-access link, or adopted, acts as a local thread.
+    if (shell == null || origin === undefined || !isLinkedThread(shell)) return caller;
     return {
       ...caller,
       thread: undefined,

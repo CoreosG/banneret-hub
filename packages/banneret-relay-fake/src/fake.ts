@@ -697,6 +697,19 @@ interface Stream {
   readonly response: NodeHttp.ServerResponse;
 }
 
+interface OrchestratorDesignationRecord {
+  readonly slot: string;
+  readonly machineId: string;
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly revision: string;
+  readonly previous?: {
+    readonly environmentId: string;
+    readonly threadId: string;
+    readonly settle?: true;
+  };
+}
+
 class RelayError extends Error {
   readonly status: number;
   readonly code: ErrorCode;
@@ -1169,6 +1182,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     "typeTitle" | "handling" | "persona" | "nextStep" | "canDecide"
   >;
   const memoryNotes = new Map<string, Map<string, MemoryCopyNote>>();
+  // Per person, per slot: who holds the role, and who held it before the last change.
+  const designations = new Map<string, Map<string, OrchestratorDesignationRecord>>();
   const memoryCapability = options.memory && {
     ...options.memory,
     ...(options.memory.relayCopy === true && { envelopeVersions: [MEMORY_COPY_VERSION] }),
@@ -4942,6 +4957,78 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         result,
         result.op === "agent_session" ? { "cache-control": "no-store" } : {},
       );
+    }
+    if (route === "/orchestrators" || route.startsWith("/orchestrators/")) {
+      response.setHeader("cache-control", "no-store");
+      const slotName = (value: string) => spec.check("OrchestratorSlot", value) === null;
+      const mine = designations.get(caller.person.id);
+      if (route === "/orchestrators") {
+        if (method !== "GET" || query.size || body.length !== 0)
+          throw new RelayError("malformed", "This call takes a plain GET.");
+        sendJson(response, 200, "OrchestratorDesignations", {
+          items: [...(mine?.values() ?? [])].sort((a, b) => a.slot.localeCompare(b.slot)),
+        });
+        return;
+      }
+      const slot = route.slice("/orchestrators/".length);
+      if (!slotName(slot)) throw new RelayError("not_found", "Unknown orchestrator slot.");
+      if (method !== "PUT" && method !== "DELETE")
+        throw new RelayError("not_found", "Unknown orchestrator operation.");
+      for (const key of query.keys())
+        if (key !== "revision" || query.getAll(key).length !== 1)
+          throw new RelayError("malformed", "Unexpected or repeated query parameter.");
+      const revision = query.get("revision");
+      if (revision === null)
+        throw new RelayError("revision_required", "Supply the expected designation revision.");
+      const creating = method === "PUT" && revision === "absent";
+      if (!creating && spec.check("MemoryCopyToken", revision) !== null)
+        throw new RelayError("malformed", "Invalid expected designation revision.");
+      const holder =
+        method === "PUT"
+          ? (parseJson(body, "OrchestratorHolder", true) as { threadId: string; settle?: boolean })
+          : undefined;
+      if (method === "DELETE" && body.length !== 0)
+        throw new RelayError("malformed", "This operation takes no body.");
+      const current = mine?.get(slot);
+      if (method === "DELETE" && !current)
+        throw new RelayError("not_found", "No designation in this slot.");
+      if (creating ? current !== undefined : current?.revision !== revision)
+        throw new RelayError("revision_mismatch", "The designation revision does not match.");
+      const slots = mine ?? new Map<string, OrchestratorDesignationRecord>();
+      if (holder === undefined) {
+        slots.delete(slot);
+        if (slots.size === 0) designations.delete(caller.person.id);
+        response.writeHead(204).end();
+        return;
+      }
+      if (slots.size >= 101 && !current)
+        throw new RelayError("capacity", "Too many orchestrator designations.");
+      const environmentId = caller.machine.facts.environmentId;
+      const moved =
+        current !== undefined &&
+        (current.environmentId !== environmentId || current.threadId !== holder.threadId);
+      const record: OrchestratorDesignationRecord = {
+        slot,
+        machineId: caller.machine.id,
+        environmentId,
+        threadId: holder.threadId,
+        revision: NodeCrypto.randomBytes(16).toString("base64url"),
+        ...(moved
+          ? {
+              previous: {
+                environmentId: current.environmentId,
+                threadId: current.threadId,
+                ...(holder.settle === true ? { settle: true as const } : {}),
+              },
+            }
+          : current?.previous
+            ? { previous: current.previous }
+            : {}),
+      };
+      slots.set(slot, record);
+      designations.set(caller.person.id, slots);
+      sendJson(response, creating ? 201 : 200, "OrchestratorDesignation", record);
+      return;
     }
     if (route === "/memory/notes" || route.startsWith("/memory/notes/")) {
       response.setHeader("cache-control", "no-store");

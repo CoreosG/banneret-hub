@@ -5,7 +5,10 @@
 Approved PRD · 2026-12-01. Partly built. Moving a thread, copying it, designating in Personal, replacing,
 retiring, archiving and the settlement skip are built and described in
 [map/orchestrators.md](../map/orchestrators.md). The machine-grouped destination picker, including search
-and disabled reasons, is folded into “Moving a thread” on that page. Cross-machine moves remain out of scope.
+and disabled reasons, is folded into “Moving a thread” on that page. A company's designation on the relay and
+its follow of a move to another machine are built (ORCH-03 in
+[ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md)), and described in "Following a move" there; R3 below
+is what is left.
 
 ## Current behaviour
 
@@ -13,14 +16,24 @@ and disabled reasons, is folded into “Moving a thread” on that page. Cross-m
   creates a worktree or a new folder, even when the project's settings ask for one for new threads
   [apps/server/src/banneret/ThreadMove.ts].
 - Designation is stored per machine, per workspace, in `orchestrators.json`
-  [apps/server/src/banneret/OrchestratorState.ts:11-40]. A person with three machines can have three main
-  orchestrators in one company workspace. Personal has no relay, so it is per machine by nature.
-- The relay holds no designation, so no machine shows that another machine holds the person's main orchestrator.
+  [apps/server/src/banneret/OrchestratorState.ts:11-40]. Personal has no relay, so it is per machine by nature.
+- A company's relay also records which machine and thread hold each of the person's roles, so another machine
+  shows it [apps/server/src/banneret/OrchestratorRelay.ts].
 
 ## Requirements
 
 - **R2 (rest).** A move makes the thread's folder a new worktree of the target project when the project's
   settings ask for one.
+- **R3 (ORCH-03, not built yet).** A move carries more of the thread, and the person's other machines learn more:
+  - A Personal orchestrator follows a move to another machine, and Personal machines read each other's
+    designation over their links (a Personal role is refused a move today).
+  - The thread's Banneret state (role, Memory value, tool levels, lease entries, whether the carried
+    conversation may feed the summary) travels in upstream's thread-state carrier once it is released.
+  - The chat summary rebuilds on the destination from the carried conversation, only when every carried run was
+    eligible.
+  - A stale source copy is hidden by upstream's source-copy marker, and a link's wake command is offered on the
+    offline row.
+  - Scheduled tasks that send to a moved thread pause and appear in Needs you with **Recreate on `<machine>`**.
 
 ## Acceptance criteria
 
@@ -42,6 +55,21 @@ and disabled reasons, is folded into “Moving a thread” on that page. Cross-m
   every thread of that project, so a move leaves them where they are, and a copy would not carry them either.
   Basis: a thread working in the shared root has nothing of its own to lose; the rule exists so a move never
   strands work that only that thread holds (a worktree, or files in its No project folder).
+- **A relay without the designation routes changes nothing (ORCH-03).** The Hub reads a 404 from them as "no
+  support" and keeps designations on the machine; a thread holding a role is then refused a move. There is no
+  capability flag. Basis: the routes are small and a flag would touch every enrolment path.
+- **A Personal role is refused a move for now (ORCH-03).** The destination cannot ask the source for it without a
+  link back, and the carrier that would carry it is not released. Basis: refusing never loses the role silently.
+- **Settle for a main on another machine waits for that machine (ORCH-03).** The relay record carries the
+  answer; the machine that holds the thread settles it when it next reads the record, once the thread is idle.
+  Basis: the thread is on a machine that may be off, and PRD-ORCH-orchestrator-follows-handoff req 7 says the
+  answer applies when the old machine is back.
+- **A relay write comes before the local role (ORCH-03).** The destination of a move writes the relay record
+  first and acts on the role only when that succeeded; the source keeps its role until the relay names the
+  thread that landed. Basis: a failed half must leave one main, never none or two.
+- **The relay records the holder it replaced (`previous`).** A machine drops its role only when the relay names
+  that role as taken over from it. Two mains nobody took over are both left alone. Basis: ORCH-01 forbids
+  replacing an orchestrator without the person.
 - **Agents work in their own workspace and No project only.** `banneret_thread_move` and `banneret_orchestrator`
   refuse a project or workspace of another workspace. Basis: an agent acts for its person inside the workspace its
   thread belongs to; crossing workspaces stays a person's choice in the menu.
@@ -52,13 +80,13 @@ All of this is mechanism. No company setting changes it.
 
 ## Out of scope
 
-Moving a thread to another machine (that stays `banneret_move_task` and `delegate_task`). Company personas.
+Moving a task's work to another machine (that stays `banneret_move_task` and `delegate_task`). Company personas.
 
 ## Settled points
 
-- **One main per person across machines.** Designation is stored per machine today. In a company workspace, the
-  relay keeps each person's designation (machine id and thread id), and other machines show it as "on
-  `<machine>`"; in Personal, which has no relay, it stays per machine.
+- **One main per person across machines.** In a company workspace, the relay keeps each person's designation
+  (machine id and thread id), and other machines show it as "on `<machine>`"; in Personal, which has no relay, it
+  stays per machine until R3.
 
 ## Open points
 
