@@ -25,6 +25,7 @@ import {
   PopoverTrigger,
 } from "../../components/ui/popover";
 import { changePause, registerPauseChip, usePauseActions } from "../Pause";
+import { UsageChip } from "../usageGuard/UsageChip";
 import { memoryThreadKey, useMemoryAvailability } from "../memoryCommand";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { ThreadWakeSettings } from "./AgentSettings";
@@ -231,6 +232,7 @@ function ThreadHeader({
         )}
       >
         {children}
+        {!embedded && !hidden && <UsageChip thread={thread} />}
         {showPauseChip && (
           <Popover key={scopeKey}>
             <PopoverTrigger
