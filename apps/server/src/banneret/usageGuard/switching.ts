@@ -45,7 +45,7 @@ const optionsKey = (selection: ModelSelection) =>
   );
 
 /** The whole selection: provider, model and options such as reasoning effort. */
-export const sameSelection = (left: ModelSelection | null, right: ModelSelection | null) =>
+const sameSelection = (left: ModelSelection | null, right: ModelSelection | null) =>
   left === right ||
   (left !== null &&
     right !== null &&
@@ -116,6 +116,8 @@ export const plannedMoves = Effect.fn("UsageGuard.plannedMoves")(function* (inpu
 const replaceAt = <T>(list: ReadonlyArray<T>, index: number, value: T) =>
   list.map((entry, at) => (at === index ? value : entry));
 
+const withProjects = (moved: Moved, projects: Moved["projects"]): Moved => ({ ...moved, projects });
+
 type Checkpoint = (moved: Moved) => Effect.Effect<void>;
 
 /** Switches one chat that may still be waiting for its turn. Skips it when it is no longer the one previewed. */
@@ -155,10 +157,10 @@ export const runMoves = Effect.fn("UsageGuard.runMoves")(function* (input: {
   for (const [index, entry] of moved.projects.entries()) {
     if (entry.state !== "planned") continue;
     const ok = yield* ports.setProjectDefault(entry.projectId, target, key);
-    moved = {
-      ...moved,
-      projects: replaceAt(moved.projects, index, { ...entry, state: ok ? "done" : "failed" }),
-    };
+    moved = withProjects(
+      moved,
+      replaceAt(moved.projects, index, { ...entry, state: ok ? "done" : "failed" }),
+    );
     yield* input.checkpoint(moved);
   }
   const threads = new Map(
@@ -235,7 +237,7 @@ export const undoMoves = Effect.fn("UsageGuard.undo")(function* (input: {
         : (yield* ports.setProjectDefault(entry.projectId, entry.previous, key))
           ? ("restored" as const)
           : ("failed" as const);
-    moved = { ...moved, projects: replaceAt(moved.projects, index, { ...entry, undo }) };
+    moved = withProjects(moved, replaceAt(moved.projects, index, { ...entry, undo }));
     yield* input.checkpoint(moved);
   }
   const threads = new Map(

@@ -100,6 +100,13 @@ jobs:
         working-directory: scripts
         run: ../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
+      # The commit hook runs these on staged files; this keeps a --no-verify commit from landing.
+      - name: Lint
+        run: vp lint
+
+      - name: Unused exports
+        run: vp run knip:check
+
       # The fork's attach to a running server, and upstream's tests of the startup it hooks into.
       - name: Desktop fork-owned and startup tests
         working-directory: apps/desktop

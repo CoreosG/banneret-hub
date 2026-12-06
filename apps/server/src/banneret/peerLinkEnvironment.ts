@@ -1,8 +1,7 @@
-// Banneret Hub: the link sessions that came from a pairing handshake, each with the environment the
-// peer claimed in it (the linking side puts it in the redirect URI its client id signs). Nothing
-// proves the peer owns that environment, so it is a label for finding a link, never authority:
-// grants name the link session a person here approved. A session no handshake recorded, whatever
-// its name, is neither listed nor granted.
+// Banneret Hub: link sessions that came from a pairing handshake, with the environment the peer claimed
+// in it. Nothing proves the peer owns that environment, so it is a label for finding a link, never
+// authority: grants name the link session a person approved. A session no handshake recorded is neither
+// listed nor granted.
 import { AuthMcpTokenError, EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -734,11 +734,9 @@ function notes(
       db.prepare("delete from candidates where key=?").run(key);
     },
     /**
-     * Forwards a held (or restores a dropped) candidate, refusing a stale read: the state and version it was
-     * read at must still hold, so a drop or rewrite in between wins. The candidate becomes `forwarding`,
-     * which no one can drop, rewrite or merge. `forwardHere` finishes it in the same transaction; a
-     * Personal target finishes in its own store and then `finishForward`, and `pendingForwards` lets a
-     * restart complete whatever was claimed.
+     * Forwards a held (or restores a dropped) candidate if the state and version it was read at still
+     * hold. It becomes `forwarding`, which no one can change; `forwardHere` or `finishForward` ends it,
+     * and `pendingForwards` lets a restart complete it.
      */
     claimForward(input: ClaimForward): Candidate {
       scan(input.reason);
