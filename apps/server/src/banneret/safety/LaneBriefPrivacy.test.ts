@@ -21,6 +21,7 @@ import { CloudManagedEndpointRuntime } from "../../cloud/ManagedEndpointRuntime.
 import { ServerConfig } from "../../config.ts";
 import * as GuestShareService from "../../guest/GuestShareService.ts";
 import * as OrchestratorMcpService from "../../mcp/OrchestratorMcpService.ts";
+import { CommandOutputHub } from "../../orchestration-v2/CommandOutputHub.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { EventSinkV2 } from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -106,6 +107,7 @@ const guests = GuestShareService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       providers,
+      Layer.mock(CommandOutputHub)({}),
       DocumentText.layer,
       ServerSecretStore.layer,
       Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(true) }),
