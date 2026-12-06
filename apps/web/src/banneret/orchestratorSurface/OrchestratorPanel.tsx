@@ -4,11 +4,12 @@
 // fuller screens come later, and a section with nothing in it is not drawn.
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { BuildingIcon, UserIcon } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 
 import { cn } from "../../lib/utils";
 import { useEnrolmentView } from "../enrolmentStore";
 import { scopeOf } from "../threadMenu";
+import { CompanyChatView, useCompanyChat, useCompanyChats, type ChatTarget } from "./CompanyChat";
 import { OrchestratorIcon } from "./OrchestratorIcon";
 import { useOrchestratorRole } from "./role";
 import {
@@ -34,6 +35,7 @@ const QUIET: Readonly<Record<Exclude<SurfaceTab, "work">, string>> = {
 
 export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }) {
   const role = useOrchestratorRole(props.threadRef);
+  const login = useEnrolmentView(role?.environmentId ?? null, role?.relayOrigin || null)?.me?.login;
   if (role === null)
     return (
       <p
@@ -43,7 +45,14 @@ export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }
         This thread is not an orchestrator.
       </p>
     );
-  return <Panel threadRef={props.threadRef} role={role} />;
+  // Keyed by relay and person: another company's selection, conversation and draft never carry over.
+  return (
+    <Panel
+      key={`${role.environmentId}/${role.relayOrigin}/${login ?? ""}`}
+      threadRef={props.threadRef}
+      role={role}
+    />
+  );
 }
 
 function Panel(props: {
@@ -57,6 +66,11 @@ function Panel(props: {
   const remembered = useRemembered(key);
   const work = useWork(threadRef, role, scope?.workspaceId ?? "personal");
   const company = role.relayOrigin !== "";
+  // Company chat opens inside the Work tab, in place of its sections, with a way back.
+  const enterprise = useCompanyChat(role, threadRef);
+  const chats = useCompanyChats(enterprise);
+  const [chat, setChat] = useState<ChatTarget | null>(null);
+  const reading = remembered.tab === "work" && chat !== null && enterprise !== null;
   const onKeys = (event: KeyboardEvent) => {
     const at = SURFACE_TABS.indexOf(remembered.tab);
     const next = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : null;
@@ -127,11 +141,17 @@ function Panel(props: {
         id="orchestrator-tabpanel"
         role="tabpanel"
         aria-labelledby={`orchestrator-tab-${remembered.tab}`}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t"
+        className={cn(
+          "min-h-0 flex-1 overscroll-contain border-t",
+          reading ? "flex flex-col overflow-hidden" : "overflow-y-auto",
+        )}
       >
-        {remembered.tab === "work" ? (
+        {reading ? (
+          <CompanyChatView enterprise={enterprise} target={chat} show={setChat} />
+        ) : remembered.tab === "work" ? (
           <WorkTab
             work={work}
+            chat={enterprise ? { ...chats, open: setChat } : null}
             folded={remembered.folded}
             toggle={(section) => toggleSurfaceFolded(key, section)}
           />

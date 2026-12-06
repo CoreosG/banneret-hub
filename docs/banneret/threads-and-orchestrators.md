@@ -65,7 +65,7 @@ Work, Memory and Setup. Work lists what needs you (each row has only **Open**, w
 approval or review itself), the orchestrator's open items, the agents and chats it started with their status, its
 project orchestrators and their pull requests. Sections with nothing in them are hidden. The sidebar's **Needs you**
 opens this tab on Work. A project orchestrator wears the orchestrator mark with a folder badge in the project's colour.
-The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
+In a company workspace that offers chat, Work also lists your channels and direct messages: open one to read it and reply without leaving the orchestrator, in a thread too (channel settings open on the Chats page). A mention in a thread opens that thread with the message outlined. **Company chat** is also its own entry in the **+** menu (shortcut C). Neither exists in Personal. The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
 
 T3's automatic settlement never settles a thread that holds an orchestrator role. Archiving or settling it by hand
 ends the role.

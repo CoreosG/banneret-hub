@@ -17,6 +17,7 @@ import { Button } from "../../components/ui/button";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
 import { heldCallHash } from "../heldCallHash";
+import { CompanyChatList, type useCompanyChats, type ChatTarget } from "./CompanyChat";
 import { OrchestratorIcon } from "./OrchestratorIcon";
 import { OpenItemCard } from "./OpenItemCard";
 import type { NeedsRow, NeedsSource } from "./needsYou";
@@ -104,6 +105,10 @@ const StatusPill = ({ status }: { status: WorkStatus }) => (
 
 export function WorkTab(props: {
   readonly work: ReturnType<typeof useWork>;
+  /** Company chat, where this company offers it. */
+  readonly chat:
+    | (ReturnType<typeof useCompanyChats> & { readonly open: (target: ChatTarget) => void })
+    | null;
   readonly folded: ReadonlyArray<string>;
   readonly toggle: (section: string) => void;
 }) {
@@ -120,7 +125,14 @@ export function WorkTab(props: {
         });
         return;
       case "chat":
-        void navigate({ href: source.href });
+        // Inside the surface where company chat shows; the Chats page otherwise.
+        if (props.chat)
+          props.chat.open({
+            id: source.conversationId,
+            root: source.threadRootId,
+            seq: source.threadRootId ? source.seq : undefined,
+          });
+        else void navigate({ href: source.href });
         return;
       case "link":
         window.open(source.url, "_blank", "noopener,noreferrer");
@@ -147,7 +159,8 @@ export function WorkTab(props: {
       work.closed.length +
       work.agents.length +
       work.projects.length +
-      work.prs.length ===
+      work.prs.length +
+      (props.chat?.chats.length ?? 0) ===
     0;
   if (nothing)
     return (
@@ -353,6 +366,20 @@ export function WorkTab(props: {
               onClick={() => window.open(pr.url, "_blank", "noopener,noreferrer")}
             />
           ))}
+        </SurfaceSection>
+      ) : null}
+      {props.chat && props.chat.chats.length > 0 ? (
+        <SurfaceSection
+          {...section("chat")}
+          title="Company chat"
+          count={props.chat.chats.length}
+          summary={props.chat.waiting > 0 ? `${props.chat.waiting} unread` : ""}
+        >
+          <CompanyChatList
+            chats={props.chat.chats}
+            login={props.chat.login}
+            open={props.chat.open}
+          />
         </SurfaceSection>
       ) : null}
     </>

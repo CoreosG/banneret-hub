@@ -14,6 +14,18 @@ export interface OrchestratorSurface {
 
 type Where = { readonly relayOrigin: string; readonly projectId?: string | null };
 
+/** Company chat as a surface of its own, beside the Orchestrator one. */
+export interface CompanyChatTab {
+  readonly id: "company-chat";
+  readonly kind: "company-chat";
+}
+
+export function openCompanyChatSurface(ref: ScopedThreadRef) {
+  useRightPanelStore
+    .getState()
+    .openBanneretPanel(ref, { id: "company-chat", kind: "company-chat" });
+}
+
 /** Opens the surface beside the thread, on the tab the person last used. */
 export function openOrchestratorSurface(ref: ScopedThreadRef, where: Where) {
   useRightPanelStore.getState().openBanneretPanel(ref, {

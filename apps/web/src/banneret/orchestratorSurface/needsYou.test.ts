@@ -27,6 +27,7 @@ describe("needsSource", () => {
       href: "/channels/c%201?thread=r1",
       conversationId: "c 1",
       threadRootId: "r1",
+      seq: 3,
     });
   });
   it("opens a known thread, else the link out, else says where it is, else is gone", () => {
