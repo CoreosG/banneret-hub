@@ -294,8 +294,10 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   (default 6); a run over either waits inside its start window. The start window is measured from the invocation
   (15 minutes by default): a delivery older than it, or one that could not start inside it (busy, paused, the usage
   guard stopping the model), is refused and the relay writes `not_delivered`. A run that ends with no result posts a
-  line saying so and its ask ends unanswered. The recipe's row shows its runs to its owner; a kept result shows
-  **Post** and **Discard**.
+  line saying so and its ask ends unanswered. The recipe's row and Needs you show kept drafts to the verified
+  owner with **Post**, **Edit** and **Discard**. Edit opens an inline editor. Post records the edited draft and
+  claims the post in one update. Cancel edit keeps the original draft. Kept drafts remain in Needs you independently
+  of the recent run history. [apps/web/src/banneret/chat/RecipeDraft.tsx]
 - **Auto-accept budgets** (part K). When a budget lives on this machine (a usage guard account that is on, a recipe's
   account list, or a daily cap) the Hub sets the policy's `autoDecision` to `owner_machine`, and back to `relay` when
   none is left. The relay then keeps a question that matched an auto rule waiting, marked `ruleMatch`, and this machine

@@ -25,6 +25,7 @@ import {
   RecipeContext,
   RunId,
   ThreadId,
+  RECIPE_DRAFT_MAX,
   type BanneretRecipeRun,
   type ModelSelection,
   type RecipeRunCard,
@@ -58,7 +59,7 @@ const failed = new Set(["failed", "cancelled", "interrupted", "stopped"]);
 /** A run that has not ended by now is stopped and failed. */
 export const RECIPE_RUN_MAX_MS = 30 * 60_000;
 const HOUR_MS = 3_600_000;
-const RESULT_MAX = 4000;
+
 const INVOCATION_MAX = 1000;
 const StoredContext = Schema.fromJsonString(Schema.NullOr(RecipeContext));
 const encodeContext = Schema.encodeSync(StoredContext);
@@ -190,6 +191,9 @@ export const makeRecipeRunStore = Effect.gen(function* () {
         ? sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} ORDER BY created DESC LIMIT 200`
         : sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND recipe = ${recipe} ORDER BY created DESC LIMIT 200`
       ).pipe(Effect.orDie),
+    pending: (origin: string) =>
+      sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
+        AND state IN ('awaiting_ok', 'kept') ORDER BY created DESC`.pipe(Effect.orDie),
     forCard: Effect.fn("RecipeRuns.forCard")(function* (origin: string, card: RecipeRunCard) {
       const { match, conversationId } = card;
       if (match.kind === "ask") {
@@ -291,7 +295,7 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
   retry: boolean,
   receipt?: unknown,
 ) {
-  const body = text.slice(0, RESULT_MAX);
+  const body = text.slice(0, RECIPE_DRAFT_MAX);
   if (row.ask !== null) {
     const answered = yield* relay
       .signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/answer", {
@@ -390,12 +394,19 @@ export const settleKept = Effect.fn("RecipeRuns.settleKept")(function* (
   relay: RelayEnrolment,
   delivery: string,
   decision: "post" | "discard",
+  editedText?: string,
 ) {
   const row = yield* store.get(relay.origin, delivery);
   if (!row || row.state !== "kept") return false;
   const now = yield* Clock.currentTimeMillis;
-  if (!(yield* store.move(row, ["kept"], decision === "post" ? "posting" : "discarded", now)))
-    return false;
+  const won = yield* store.move(
+    row,
+    ["kept"],
+    decision === "post" ? "posting" : "discarded",
+    now,
+    decision === "post" && editedText !== undefined ? { draft: editedText } : {},
+  );
+  if (!won) return false;
   if (decision === "post") {
     const posting = (yield* store.get(relay.origin, delivery)) ?? row;
     yield* sendPosting(store, relay, posting);
@@ -739,7 +750,7 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       }
       return;
     }
-    const draft = output.result.slice(0, RESULT_MAX);
+    const draft = output.result.slice(0, RECIPE_DRAFT_MAX);
     if (row.posting === "keep" || output.keep) {
       yield* store.move(row, ["running"], "kept", now, {
         draft,

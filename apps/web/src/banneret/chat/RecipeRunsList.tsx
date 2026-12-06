@@ -1,12 +1,12 @@
 // Banneret Hub: what a recipe's runs in this channel did, for its owner. A kept result waits here for the
-// owner's Post or Discard; nothing posts by itself. Other people never see this list.
+// owner's Post, Edit or Discard; nothing posts by itself. Other people never see this list.
 import type { BanneretRecipeRun } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
-import { Button } from "../../components/ui/button";
 import type { RelayTarget } from "../enrolmentStore";
 import { useChatRead } from "./client";
-import { decideKept, recipeRuns } from "./recipes";
+import { RecipeDraft } from "./RecipeDraft";
+import { recipeRuns } from "./recipes";
 
 const STATE_TEXT: Record<BanneretRecipeRun["state"], string> = {
   queued: "Waiting to start",
@@ -44,23 +44,19 @@ export function RecipeRunsList({
   conversationId: string;
 }) {
   const [revision, setRevision] = useState(0);
-  const [error, setError] = useState("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer kept while mounted: a run changes on this machine with no chat event
   useEffect(() => {
     const timer = setInterval(() => setRevision((n) => n + 1), REFRESH_MS);
     return () => clearInterval(timer);
   }, []);
-  const runs = useChatRead(() => recipeRuns(target, recipeId), revision);
-  const here = (runs.value ?? []).filter((r) => r.conversationId === conversationId).slice(0, 5);
-  async function decide(run: BanneretRecipeRun, decision: "post" | "discard") {
-    try {
-      await decideKept(target, run.deliveryId, decision);
-      setError("");
-      setRevision((n) => n + 1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not do that.");
-    }
-  }
+  const runs = useChatRead(() => recipeRuns(target, { recipeId }), revision);
+  const inChannel = (runs.error ? [] : (runs.value ?? [])).filter(
+    (run) => run.conversationId === conversationId,
+  );
+  const here = [
+    ...inChannel.filter((run) => run.state === "kept"),
+    ...inChannel.filter((run) => run.state !== "kept").slice(0, 5),
+  ];
   if (here.length === 0) return null;
   return (
     <ul data-recipe-runs className="mt-1 grid gap-1.5 border-s ps-2 text-xs">
@@ -76,23 +72,10 @@ export function RecipeRunsList({
             )}
           </span>
           {run.state === "kept" && (
-            <>
-              <p className="whitespace-pre-wrap rounded border p-1.5" data-recipe-draft>
-                {run.draft}
-              </p>
-              <span className="flex gap-2">
-                <Button size="xs" onClick={() => void decide(run, "post")}>
-                  Post
-                </Button>
-                <Button size="xs" variant="outline" onClick={() => void decide(run, "discard")}>
-                  Discard
-                </Button>
-              </span>
-            </>
+            <RecipeDraft target={target} run={run} refresh={() => setRevision((n) => n + 1)} />
           )}
         </li>
       ))}
-      {error && <li role="alert">{error}</li>}
     </ul>
   );
 }

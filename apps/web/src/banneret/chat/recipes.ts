@@ -81,11 +81,11 @@ export async function deleteRecipe({ environmentId, relayOrigin }: RelayTarget, 
 
 export async function recipeRuns(
   { environmentId, relayOrigin }: RelayTarget,
-  recipeId?: string,
+  filter?: { recipeId: string } | { pendingOnly: true },
 ): Promise<readonly BanneretRecipeRun[]> {
   const reply = await runAtomCommand(appAtomRegistry, runsCommand, {
     environmentId,
-    input: { relayOrigin, ...(recipeId !== undefined && { recipeId }) },
+    input: { relayOrigin, ...filter },
   });
   if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not read the runs."));
   return reply.value;
@@ -107,10 +107,11 @@ export async function decideKept(
   { environmentId, relayOrigin }: RelayTarget,
   deliveryId: string,
   decision: "post" | "discard" | "run" | "skip",
+  editedText?: string,
 ) {
   const reply = await runAtomCommand(appAtomRegistry, decideCommand, {
     environmentId,
-    input: { relayOrigin, deliveryId, decision },
+    input: { relayOrigin, deliveryId, decision, ...(editedText !== undefined && { editedText }) },
   });
   if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not do that."));
 }

@@ -550,6 +550,7 @@ it.effect(
         expect(calls).toHaveLength(1);
         expect(calls[0]!.body.text).toBe("Mentions the billing team.");
         expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+        expect(yield* runs.store.pending(origin)).toEqual([]);
         // A second decision finds nothing waiting.
         expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(false);
         expect(calls).toHaveLength(1);
@@ -976,9 +977,9 @@ it.effect("Post and Discard on a kept result: only one wins, and Post twice post
       const { calls, relay } = record();
       const outcomes = yield* Effect.all(
         [
-          settleKept(runs.store, relay, "d1", "post"),
+          settleKept(runs.store, relay, "d1", "post", "Edited result."),
           settleKept(runs.store, relay, "d1", "discard"),
-          settleKept(runs.store, relay, "d1", "post"),
+          settleKept(runs.store, relay, "d1", "post", "Edited result."),
         ],
         { concurrency: "unbounded" },
       );
@@ -987,7 +988,7 @@ it.effect("Post and Discard on a kept result: only one wins, and Post twice post
       expect(["posted", "discarded"]).toContain(state);
       // Exactly the winner's relay call: one post (or one discard), never both.
       expect(calls.length).toBeLessThanOrEqual(1);
-      expect(calls.some((c) => c.body?.text === "Keep me.")).toBe(state === "posted");
+      expect(calls.some((c) => c.body?.text === "Edited result.")).toBe(state === "posted");
     }),
   );
 });

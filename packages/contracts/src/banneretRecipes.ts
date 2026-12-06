@@ -151,10 +151,13 @@ const RecipeRunCard = Schema.Struct({
 });
 export type RecipeRunCard = typeof RecipeRunCard.Type;
 
+export const RECIPE_DRAFT_MAX = 4000;
+
 export const BanneretRecipeRunsInput = Schema.Struct({
   relayOrigin: Schema.String,
   recipeId: Schema.optionalKey(Schema.String),
   card: Schema.optionalKey(RecipeRunCard),
+  pendingOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type BanneretRecipeRunsInput = typeof BanneretRecipeRunsInput.Type;
 
@@ -163,6 +166,8 @@ export const BanneretRecipeKeptInput = Schema.Struct({
   deliveryId: Schema.String,
   /** `post` or `discard` a kept result; `run` or `skip` a run that waits for the owner's OK. */
   decision: Schema.Literals(["post", "discard", "run", "skip"]),
+  /** An owner may replace the draft as part of posting it. */
+  editedText: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(RECIPE_DRAFT_MAX))),
 });
 export type BanneretRecipeKeptInput = typeof BanneretRecipeKeptInput.Type;
 

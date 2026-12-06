@@ -272,17 +272,32 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         if (!run || !(yield* access.projectInWorkspace(input.relayOrigin, run.project))) return [];
         return [toRecipeRun(run)];
       }
-      return (yield* runs.list(input.relayOrigin, input.recipeId)).map(toRecipeRun);
+      const rows = yield* input.pendingOnly
+        ? runs.pending(input.relayOrigin)
+        : runs.list(input.relayOrigin, input.recipeId);
+      return rows.map(toRecipeRun);
     }),
     [BANNERET_RECIPE_WS_METHODS.decide]: Effect.fn("BanneretRecipes.decide")(function* (
       input: BanneretRecipeKeptInput,
     ) {
       yield* person;
+      const editedText = input.editedText?.trim();
+      if (editedText !== undefined && (input.decision !== "post" || !editedText)) {
+        return yield* fail("invalid", "Enter a draft to post.");
+      }
       const relay = yield* relayFor(input.relayOrigin);
+      if (editedText !== undefined) {
+        const scanner = yield* relay.secretScanner.pipe(
+          Effect.mapError(() => fail("secret", "The secret check is unavailable. Try again.")),
+        );
+        if (scanner.has({ text: editedText })) {
+          return yield* fail("secret", "This draft looks like it contains a secret.");
+        }
+      }
       const answer =
         input.decision === "run" || input.decision === "skip"
           ? settleOk(runs, relay, input.deliveryId, input.decision)
-          : settleKept(runs, relay, input.deliveryId, input.decision);
+          : settleKept(runs, relay, input.deliveryId, input.decision, editedText);
       const done = yield* answer.pipe(Effect.mapError((e) => fail("relay_failed", e.message)));
       if (!done) return yield* fail("not_found", "That is no longer waiting for you.");
     }),
