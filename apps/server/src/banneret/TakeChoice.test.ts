@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - the new folder is made on a real temporary directory.
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -339,7 +341,7 @@ it.effect.each<{
   },
   {
     name: "a folder that does not exist",
-    choice: here({ kind: "folder", path: "/var/tmp/hub-take-options/missing-folder" }),
+    choice: here({ kind: "folder", path: "/nonexistent-take-choice/missing-folder" }),
     reason: "invalid",
   },
   {
@@ -349,7 +351,7 @@ it.effect.each<{
   },
   {
     name: "a new folder in a parent that does not exist",
-    choice: here({ kind: "new_folder", name: "work", parent: "/var/tmp/hub-take-options/nowhere" }),
+    choice: here({ kind: "new_folder", name: "work", parent: "/nonexistent-take-choice/nowhere" }),
     reason: "invalid",
   },
   {
@@ -389,7 +391,7 @@ it.effect("start here: a new folder is made in its parent and joins the task's w
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const parent = yield* fs.makeTempDirectoryScoped({ directory: "/var/tmp/hub-take-options" });
+      const parent = yield* fs.makeTempDirectoryScoped();
       const result = yield* w.take(w.input(here({ kind: "new_folder", name: "invites", parent })));
       const root = path.join(parent, "invites");
       expect(w.created).toEqual([
@@ -412,12 +414,12 @@ it.effect("start here: a new folder is made in its parent and joins the task's w
 });
 
 it.effect("start here: an existing folder joins the workspace, unless another one holds it", () => {
-  const w = world({ otherClaims: ["/var/tmp/hub-take-options/held"] });
+  const held = NodePath.join(NodeOS.tmpdir(), `take-choice-held-${process.pid}`);
+  const w = world({ otherClaims: [held] });
   return w.run(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const free = yield* fs.makeTempDirectoryScoped({ directory: "/var/tmp/hub-take-options" });
-      const held = "/var/tmp/hub-take-options/held";
+      const free = yield* fs.makeTempDirectoryScoped();
       yield* fs.makeDirectory(held, { recursive: true });
       yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(held, { recursive: true })));
       expect(
@@ -438,9 +440,7 @@ it.effect(
     return w.run(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const parent = yield* fs.makeTempDirectoryScoped({
-          directory: "/var/tmp/hub-take-options",
-        });
+        const parent = yield* fs.makeTempDirectoryScoped();
         const result = yield* w.take(
           w.input(here({ kind: "new_folder", name: "invites", parent })),
         );
