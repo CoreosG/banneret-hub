@@ -5,4 +5,5 @@ export const banneretEnglishOnlyScreens = [
   "apps/web/src/components/ports/**",
   "apps/web/src/components/files/{useWorkspaceFileOperations.tsx,workspaceFileTransfers.ts}",
   "apps/web/src/state/banneret*.ts",
+  "apps/mobile/src/banneret/**",
 ];

@@ -463,7 +463,8 @@ link directly. When no link records that environment, it fails and lists the liv
 "not recorded"): a link paired before links recorded their environment is granted only with `--link`, never by
 its name, and its environment is never recorded later. `revoke` takes the
 same flags, and `list` shows each grant's thread, link id, link name and environment, then the live links.
-Settings → Environments → Cross-workspace access shows the same with Revoke; the list and revoke calls need access
+Settings → Environments → Cross-workspace access (on mobile, the environment's settings screen) shows the same
+with Revoke; the list and revoke calls need access
 read and write, revoke also needs a person's session at a device (a session the CLI issued is refused), and nothing
 in the app or MCP grants. Grants made before grants named links do not carry over; grant again with the commands
 above. A new link session (linking again) needs a new grant.
