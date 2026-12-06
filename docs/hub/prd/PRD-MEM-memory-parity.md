@@ -134,10 +134,24 @@ Memory models
   a **Same provider only** option. When it is on, only entries of the thread's own provider are used. When it is
   off, every entry in the list may be used, so adding a provider to the list is the person's permission for it.
 - S18. The list replaces two settings. The per-orchestrator text generator for reminders and the rule that the
-  chat's own provider writes its summary are removed, with no old behaviour kept. The machine memory switch still gates all of
-  this work (R6).
+  chat's own provider writes its summary are removed, with no old behaviour kept. The machine memory switch still gates all
+  of this work (R6).
 - S19. When no entry can answer, the memory work is skipped and a memory warning says so. The main agent's model
   is never the fallback.
+
+The notes list
+
+- S20. The notes list groups notes by layer: This chat, Project (with the project's name), Workspace (with the
+  workspace's name) and Personal. Each group shows its count.
+- S21. Each row shows a layer badge with an icon, where the note came from and its trust. The source reads
+  like "from chat X · date", "you said it 3×", "imported from CLAUDE.md", "proposed by <orchestrator>" or "added
+  by you". The trust is one of the existing states (proposed, confirmed, trusted, pinned, disputed, stale,
+  archived).
+- S22. The detail view adds a source link that opens the message the note came from, where the note applies, when
+  it was last used and how many times it was used. Last used and use count describe the note, not the person.
+  Nothing about when or how the person works is stored.
+- S23. A proposal shows its target layer with a **Change** link. Change offers only the layers ticked for the
+  thread (S5) and the company allows (S6).
 
 ### Acceptance criteria
 
@@ -167,6 +181,14 @@ Memory models
     request goes to the main agent's model.
 17. After the change there is no per-orchestrator text generator choice and no rule that the chat's own provider
     writes the summary.
+18. The notes list shows four groups with counts that match the notes. A Project group is named for its project
+    and a Workspace group for its workspace.
+19. A note from a repeated correction reads "you said it 3×", an imported one "imported from CLAUDE.md", and one
+    the person typed "added by you". Each row has a layer badge and its trust.
+20. Opening a note shows its source link, where it applies, last used and use count. Following the link opens the
+    source message. The store holds no field about when or how long the person worked.
+21. A pending proposal shows its target layer. **Change** lists only the layers the thread ticks and the company
+    allows, and picking one moves the proposal there before it is confirmed.
 
 ### Mechanism vs default
 
@@ -191,6 +213,7 @@ Each recommendation is an agent decision.
 | What happens to the confirmed `user` and `feedback` notes already in a workspace store?   | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
 | Is the Personal box labelled "Personal" when the Solo workspace is also "Personal"?         | Yes, as approved. The documents say "Personal box" and "Personal workspace" to keep them apart.             |
 | Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
+| What does the source link do when the message is no longer on this machine?              | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace. |
 | Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
 
 ## Folds into
