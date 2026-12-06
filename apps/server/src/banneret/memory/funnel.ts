@@ -17,6 +17,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { threadWorkspace } from "../plugins/workspace.ts";
 import { memoryAccess, unavailable } from "./access.ts";
+import { safeMemoryPayload } from "./files.ts";
 import type { agentAccess } from "./agentAccess.ts";
 import type { Candidate, ChainStep, NoteStore, Proposal } from "./store.ts";
 
@@ -98,11 +99,15 @@ const originOf = (chain: readonly ChainStep[]) => ({
   title: chain[0]!.title,
 });
 
-type RepeatJudge = (
-  thread: ThreadId,
-  text: string,
-  existing: ReadonlyArray<string>,
-) => Effect.Effect<ReadonlyMap<string, boolean> | undefined>;
+interface RepeatJudge {
+  /** The provider driver the chat runs on, resolved by the server; undefined when it is not known. */
+  readonly driverOf: (thread: ThreadId) => Effect.Effect<string | undefined>;
+  readonly judge: (
+    thread: ThreadId,
+    text: string,
+    existing: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyMap<string, boolean> | undefined>;
+}
 let repeatJudge: RepeatJudge | undefined;
 /** Installed by the memory watcher; the funnel itself needs no provider. */
 export const installRepeatJudge = (judge: RepeatJudge) =>
@@ -115,6 +120,34 @@ export const installRepeatJudge = (judge: RepeatJudge) =>
         if (repeatJudge === judge) repeatJudge = undefined;
       }),
   );
+
+/**
+ * A memory model's verdict on which existing wording is the same rule, or undefined when none is asked. Nothing
+ * reaches a model unless it passed the secret scan, and only wording the proposing chat may see is sent.
+ */
+const judgeRepeats = Effect.fn("BanneretMemory.judgeRepeats")(
+  function* (raw: Raw, route: Extract<Route, { kind: "candidate" }>, body: Body) {
+    const judge = repeatJudge;
+    if (!judge) return undefined;
+    const scan = yield* raw.secretScan;
+    if (!safeMemoryPayload(body.text, scan)) return undefined;
+    const thread = ThreadId.make(route.step.threadId);
+    const driver = yield* judge.driverOf(thread);
+    const existing = yield* raw.open((store) =>
+      store.comparableTexts(route.holderKey, {
+        scope: body.scope,
+        projectId: route.projectId,
+        driver,
+      }),
+    );
+    return yield* judge.judge(
+      thread,
+      body.text,
+      existing.filter((text) => safeMemoryPayload(text, scan)),
+    );
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 /** Writes a proposal into the store of its layer and puts it in the review queue. */
 export const materialize = <A>(
@@ -175,16 +208,7 @@ export const propose = Effect.fn("BanneretMemory.funnelPropose")(function* (
     return { status: "queued" as const, key: body.key };
   }
   // A memory model finds the repeats when one can answer; otherwise the word-overlap check does (S15).
-  const verdicts = repeatJudge
-    ? yield* raw
-        .open((store) => store.comparableTexts(route.holderKey))
-        .pipe(
-          Effect.flatMap((existing) =>
-            repeatJudge!(ThreadId.make(route.step.threadId), body.text, existing),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-    : undefined;
+  const verdicts = yield* judgeRepeats(raw, route, body);
   const raised = yield* raw.open((store) =>
     store.raiseCandidate({
       holder: route.holderKey,
@@ -213,6 +237,7 @@ export interface Triage {
 
 const shown = (c: Candidate) => ({
   key: c.key,
+  ...(c.reason ? { note: c.reason } : {}),
   text: c.text,
   kind: c.kind,
   box: c.scope,

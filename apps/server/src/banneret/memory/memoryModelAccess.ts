@@ -16,6 +16,12 @@ import {
   type MemoryModelAccess,
 } from "./memoryModels.ts";
 
+/**
+ * Drivers whose models run on this machine, so no chat text leaves it. A fixed list in the server: a client's word
+ * that an entry is local is never taken, and a driver not named here counts as remote.
+ */
+const localDrivers: ReadonlySet<string> = new Set(["ollama"]);
+
 export const setupMemoryModels = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry;
   const gate = yield* ProviderInstallationGate;
@@ -25,17 +31,27 @@ export const setupMemoryModels = Effect.gen(function* () {
     function* (entry: MemoryModelInput): Effect.fn.Return<EntryInfo> {
       const instance = yield* registry.getInstance(entry.instanceId);
       if (!instance)
-        return { driver: undefined, unavailable: "That provider is no longer set up." };
+        return {
+          driver: undefined,
+          local: false,
+          unavailable: "That provider is no longer set up.",
+        };
       const provider = yield* instance.snapshot.getSnapshot;
       if (!instance.textGeneration.runStructured || !mayCaptureWithProvider(provider))
         return {
           driver: provider.driver,
+          local: localDrivers.has(provider.driver),
           unavailable: "That provider is off, signed out or cannot write text now.",
         };
-      return { driver: provider.driver, unavailable: null };
+      return {
+        driver: provider.driver,
+        local: localDrivers.has(provider.driver),
+        unavailable: null,
+      };
     },
     Effect.orElseSucceed((): EntryInfo => ({
       driver: undefined,
+      local: false,
       unavailable: "That provider could not be reached.",
     })),
   );
@@ -73,10 +89,12 @@ export const setupMemoryModels = Effect.gen(function* () {
   }, Effect.mapError(refused));
   yield* installMemoryModelAccess({ info, own, ask });
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof judgeSameRules>>>();
-  yield* installRepeatJudge((thread, text, existing) =>
-    judgeSameRules(thread, text, existing).pipe(
-      Effect.provideContext(context),
-      Effect.orElseSucceed(() => undefined),
-    ),
-  );
+  yield* installRepeatJudge({
+    driverOf: (thread) => Effect.map(own(thread), (found) => found?.driver),
+    judge: (thread, text, existing) =>
+      judgeSameRules(thread, text, existing).pipe(
+        Effect.provideContext(context),
+        Effect.orElseSucceed(() => undefined),
+      ),
+  });
 });

@@ -630,7 +630,7 @@ function notes(
       }
       // A rule the person already has, or already has waiting, needs no one's time.
       const known = db
-        .prepare(`select key,kind,text,projectId,${layer} as scope from notes`)
+        .prepare(`select key,kind,text,projectId,confirmedAt,${layer} as scope from notes`)
         .all()
         .find(
           (n) =>
@@ -640,7 +640,13 @@ function notes(
               projectId: n.projectId as string | null,
             }) && sameAs(String(n.text)),
         );
-      if (known) {
+      // A memory model's say-so is a guess, so a confirmed note is never taken as the answer: the proposal
+      // goes on to the orchestrator marked with the note, who drops it with a reason or forwards it.
+      const judgedDuplicate =
+        known !== undefined &&
+        known.confirmedAt != null &&
+        input.verdicts?.get(String(known.text)) === true;
+      if (known && !judgedDuplicate) {
         if (db.prepare("select 1 from funnel where key=?").get(String(known.key)))
           this.joinQueued(String(known.key), chain, 1);
         return { key: String(known.key), seen: 1, known: true };
@@ -652,7 +658,7 @@ function notes(
       )
         throw new Error("That key is already in use. Choose another.");
       db.prepare(
-        "insert into candidates(key,holder,state,payload,chain,origin,createdAt) values(?,?,?,?,?,?,?)",
+        "insert into candidates(key,holder,state,payload,chain,origin,createdAt,reason) values(?,?,?,?,?,?,?,?)",
       ).run(
         proposal.key,
         holder,
@@ -661,16 +667,51 @@ function notes(
         JSON.stringify(chain),
         chain[0]!.threadId,
         now,
+        judgedDuplicate ? `Likely the same as ${String(known.key)}.` : "",
       );
       return { key: proposal.key, seen: 1 };
     },
-    /** The wording a new proposal is compared with: what the holder holds and every note. */
-    comparableTexts(holder: string) {
+    /**
+     * The wording a model may be asked about for a proposal: only what the proposing chat may see. That is the
+     * workspace layer, the proposal's own project, and Personal candidates only for a Personal proposal;
+     * wording restricted to another provider than the chat's is left out before anything is ranked.
+     */
+    comparableTexts(
+      holder: string,
+      destination: {
+        scope: Proposal["scope"];
+        projectId: string | undefined;
+        driver: string | undefined;
+      },
+    ) {
+      const mayRead = (row: {
+        scope: string;
+        projectId?: string | null | undefined;
+        providers?: readonly string[] | undefined;
+      }) =>
+        (row.scope === "workspace" ||
+          (row.scope === "project" &&
+            destination.projectId !== undefined &&
+            (row.projectId ?? undefined) === destination.projectId) ||
+          (row.scope === "personal" && destination.scope === "personal")) &&
+        (!row.providers ||
+          (destination.driver !== undefined && row.providers.includes(destination.driver)));
       return [
-        ...this.heldCandidates(holder).map((c) => c.text),
+        ...this.heldCandidates(holder)
+          .filter(mayRead)
+          .map((c) => c.text),
         ...db
-          .prepare("select text from notes")
-          .all()
+          .prepare(
+            `select key,text,projectId,${layer} as scope from notes where ${visible} and $now is not null`,
+          )
+          .all(params)
+          .filter((n) =>
+            mayRead({
+              scope: String(n.scope),
+              projectId: n.projectId as string | null,
+              providers: scopeFor(String(n.key)).providers,
+            }),
+          )
           .map((n) => String(n.text)),
       ];
     },

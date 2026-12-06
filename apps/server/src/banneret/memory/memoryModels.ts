@@ -1,6 +1,7 @@
 // Banneret Hub: the ordered list of memory models (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19).
 // Memory work (repeat finding, summaries, reminders) runs on the first entry that can answer; the chat's
-// own model never stands in. The list and the last fallback live in `<state>/banneret/memory-models.json`.
+// own model never stands in. The person's list is `<state>/banneret/memory-models.json`; what work found out
+// (active entry, last fallback, warning) is `memory-models-status.json`, so work never writes the list.
 import {
   ProviderInstanceId,
   type MemoryModelEntry,
@@ -14,17 +15,18 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
 
-const MemoryModelInputSchema = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  model: Schema.String,
-  local: Schema.Boolean,
-});
-const Stored = Schema.fromJsonString(
+const StoredEntry = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
+/** The person's list: written only when the person sets it. */
+const StoredList = Schema.fromJsonString(
+  Schema.Struct({ entries: Schema.Array(StoredEntry), sameProviderOnly: Schema.Boolean }),
+);
+type List = typeof StoredList.Type;
+/** What memory work found out about the list. Kept apart so work in flight can never write the list back. */
+const StoredStatus = Schema.fromJsonString(
   Schema.Struct({
-    entries: Schema.Array(MemoryModelInputSchema),
-    sameProviderOnly: Schema.Boolean,
     active: Schema.NullOr(Schema.String),
     lastFallback: Schema.NullOr(
       Schema.Struct({
@@ -37,16 +39,11 @@ const Stored = Schema.fromJsonString(
     warning: Schema.NullOr(Schema.Struct({ at: Schema.String, text: Schema.String })),
   }),
 );
-type StoredList = typeof Stored.Type;
+type Status = typeof StoredStatus.Type;
 
-/** Before the person sets a list, nothing runs: the person's permission for a provider is adding it. */
-const emptyList: StoredList = {
-  entries: [],
-  sameProviderOnly: true,
-  active: null,
-  lastFallback: null,
-  warning: null,
-};
+/** Before the person sets a list, nothing runs: adding a provider to the list is their permission for it. */
+const emptyList: List = { entries: [], sameProviderOnly: true };
+const emptyStatus: Status = { active: null, lastFallback: null, warning: null };
 
 export const entryId = (entry: Pick<MemoryModelInput, "instanceId" | "model">) =>
   `${entry.instanceId}:${entry.model}`;
@@ -55,6 +52,8 @@ export const entryId = (entry: Pick<MemoryModelInput, "instanceId" | "model">) =
 export interface EntryInfo {
   /** The provider's driver, for "Same provider only". Unknown when the instance is gone. */
   readonly driver: string | undefined;
+  /** Runs on this machine, decided by the server from the driver. */
+  readonly local: boolean;
   /** Null when the entry can answer; otherwise the plain reason it cannot. */
   readonly unavailable: string | null;
 }
@@ -87,71 +86,93 @@ export const installMemoryModelAccess = (value: MemoryModelAccess) =>
 
 const notRunning: EntryInfo = {
   driver: undefined,
+  local: false,
   unavailable: "Memory is not running on this machine.",
 };
 
-export type Placement = Pick<MemoryModelEntry, "id" | "status" | "reason">;
+export type Placement = Pick<MemoryModelEntry, "id" | "status" | "reason" | "local">;
 
 /**
  * Places each entry, top to bottom. The first entry that can answer is active, later ones that could are
- * on standby. With "Same provider only" on, an entry of another provider is skipped unless it runs on
- * this machine, so no chat text leaves it.
+ * on standby. With "Same provider only" on, an entry that does not run on this machine is skipped unless it
+ * is the chat's own provider, and when the chat's provider is not known only local entries are used. A
+ * `view` that is not for one chat does no work, so it skips nothing.
  */
 export function placeEntries(input: {
   readonly entries: ReadonlyArray<MemoryModelInput>;
   readonly sameProviderOnly: boolean;
-  /** The driver of the chat the work is for; unknown when the view is not for one chat. */
+  /** The driver of the chat the work is for; undefined when the server could not resolve it. */
   readonly ownDriver: string | undefined;
+  readonly mode: "work" | "view";
   readonly infoOf: ReadonlyArray<EntryInfo>;
 }): ReadonlyArray<Placement> {
   let active = false;
   return input.entries.map((entry, i) => {
     const info = input.infoOf[i]!;
     const id = entryId(entry);
+    const local = info.local;
     if (info.unavailable !== null)
-      return { id, status: "unavailable" as const, reason: info.unavailable };
-    if (
-      input.sameProviderOnly &&
-      input.ownDriver !== undefined &&
-      !entry.local &&
-      info.driver !== input.ownDriver
-    )
+      return { id, local, status: "unavailable" as const, reason: info.unavailable };
+    const foreign =
+      input.ownDriver === undefined ? input.mode === "work" : info.driver !== input.ownDriver;
+    if (input.sameProviderOnly && !local && foreign)
       return {
         id,
+        local,
         status: "skipped" as const,
-        reason: "Another provider than this chat's, and Same provider only is on.",
+        reason:
+          input.ownDriver === undefined
+            ? "This chat's provider is not known, and Same provider only is on."
+            : "Another provider than this chat's, and Same provider only is on.",
       };
-    if (active) return { id, status: "standby" as const, reason: null };
+    if (active) return { id, local, status: "standby" as const, reason: null };
     active = true;
-    return { id, status: "active" as const, reason: null };
+    return { id, local, status: "active" as const, reason: null };
   });
 }
-
-const encodeStored = Schema.encodeEffect(Stored);
 
 const failed = (e: { message: string }) =>
   new TaskLeaseError({ reason: "failed", detail: e.message });
 
-const file = Effect.gen(function* () {
-  return `${(yield* ServerConfig).stateDir}/banneret/memory-models.json`;
+const encodeList = Schema.encodeEffect(StoredList);
+const encodeStatus = Schema.encodeEffect(StoredStatus);
+
+const files = Effect.gen(function* () {
+  const dir = `${(yield* ServerConfig).stateDir}/banneret`;
+  return { dir, list: `${dir}/memory-models.json`, status: `${dir}/memory-models-status.json` };
 });
 
-const read = Effect.gen(function* () {
+const decodeList = Schema.decodeUnknownEffect(StoredList);
+const decodeStatus = Schema.decodeUnknownEffect(StoredStatus);
+
+const readList = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(yield* file).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Stored)),
+  return yield* fs.readFileString((yield* files).list).pipe(
+    Effect.flatMap(decodeList),
     Effect.catchCause(() => Effect.succeed(emptyList)),
   );
 });
-
-const write = Effect.fn("BanneretMemory.models.write")(function* (value: StoredList) {
+const readStatus = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const target = yield* file;
-  yield* fs.makeDirectory(`${(yield* ServerConfig).stateDir}/banneret`, { recursive: true });
-  // One file replaced whole, so a read never sees half a list.
-  yield* fs.writeFileString(`${target}.tmp`, yield* encodeStored(value));
+  return yield* fs.readFileString((yield* files).status).pipe(
+    Effect.flatMap(decodeStatus),
+    Effect.catchCause(() => Effect.succeed(emptyStatus)),
+  );
+});
+
+/** One file replaced whole, so a read never sees half of it. */
+const writeFile = Effect.fn("BanneretMemory.models.write")(function* (
+  target: string,
+  text: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory((yield* files).dir, { recursive: true });
+  yield* fs.writeFileString(`${target}.tmp`, text);
   yield* fs.rename(`${target}.tmp`, target);
 });
+
+/** The person's change and work's status write never interleave, so a stale write is seen as stale. */
+const writes = Semaphore.makeUnsafe(1);
 
 const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
   DateTime.formatIso(DateTime.makeUnsafe(ms)),
@@ -159,8 +180,9 @@ const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
 
 /** Looks every entry up and places them for the chat's own driver. */
 const place = Effect.fn("BanneretMemory.models.place")(function* (
-  list: StoredList,
+  list: List,
   ownDriver: string | undefined,
+  mode: "work" | "view",
 ) {
   const entries = list.entries as ReadonlyArray<MemoryModelInput>;
   const infoOf = yield* Effect.forEach(entries, (entry) =>
@@ -168,11 +190,11 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
   );
   return {
     entries,
-    infoOf,
     placed: placeEntries({
       entries,
       sameProviderOnly: list.sameProviderOnly,
       ownDriver,
+      mode,
       infoOf,
     }),
   };
@@ -181,15 +203,16 @@ const place = Effect.fn("BanneretMemory.models.place")(function* (
 export const memoryModelsView = Effect.fn("BanneretMemory.models.view")(function* (
   thread: ThreadId | undefined,
 ) {
-  const list = yield* read;
+  const list = yield* readList;
+  const status = yield* readStatus;
   const own = thread && access ? yield* access.own(thread) : undefined;
-  const { entries, placed } = yield* place(list, own?.driver);
+  const { entries, placed } = yield* place(list, own?.driver, thread ? "work" : "view");
   return {
     entries: entries.map((entry, i) => ({ ...entry, ...placed[i]! })),
     sameProviderOnly: list.sameProviderOnly,
     active: placed.find((p) => p.status === "active")?.id ?? null,
-    lastFallback: list.lastFallback,
-    warning: list.warning,
+    lastFallback: status.lastFallback,
+    warning: status.warning,
   } satisfies MemoryModelsView;
 }, Effect.mapError(failed));
 
@@ -198,27 +221,37 @@ export const setMemoryModels = Effect.fn("BanneretMemory.models.set")(function* 
   readonly sameProviderOnly: boolean;
 }) {
   const seen = new Set<string>();
-  const entries = input.entries.filter((entry) => {
-    const id = entryId(entry);
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-  const before = yield* read;
-  // The warning and the fallback belong to the old list; the next piece of memory work writes them again.
-  yield* write({
-    entries,
-    sameProviderOnly: input.sameProviderOnly,
-    active: before.active !== null && seen.has(before.active) ? before.active : null,
-    lastFallback: null,
-    warning: null,
-  });
+  const entries = input.entries
+    .filter((entry) => {
+      const id = entryId(entry);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .map(({ instanceId, model }) => ({ instanceId, model }));
+  yield* writes.withPermits(1)(
+    Effect.gen(function* () {
+      const paths = yield* files;
+      yield* writeFile(
+        paths.list,
+        yield* encodeList({ entries, sameProviderOnly: input.sameProviderOnly }),
+      );
+      // The warning and the fallback belong to the old list; the next piece of memory work writes them again.
+      yield* writeFile(paths.status, yield* encodeStatus(emptyStatus));
+    }),
+  );
 });
+
+const sameList = (a: List, b: List) =>
+  a.sameProviderOnly === b.sameProviderOnly &&
+  a.entries.length === b.entries.length &&
+  a.entries.every((e, i) => entryId(e) === entryId(b.entries[i]!));
 
 /**
  * Runs `use` on the first entry that can answer for the chat, moving down the list when one fails. Records
  * the fallback, or the warning when no entry can answer; the chat's own model is never used. Returns
- * undefined when memory work has to be skipped.
+ * undefined when memory work has to be skipped, including when the entry that answered was taken out of the
+ * list meanwhile.
  */
 export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function* <A>(
   thread: ThreadId | undefined,
@@ -227,9 +260,9 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
     entry: MemoryModelInput,
   ) => Effect.Effect<A, TaskLeaseError | Schema.SchemaError>,
 ) {
-  const list = yield* read;
+  const list = yield* readList;
   const own = thread && access ? yield* access.own(thread) : undefined;
-  const { entries, placed } = yield* place(list, own?.driver);
+  const { entries, placed } = yield* place(list, own?.driver, "work");
   let result: { readonly value: A; readonly entry: MemoryModelInput } | undefined;
   const failures = new Map<string, string>();
   for (const [i, entry] of entries.entries()) {
@@ -243,50 +276,64 @@ export const withMemoryModel = Effect.fn("BanneretMemory.models.with")(function*
     }
     failures.set(placement.id, "It did not answer.");
   }
-  yield* record(list, entries, placed, failures, result?.entry).pipe(Effect.ignoreCause);
-  return result?.value;
+  const kept = yield* record(list, entries, placed, failures, result?.entry).pipe(
+    Effect.orElseSucceed(() => false),
+  );
+  // An answer from an entry the person removed while it was working is not used.
+  return kept ? result?.value : undefined;
 });
 
+/** Writes what work found out, and only the status: never the list. Returns whether the list was unchanged. */
 const record = Effect.fn("BanneretMemory.models.record")(function* (
-  list: StoredList,
+  list: List,
   entries: ReadonlyArray<MemoryModelInput>,
   placed: ReadonlyArray<Placement>,
   failures: ReadonlyMap<string, string>,
   used: MemoryModelInput | undefined,
 ) {
-  const now = yield* nowIso;
-  const activeId = used ? entryId(used) : null;
-  const previous = list.active;
-  let lastFallback = list.lastFallback;
-  if (previous !== null && previous !== activeId) {
-    const index = entries.findIndex((entry) => entryId(entry) === previous);
-    const was = index < 0 ? undefined : placed[index];
-    // A chat of another provider moving past a skipped entry is not a fallback; the entry itself failing is.
-    const reason =
-      index < 0
-        ? "It is no longer in the list."
-        : (failures.get(previous) ??
-          (was?.status === "unavailable" ? was.reason : null) ??
-          (activeId !== null && entries.findIndex((e) => entryId(e) === activeId) < index
-            ? "An entry above it can answer again."
-            : null));
-    if (reason !== null && reason !== undefined)
-      lastFallback = { at: now, from: previous, to: activeId, reason };
-  }
-  const warning =
-    activeId === null && entries.length > 0
-      ? {
-          at: list.warning?.at ?? now,
-          text: "No memory model can answer, so memory work is skipped. The chat's own model is not used instead.",
-        }
-      : null;
-  if (
-    activeId === list.active &&
-    lastFallback === list.lastFallback &&
-    warning?.text === list.warning?.text
-  )
-    return;
-  yield* write({ ...list, active: activeId, lastFallback, warning });
+  return yield* writes.withPermits(1)(
+    Effect.gen(function* () {
+      // The person may have changed the list while the work ran: then this finding is about a list that is gone.
+      if (!sameList(list, yield* readList)) return false;
+      const status = yield* readStatus;
+      const now = yield* nowIso;
+      const activeId = used ? entryId(used) : null;
+      const previous = status.active;
+      let lastFallback = status.lastFallback;
+      if (previous !== null && previous !== activeId) {
+        const index = entries.findIndex((entry) => entryId(entry) === previous);
+        const was = index < 0 ? undefined : placed[index];
+        // A chat of another provider moving past a skipped entry is not a fallback; the entry itself failing is.
+        const reason =
+          index < 0
+            ? "It is no longer in the list."
+            : (failures.get(previous) ??
+              (was?.status === "unavailable" ? was.reason : null) ??
+              (activeId !== null && entries.findIndex((e) => entryId(e) === activeId) < index
+                ? "An entry above it can answer again."
+                : null));
+        if (reason !== null && reason !== undefined)
+          lastFallback = { at: now, from: previous, to: activeId, reason };
+      }
+      const warning =
+        activeId === null && entries.length > 0
+          ? {
+              at: status.warning?.at ?? now,
+              text: "No memory model can answer, so memory work is skipped. The chat's own model is not used instead.",
+            }
+          : null;
+      if (
+        activeId !== status.active ||
+        lastFallback !== status.lastFallback ||
+        warning?.text !== status.warning?.text
+      )
+        yield* writeFile(
+          (yield* files).status,
+          yield* encodeStatus({ active: activeId, lastFallback, warning }),
+        );
+      return true;
+    }),
+  );
 });
 
 const encodeData = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));

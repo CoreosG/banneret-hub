@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { hubServes } from "./access.ts";
 import { agentAccess, readsNotes } from "./agentAccess.ts";
 import { chatMemory, chatMemoryHeader } from "./chatMemory.ts";
 import { chatMemoryDir } from "./chatSummary.ts";
@@ -80,6 +81,7 @@ export function budgetView(input: {
   );
   const percent = input.window ? Math.round((tokens / input.window) * 1000) / 10 : null;
   return {
+    measured: true,
     tokens,
     window: input.window,
     percent,
@@ -126,40 +128,70 @@ export const limitsInForce = Effect.gen(function* () {
   return effectiveLimits(yield* readPersonLimits, yield* MemoryBudgetCeiling);
 });
 
-/**
- * What memory adds to the chat's next turn: the index with the standing rules, the chat summary when This
- * chat is ticked, and the path-scoped notes already delivered. Null for a chat memory does not serve.
- */
-export const measureBudget = Effect.fn("BanneretMemory.budget.measure")(function* (
+/** The view when the cost could not be worked out: never under the limit, so only the index is sent. */
+export const unmeasuredBudget: MemoryBudgetView = {
+  measured: false,
+  tokens: 0,
+  window: null,
+  percent: null,
+  state: "indexOnly",
+  parts: { rules: 0, index: 0, summary: 0, paths: 0 },
+};
+
+type Access = Effect.Success<ReturnType<typeof agentAccess>>;
+
+/** Bytes of path-scoped notes already delivered to the thread, from each ticked layer and from none that is off. */
+export const pathBytesAcross = Effect.fn("BanneretMemory.budget.paths")(function* (
+  access: Pick<Access, "notes" | "personal" | "open" | "openPersonal">,
   thread: ThreadId,
 ) {
-  const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-  const threads = yield* ThreadManagementService;
-  const access = yield* agentAccess(thread, environment);
-  const records = yield* threads.getThreadRecords(thread, ["providerThreads"]);
-  const instance = records.thread.providerInstanceId;
-  const provider = records.providerThreads.find((p) => p.providerInstanceId === instance);
-  const driver = provider?.driver;
-  const bytes = { rules: 0, index: 0, summary: 0, paths: 0 };
-  if (readsNotes(access.boxes)) {
-    const { parts } = yield* layeredIndex(access, { thread, driver }, "watcher");
-    Object.assign(bytes, splitIndexBytes(parts));
-    bytes.paths = yield* access.open((store) => store.pathDeliveredBytes(thread), "watcher");
-  }
-  if (access.boxes.includes("chat")) {
-    const text = chatMemory(yield* chatMemoryDir).read(thread)?.text;
-    if (text) bytes.summary = Buffer.byteLength(chatMemoryHeader + "\n" + text);
-  }
-  return budgetView({
-    bytes,
-    window: provider?.contextUsage?.maxTokens ?? null,
-    limits: yield* limitsInForce,
-  });
+  const read = (store: { pathDeliveredBytes: (thread: string) => number }) =>
+    store.pathDeliveredBytes(thread);
+  const shared = access.notes ? yield* access.open(read, "watcher") : 0;
+  const own = access.personal ? yield* access.openPersonal(read, "watcher") : 0;
+  return shared + own;
 });
+
+/**
+ * What memory adds to the chat's next turn: the index with the standing rules, the chat summary when This
+ * chat is ticked, and the path-scoped notes already delivered. A layer that is off adds nothing and is not
+ * read; a chat memory does not serve measures as nothing.
+ */
+const measure = Effect.fn("BanneretMemory.budget.measure")(function* (thread: ThreadId) {
+  const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const bytes = { rules: 0, index: 0, summary: 0, paths: 0 };
+  let window: number | null = null;
+  if (yield* hubServes(thread, environment, "memory")) {
+    const threads = yield* ThreadManagementService;
+    const access = yield* agentAccess(thread, environment);
+    const records = yield* threads.getThreadRecords(thread, ["providerThreads"]);
+    const provider = records.providerThreads.find(
+      (p) => p.providerInstanceId === records.thread.providerInstanceId,
+    );
+    window = provider?.contextUsage?.maxTokens ?? null;
+    if (readsNotes(access.boxes)) {
+      const { parts } = yield* layeredIndex(
+        access,
+        { thread, driver: provider?.driver },
+        "watcher",
+      );
+      Object.assign(bytes, splitIndexBytes(parts));
+      bytes.paths = yield* pathBytesAcross(access, thread);
+    }
+    if (access.boxes.includes("chat")) {
+      const text = chatMemory(yield* chatMemoryDir).read(thread)?.text;
+      if (text) bytes.summary = Buffer.byteLength(chatMemoryHeader + "\n" + text);
+    }
+  }
+  return budgetView({ bytes, window, limits: yield* limitsInForce });
+});
+
+/** Measures the chat's budget; when that fails the answer is the unmeasured view, never "under the limit". */
+export const closedOnFailure = <E, R>(measured: Effect.Effect<MemoryBudgetView, E, R>) =>
+  measured.pipe(Effect.catchCause(() => Effect.succeed(unmeasuredBudget)));
+
+export const measureBudget = (thread: ThreadId) => closedOnFailure(measure(thread));
 
 /** Whether the chat is past its index-only limit, where the summary and path-scoped notes stop. */
 export const pastIndexOnlyLimit = (thread: ThreadId) =>
-  measureBudget(thread).pipe(
-    Effect.map((view) => view.state === "indexOnly"),
-    Effect.orElseSucceed(() => false),
-  );
+  Effect.map(measureBudget(thread), (view) => view.state === "indexOnly");

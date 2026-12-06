@@ -60,6 +60,41 @@ export function roundupDue(input: {
   return input.mode === "onOpen" ? input.opening : input.shownOn !== input.today;
 }
 
+/** What the roundup needs to know of a waiting note to place it in a workspace. */
+interface Waiting {
+  readonly scope: string;
+  readonly origin?: { readonly threadId: ThreadId } | undefined;
+}
+
+/**
+ * Keeps the notes that belong to this workspace. A note from a chat is judged by the workspace of that chat, and
+ * one whose chat cannot be placed is left out. A note with no origin belongs to the store it was read from, which
+ * holds only this workspace's notes, except Personal, whose store spans every workspace.
+ */
+export const inWorkspace = Effect.fn("BanneretMemory.roundup.inWorkspace")(function* <
+  N extends Waiting,
+  E,
+  R,
+>(
+  notes: ReadonlyArray<N>,
+  home: string,
+  storeIdOf: (thread: ThreadId) => Effect.Effect<string | undefined, E, R>,
+) {
+  const stores = new Map<ThreadId, string | undefined>();
+  const kept: N[] = [];
+  for (const note of notes) {
+    if (!note.origin) {
+      if (note.scope !== "personal") kept.push(note);
+      continue;
+    }
+    const thread = note.origin.threadId;
+    if (!stores.has(thread))
+      stores.set(thread, yield* storeIdOf(thread).pipe(Effect.orElseSucceed(() => undefined)));
+    if (stores.get(thread) === home) kept.push(note);
+  }
+  return kept;
+});
+
 export const readRoundup = Effect.fn("BanneretMemory.roundup.read")(function* (input: {
   readonly threadId: ThreadId;
   readonly opening: boolean;
@@ -71,7 +106,11 @@ export const readRoundup = Effect.fn("BanneretMemory.roundup.read")(function* (i
   const waiting = access.main
     ? yield* leaseHandlers["memory.list"]({ threadId: input.threadId, pendingOnly: true })
     : [];
-  const proposals = waiting.filter((note) => note.trust === "proposed");
+  const proposals = yield* inWorkspace(
+    waiting.filter((note) => note.trust === "proposed"),
+    access.storeId,
+    (thread) => Effect.map(memoryAccess(thread, environment), (origin) => origin.storeId),
+  );
   const due = roundupDue({
     mode: stored.mode,
     count: proposals.length,

@@ -305,7 +305,11 @@ one review queue at the main orchestrator.
   it was seen and the reason. The same rule raised twice, from two chats, is one item seen twice, found with the
   rule matcher `sameRule`. When a memory model can answer, its verdict on which existing wording says the same
   thing replaces `sameRule` for a raised candidate; with no model that can answer, `sameRule` is the only matcher.
-  The repeated-corrections count (S29) always uses `sameRule`, so it stays the same on every machine.
+  The repeated-corrections count (S29) always uses `sameRule`, so it stays the same on every machine. A model is
+  asked only after the secret scan passed the proposal, and sees only wording the proposing chat may see: the
+  workspace layer, its own project, Personal candidates for a Personal proposal, and notes for its own provider.
+  A model's match with a confirmed note is a guess: the proposal still goes to the orchestrator, marked "Likely
+  the same as <note>", and dropping it needs a reason like any drop, so it stays in Dropped and can be restored.
 - Candidates and the queue live in stores on the person's machine. The relay copy and the Git copy read only
   confirmed notes, so neither carries a candidate or a queued proposal.
 - Only a person's session confirms, edits, dismisses or restores: `memory.review`, `memory.confirmProposals` and
@@ -508,20 +512,26 @@ open to a signed-in client; every change checks the server-verified person sessi
   rules, the index, the chat summary and the path-scoped notes already delivered, in tokens (one token is
   counted as four bytes), against the chat's context window from the provider. With no window the view shows
   tokens only and judges nothing. At 5% the state is `warn`; at 10% it is `indexOnly`, and then the chat
-  summary and path-scoped notes are not delivered, so only the index is sent. The person's limits are kept in
+  summary and path-scoped notes are not delivered, so only the index is sent. A layer that is off is skipped,
+  Personal path bytes count in a mixed read, and a cost that cannot be worked out reads as `indexOnly` with
+  `measured: false`, never as under the limit. The person's limits are kept in
   `<stateDir>/banneret/memory-budget.json`; a company ceiling, when one exists, holds each limit down and never up.
   No relay sends a ceiling yet, so it is empty.
 - **Memory models** (`server.banneretMemoryModels`, S14-S19). The ordered list and "Same provider only" are kept
   in `<stateDir>/banneret/memory-models.json`. Each entry reads `active` (the first that can answer), `standby`,
-  `unavailable` (with the reason) or `skipped` (another provider's entry while "Same provider only" is on; an
-  entry marked as running on this machine is never skipped). The list also keeps when and why it last moved to
-  another entry, and a warning while no entry can answer. Today the list does one job: it finds repeats when
+  `unavailable` (with the reason) or `skipped` (an entry that does not run on this machine while "Same provider
+  only" is on and it is not the chat's own provider). The server resolves the chat's provider and decides what
+  runs on this machine from the driver, never from the client; with the chat's provider unknown only local
+  entries are used, and with none the work is skipped. What work found out (active entry, when and why
+  it last moved, and a warning while no entry can answer) is kept apart from the person's list in
+  `memory-models-status.json`, so work in flight never writes the list back. Today the list does one job: it finds repeats when
   candidates are raised (S15). The chat's own model is never used as a fallback (S19). Summaries and reminders
   still use the provider they use now; moving them onto the list, and removing the two settings it replaces
   (S18), is not built.
 - **Roundup** (`server.banneretMemoryRoundup`, S27). Off, daily or on opening the main chat, kept in
   `<stateDir>/banneret/memory-roundup.json`. The count of what waits in To review is read quietly and never
-  pushed; the items come back only while the roundup is due, and only in the main orchestrator's chat. It adds to
+  pushed; the items come back only while the roundup is due, only in the main orchestrator's chat, and only for
+  notes whose origin chat is in this workspace. It adds to
   no badge. A daily roundup comes due once per day, after the client reports it shown.
 
 ### Provider switch notice

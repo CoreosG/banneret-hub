@@ -35,6 +35,8 @@ export type MemoryBudgetState = typeof MemoryBudgetState.Type;
 
 /** What memory adds to one turn of a chat, measured in tokens. */
 export const MemoryBudgetView = Schema.Struct({
+  /** False when the cost could not be worked out: the state is then `indexOnly`, never under the limit. */
+  measured: Schema.Boolean,
   tokens: NonNegativeInt,
   /** The chat's context window; null when the provider does not report it, so only tokens show. */
   window: Schema.NullOr(PositiveInt),
@@ -73,11 +75,10 @@ export const MemoryBudgetResult = Schema.Struct({
 });
 export type MemoryBudgetResult = typeof MemoryBudgetResult.Type;
 
+/** What the person picks. Whether an entry runs on this machine is the server's to say, never the client's. */
 export const MemoryModelInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
-  /** Runs on this machine, so no text leaves it and "Same provider only" does not skip it. */
-  local: Schema.Boolean,
 });
 export type MemoryModelInput = typeof MemoryModelInput.Type;
 
@@ -87,6 +88,8 @@ export type MemoryModelStatus = typeof MemoryModelStatus.Type;
 export const MemoryModelEntry = Schema.Struct({
   id: Schema.String,
   ...MemoryModelInput.fields,
+  /** Runs on this machine, so "Same provider only" does not skip it. Worked out by the server. */
+  local: Schema.Boolean,
   status: MemoryModelStatus,
   /** Why it is unavailable or skipped, in plain words. */
   reason: Schema.NullOr(Schema.String),

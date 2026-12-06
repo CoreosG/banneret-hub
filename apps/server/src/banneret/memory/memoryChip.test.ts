@@ -15,7 +15,9 @@ import {
   type MemoryModelInput,
   type TaskLeaseError,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ServerConfig } from "../../config.ts";
@@ -24,8 +26,11 @@ import {
   budgetView,
   effectiveLimits,
   MemoryBudgetCeiling,
+  closedOnFailure,
+  pathBytesAcross,
   splitIndexBytes,
   tokensOf,
+  unmeasuredBudget,
 } from "./memoryBudget.ts";
 import { memoryChipRpcHandlers } from "./memoryChip.ts";
 import {
@@ -40,66 +45,194 @@ import {
   type EntryInfo,
   type MemoryModelAccess,
 } from "./memoryModels.ts";
-import { dayOf, roundupDue } from "./roundup.ts";
+import { dayOf, inWorkspace, roundupDue } from "./roundup.ts";
 import { standingRulesLabel } from "./store.ts";
 import { ThreadId } from "@t3tools/contracts";
 
 const layers = ServerConfig.layerTest(process.cwd(), { prefix: "memory-chip-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
 );
-const entry = (instance: string, model: string, local = false): MemoryModelInput => ({
+const entry = (instance: string, model: string): MemoryModelInput => ({
   instanceId: ProviderInstanceId.make(instance),
   model,
-  local,
 });
-const ok: EntryInfo = { driver: "claude", unavailable: null };
+const ok: EntryInfo = { driver: "claude", local: false, unavailable: null };
 const thread = ThreadId.make("thread-1");
 
 /** A provider side where `down` instances cannot answer and `drivers` names each instance's provider. */
-const fakeAccess = (
-  state: { down: Set<string>; own: string; calls: string[]; answer: ReadonlyArray<number> },
-  drivers: Record<string, string>,
-): MemoryModelAccess => ({
+interface FakeState {
+  down: Set<string>;
+  /** The driver the chat runs on; undefined when the server cannot resolve it. */
+  own: string | undefined;
+  calls: string[];
+  answer: ReadonlyArray<number>;
+  /** Instances that run on this machine, as the server knows them. */
+  local?: Set<string>;
+  /** Holds every answer until released, so a judgment can be in flight. */
+  gate?: Deferred.Deferred<void>;
+  /** Released when an answer is asked for. */
+  started?: Deferred.Deferred<void>;
+}
+const fakeAccess = (state: FakeState, drivers: Record<string, string>): MemoryModelAccess => ({
   info: (e) =>
     Effect.succeed({
       driver: drivers[e.instanceId],
+      local: state.local?.has(e.instanceId) ?? false,
       unavailable: state.down.has(e.instanceId) ? "Signed out." : null,
     }),
-  own: () => Effect.succeed({ instanceId: "own", driver: state.own }),
+  own: () =>
+    Effect.succeed(state.own === undefined ? undefined : { instanceId: "own", driver: state.own }),
   ask: (e) =>
-    Effect.suspend(() => {
+    Effect.gen(function* () {
       state.calls.push(e.instanceId);
-      return Effect.succeed({ same: state.answer } as never);
+      if (state.started) yield* Deferred.succeed(state.started, undefined);
+      if (state.gate) yield* Deferred.await(state.gate);
+      return { same: state.answer } as never;
     }),
 });
 
 it("places the first entry that can answer as active and the rest as standby", () => {
   const entries = [entry("a", "m1"), entry("b", "m2"), entry("c", "m3")];
-  const infoOf: EntryInfo[] = [{ driver: "claude", unavailable: "Signed out." }, ok, ok];
+  const infoOf: EntryInfo[] = [
+    { driver: "claude", local: false, unavailable: "Signed out." },
+    ok,
+    ok,
+  ];
   expect(
-    placeEntries({ entries, sameProviderOnly: false, ownDriver: "claude", infoOf }).map(
-      (p) => p.status,
-    ),
+    placeEntries({
+      entries,
+      sameProviderOnly: false,
+      ownDriver: "claude",
+      mode: "work",
+      infoOf,
+    }).map((p) => p.status),
   ).toEqual(["unavailable", "active", "standby"]);
 });
 
 it("Same provider only skips other providers' entries, but not a local one", () => {
-  const entries = [entry("a", "m1"), entry("b", "m2", true), entry("c", "m3")];
+  const entries = [entry("a", "m1"), entry("b", "m2"), entry("c", "m3")];
   const infoOf: EntryInfo[] = [
-    { driver: "codex", unavailable: null },
-    { driver: "ollama", unavailable: null },
-    { driver: "claude", unavailable: null },
+    { driver: "codex", local: false, unavailable: null },
+    { driver: "ollama", local: true, unavailable: null },
+    { driver: "claude", local: false, unavailable: null },
   ];
-  const placed = placeEntries({ entries, sameProviderOnly: true, ownDriver: "claude", infoOf });
+  const placed = placeEntries({
+    entries,
+    sameProviderOnly: true,
+    ownDriver: "claude",
+    mode: "work",
+    infoOf,
+  });
   expect(placed.map((p) => p.status)).toEqual(["skipped", "active", "standby"]);
   expect(placed[0]?.reason).toContain("Same provider only");
-  // Without a chat nothing is skipped: the view alone does not know whose text would go.
+  // A view that is not for one chat does no work, so it skips nothing.
   expect(
-    placeEntries({ entries, sameProviderOnly: true, ownDriver: undefined, infoOf }).map(
-      (p) => p.status,
-    ),
+    placeEntries({
+      entries,
+      sameProviderOnly: true,
+      ownDriver: undefined,
+      mode: "view",
+      infoOf,
+    }).map((p) => p.status),
   ).toEqual(["active", "standby", "standby"]);
 });
+
+it("Same provider only fails closed: an unknown chat provider leaves only local entries", () => {
+  const entries = [entry("a", "m1"), entry("b", "m2"), entry("c", "m3")];
+  const infoOf: EntryInfo[] = [
+    { driver: "claude", local: false, unavailable: null },
+    { driver: "ollama", local: true, unavailable: null },
+    { driver: "codex", local: false, unavailable: null },
+  ];
+  const placed = placeEntries({
+    entries,
+    sameProviderOnly: true,
+    ownDriver: undefined,
+    mode: "work",
+    infoOf,
+  });
+  expect(placed.map((p) => p.status)).toEqual(["skipped", "active", "skipped"]);
+  expect(placed[0]?.reason).toContain("not known");
+  const none = placeEntries({
+    entries: [entry("a", "m1")],
+    sameProviderOnly: true,
+    ownDriver: undefined,
+    mode: "work",
+    infoOf: [infoOf[0]!],
+  });
+  expect(none.map((p) => p.status)).toEqual(["skipped"]);
+});
+
+it.effect("a client's local flag is never taken: the server decides what runs here", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: "claude", calls: [], answer: [] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "codex", o: "ollama" }));
+    state.local = new Set(["o"]);
+    yield* setMemoryModels({
+      entries: [
+        { ...entry("a", "small"), local: true } as never,
+        { ...entry("o", "tiny"), local: false } as never,
+      ],
+      sameProviderOnly: true,
+    });
+    const view = yield* memoryModelsView(thread);
+    expect(view.entries.map((e) => [e.id, e.local, e.status])).toEqual([
+      ["a:small", false, "skipped"],
+      ["o:tiny", true, "active"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("with Same provider only and an unknown chat provider, no remote entry is asked", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: undefined, calls: [], answer: [0] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "claude", b: "codex" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "mini")],
+      sameProviderOnly: true,
+    });
+    const run = withMemoryModel(thread, (ask, e) =>
+      ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+    );
+    expect(yield* run).toBeUndefined();
+    expect(state.calls).toEqual([]);
+    expect((yield* memoryModelsView(thread)).warning?.text).toContain("memory work is skipped");
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("a provider removed while a judgment is in flight stays removed", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const state: FakeState = {
+      down: new Set(),
+      own: "claude",
+      calls: [],
+      answer: [0],
+      gate,
+      started,
+    };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "claude", b: "claude" }));
+    yield* setMemoryModels({
+      entries: [entry("a", "small"), entry("b", "mini")],
+      sameProviderOnly: false,
+    });
+    const run = withMemoryModel(thread, (ask, e) =>
+      ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+    );
+    const flying = yield* Effect.forkChild(run);
+    yield* Deferred.await(started);
+    // The person takes the first provider out while its answer is on the way.
+    yield* setMemoryModels({ entries: [entry("b", "mini")], sameProviderOnly: false });
+    yield* Deferred.succeed(gate, undefined);
+    // The answer of a provider no longer listed is not used, and nothing writes the old list back.
+    expect(yield* Fiber.join(flying)).toBeUndefined();
+    const view = yield* memoryModelsView(thread);
+    expect(view.entries.map((e) => e.id)).toEqual(["b:mini"]);
+    expect(view.lastFallback).toBeNull();
+    expect(view.warning).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
 
 it.effect("the person's list is kept, de-duplicated, and read back with its status", () =>
   Effect.gen(function* () {
@@ -316,3 +449,74 @@ it.effect("a person's limits and roundup mode are kept, and a ceiling holds the 
 it("names an entry by its instance and model", () => {
   expect(entryId(entry("codex_work", "gpt-mini"))).toBe("codex_work:gpt-mini");
 });
+
+it.effect("a budget that cannot be measured is index only, never under the limit", () =>
+  Effect.gen(function* () {
+    // A failed or crashed measure answers closed: only the index is sent, and the view says it is unmeasured.
+    for (const failing of [Effect.fail("no access"), Effect.die("boom")]) {
+      const view = yield* closedOnFailure(failing);
+      expect(view).toEqual(unmeasuredBudget);
+      expect(view).toMatchObject({ measured: false, state: "indexOnly" });
+    }
+    const limits = { warnPercent: 5, indexOnlyPercent: 10 };
+    const bytes = { rules: 0, index: 0, summary: 0, paths: 0 };
+    expect(budgetView({ bytes, window: 1000, limits }).measured).toBe(true);
+  }),
+);
+
+/** A thread's memory access with only the layers ticked; reading a layer that is off would throw. */
+const layersOf = (
+  own: { notes: boolean; personal: boolean },
+  bytes: { shared: number; own: number },
+) =>
+  ({
+    notes: own.notes,
+    personal: own.personal,
+    open: (run: (store: { pathDeliveredBytes: () => number }) => number) =>
+      own.notes
+        ? Effect.succeed(run({ pathDeliveredBytes: () => bytes.shared }))
+        : Effect.die("read a layer that is off"),
+    openPersonal: (run: (store: { pathDeliveredBytes: () => number }) => number) =>
+      own.personal
+        ? Effect.succeed(run({ pathDeliveredBytes: () => bytes.own }))
+        : Effect.die("read a layer that is off"),
+  }) as never;
+
+it.effect("path bytes skip a layer that is off and count Personal in a mixed read", () =>
+  Effect.gen(function* () {
+    const bytes = { shared: 400, own: 120 };
+    expect(yield* pathBytesAcross(layersOf({ notes: true, personal: false }, bytes), thread)).toBe(
+      400,
+    );
+    expect(yield* pathBytesAcross(layersOf({ notes: false, personal: true }, bytes), thread)).toBe(
+      120,
+    );
+    expect(yield* pathBytesAcross(layersOf({ notes: true, personal: true }, bytes), thread)).toBe(
+      520,
+    );
+    expect(yield* pathBytesAcross(layersOf({ notes: false, personal: false }, bytes), thread)).toBe(
+      0,
+    );
+  }),
+);
+
+it.effect("the roundup keeps only notes whose chat belongs to this workspace", () =>
+  Effect.gen(function* () {
+    const here = ThreadId.make("here");
+    const away = ThreadId.make("away");
+    const gone = ThreadId.make("gone");
+    const stores: Record<string, string | undefined> = { here: "ws-1", away: "ws-2" };
+    const notes = [
+      { key: "a", scope: "workspace", origin: { threadId: here } },
+      { key: "b", scope: "personal", origin: { threadId: away } },
+      { key: "c", scope: "personal", origin: { threadId: gone } },
+      { key: "d", scope: "project" },
+      { key: "e", scope: "personal" },
+    ];
+    const kept = yield* inWorkspace(notes, "ws-1", (t) => Effect.succeed(stores[t]));
+    // A chat of another workspace, a chat that cannot be placed and an unplaceable Personal note are left out.
+    expect(kept.map((n) => n.key)).toEqual(["a", "d"]);
+    const failing = yield* inWorkspace(notes, "ws-1", () => Effect.fail("no access"));
+    expect(failing.map((n) => n.key)).toEqual(["d"]);
+  }),
+);
