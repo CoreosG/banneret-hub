@@ -6236,6 +6236,13 @@ describe("chat contract", () => {
       await allowFrom(t);
       await setDecision(t, "owner_machine");
       const kept = async (key: string) => {
+        // A person's reply starts the thread's hop count again.
+        await call(t.asker, "POST", t.chat + "messages", {
+          conversationId: t.conversationId,
+          threadRootId: t.threadRootId,
+          text: "Carry on.",
+          key: "carry-" + key,
+        });
         const ask = await postAsk(t, { question: key + "?", key });
         expect(ask).toMatchObject({ state: "waiting_owner" });
         return ask;
@@ -6274,7 +6281,27 @@ describe("chat contract", () => {
       expectError(await byRule(t, two), 403, "auto_accept_scope");
       await stillWaiting(two);
       await release(two);
-      // The owner's asks went off, or the owner is paused.
+      // The owner's asks went off.
+      await allowFrom(t);
+      await setDecision(t, "owner_machine");
+      const off = await kept("off");
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "default", value: "off" },
+          })
+        ).status,
+      ).toBe(200);
+      expectError(await byRule(t, off), 403, "agent_ask_off");
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "default", value: "approve" },
+          })
+        ).status,
+      ).toBe(200);
+      await release(off);
+      // The owner is paused.
       await allowFrom(t);
       await setDecision(t, "owner_machine");
       const three = await kept("paused");
