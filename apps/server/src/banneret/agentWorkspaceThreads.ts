@@ -4,7 +4,7 @@ import {
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,7 @@ import {
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
@@ -63,6 +63,27 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 
   const linkOf = (caller: McpInvocationScope) =>
     caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
+
+  /**
+   * An agent in a thread a peer link started acts for that link: the link's discovery rule, never
+   * this machine's. Launches record no sending thread, so no link grant applies to it.
+   */
+  const actingFor = Effect.fn("Banneret.linkActingCaller")(function* (caller: McpInvocationScope) {
+    if (caller.thread === undefined) return caller;
+    const origin = (yield* callerShell(caller))?.linkOrigin;
+    if (origin === undefined) return caller;
+    return {
+      ...caller,
+      thread: undefined,
+      client: {
+        sessionId: origin.sessionId,
+        label: origin.label,
+        // An origin stamped before access was recorded stays fenced (linkOriginIsFenced).
+        access: origin.access ?? "approval-required",
+        linked: true,
+      },
+    } satisfies McpInvocationScope;
+  });
 
   /** Which of `targets` the caller may reach. Every read, write and search goes through here. */
   const visibleAmong = Effect.fn("Banneret.agentThreadMembership")(function* <
@@ -110,6 +131,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
+    caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
@@ -136,6 +158,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     threadIds: ReadonlyArray<ThreadId>,
   ) {
+    caller = yield* actingFor(caller);
     const shells = yield* Effect.forEach(new Set(threadIds), (id) =>
       threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
     );
@@ -152,12 +175,56 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     items: ReadonlyArray<ReadonlyArray<ThreadId>>,
   ) {
+    caller = yield* actingFor(caller);
     if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
     const ids = yield* discoverableIds(caller, items.flat());
     return items.map((threads) =>
       threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
     );
   });
+
+  /**
+   * Whether `caller` may discover each scheduled task bound to no thread. A link finds the tasks it
+   * created. A local caller finds those created from a thread in its workspace, or, with no creating
+   * thread recorded, those that work in a project of its workspace.
+   */
+  const discoverableUnbound = Effect.fn("Banneret.discoverableUnbound")(function* (
+    scope: McpInvocationScope,
+    items: ReadonlyArray<UnboundTask>,
+  ) {
+    const caller = yield* actingFor(scope);
+    if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
+    const link = linkOf(caller);
+    if (link !== undefined) return items.map((item) => item.creator?.linkId === link.sessionId);
+    const parent = yield* callerShell(caller);
+    if (parent?.deletedAt) return items.map(() => false);
+    const subjects = yield* Effect.forEach(items, (item) =>
+      Effect.gen(function* () {
+        const creatorId = item.creator?.threadId;
+        const creator = creatorId
+          ? yield* threads.getThreadShell(creatorId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+        // Each its own object, so one creator of several tasks is checked for each.
+        return {
+          id: creator?.id ?? ThreadId.make(`scheduled-task:${item.id}`),
+          projectId: creator?.projectId ?? item.projectId,
+        };
+      }),
+    );
+    const shown = new Set(
+      yield* filter(projects, caller.environmentId, parent, subjects).pipe(
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    return subjects.map((subject) => shown.has(subject));
+  });
+
+  /** Who creates a scheduled task, for `discoverableUnbound`. */
+  const creatorOf = (scope: McpInvocationScope) =>
+    Effect.map(actingFor(scope), (caller): TaskCreator => ({
+      threadId: caller.thread?.threadId ?? null,
+      linkId: linkOf(caller)?.sessionId ?? null,
+    }));
 
   /** The ids among `threadIds` the current caller may discover; all of them outside MCP. */
   const visibleIds = (threadIds: ReadonlyArray<ThreadId>) =>
@@ -345,7 +412,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         () => new LegacyV1ThreadImportError({ operation: "import", threadId: id }),
       ),
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
-      const caller = yield* scope;
+      const scoped = yield* scope;
+      const caller = scoped && (yield* actingFor(scoped));
       const listed = yield* threads.listProjectThreads(input);
       if (caller === undefined || (yield* reachesEveryWorkspace(caller))) return listed;
       if (linkOf(caller)) {
@@ -365,8 +433,23 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     OrchestratorV2.of(orchestrator),
     visibleIds,
     discoverableItems,
+    discoverableUnbound,
+    creatorOf,
   ] as const;
 });
+
+/** The thread and link a scheduled task was created from; null where there was none. */
+export interface TaskCreator {
+  readonly threadId: ThreadId | null;
+  readonly linkId: string | null;
+}
+
+/** A scheduled task bound to no thread, with its creator when one was recorded. */
+export interface UnboundTask {
+  readonly id: string;
+  readonly projectId: ProjectId;
+  readonly creator: TaskCreator | undefined;
+}
 
 /** Which threads an MCP caller may discover, for Banneret wrappers outside `scopedThreads`. */
 export class ThreadDiscovery extends Context.Service<
@@ -376,8 +459,15 @@ export class ThreadDiscovery extends Context.Service<
       caller: McpInvocationScope,
       items: ReadonlyArray<ReadonlyArray<ThreadId>>,
     ) => Effect.Effect<ReadonlyArray<boolean>>;
+    readonly discoverableUnbound: (
+      caller: McpInvocationScope,
+      items: ReadonlyArray<UnboundTask>,
+    ) => Effect.Effect<ReadonlyArray<boolean>>;
+    readonly creatorOf: (caller: McpInvocationScope) => Effect.Effect<TaskCreator>;
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
+
+const SUPPLEMENT_BATCH = 50;
 
 /**
  * Search finds only threads the caller could read: hits outside its reach are dropped before the
@@ -386,8 +476,55 @@ export class ThreadDiscovery extends Context.Service<
 const scopedThreadSearch = (
   search: ThreadSearch["Service"],
   visibleIds: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlySet<ThreadId>>,
-) =>
-  ThreadSearch.of({
+  shellOf: (id: ThreadId) => Effect.Effect<ThreadShell | null>,
+) => {
+  /**
+   * Message hits past the ones `searchThreads` kept, which hidden threads can use up: the next
+   * best hit per thread from `search`, in threads `searchThreads` lists, until `wanted` are
+   * visible. `search`'s own scan bounds how many there are.
+   */
+  const moreMessageHits = Effect.fn("Banneret.scopedSearchMoreMessages")(function* (
+    input: { readonly query: string; readonly projectId?: ProjectId | undefined },
+    seen: ReadonlySet<ThreadId>,
+    wanted: number,
+  ) {
+    const { matches } = yield* search.search({
+      query: input.query,
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    const pending = matches.filter(
+      (match) =>
+        !seen.has(match.threadId) &&
+        (input.projectId === undefined || match.projectId === input.projectId),
+    );
+    const found: Array<ThreadSearchHit> = [];
+    for (let start = 0; start < pending.length && found.length < wanted;) {
+      const batch = pending.slice(start, (start += SUPPLEMENT_BATCH));
+      const ids = yield* visibleIds(batch.map((match) => match.threadId));
+      for (const match of batch.filter((candidate) => ids.has(candidate.threadId))) {
+        const shell = yield* shellOf(match.threadId);
+        // As `searchThreads` lists them: no archived threads, subagents or side chats.
+        if (
+          shell === null ||
+          shell.deletedAt !== null ||
+          shell.archivedAt !== null ||
+          shell.lineage.relationshipToParent === "subagent" ||
+          shell.lineage.sideChat === true
+        )
+          continue;
+        found.push({
+          threadId: match.threadId,
+          projectId: match.projectId,
+          title: shell.title,
+          source: match.source,
+          snippet: match.snippet,
+          messageCreatedAt: match.messageCreatedAt,
+        });
+      }
+    }
+    return found.slice(0, wanted);
+  });
+  return ThreadSearch.of({
     search: Effect.fn("Banneret.scopedSearch")(function* (input) {
       const result = yield* search.search({ ...input, limit: Number.MAX_SAFE_INTEGER });
       const ids = yield* visibleIds(result.matches.map((match) => match.threadId));
@@ -400,7 +537,22 @@ const scopedThreadSearch = (
       const ids = yield* visibleIds(matches.map((match) => match.threadId));
       const visible = matches.filter((match) => ids.has(match.threadId));
       const titles = visible.filter((match) => match.source === "title");
-      const messages = visible.filter((match) => match.source !== "title");
+      const kept = visible.filter((match) => match.source !== "title");
+      // Message hits fill a fifth of the slots, or every slot titles leave.
+      const wanted = Math.max(Math.floor(limit / 5), limit - titles.length) - kept.length;
+      // Upstream cut its message hits before this filter, so a hidden hit may hold a visible one's place.
+      const crowded = matches.filter((match) => match.source !== "title").length > kept.length;
+      const messages =
+        crowded && wanted > 0
+          ? [
+              ...kept,
+              ...(yield* moreMessageHits(
+                input,
+                new Set(matches.map((match) => match.threadId)),
+                wanted,
+              )),
+            ]
+          : kept;
       const messageSlots = Math.min(messages.length, Math.floor(limit / 5));
       return { matches: [...titles.slice(0, limit - messageSlots), ...messages].slice(0, limit) };
     }),
@@ -410,19 +562,27 @@ const scopedThreadSearch = (
       return threadIds.filter((id) => ids.has(id));
     }),
   });
+};
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine, visibleIds, discoverableItems] = yield* makeAgentWorkspaceThreads(
-      yield* ThreadManagementService,
-      yield* OrchestratorV2,
-      yield* ProjectService,
+    const [threads, engine, visibleIds, discoverableItems, discoverableUnbound, creatorOf] =
+      yield* makeAgentWorkspaceThreads(
+        yield* ThreadManagementService,
+        yield* OrchestratorV2,
+        yield* ProjectService,
+      );
+    const unscoped = yield* ThreadManagementService;
+    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds, (id) =>
+      unscoped.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
     );
-    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds);
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
-      Context.add(ThreadDiscovery, ThreadDiscovery.of({ discoverableItems })),
+      Context.add(
+        ThreadDiscovery,
+        ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf }),
+      ),
     );
   }),
 );
