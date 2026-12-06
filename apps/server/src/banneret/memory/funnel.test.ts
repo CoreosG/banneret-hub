@@ -6,7 +6,15 @@ import { afterEach, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { newCopySalt } from "./copyCrypto.ts";
 import { scanMemory } from "./files.ts";
-import { forwardCandidate, materialize, recoverForwards, roleKey, triage } from "./funnel.ts";
+import {
+  forwardCandidate,
+  installRepeatJudge,
+  materialize,
+  propose,
+  recoverForwards,
+  roleKey,
+  triage,
+} from "./funnel.ts";
 import { syncRelayCopy } from "./relayCopy.ts";
 import { machine, memoryRelay, tempDir } from "./relayCopy.testkit.ts";
 import {
@@ -48,6 +56,7 @@ function world() {
     withNotes(files.own, "", state.now, f, undefined, true, scanMemory, undefined, true);
   // The same shape as a thread's memory access, for the code under test.
   const raw = {
+    secretScan: Effect.succeed(scanMemory),
     open: (f: (s: NoteStore) => unknown) => Effect.sync(() => shared(f)),
     openPersonal: (f: (s: NoteStore) => unknown) => Effect.sync(() => own(f)),
   };
@@ -137,6 +146,199 @@ it("counts the same rule from two subagents once, naming both in its chain", () 
     chain: [{ threadId: "chat-1" }, { threadId: "sub-1" }],
   });
 });
+
+it("a memory model's verdict replaces the word-overlap check where it answered", () => {
+  const w = world();
+  const raise = (key: string, text: string, verdicts?: ReadonlyMap<string, boolean>) =>
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder,
+        proposal: body(key, text),
+        chain: [chat],
+        projectId: "app",
+        verdicts,
+      }),
+    );
+  raise("lint-a", "Always run the linter before pushing.");
+  // Different words, same instruction: the model says so, and it is one item seen twice.
+  expect(
+    raise(
+      "lint-b",
+      "Lint your changes ahead of any push.",
+      new Map([["Always run the linter before pushing.", true]]),
+    ),
+  ).toMatchObject({ key: "lint-a", seen: 2 });
+  // Same words, but the model says they are not the same rule: two items.
+  expect(
+    raise(
+      "lint-c",
+      "Always run the linter before pushing.",
+      new Map([["Always run the linter before pushing.", false]]),
+    ),
+  ).toMatchObject({ key: "lint-c", seen: 1 });
+  expect(w.shared((s) => s.heldCandidates(holder))).toHaveLength(2);
+});
+
+/** A confirmed note in the workspace store, and the same for another project's store of the same file. */
+const confirmed = (
+  w: ReturnType<typeof world>,
+  key: string,
+  text: string,
+  extra: Partial<Proposal> = {},
+) =>
+  w.shared((s) => {
+    s.propose({ ...body(key, text), ...extra });
+    s.review(key, s.list(true).find((n) => n.key === key)!.version, { kind: "confirm" });
+  });
+
+it("a model is shown only wording the proposing chat may see", () => {
+  const w = world();
+  confirmed(w, "ws-rule", "Run the linter before pushing.");
+  confirmed(w, "proj-rule", "Name branches after the ticket.", {
+    scope: "project",
+  });
+  confirmed(w, "codex-only", "Use apply_patch for edits.", { providers: ["codex"] });
+  // Another project's note lives in the same file but is not this chat's to see.
+  withNotes(w.files.shared, "elsewhere", w.state.now, (s) => {
+    s.propose({ ...body("other-proj", "Keep the other project's secret plan."), scope: "project" });
+    s.review("other-proj", s.list(true)[0]!.version, { kind: "confirm" });
+  });
+  w.shared((s) => {
+    s.raiseCandidate({
+      holder,
+      proposal: body("mine", "Prefer small commits.", "personal"),
+      chain: [chat],
+      projectId: "app",
+    });
+    s.raiseCandidate({
+      holder,
+      proposal: body("held-ws", "Review before merging."),
+      chain: [chat],
+      projectId: "app",
+    });
+  });
+  const texts = (scope: Proposal["scope"], driver: string | undefined) =>
+    w.shared((s) => s.comparableTexts(holder, { scope, projectId: "app", driver }));
+  const workspace = texts("workspace", "claude");
+  expect(workspace).toEqual(
+    expect.arrayContaining([
+      "Run the linter before pushing.",
+      "Name branches after the ticket.",
+      "Review before merging.",
+    ]),
+  );
+  // Another project, wording for another provider and Personal candidates stay out of a workspace proposal.
+  expect(workspace).not.toContain("Keep the other project's secret plan.");
+  expect(workspace).not.toContain("Use apply_patch for edits.");
+  expect(workspace).not.toContain("Prefer small commits.");
+  // The provider the note is for sees it; an unknown driver does not.
+  expect(texts("workspace", "codex")).toContain("Use apply_patch for edits.");
+  expect(texts("workspace", undefined)).not.toContain("Use apply_patch for edits.");
+  // A Personal proposal sees Personal candidates; nothing else is added for it.
+  expect(texts("personal", "claude")).toContain("Prefer small commits.");
+});
+
+it("a judged duplicate of a confirmed note goes to the orchestrator marked, never discarded", () => {
+  const w = world();
+  confirmed(w, "lint-rule", "Always run the linter before pushing.");
+  const judged = new Map([["Always run the linter before pushing.", true]]);
+  const raised = w.shared((s) =>
+    s.raiseCandidate({
+      holder,
+      proposal: body("lint-new", "Lint your changes ahead of any push."),
+      chain: [chat],
+      projectId: "app",
+      verdicts: judged,
+    }),
+  );
+  expect(raised).toEqual({ key: "lint-new", seen: 1 });
+  const held = w.shared((s) => s.heldCandidates(holder));
+  expect(held.map((c) => [c.key, c.reason])).toEqual([
+    ["lint-new", "Likely the same as lint-rule."],
+  ]);
+  // A word-overlap match with no model keeps the old answer: the note is already known.
+  expect(
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder,
+        proposal: body("lint-again", "Always run the linter before pushing."),
+        chain: [chat],
+        projectId: "app",
+      }),
+    ),
+  ).toMatchObject({ key: "lint-rule", known: true });
+});
+
+it.effect(
+  "a candidate marked as likely the same is dropped only with a reason, and can be restored",
+  () =>
+    Effect.gen(function* () {
+      const w = world();
+      confirmed(w, "lint-rule", "Always run the linter before pushing.");
+      w.shared((s) =>
+        s.raiseCandidate({
+          holder,
+          proposal: body("lint-new", "Lint your changes ahead of any push."),
+          chain: [chat],
+          projectId: "app",
+          verdicts: new Map([["Always run the linter before pushing.", true]]),
+        }),
+      );
+      const run = (input: Parameters<typeof triage>[3]) =>
+        triage(
+          w.raw,
+          w.agent(true),
+          { thread: holder as never, title: "Main", holder: holder },
+          input,
+        );
+      const listed = yield* run({ action: "list" });
+      expect(JSON.stringify(listed)).toContain("Likely the same as lint-rule.");
+      expect(yield* Effect.flip(run({ action: "drop", key: "lint-new" }))).toMatchObject({
+        message: expect.stringContaining("reason"),
+      });
+      yield* run({ action: "drop", key: "lint-new", reason: "Already covered by lint-rule." });
+      const dropped = w.shared((s) => s.droppedCandidates(holder));
+      expect(dropped.map((c) => [c.key, c.dropReason])).toEqual([
+        ["lint-new", "Already covered by lint-rule."],
+      ]);
+      expect(w.shared((s) => s.droppedCandidate("lint-new", holder).reason)).toBe(
+        "Likely the same as lint-rule.",
+      );
+    }),
+);
+
+it.effect("nothing reaches a judge model unless it passed the secret scan", () =>
+  Effect.gen(function* () {
+    const w = world();
+    const asked: string[][] = [];
+    yield* installRepeatJudge({
+      driverOf: () => Effect.succeed("claude"),
+      judge: (_thread, text, existing) =>
+        Effect.sync(() => {
+          asked.push([text, ...existing]);
+          return new Map<string, boolean>();
+        }),
+    });
+    confirmed(w, "lint-rule", "Always run the linter before pushing.");
+    const route = {
+      kind: "candidate",
+      holderKey: holder,
+      holder: holder as never,
+      holderTitle: "Lead",
+      step: chat,
+      projectId: "app",
+    } as const;
+    // A text the scan refuses is never sent, and the proposal is refused too.
+    const refused = yield* Effect.exit(
+      propose(w.raw, route, body("leaky", "Use the key -----BEGIN PRIVATE KEY----- everywhere.")),
+    );
+    expect(refused._tag).toBe("Failure");
+    expect(asked).toEqual([]);
+    // A clean text is sent, with only wording that is clean too.
+    yield* propose(w.raw, route, body("clean", "Lint before any push."));
+    expect(asked).toEqual([["Lint before any push.", "Always run the linter before pushing."]]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("an orchestrator drops with a reason, merges, rewrites, and cannot confirm", () =>
   Effect.gen(function* () {

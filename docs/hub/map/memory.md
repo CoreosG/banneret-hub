@@ -303,8 +303,13 @@ one review queue at the main orchestrator.
   that confirms, edits a note into place or removes one.
 - The queue item carries its origin chain (chat or subagent, project orchestrator, main), its layer, how many times
   it was seen and the reason. The same rule raised twice, from two chats, is one item seen twice, found with the
-  rule matcher `sameRule`. Seam: the memory models (S15) will find duplicates, similar candidates and stale notes;
-  until they exist this is the only matcher.
+  rule matcher `sameRule`. When a memory model can answer, its verdict on which existing wording says the same
+  thing replaces `sameRule` for a raised candidate; with no model that can answer, `sameRule` is the only matcher.
+  The repeated-corrections count (S29) always uses `sameRule`, so it stays the same on every machine. A model is
+  asked only after the secret scan passed the proposal, and sees only wording the proposing chat may see: the
+  workspace layer, its own project, Personal candidates for a Personal proposal, and notes for its own provider.
+  A model's match with a confirmed note is a guess: the proposal still goes to the orchestrator, marked "Likely
+  the same as <note>", and dropping it needs a reason like any drop, so it stays in Dropped and can be restored.
 - Candidates and the queue live in stores on the person's machine. The relay copy and the Git copy read only
   confirmed notes, so neither carries a candidate or a queued proposal.
 - Only a person's session confirms, edits, dismisses or restores: `memory.review`, `memory.confirmProposals` and
@@ -312,7 +317,8 @@ one review queue at the main orchestrator.
 - A project note keeps the project it was raised in when another orchestrator forwards it.
 - Agent decisions: an orchestrator's own proposals skip triage; an item the person's repeated correction raised
   is never held, so it cannot be dropped; forwarding keeps the sender's layer so the main orchestrator can pass
-  on a project note without ticking Project. The "To review" screen, the quiet count and the roundup are not built.
+  on a project note without ticking Project. The "To review" screen is not built; the roundup's server side is (see
+  [the memory chip's server side](#the-memory-chips-server-side)).
 
 ### Chat memory
 
@@ -496,6 +502,38 @@ posted to a company channel (gap below).
 The scheduler tick runs at most once a minute [apps/server/src/banneret/memory/workflowHandlers.ts:141-143].
 Needs you reads the pending flag through `memory.workflowNeeds` [apps/server/src/banneret/memory/workflowHandlers.ts:128-133].
 
+### The memory chip's server side
+
+Three calls, each one union request (the server's RPC type-depth limit), in
+[packages/contracts/src/banneretMemoryChip.ts](../../../packages/contracts/src/banneretMemoryChip.ts). A read is
+open to a signed-in client; every change checks the server-verified person session and a bot session is refused.
+
+- **Memory budget** (`server.banneretMemoryBudget`, S34). What memory adds to the chat's next turn: the standing
+  rules, the index, the chat summary and the path-scoped notes already delivered, in tokens (one token is
+  counted as four bytes), against the chat's context window from the provider. With no window the view shows
+  tokens only and judges nothing. At 5% the state is `warn`; at 10% it is `indexOnly`, and then the chat
+  summary and path-scoped notes are not delivered, so only the index is sent. A layer that is off is skipped,
+  Personal path bytes count in a mixed read, and a cost that cannot be worked out reads as `indexOnly` with
+  `measured: false`, never as under the limit. The person's limits are kept in
+  `<stateDir>/banneret/memory-budget.json`; a company ceiling, when one exists, holds each limit down and never up.
+  No relay sends a ceiling yet, so it is empty.
+- **Memory models** (`server.banneretMemoryModels`, S14-S19). The ordered list and "Same provider only" are kept
+  in `<stateDir>/banneret/memory-models.json`. Each entry reads `active` (the first that can answer), `standby`,
+  `unavailable` (with the reason) or `skipped` (an entry that does not run on this machine while "Same provider
+  only" is on and it is not the chat's own provider). The server resolves the chat's provider and decides what
+  runs on this machine from the driver, never from the client; with the chat's provider unknown only local
+  entries are used, and with none the work is skipped. What work found out (active entry, when and why
+  it last moved, and a warning while no entry can answer) is kept apart from the person's list in
+  `memory-models-status.json`, so work in flight never writes the list back. Today the list does one job: it finds repeats when
+  candidates are raised (S15). The chat's own model is never used as a fallback (S19). Summaries and reminders
+  still use the provider they use now; moving them onto the list, and removing the two settings it replaces
+  (S18), is not built.
+- **Roundup** (`server.banneretMemoryRoundup`, S27). Off, daily or on opening the main chat, kept in
+  `<stateDir>/banneret/memory-roundup.json`. The count of what waits in To review is read quietly and never
+  pushed; the items come back only while the roundup is due, only in the main orchestrator's chat, and only for
+  notes whose origin chat is in this workspace. It adds to
+  no badge. A daily roundup comes due once per day, after the client reports it shown.
+
 ### Provider switch notice
 
 When a chat moves to another provider driver, the web app shows a line on the composer and a card under the
@@ -611,6 +649,9 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 | Correction evidence window                                       | default, fixed in code | 90 days                                                                                        | code                                                  | [apps/server/src/banneret/memory/store.ts:153-154]              |
 | Correction trigger words                                         | default, fixed in code | English list (always, never, stop, don't, do not, instead, remember to, use, avoid, make sure) | code                                                  | [apps/server/src/banneret/memory/corrections.ts:25]             |
 | Same-rule overlap                                                | default, fixed in code | 0.78 (Jaccard)                                                                                 | code                                                  | [apps/server/src/banneret/memory/corrections.ts:53]             |
+| Memory budget limits (per person)                                | default                | warn 5%, index only 10% of the context window; a company may lower them                        | `<stateDir>/banneret/memory-budget.json`              | [packages/contracts/src/banneretMemoryChip.ts]                  |
+| Memory models list and Same provider only                        | mechanism              | empty list; Same provider only on                                                              | `<stateDir>/banneret/memory-models.json`              | [apps/server/src/banneret/memory/memoryModels.ts]               |
+| Memory roundup                                                   | mechanism              | off                                                                                            | `<stateDir>/banneret/memory-roundup.json`             | [apps/server/src/banneret/memory/roundup.ts]                    |
 | Only the person confirms a note                                  | fixed rule             | on                                                                                             | code                                                  | [apps/server/src/banneret/memory/store.ts:341-412]              |
 | Feedback channel named `feedback` for drafts                     | policy in code         | `#feedback`                                                                                    | code                                                  | [apps/web/src/banneret/WorkflowReview.tsx:72]                   |
 | Public issue page for drafts                                     | default                | the fork's own issues page                                                                     | code                                                  | [apps/web/src/banneret/WorkflowReview.tsx:185]                  |
@@ -629,14 +670,14 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   another layer, the quiet roundup, the Memory page with **+ New note**, notes grouped by layer with source links,
   and the composer's memory chip with its budget line. The server side is under
   [the proposal funnel](#the-proposal-funnel).
-- Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
-  index only past about 10%), learning from idle chats, settable fade times, matching of notes against
+- Planned, not built. The approved direction adds learning from idle chats, settable fade times, matching of notes against
   providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New
   notes go to" picker is removed. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. Memory work uses the chat's own provider (summaries) or the generator chosen per
-  orchestrator (reminders). The approved direction replaces both with one ordered list of memory models in
-  Settings › Memory, with fallback across providers and a same-provider-only privacy option.
+  orchestrator (reminders). The approved direction replaces both with the ordered list of memory models in
+  Settings › Memory. The list, its fallback and the same-provider-only option are built on the server and find
+  repeats today; summaries and reminders do not use it yet, and the Settings screen and the chip are not built.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

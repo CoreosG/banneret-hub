@@ -28,6 +28,7 @@ import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
 import { projectOrchestratorRpcs } from "./banneretProjectOrchestrator.ts";
 import { personDeviceRpc } from "./banneretPersonDevices.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
+import { memoryChipRpcs } from "./banneretMemoryChip.ts";
 
 export const banneretRpcs = [
   setupSyncRpc,
@@ -55,4 +56,5 @@ export const banneretRpcs = [
   personDeviceRpc,
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,
+  ...memoryChipRpcs,
 ] as const;

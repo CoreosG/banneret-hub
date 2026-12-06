@@ -600,8 +600,11 @@ function notes(
       projectId: string | undefined;
       /** The turn that raised it, kept for the note's timeline entry. */
       turn?: string | undefined;
+      /** A memory model's verdict on existing wording (S15); where it answered it replaces `sameRule`. */
+      verdicts?: ReadonlyMap<string, boolean> | undefined;
     }) {
       const { holder, proposal, chain } = input;
+      const sameAs = (text: string) => input.verdicts?.get(text) ?? sameRule(text, proposal.text);
       for (const value of [proposal.key, proposal.text, proposal.source, proposal.why ?? ""])
         scan(value);
       // Wording is the same only for the same destination: the same kind, layer and, for a project note,
@@ -616,7 +619,7 @@ function notes(
         (proposal.scope !== "project" || (row.projectId ?? undefined) === input.projectId);
       // The same rule raised again is one item that has been seen twice, not two items.
       const same = this.heldCandidates(holder).find(
-        (c) => sameDestination({ ...c, projectId: c.projectId }) && sameRule(c.text, proposal.text),
+        (c) => sameDestination({ ...c, projectId: c.projectId }) && sameAs(c.text),
       );
       if (same) {
         db.prepare("update candidates set seen=seen+1, chain=?, version=version+1 where key=?").run(
@@ -627,7 +630,7 @@ function notes(
       }
       // A rule the person already has, or already has waiting, needs no one's time.
       const known = db
-        .prepare(`select key,kind,text,projectId,${layer} as scope from notes`)
+        .prepare(`select key,kind,text,projectId,confirmedAt,${layer} as scope from notes`)
         .all()
         .find(
           (n) =>
@@ -635,9 +638,15 @@ function notes(
               kind: String(n.kind),
               scope: String(n.scope),
               projectId: n.projectId as string | null,
-            }) && sameRule(String(n.text), proposal.text),
+            }) && sameAs(String(n.text)),
         );
-      if (known) {
+      // A memory model's say-so is a guess, so a confirmed note is never taken as the answer: the proposal
+      // goes on to the orchestrator marked with the note, who drops it with a reason or forwards it.
+      const judgedDuplicate =
+        known !== undefined &&
+        known.confirmedAt != null &&
+        input.verdicts?.get(String(known.text)) === true;
+      if (known && !judgedDuplicate) {
         if (db.prepare("select 1 from funnel where key=?").get(String(known.key)))
           this.joinQueued(String(known.key), chain, 1);
         return { key: String(known.key), seen: 1, known: true };
@@ -649,7 +658,7 @@ function notes(
       )
         throw new Error("That key is already in use. Choose another.");
       db.prepare(
-        "insert into candidates(key,holder,state,payload,chain,origin,createdAt) values(?,?,?,?,?,?,?)",
+        "insert into candidates(key,holder,state,payload,chain,origin,createdAt,reason) values(?,?,?,?,?,?,?,?)",
       ).run(
         proposal.key,
         holder,
@@ -658,8 +667,53 @@ function notes(
         JSON.stringify(chain),
         chain[0]!.threadId,
         now,
+        judgedDuplicate ? `Likely the same as ${String(known.key)}.` : "",
       );
       return { key: proposal.key, seen: 1 };
+    },
+    /**
+     * The wording a model may be asked about for a proposal: only what the proposing chat may see. That is the
+     * workspace layer, the proposal's own project, and Personal candidates only for a Personal proposal;
+     * wording restricted to another provider than the chat's is left out before anything is ranked.
+     */
+    comparableTexts(
+      holder: string,
+      destination: {
+        scope: Proposal["scope"];
+        projectId: string | undefined;
+        driver: string | undefined;
+      },
+    ) {
+      const mayRead = (row: {
+        scope: string;
+        projectId?: string | null | undefined;
+        providers?: readonly string[] | undefined;
+      }) =>
+        (row.scope === "workspace" ||
+          (row.scope === "project" &&
+            destination.projectId !== undefined &&
+            (row.projectId ?? undefined) === destination.projectId) ||
+          (row.scope === "personal" && destination.scope === "personal")) &&
+        (!row.providers ||
+          (destination.driver !== undefined && row.providers.includes(destination.driver)));
+      return [
+        ...this.heldCandidates(holder)
+          .filter(mayRead)
+          .map((c) => c.text),
+        ...db
+          .prepare(
+            `select key,text,projectId,${layer} as scope from notes where ${visible} and $now is not null`,
+          )
+          .all(params)
+          .filter((n) =>
+            mayRead({
+              scope: String(n.scope),
+              projectId: n.projectId as string | null,
+              providers: scopeFor(String(n.key)).providers,
+            }),
+          )
+          .map((n) => String(n.text)),
+      ];
     },
     heldCandidates(holder: string): Candidate[] {
       return db
@@ -1253,6 +1307,15 @@ function notes(
             ? [{ key: String(key), text: String(text) }]
             : [],
         );
+    },
+    /** Bytes of the path-scoped notes already delivered to the thread: what they add to its turns. */
+    pathDeliveredBytes(thread: string) {
+      return db
+        .prepare(
+          `select text from notes join note_path_delivery d on d.key=notes.key where d.thread=?`,
+        )
+        .all(thread)
+        .reduce((sum, row) => sum + Buffer.byteLength(String(row.text).slice(0, 512)), 0);
     },
     markPathRule(thread: string, key: string) {
       return (
