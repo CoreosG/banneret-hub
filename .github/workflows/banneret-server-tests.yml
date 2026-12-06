@@ -113,7 +113,7 @@ jobs:
 
       - name: Server relay and workspace tests
         working-directory: apps/server
-        run: vp test run src/banneret/
+        run: vp test run src/banneret/ src/provider/AgentContextBudget.test.ts
 
       - name: Stock mobile compatibility
         run: bash scripts/banneret/mobile/check.sh
