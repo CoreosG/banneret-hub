@@ -15,7 +15,9 @@ const { mocks } = vi.hoisted(() => ({
   mocks: {
     list: vi.fn(),
     revoke: vi.fn(),
+    devices: vi.fn(),
     canRevoke: true,
+    canSeeDevices: true,
   },
 }));
 vi.mock("react-native", () => ({
@@ -93,10 +95,20 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   createEnvironmentRpcCommand: (_runtime: unknown, options: { tag: string }) => ({
     tag: options.tag,
     permissionAtom: () =>
-      Atom.make(options.tag === "server.banneretPeerGrantRevoke" ? mocks.canRevoke : true),
+      Atom.make(
+        options.tag === "server.banneretPeerGrantRevoke"
+          ? mocks.canRevoke
+          : options.tag === "server.banneretPersonDevices"
+            ? mocks.canSeeDevices
+            : true,
+      ),
   }),
   runAtomCommand: (_registry: unknown, command: { tag: string }, value: unknown) =>
-    command.tag === "server.banneretPeerGrantRevoke" ? mocks.revoke(value) : mocks.list(value),
+    command.tag === "server.banneretPeerGrantRevoke"
+      ? mocks.revoke(value)
+      : command.tag === "server.banneretPersonDevices"
+        ? mocks.devices(value)
+        : mocks.list(value),
 }));
 
 import { appAtomRegistry } from "../state/atom-registry";
@@ -121,7 +133,12 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.list.mockReset();
   mocks.revoke.mockReset();
+  mocks.devices.mockReset();
+  mocks.devices.mockResolvedValue(
+    AsyncResult.success({ canConfirm: true, unconfirmed: 0, devices: [] }),
+  );
   mocks.canRevoke = true;
+  mocks.canSeeDevices = true;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -146,6 +163,46 @@ const revokeButton = () => {
 };
 
 describe("CrossWorkspaceAccess", () => {
+  it("says how many paired devices wait for a confirmation, and where to confirm them", async () => {
+    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.devices.mockResolvedValue(
+      AsyncResult.success({ canConfirm: false, unconfirmed: 2, devices: [] }),
+    );
+    await render();
+    expect(mocks.devices).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { action: "list" },
+    });
+    expect(container.textContent).toContain("2 paired devices aren't confirmed.");
+    expect(container.textContent).toContain("confirm them in the web app");
+    // Read-only: the only button is the grant's Revoke, never a Confirm.
+    expect(Array.from(container.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "Revoke",
+    ]);
+  });
+
+  it("says nothing when no device waits", async () => {
+    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    await render();
+    expect(mocks.devices).toHaveBeenCalledOnce();
+    expect(container.textContent).not.toContain("aren't confirmed");
+  });
+
+  it("says nothing when the count cannot be read", async () => {
+    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.devices.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("down"))));
+    await render();
+    expect(container.textContent).toContain("Fix the build");
+    expect(container.textContent).not.toContain("aren't confirmed");
+  });
+
+  it("does not ask without the access read scope", async () => {
+    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.canSeeDevices = false;
+    await render();
+    expect(mocks.devices).not.toHaveBeenCalled();
+  });
+
   it("lists each grant with its thread, link and environment", async () => {
     mocks.list.mockResolvedValue(AsyncResult.success([grant]));
     await render();
