@@ -19,6 +19,13 @@ a thread into a project of another workspace, pick that project.
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.
 
+## A Personal thread arriving from a company's machine
+
+A machine that a company relay lists cannot prove a thread is Personal. Into a project, that thread is refused:
+move it into **No project** instead, or move it after it arrives. Into **No project** it arrives **unassigned**:
+hidden from agents, peers and Personal lists, and shown in the workspace menu as "Moved here or lost its workspace".
+Its agent does not continue on its own. Choose **Assign…** there to give it a workspace, then send a message to continue.
+
 ## Thread titles
 
 A No project thread's folder is named after its first message, so its title is written in an empty, plainly named

@@ -138,8 +138,9 @@ export function ScratchOwnersRepairItems() {
       )}
       {waiting > 0 && (
         <MenuItem disabled={!allowed} onClick={open}>
-          {waiting} No project {waiting === 1 ? "thread is" : "threads are"} unassigned · Hidden
-          from agents until you choose where {waiting === 1 ? "it goes" : "they go"}
+          {waiting} No project {waiting === 1 ? "thread is" : "threads are"} unassigned · Moved here
+          or lost {waiting === 1 ? "its" : "their"} workspace: choose{" "}
+          {waiting === 1 ? "its" : "their"} workspace, hidden from agents until then
           {allowed ? " · Assign…" : ""}
         </MenuItem>
       )}

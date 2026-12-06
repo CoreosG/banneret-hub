@@ -51,3 +51,11 @@ export const scratchRepairListing = Effect.gen(function* () {
   }
   return { threads, targets } satisfies ScratchRepairListing;
 }).pipe(Effect.mapError(unavailable));
+
+/** Every thread the engine knows, archived ones included. */
+export const existingThreadIds = Effect.gen(function* () {
+  const engine = Option.getOrUndefined(yield* Effect.serviceOption(OrchestratorV2));
+  if (!engine) return yield* unavailable();
+  const snapshot = yield* Effect.flatten(engine.readShellSnapshot());
+  return new Set<string>([...snapshot.threads, ...snapshot.archivedThreads].map(({ id }) => id));
+}).pipe(Effect.mapError(unavailable));
