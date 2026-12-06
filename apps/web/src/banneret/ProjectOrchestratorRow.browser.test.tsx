@@ -170,14 +170,14 @@ it("lists a project's orchestrator once, in its row under the project header", a
   await expect.element(page.getByText("Notes planning", { exact: true })).toBeVisible();
 });
 
-it("keeps the orchestrator in the list while the folder is closed", async () => {
+it("keeps the orchestrator out of the list while the folder is closed, with no row", async () => {
   using _clean = cleanUp();
   designate({ projects: { [projectId]: orchestrator } }, shell(orchestrator, "Notes planning"));
   await using _screen = await mount(<Folder collapsed threads={threads()} />);
   await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("list", { name: "Threads" }).getByText("Notes planning"))
-    .toBeVisible();
+  const list = page.getByRole("list", { name: "Threads" });
+  await expect.element(list.getByText("Loose ideas")).toBeVisible();
+  await expect.element(list.getByText("Notes planning")).not.toBeInTheDocument();
 });
 
 it("keeps an archived designation in the list, with no row", async () => {

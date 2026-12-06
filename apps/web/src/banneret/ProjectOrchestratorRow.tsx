@@ -1,5 +1,6 @@
 // Banneret Hub: a project's orchestrator is one row under its project header, set apart like the main
-// orchestrator's row, and the project's thread list leaves that thread out while the row shows it.
+// orchestrator's row, and the project's thread list never lists that thread: the row is where it lives. A
+// closed folder draws no row, and lists no thread either.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import type { CSSProperties } from "react";
@@ -18,7 +19,14 @@ import { designationOf, SEPARATOR } from "./projectOrchestrators";
 import { OrchestratorIcon } from "./orchestratorSurface/OrchestratorIcon";
 import { useShowsOrchestrator } from "./sidebarOrchestrators";
 
-export function ProjectOrchestratorRow({ group }: { readonly group: SidebarProjectSnapshot }) {
+export function ProjectOrchestratorRow({
+  group,
+  collapsed = false,
+}: {
+  readonly group: SidebarProjectSnapshot;
+  /** The folder is closed: the thread stays out of the list, and the row waits for it to open. */
+  readonly collapsed?: boolean;
+}) {
   const found = useOrchestrators((state) => designationOf(state.byRelay, group));
   const [machine, origin, thread] = found?.split(SEPARATOR) ?? [];
   const environmentId = machine ? EnvironmentId.make(machine) : null;
@@ -30,7 +38,7 @@ export function ProjectOrchestratorRow({ group }: { readonly group: SidebarProje
   useShowsOrchestrator(environmentId ?? group.environmentId, shown ? threadId : null);
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
-  if (!shown) return null;
+  if (!shown || collapsed) return null;
   const status = orchestratorStatus(shell);
   const button = (
     <SidebarMenuButton
