@@ -17,6 +17,7 @@ export const BANNERET_WORKSPACES_WS_METHODS = {
   list: "banneretWorkspaces.list",
   put: "banneretWorkspaces.put",
   scratchOwners: "banneretWorkspaces.scratchOwners",
+  scratchOwnersRepair: "server.banneretScratchOwnersRepair",
 } as const;
 
 /** "enterprise" workspaces are made by the server when this environment joins a relay. */
@@ -181,13 +182,96 @@ export const WsScratchOwnersRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratc
   stream: true,
 });
 
-/** Each machine supplies its own owners. Personal is implicit, including for a deleted workspace. */
+/**
+ * The owner entry of a No project thread whose owner was lost. Agents, peers and Personal never see
+ * it; only the person's own devices list it until the person assigns it. Workspace ids are UUIDs or
+ * derived hashes, so none equals it.
+ */
+export const UNASSIGNED_SCRATCH_OWNER = "unassigned";
+/** What `scratchThreadWorkspaceId` answers for an unassigned thread: not a string, so no caller can read it as Personal. */
+const SCRATCH_UNASSIGNED = Object.freeze({ unassigned: true } as const);
+export type ScratchUnassigned = typeof SCRATCH_UNASSIGNED;
+
+/**
+ * Repairs an unreadable ownership store, or assigns the threads it lost an owner for, only on a
+ * person's request. Without `confirm` it previews; `confirm` is the previewed `fingerprint`, so only
+ * the file the person saw is replaced. `assign` names each chosen thread's owner ("personal" or a
+ * listed target); a thread without a choice stays unassigned and hidden.
+ */
+export const ScratchOwnersRepairThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+});
+export const ScratchOwnersRepairTarget = Schema.Struct({ id: Schema.String, name: Schema.String });
+export const ScratchOwnersRepairResult = Schema.Struct({
+  state: Schema.Literals(["readable", "preview", "repaired"]),
+  /** Entries recovered from the file that name Personal or a workspace this machine knows. */
+  kept: Schema.Number,
+  /** Entries in the file that cannot be used; null when the file is not a JSON object. */
+  dropped: Schema.NullOr(Schema.Number),
+  /** Owners recovered from main orchestrator designations, for threads the file does not name. */
+  seeded: Schema.Number,
+  fingerprint: Schema.String,
+  /** The No project threads with no known owner, which stay hidden until assigned. */
+  unassigned: Schema.Array(ScratchOwnersRepairThread),
+  /** Where a thread may go: Personal, and the workspaces this person may move threads into. */
+  targets: Schema.Array(ScratchOwnersRepairTarget),
+  /** Where the unreadable file was copied before the repair replaced it. */
+  backup: Schema.optional(Schema.String),
+});
+export type ScratchOwnersRepairResult = typeof ScratchOwnersRepairResult.Type;
+export const ScratchOwnersRepairInput = Schema.Struct({
+  confirm: Schema.optional(Schema.String),
+  assign: Schema.optional(Schema.Record(ThreadId, Schema.String)),
+});
+export type ScratchOwnersRepairInput = typeof ScratchOwnersRepairInput.Type;
+/** The one line a person confirms before a repair, and the one that reports it. */
+export function describeScratchOwnersRepair(result: ScratchOwnersRepairResult): string {
+  if (result.state === "readable")
+    return "No project ownership is readable and every thread has an owner; nothing to repair.";
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const found = [
+    `${count(result.kept, "owner", "owners")} recovered from the file`,
+    ...(result.seeded > 0 ? [`${result.seeded} from orchestrator designations`] : []),
+  ].join(", ");
+  const lost =
+    result.dropped === null
+      ? " (it is not valid JSON, so nothing was read from it)"
+      : result.dropped > 0
+        ? `; ${count(result.dropped, "unreadable entry", "unreadable entries")} dropped`
+        : "";
+  const open =
+    result.unassigned.length === 0
+      ? ""
+      : ` ${count(result.unassigned.length, "No project thread has", "No project threads have")} no known owner and stays hidden from agents until it is assigned.`;
+  return result.state === "repaired"
+    ? `Repaired: ${found}${lost}.${open}${result.backup === undefined ? "" : ` The old file is at ${result.backup}.`}`
+    : `${found}${lost}. The file is backed up next to itself first.${open}`;
+}
+export class ScratchOwnersRepairError extends Schema.TaggedError<ScratchOwnersRepairError>()(
+  "ScratchOwnersRepairError",
+  { message: Schema.String },
+) {}
+export const WsScratchOwnersRepairRpc = Rpc.make(
+  BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair,
+  {
+    payload: ScratchOwnersRepairInput,
+    success: ScratchOwnersRepairResult,
+    error: Schema.Union([ScratchOwnersRepairError, EnvironmentAuthorizationError]),
+  },
+);
+
+/**
+ * Each machine supplies its own owners. Personal is implicit, including for a deleted workspace. A
+ * thread whose owner was lost answers `SCRATCH_UNASSIGNED`, never null, so it cannot read as Personal.
+ */
 export function scratchThreadWorkspaceId(
   owners: ScratchOwners,
   threadId: string,
   workspaces: ReadonlyArray<BanneretWorkspace>,
-): string | null {
+): string | null | ScratchUnassigned {
   const owner = Object.hasOwn(owners, threadId) ? owners[threadId as ThreadId] : undefined;
+  if (owner === UNASSIGNED_SCRATCH_OWNER) return SCRATCH_UNASSIGNED;
   return workspaces.some((workspace) => workspace.id === owner && !workspace.deleted)
     ? (owner ?? null)
     : null;

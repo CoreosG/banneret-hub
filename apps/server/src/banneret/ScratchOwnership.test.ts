@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import {
   AuthEnvironmentMaintainScope,
   BANNERET_WORKSPACES_WS_METHODS,
@@ -12,6 +14,7 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationV2ThreadLaunchInput,
+  type ScratchOwnersRepairInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -33,12 +37,19 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
-import { authorizeScratchLaunch, flaggedScratch, makeScratchCreation } from "./scratchCreation.ts";
+import {
+  authorizeScratchLaunch,
+  flaggedScratch,
+  makeScratchCommandOwnership,
+  makeScratchCreation,
+} from "./scratchCreation.ts";
 import {
   readScratchOwners,
+  readScratchWorkspaceId,
   recordScratchOwner,
   scratchOwnershipRpcHandlers,
 } from "./ScratchOwnership.ts";
+import { saveDesignations } from "./OrchestratorState.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { put, workspacesFilePath } from "./Workspaces.ts";
 
@@ -92,7 +103,9 @@ it.effect(
     Effect.gen(function* () {
       yield* writeOwnersFile("{broken");
       const first = yield* Stream.runHead(
-        scratchOwnershipRpcHandlers[BANNERET_WORKSPACES_WS_METHODS.scratchOwners](),
+        scratchOwnershipRpcHandlers(Effect.succeed(true))[
+          BANNERET_WORKSPACES_WS_METHODS.scratchOwners
+        ](),
       );
       expect(first).toEqual(Option.some({ unreadable: true }));
     }).pipe(Effect.provide(testLayer)),
@@ -107,6 +120,169 @@ it.effect("keeps scratch ownership unknown until its unreadable file is repaired
     expect(yield* fs.readFileString(file)).toBe("{broken");
     yield* writeOwnersFile(JSON.stringify({ [companyThread]: company.id }));
     expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const lostThread = ThreadId.make("lost");
+const listing = Effect.succeed({
+  threads: [personalThread, companyThread, lostThread].map((threadId) => ({
+    threadId,
+    title: `Title of ${threadId}`,
+  })),
+  targets: [
+    { id: "personal", name: "Personal" },
+    { id: company.id, name: company.name },
+  ],
+});
+const repairMethod = BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair;
+const repair = (input: ScratchOwnersRepairInput, person = true) =>
+  scratchOwnershipRpcHandlers(Effect.succeed(person), listing)[repairMethod](input);
+const unassignedIds = (result: { unassigned: ReadonlyArray<{ threadId: string }> }) =>
+  result.unassigned.map((thread) => thread.threadId).sort();
+
+it.effect("repairs an unreadable ownership file only once a person confirms the preview", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* put({ workspaces: [company] });
+    // One entry names a known workspace; one is not a string; `lost` is in no file at all.
+    const broken = JSON.stringify({ [companyThread]: company.id, [personalThread]: 42 });
+    const file = yield* writeOwnersFile(broken);
+    const beside = Effect.map(fs.readDirectory(path.dirname(file)), (names) =>
+      names.filter((name) => name.startsWith("scratch-owners.json.")),
+    );
+    expect(yield* Effect.flip(repair({}, false))).toHaveProperty(
+      "_tag",
+      "ScratchOwnersRepairError",
+    );
+
+    const preview = yield* repair({});
+    expect(preview).toMatchObject({ state: "preview", kept: 1, dropped: 1, seeded: 0 });
+    expect(unassignedIds(preview)).toEqual([lostThread, personalThread].sort());
+    expect(preview.unassigned.find((thread) => thread.threadId === lostThread)?.title).toBe(
+      "Title of lost",
+    );
+    expect(preview.targets.map((target) => target.id)).toEqual(["personal", company.id]);
+    expect(yield* fs.readFileString(file)).toBe(broken);
+    expect(yield* beside).toEqual([]);
+    expect(yield* Effect.flip(repair({ confirm: "another file" }))).toHaveProperty(
+      "message",
+      "The file changed since the preview. Review the repair again.",
+    );
+    expect(yield* beside).toEqual([]);
+
+    const seen = yield* Deferred.make<void>();
+    const handlers = scratchOwnershipRpcHandlers(Effect.succeed(true), listing);
+    const changes = yield* handlers[BANNERET_WORKSPACES_WS_METHODS.scratchOwners]().pipe(
+      Stream.tap(() => Deferred.succeed(seen, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(seen);
+    // No choice for the lost threads: nothing puts them in Personal.
+    const repaired = yield* repair({ confirm: preview.fingerprint });
+    expect(repaired.state).toBe("repaired");
+    expect(unassignedIds(repaired)).toEqual([lostThread, personalThread].sort());
+    const written = {
+      [companyThread]: company.id,
+      [personalThread]: "unassigned",
+      [lostThread]: "unassigned",
+    };
+    expect(yield* Fiber.join(changes)).toEqual([{ unreadable: true }, written]);
+    expect(yield* beside).toEqual([path.basename(repaired.backup!)]);
+    expect(yield* fs.readFileString(repaired.backup!)).toBe(broken);
+    if ((yield* HostProcess.Platform) !== "win32")
+      expect((yield* fs.stat(repaired.backup!)).mode & 0o777).toBe(0o600);
+    expect(yield* readScratchOwners).toEqual(written);
+    expect(yield* readScratchWorkspaceId(companyThread)).toBe(company.id);
+    for (const hidden of [personalThread, lostThread])
+      expect(yield* Effect.flip(readScratchWorkspaceId(hidden))).toHaveProperty(
+        "_tag",
+        "ScratchOwnerUnassigned",
+      );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reads nothing from a file that is not JSON and lists every thread as unassigned", () =>
+  Effect.gen(function* () {
+    yield* put({ workspaces: [company] });
+    yield* writeOwnersFile(`{"${companyThread}": "${company.id}", "x`);
+    const preview = yield* repair({});
+    expect(preview).toMatchObject({ state: "preview", kept: 0, dropped: null });
+    expect(unassignedIds(preview)).toEqual([companyThread, lostThread, personalThread].sort());
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("recovers an owner from a main orchestrator designation, never from absence", () =>
+  Effect.gen(function* () {
+    yield* put({ workspaces: [company] });
+    yield* saveDesignations(company.id, { main: companyThread, projects: {} });
+    yield* writeOwnersFile("{broken");
+    const preview = yield* repair({});
+    expect(preview).toMatchObject({ state: "preview", kept: 0, seeded: 1 });
+    expect(unassignedIds(preview)).toEqual([lostThread, personalThread].sort());
+    yield* repair({ confirm: preview.fingerprint });
+    expect(yield* readScratchOwners).toMatchObject({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("assigns unassigned threads only to a listed target, and only a person's choice", () =>
+  Effect.gen(function* () {
+    yield* put({ workspaces: [company] });
+    const file = yield* writeOwnersFile("{broken");
+    const first = yield* repair({});
+    yield* repair({ confirm: first.fingerprint });
+    const open = yield* repair({});
+    expect(open.state).toBe("preview");
+    expect(unassignedIds(open)).toEqual([companyThread, lostThread, personalThread].sort());
+    const choose = (assign: Record<string, string>, person = true) =>
+      repair({ confirm: open.fingerprint, assign: assign as never }, person);
+    for (const bad of [
+      { [lostThread]: "no-such-workspace" },
+      { [lostThread]: "unassigned" },
+      { elsewhere: "personal" },
+    ])
+      expect(yield* Effect.flip(choose(bad))).toHaveProperty(
+        "message",
+        "That choice is not available. Review the repair again.",
+      );
+    expect(yield* Effect.flip(choose({ [lostThread]: "personal" }, false))).toHaveProperty(
+      "_tag",
+      "ScratchOwnersRepairError",
+    );
+    expect(yield* readScratchOwners).toMatchObject({ [lostThread]: "unassigned" });
+
+    const done = yield* choose({ [lostThread]: "personal", [companyThread]: company.id });
+    expect(done.state).toBe("repaired");
+    expect(unassignedIds(done)).toEqual([personalThread]);
+    expect(yield* readScratchWorkspaceId(lostThread)).toBeNull();
+    expect(yield* readScratchWorkspaceId(companyThread)).toBe(company.id);
+    expect((yield* readScratchOwners)[personalThread]).toBe("unassigned");
+    const last = yield* repair({});
+    yield* repair({ confirm: last.fingerprint, assign: { [personalThread]: "personal" } as never });
+    expect(yield* repair({})).toMatchObject({ state: "readable" });
+    expect(yield* FileSystem.FileSystem.pipe(Effect.flatMap((fs) => fs.exists(file)))).toBe(true);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("writes the file through a temp name of its own", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = yield* writeOwnersFile("{}");
+    // The name an earlier build used for every write: a writer that still used it would fail here.
+    yield* fs.makeDirectory(`${file}.new`);
+    yield* recordScratchOwner(companyThread, company.id);
+    yield* recordScratchOwner(personalThread, company.id);
+    expect(JSON.parse(yield* fs.readFileString(file))).toEqual({
+      [companyThread]: company.id,
+      [personalThread]: company.id,
+    });
+    const left = (yield* fs.readDirectory(path.dirname(file))).filter((name) =>
+      name.endsWith(".new"),
+    );
+    expect(left).toEqual(["scratch-owners.json.new"]);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -340,6 +516,115 @@ it.effect("lets a full-access peer reach existing No project threads only with a
     expect(delivered).toEqual([personalThread, companyThread]);
     expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
   }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect(
+  "hides an unassigned No project thread from agents, granted peers and the local CLI",
+  () =>
+    Effect.gen(function* () {
+      yield* put({ workspaces: [company] });
+      yield* recordScratchOwner(companyThread, company.id);
+      yield* recordScratchOwner(lostThread, "unassigned");
+      const shells = [personalThread, companyThread, lostThread].map((id) => ({
+        ...liveThreadShell(id),
+        projectId: scratch,
+      }));
+      const delivered: ThreadId[] = [];
+      const mocks = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+            listProjectThreads: () => Effect.succeed(shells),
+            sendToThread: ({ threadId }) =>
+              Effect.sync(() => {
+                delivered.push(threadId);
+                return { delivery: "queued" } as ThreadManagementSendResult;
+              }),
+          }),
+          Layer.mock(OrchestratorV2)({}),
+        ),
+      );
+      const [threads] = yield* makeAgentWorkspaceThreads(
+        Context.get(mocks, ThreadManagementService),
+        Context.get(mocks, OrchestratorV2),
+        { listShells: () => Effect.succeed([]) },
+      );
+      const grants = yield* crossWorkspaceGrants;
+      yield* grants.ready;
+      yield* grants.grant(ThreadId.make("granted-orchestrator"));
+      const base = {
+        environmentId,
+        capabilities: new Set(["orchestration"] as const),
+        issuedAt: 0,
+      };
+      const callers: ReadonlyArray<McpInvocationContext["Service"]> = [
+        {
+          ...base,
+          requestNamespace: "personal",
+          thread: { threadId: personalThread } as never,
+          client: undefined,
+        },
+        {
+          ...base,
+          requestNamespace: "granted",
+          thread: { threadId: ThreadId.make("granted-orchestrator") } as never,
+          client: undefined,
+        },
+        {
+          ...base,
+          requestNamespace: "cli",
+          thread: undefined,
+          client: { sessionId: "cli", label: "t3 CLI", access: "full-access", localCli: true },
+        },
+      ];
+      for (const caller of callers)
+        yield* Effect.gen(function* () {
+          expect(yield* threads.getThreadShell(lostThread)).toBeNull();
+          const listed = (yield* threads.listProjectThreads({ includeSubagents: false })).map(
+            (shell) => shell.id,
+          );
+          expect(listed).not.toContain(lostThread);
+          const send = threads.sendToThread({
+            threadId: lostThread,
+            projectId: scratch,
+            commandId: CommandId.make("send"),
+            messageId: MessageId.make("hello"),
+            text: "Hello",
+            attachments: [],
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
+        }).pipe(Effect.provideService(McpInvocationContext, caller));
+      expect(delivered).toEqual([]);
+      // The people who may reach every workspace still reach the threads that have an owner.
+      yield* Effect.gen(function* () {
+        expect(yield* threads.getThreadShell(companyThread)).toMatchObject({ id: companyThread });
+      }).pipe(Effect.provideService(McpInvocationContext, callers[2]!));
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses a fork from an unassigned thread, and gives its children no owner", () =>
+  Effect.gen(function* () {
+    yield* recordScratchOwner(lostThread, "unassigned");
+    const shell = { ...liveThreadShell(lostThread), projectId: scratch };
+    const wrap = yield* makeScratchCommandOwnership(() => Effect.succeed(shell));
+    const fork = {
+      type: "thread.fork",
+      commandId: CommandId.make("fork"),
+      sourceThreadId: lostThread,
+    } as never;
+    const ran: string[] = [];
+    const refused = yield* Effect.flip(wrap(fork)(Effect.sync(() => ran.push("forked"))));
+    expect(refused._tag).toBe("OrchestratorCommandRejectedError");
+    expect(ran).toEqual([]);
+
+    const beforeCreation = yield* makeScratchCreation;
+    const child = ThreadId.make("child-of-lost");
+    yield* beforeCreation([event(child, lostThread)]);
+    expect((yield* readScratchOwners)[child]).toBe("unassigned");
+  }).pipe(Effect.provide(testLayer)),
 );
 
 const event = (id: ThreadId, parentThreadId: ThreadId | null) => {

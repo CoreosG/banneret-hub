@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { isLocalCliPerson } from "./personSession.ts";
 
 export interface LinkGrant {
   /** The link session here the thread calls through. */
@@ -100,8 +101,6 @@ export const makeCrossWorkspaceScope = Effect.gen(function* () {
         );
     }
     const client = caller.client;
-    return Effect.succeed(
-      client?.localCli === true && client.linked !== true && client.access === "full-access",
-    );
+    return Effect.succeed(isLocalCliPerson(client));
   };
 });

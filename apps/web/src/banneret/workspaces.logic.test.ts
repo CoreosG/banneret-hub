@@ -15,6 +15,7 @@ import {
   deleteWorkspace,
   filterProjectsForWorkspace,
   filterThreadsForWorkspace,
+  workspaceIdForThread,
   joinedWorkspaces,
   notSignedInWorkspaces,
   workspaceScopeProjectKeys,
@@ -244,6 +245,21 @@ describe("filterThreadsForWorkspace", () => {
       );
     expect(listed(null)).toEqual([unknown, personal]);
     expect(listed(client.id)).toEqual([company]);
+  });
+
+  it("lists a thread whose owner was lost in no workspace, while an unknown owner stays in Personal", () => {
+    const lost = thread("lost", "scratch");
+    const unknown = { ...thread("unknown", "scratch"), source: {} };
+    const owners = { local: { [ThreadId.make("lost")]: "unassigned" } };
+    for (const workspaces of [[], [client]])
+      for (const activeId of [null, client.id])
+        expect(
+          filterThreadsForWorkspace([lost, unknown], [scratch], workspaces, activeId, owners).map(
+            (entry) => entry.id,
+          ),
+        ).toEqual(activeId === null || workspaces.length === 0 ? ["unknown"] : []);
+    expect(workspaceIdForThread(lost, scratch, [client], owners)).toBeUndefined();
+    expect(workspaceIdForThread(unknown, scratch, [client], owners)).toBeNull();
   });
 
   it("shows a No project thread of no known owner in Personal while its machine's workspaces load", () => {

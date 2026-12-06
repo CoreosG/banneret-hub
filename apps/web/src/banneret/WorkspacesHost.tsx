@@ -15,6 +15,7 @@ import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { requestConfirmDialog } from "../confirmDialog";
 import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
+import { ScratchOwnersRepairDialog } from "./ScratchOwnersRepair";
 import {
   effectiveWorkspaceId,
   isWorkspaceScratch,
@@ -189,6 +190,7 @@ export function WorkspacesHost() {
       <WorkspaceDialog />
       <TaskDialogHost />
       <CompanySearchHost />
+      <ScratchOwnersRepairDialog />
     </>
   );
 }
