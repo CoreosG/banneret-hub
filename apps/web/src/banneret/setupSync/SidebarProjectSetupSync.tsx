@@ -46,12 +46,12 @@ export function projectSetupMenu<T extends string>(
 
 export { sidebarFolderRowId } from "../../components/sidebar/SidebarProjectFolderHeader";
 
-/** The folder header, then the project's orchestrator row while the folder is open. */
+/** The folder header, then the project's orchestrator row while the folder is open; closed, it still keeps the thread out of the list. */
 export function SidebarProjectFolderHeader(props: ReactComponentProps<typeof BaseFolderHeader>) {
   return (
     <>
       <SyncedFolderHeader {...props} />
-      {!props.collapsed && <ProjectOrchestratorRow group={props.group} />}
+      <ProjectOrchestratorRow group={props.group} collapsed={props.collapsed} />
     </>
   );
 }
