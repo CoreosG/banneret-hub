@@ -799,7 +799,12 @@ function Timeline({
               const newDay =
                 !prior || date.toDateString() !== new Date(prior.createdAt).toDateString();
               const group =
-                newDay || !prior || author(prior) !== author(m) || index === unreadIndex;
+                newDay ||
+                !prior ||
+                author(prior) !== author(m) ||
+                // A change of lane starts a new header, so an agent's post there is marked.
+                prior.lane !== m.lane ||
+                index === unreadIndex;
               return (
                 <article
                   data-chat-row

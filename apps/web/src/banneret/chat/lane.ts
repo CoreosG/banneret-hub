@@ -15,7 +15,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { RelayTarget } from "../enrolmentStore";
 
-export const LANE_FLAG = "agent_lane";
+const LANE_FLAG = "agent_lane";
 export const laneOffered = (flags: readonly string[]) => flags.includes(LANE_FLAG);
 
 /** The person's view of this conversation: Separate until they pick Combined. */
