@@ -246,13 +246,18 @@ const world = (options: WorldOptions = {}) => {
     ...(choice && { choice }),
   });
   // The same take through a session: the person's own, or one an agent holds.
-  const sessionTake = (subject: string) =>
-    LeaseService.sessionHandlers(
-      { sessionId: "s1" } as never,
-      {
-        listClientSessions: () => Effect.succeed([{ current: true, subject, client: {} }]),
-      } as never,
+  const sessionTake = (subject: string) => {
+    const session = { sessionId: "s1" } as never;
+    const auth = {
+      listClientSessions: () => Effect.succeed([{ current: true, subject, client: {} }]),
+    } as never;
+    // The person check itself is tested in personSession.test.ts; here only the desktop launch counts.
+    return LeaseService.sessionHandlers(
+      session,
+      auth,
+      Effect.succeed(subject === "desktop-bootstrap"),
     )[TASK_LEASE_WS_METHODS.take];
+  };
   return {
     run,
     tracker,

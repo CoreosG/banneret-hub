@@ -1,11 +1,11 @@
 // Banneret Hub: the project orchestrator offer wired to this machine's threads and designations
 // (docs/hub/prd/PRD-ORCH-thread-header.md, R34 to R39).
 import {
-  BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS,
+  BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD,
   OrchestratorMcpFailure,
   ProjectOrchestratorError,
   type ProjectId,
-  type ProjectOrchestratorActInput,
+  type ProjectOrchestratorRequest,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -252,20 +252,12 @@ export const projectOrchestratorRpcHandlers = Effect.fn("BanneretProjectOffers.r
       return toScope(found);
     });
     return {
-      [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.list]: ({
-        workspaceId,
-      }: {
-        readonly workspaceId: string;
-      }) =>
-        person.pipe(
-          Effect.andThen(scopeFor(workspaceId)),
-          Effect.flatMap((scope) => offers.list(scope)),
-          Effect.mapError(offerRpcErrors),
-        ),
-      [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.act]: (input: ProjectOrchestratorActInput) =>
+      [BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD]: (input: ProjectOrchestratorRequest) =>
         person.pipe(
           Effect.andThen(scopeFor(input.workspaceId)),
-          Effect.flatMap((scope) => offers.act(scope, input)),
+          Effect.flatMap((scope) =>
+            input.kind === "list" ? offers.list(scope) : offers.act(scope, input),
+          ),
           Effect.mapError(offerRpcErrors),
         ),
     };

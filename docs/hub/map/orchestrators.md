@@ -589,9 +589,9 @@ company), and never reaches a relay. This part is the server only; the panel and
 - **Lists.** A list returns a page of summaries (no briefing), newest change first. The full briefing is read with
   `get` (tool) or the `open` action (person, which also clears the marker). A closed item is removed with its briefing
   30 days after it closed.
-- **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session, judged from
-  the subject the server gave the session (desktop, pairing link, startup link, T3 Connect), never from the device type
-  a client claims. A CLI, MCP or peer session never answers. Actions: open, answer, approve, decide later, dismiss,
+- **Person's side.** `server.banneretOpenItems` and `server.banneretOpenItemAct` need a person's session, judged by
+  the one check in [safety](safety.md) (a root session, or a paired device the person confirmed), never from the
+  device type a client claims. A CLI, MCP or peer session never answers. Actions: open, answer, approve, decide later, dismiss,
   reopen, seen. Every decision names the revision the person saw and is refused as stale when the item changed.
   Answer, approve and dismiss reach the role's thread as a user message under the command id
   `open-item-<id>-<round>-<thread>`, then save, so a crash leaves the item open and the retry de-duplicates.

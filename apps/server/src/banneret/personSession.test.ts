@@ -1,37 +1,421 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { AuthClientSession } from "@t3tools/contracts";
+import {
+  BANNERET_RELAY_WS_METHODS,
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  BANNERET_SETTINGS_WS_METHODS,
+  BANNERET_WORKSPACES_WS_METHODS,
+  DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
+  ORCHESTRATOR_WATCH_METHOD,
+  ThreadId,
+  type AuthClientSession,
+  type PersonDeviceRequest,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as ServerConfig from "../config.ts";
+import { saveDesignations } from "./OrchestratorState.ts";
+import {
+  countsAsPerson,
+  enableRevocationGuard,
+  guardRevocation,
+  guardRevokeOthers,
+  isVerifiedPersonSession,
+  personDevicesHandler,
+} from "./personSession.ts";
+import { personGatedHandlers } from "./personGates.ts";
+import { rpcHandlers as watchHandlers } from "./OrchestratorWatch.ts";
+import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
+import { approvalHandlers } from "./plugins/approvalHandlers.ts";
+import * as ThreadSettings from "./plugins/threadSettings.ts";
+import * as LeaseService from "./lease/LeaseService.ts";
+import * as UsageGuardService from "./usageGuard/Service.ts";
 
-import { isVerifiedPersonSession } from "./personSession.ts";
+const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-person-test-" }).pipe(
+  Layer.provideMerge(NodeServices.layer),
+);
 
-const sessionOf = (subject: string, deviceType: string) =>
-  isVerifiedPersonSession(
-    { sessionId: "s1" as never },
-    {
-      listClientSessions: () =>
-        Effect.succeed([
-          { current: true, subject, client: { deviceType } } as unknown as AuthClientSession,
-        ]),
-    },
+/** Sessions the server lists: what the server set, plus the device type a client claimed. */
+const row = (sessionId: string, subject: string, deviceType: string, current = false) =>
+  ({ sessionId, current, subject, client: { deviceType } }) as unknown as AuthClientSession;
+const listing = (rows: ReadonlyArray<AuthClientSession>) => ({
+  listClientSessions: (currentId: string) =>
+    Effect.succeed(rows.map((entry) => ({ ...entry, current: entry.sessionId === currentId }))),
+});
+const caller = (sessionId: string, write = true) => ({
+  sessionId: sessionId as never,
+  scopes: (write ? [AuthAccessReadScope, AuthAccessWriteScope] : [AuthAccessReadScope]) as never,
+});
+const as = (sessionId: string, rows: ReadonlyArray<AuthClientSession>) =>
+  isVerifiedPersonSession({ sessionId: sessionId as never }, listing(rows));
+const devices = (sessionId: string, rows: ReadonlyArray<AuthClientSession>, write = true) =>
+  personDevicesHandler(caller(sessionId, write), listing(rows));
+const call = (handler: ReturnType<typeof devices>, input: PersonDeviceRequest) => handler(input);
+
+const revoke = (rows: ReadonlyArray<AuthClientSession>, current: string, target?: string) =>
+  Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+    guardRevocation(
+      config,
+      listing(rows).listClientSessions as never,
+      current as never,
+      target as never,
+    ),
   );
 
-it.effect("a session counts as a person's only by the subject the server gave it", () =>
+it.effect("the revocation guard is off until the Hub's server turns it on", () =>
   Effect.gen(function* () {
-    for (const subject of ["desktop-bootstrap", "one-time-token", "cloud-connect"])
-      expect(yield* sessionOf(subject, "desktop")).toBe(true);
-    // Whatever device type a client claims, an agent's own paths are never a person.
-    for (const subject of ["cli-issued-session", "mcp-client", "peer-link:full-access"])
-      for (const deviceType of ["bot", "desktop", "mobile"])
-        expect(yield* sessionOf(subject, deviceType)).toBe(false);
-  }),
+    // Upstream's own tests and the CLI run without it.
+    const rows = [row("agent", "cli-issued", "bot"), row("other", "one-time-token", "desktop")];
+    yield* revoke(rows, "agent", "other");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the desktop launch and the startup link are the person's roots", () =>
+  Effect.gen(function* () {
+    for (const subject of ["desktop-bootstrap", "administrative-bootstrap"])
+      expect(yield* as("s1", [row("s1", subject, "desktop")])).toBe(true);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "T3 Connect and a pairing link wait for a confirmation, so approving a Connect request mints no root",
+  () =>
+    Effect.gen(function* () {
+      for (const subject of ["cloud-connect", "one-time-token"])
+        expect(yield* as("s1", [row("s1", subject, "desktop")])).toBe(false);
+    }).pipe(Effect.provide(layer)),
+);
+
+it("the dev token counts only when the server runs from source", () => {
+  const dev = row("d", "reusable-dev-token", "unknown");
+  expect(countsAsPerson(dev, new Set(), true)).toBe(true);
+  // A built or packaged server never counts it, whatever the runtime configuration says.
+  expect(countsAsPerson(dev, new Set(), false)).toBe(false);
+});
+
+it.effect("a CLI-issued session is never a person, whatever subject it was given", () =>
+  Effect.gen(function* () {
+    // `t3 session issue --subject desktop-bootstrap` makes a bot session with that subject.
+    for (const subject of ["desktop-bootstrap", "one-time-token", "administrative-bootstrap"])
+      expect(yield* as("s1", [row("s1", subject, "bot")])).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "an agent that pairs itself is a bot until a person confirms it, even claiming a desktop",
+  () =>
+    Effect.gen(function* () {
+      const rows = [
+        row("root", "desktop-bootstrap", "desktop"),
+        row("agent", "one-time-token", "desktop"),
+        row("phone", "one-time-token", "mobile"),
+      ];
+      expect(yield* as("agent", rows)).toBe(false);
+      expect(yield* as("phone", rows)).toBe(false);
+
+      // The agent cannot confirm itself or another device, with or without the write scope.
+      for (const write of [true, false])
+        expect(
+          yield* Effect.flip(
+            call(devices("agent", rows, write), {
+              action: "confirm",
+              sessionId: "agent" as never,
+              confirmed: true,
+            }),
+          ),
+        ).toMatchObject({ code: "not_person" });
+      expect(yield* as("agent", rows)).toBe(false);
+
+      // The person, on the desktop, confirms the phone and only the phone.
+      const after = yield* call(devices("root", rows), {
+        action: "confirm",
+        sessionId: "phone" as never,
+        confirmed: true,
+      });
+      expect(after.devices.find((device) => device.sessionId === "phone")).toMatchObject({
+        counts: true,
+        confirmable: false,
+      });
+      expect(yield* as("phone", rows)).toBe(true);
+      expect(yield* as("agent", rows)).toBe(false);
+
+      // A confirmed phone confirms the next device; taking the confirmation back ends it.
+      yield* call(devices("phone", rows), {
+        action: "confirm",
+        sessionId: "agent" as never,
+        confirmed: true,
+      });
+      expect(yield* as("agent", rows)).toBe(true);
+      yield* call(devices("root", rows), {
+        action: "confirm",
+        sessionId: "agent" as never,
+        confirmed: false,
+      });
+      expect(yield* as("agent", rows)).toBe(false);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a confirmation needs the write scope, and only link or Connect devices can be confirmed",
+  () =>
+    Effect.gen(function* () {
+      const rows = [
+        row("root", "desktop-bootstrap", "desktop"),
+        row("cli", "cli-issued", "bot"),
+        row("peer", "peer-link:full-access", "desktop"),
+        row("phone", "one-time-token", "mobile"),
+        row("connect", "cloud-connect", "desktop"),
+      ];
+      const confirm = devices("root", rows);
+      for (const target of ["cli", "peer"])
+        expect(
+          yield* Effect.flip(
+            call(confirm, { action: "confirm", sessionId: target as never, confirmed: true }),
+          ),
+        ).toMatchObject({ code: "not_confirmable" });
+      expect(
+        yield* Effect.flip(
+          call(confirm, { action: "confirm", sessionId: "gone" as never, confirmed: true }),
+        ),
+      ).toMatchObject({ code: "not_found" });
+      expect(
+        yield* Effect.flip(
+          call(devices("root", rows, false), {
+            action: "confirm",
+            sessionId: "phone" as never,
+            confirmed: true,
+          }),
+        ),
+      ).toMatchObject({ code: "not_person" });
+      yield* call(confirm, { action: "confirm", sessionId: "connect" as never, confirmed: true });
+      expect(yield* as("connect", rows)).toBe(true);
+      // The phone is revoked: nothing the file still says about it makes a new session of that id a person.
+      yield* call(confirm, { action: "confirm", sessionId: "phone" as never, confirmed: true });
+      expect(
+        yield* as(
+          "phone",
+          rows.filter((entry) => entry.sessionId !== "phone"),
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the device list says which devices count, and who may confirm", () =>
+  Effect.gen(function* () {
+    const rows = [
+      row("root", "desktop-bootstrap", "desktop"),
+      row("phone", "one-time-token", "mobile"),
+      row("cli", "cli-issued", "bot"),
+    ];
+    const listed = yield* call(devices("root", rows), { action: "list" });
+    expect(listed.canConfirm).toBe(true);
+    expect(
+      listed.devices.map(({ sessionId, counts, confirmable, current }) => ({
+        sessionId,
+        counts,
+        confirmable,
+        current,
+      })),
+    ).toEqual([
+      { sessionId: "root", counts: true, confirmable: false, current: true },
+      { sessionId: "phone", counts: false, confirmable: true, current: false },
+      // A CLI-issued session is not a paired device: nothing to confirm.
+      { sessionId: "cli", counts: false, confirmable: false, current: false },
+    ]);
+    expect((yield* call(devices("phone", rows), { action: "list" })).canConfirm).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a session that does not count gets the number of waiting devices, not their names", () =>
+  Effect.gen(function* () {
+    const rows = [
+      row("root", "desktop-bootstrap", "desktop"),
+      row("agent", "one-time-token", "desktop"),
+      row("phone", "one-time-token", "mobile"),
+    ];
+    const seen = yield* call(devices("agent", rows), { action: "list" });
+    expect(seen).toEqual({ canConfirm: false, unconfirmed: 2, devices: [] });
+    expect(JSON.stringify(seen)).not.toContain("phone");
+    const mine = yield* call(devices("root", rows), { action: "list" });
+    expect(mine.unconfirmed).toBe(2);
+    expect(mine.devices.map((device) => device.sessionId)).toEqual(["root", "agent", "phone"]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("revoking another session is the person's, and never leaves no counting session", () =>
+  Effect.gen(function* () {
+    enableRevocationGuard();
+    const rows = [
+      row("root", "desktop-bootstrap", "desktop"),
+      row("agent", "one-time-token", "desktop"),
+      row("cli", "cli-issued", "bot"),
+      row("phone", "one-time-token", "mobile"),
+    ];
+    // An agent's session, a CLI session and an unconfirmed pairing may not revoke anyone, or everyone else.
+    for (const caller of ["agent", "cli", "phone"]) {
+      yield* Effect.flip(revoke(rows, caller, "root"));
+      yield* Effect.flip(revoke(rows, caller));
+    }
+    const others = (current: string) =>
+      Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+        guardRevokeOthers(config, listing(rows).listClientSessions as never, current as never),
+      );
+    expect((yield* Effect.flip(others("agent")))._tag).toBe(
+      "ServerAuthOtherSessionsRevocationError",
+    );
+    yield* others("root");
+    // The person, on a device that counts, may revoke another and all the others.
+    yield* revoke(rows, "root", "agent");
+    yield* revoke(rows, "root");
+    // A revoke that would end the last counting session is refused with the same error.
+    yield* Effect.flip(revoke(rows, "root", "root"));
+    // A confirmed phone counts: it may revoke too.
+    yield* call(devices("root", rows), {
+      action: "confirm",
+      sessionId: "phone" as never,
+      confirmed: true,
+    });
+    yield* revoke(rows, "phone", "agent");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("seat request decisions and feature preferences are the person's", () =>
+  Effect.gen(function* () {
+    const gated = personGatedHandlers(notPerson);
+    const decide = gated[BANNERET_RELAY_WS_METHODS.poolFounder]({
+      relayOrigin: "https://relay.example",
+      action: { action: "approve", requestId: "r1" },
+    });
+    expect((yield* refusal(decide)).message).toContain("Only a confirmed device");
+    // Reading the administrator's view is not a decision: it goes on to the relay call, which needs a join.
+    const read = gated[BANNERET_RELAY_WS_METHODS.poolFounder]({
+      relayOrigin: "https://relay.example",
+    });
+    expect((yield* refusal(read)).message).not.toContain("Only a confirmed device");
+    const set = gated["server.banneretFeaturesSet"]({
+      workspaceId: null,
+      feature: "orchestrators",
+      enabled: false,
+    });
+    expect((yield* refusal(set)).message).toContain("Only a confirmed device");
+    // A session that counts reaches the real handler.
+    const allowed = personGatedHandlers(Effect.succeed(true))[
+      BANNERET_RELAY_WS_METHODS.poolFounder
+    ]({
+      relayOrigin: "https://relay.example",
+      action: { action: "approve", requestId: "r1" },
+    });
+    expect((yield* refusal(allowed)).message).not.toContain("Only a confirmed device");
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("an unreadable session list is no person", () =>
   Effect.gen(function* () {
-    const unreadable = yield* isVerifiedPersonSession(
-      { sessionId: "s1" as never },
-      { listClientSessions: () => Effect.fail("down") as never },
+    expect(
+      yield* isVerifiedPersonSession(
+        { sessionId: "s1" as never },
+        { listClientSessions: () => Effect.fail("down") as never },
+      ),
+    ).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
+
+const notPerson = Effect.succeed(false);
+/** What a refused call fails with. The handlers' own service needs are not the point here. */
+const refusal = (run: unknown) =>
+  Effect.flip(
+    run as Effect.Effect<
+      never,
+      { readonly message?: string; readonly code?: string; readonly detail?: string }
+    >,
+  );
+
+it.effect("every person-only action refuses a session that is not the person's", () =>
+  Effect.gen(function* () {
+    yield* saveDesignations("personal", { main: ThreadId.make("t"), projects: {} });
+    // Orchestrator mode.
+    const watch = watchHandlers(notPerson)[ORCHESTRATOR_WATCH_METHOD];
+    expect(
+      yield* refusal(
+        watch({
+          scope: "personal",
+          threadId: ThreadId.make("t"),
+          settings: DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
+        }),
+      ),
+    ).toMatchObject({ code: "not_a_person" });
+    // Scratch-owner repair.
+    const repair =
+      scratchOwnershipRpcHandlers(notPerson)[BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair];
+    expect((yield* refusal(repair({ choice: "personal" } as never))).message).toContain(
+      "Only a person",
     );
-    expect(unreadable).toBe(false);
-  }),
+    // Thread settings.
+    const set = ThreadSettings.rpcHandlers(notPerson)[BANNERET_SETTINGS_WS_METHODS.set];
+    expect(
+      (yield* refusal(set({ target: null, id: "banneret_task", value: "off" } as never))).message,
+    ).toContain("Only a person");
+    // Plugin approval decisions.
+    const decide = approvalHandlers(Effect.succeed("Owner"), notPerson)["plugins.decide"];
+    expect(
+      (yield* refusal(decide({ id: "a", choice: "once", reason: "" } as never))).detail,
+    ).toContain("Only a confirmed device");
+    // Usage guard thresholds and resume.
+    const guard = UsageGuardService.rpcHandlers(notPerson);
+    expect(
+      yield* refusal(
+        guard["server.banneretUsageGuardSet"]({
+          accountKey: "a",
+          enabled: true,
+          thresholds: {},
+        } as never),
+      ),
+    ).toMatchObject({ code: "not_person" });
+    expect(
+      yield* refusal(
+        guard["server.banneretUsageGuardResume"]({ accountKey: "a", workspaceId: "w" }),
+      ),
+    ).toMatchObject({ code: "not_person" });
+    // Lease take and memory confirmation.
+    const lease = LeaseService.sessionHandlers(
+      { sessionId: "s" as never } as never,
+      listing([]) as never,
+      notPerson,
+    );
+    expect(
+      (yield* refusal(lease["leases.take"]({ choice: { kind: "claim_only" } } as never))).detail,
+    ).toContain("Only the person at the app");
+    expect((yield* refusal(lease["memory.confirmProposals"]({} as never))).detail).toContain(
+      "Only a person can confirm or change memory",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("every person-only action is wired to the confirmed-person check", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
+    expect(rpc).not.toContain("isPersonSession");
+    for (const factory of [
+      "scratchOwnershipRpcHandlers",
+      "ThreadSettings.rpcHandlers",
+      "openItemRpcHandlers",
+      "crossWorkspaceRpcHandlers",
+      "OrchestratorWatch.rpcHandlers",
+      "projectOrchestratorRpcHandlers",
+      "personGatedHandlers",
+      "UsageGuardService.rpcHandlers",
+      "needsResolveRpcHandlers",
+      "BanneretRelayFeed.sessionRpcHandlers",
+    ])
+      expect(rpc).toMatch(new RegExp(`${factory.replace(".", "\\.")}\\(person\\)`));
+    expect(rpc).toContain("LeaseService.sessionHandlers(session, serverAuth, person)");
+    const lease = yield* fs.readFileString(
+      new URL("./lease/LeaseService.ts", import.meta.url).pathname,
+    );
+    // The orchestrator tab acts as the person only for a session that counts.
+    expect(lease).toContain('is ? "person" : "agent"');
+  }).pipe(Effect.provide(layer)),
 );
