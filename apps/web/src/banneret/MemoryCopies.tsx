@@ -5,7 +5,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Redacted from "effect/Redacted";
-import { useId, useState, type ReactNode } from "react";
+import { Children, useId, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import {
@@ -70,9 +70,61 @@ function Row({
 
 const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+function GitRow({ children }: { children?: ReactNode }) {
+  return (
+    <Row
+      title="Private Git repository"
+      description={
+        <>
+          <span className="text-warning-foreground">Unencrypted</span> · Notes are copied as plain
+          text to a private repository you own.
+        </>
+      }
+    >
+      {children}
+    </Row>
+  );
+}
+
+/** The section's heading and its destinations box; the rows after the first two follow the box. */
+function CopiesFrame({ children }: { children: ReactNode }) {
+  const headingId = useId();
+  const [relay, git, ...rest] = Children.toArray(children);
+  return (
+    <section className="grid min-w-0 gap-3" aria-labelledby={headingId}>
+      <div>
+        <h3 id={headingId} className="font-medium text-sm">
+          Memory copies
+        </h3>
+        <p className="text-muted-foreground text-xs">
+          Choose where to keep a copy of your private notes.
+        </p>
+      </div>
+      <div className="grid min-w-0 gap-1.5">
+        <h4 className="font-medium text-xs">Copy destinations</h4>
+        <div className="min-w-0 divide-y rounded-lg border">
+          {relay}
+          {git}
+        </div>
+      </div>
+      {rest}
+    </section>
+  );
+}
+
+/** The section before an orchestrator is chosen: copies belong to an orchestrator's notes. */
+export function MemoryCopiesUnchosen() {
+  const choose = "Choose an orchestrator above to set up copies of its notes.";
+  return (
+    <CopiesFrame>
+      <Row title="Company relay" description={choose} />
+      <GitRow />
+    </CopiesFrame>
+  );
+}
+
 /** Settings → Memory: where copies of this orchestrator's private notes go. */
 export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
-  const headingId = useId();
   const loaded = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, relayCopy, {
       environmentId,
@@ -113,7 +165,9 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
 
   const state = view?.state;
   const relay =
-    state === "active" ? (
+    state === "unavailable" ? (
+      "Not offered here. A company relay that offers encrypted copies shows it here."
+    ) : state === "active" ? (
       <>
         <span className="text-success-foreground">Encrypted</span> ·{" "}
         {view?.status || "Waiting to sync"}
@@ -126,96 +180,73 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
   const disabled = busy || !view;
 
   return (
-    <section className="grid min-w-0 gap-3" aria-labelledby={headingId}>
-      <div>
-        <h3 id={headingId} className="font-medium text-sm">
-          Memory copies
-        </h3>
-        <p className="text-muted-foreground text-xs">
-          Choose where to keep a copy of your private notes.
-        </p>
-      </div>
-      <div className="grid min-w-0 gap-1.5">
-        <h4 className="font-medium text-xs">Copy destinations</h4>
-        <div className="min-w-0 divide-y rounded-lg border">
-          {state && state !== "unavailable" && (
-            <Row
-              title="Company relay"
-              description={relay}
-              actions={
-                state === "active" ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => void call({ action: "sync" })}
-                    >
-                      Sync now
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => void call({ action: "pause" })}
-                    >
-                      Turn off
-                    </Button>
-                  </>
-                ) : state === "paused" ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => void call({ action: "resume" })}
-                    >
-                      Turn on
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => setDialog({ kind: "remove" })}
-                    >
-                      Remove relay copy…
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={disabled}
-                    onClick={async () => {
-                      const next = await call({ action: "setup" });
-                      if (next?.phrase && next.pendingId)
-                        setDialog({
-                          kind: "setup",
-                          phrase: Redacted.value(next.phrase),
-                          pendingId: next.pendingId,
-                          saved: false,
-                        });
-                    }}
-                  >
-                    Set up relay copy
-                  </Button>
-                )
-              }
-            />
-          )}
-          <Row
-            title="Private Git repository"
-            description={
-              <>
-                <span className="text-warning-foreground">Unencrypted</span> · Notes are copied as
-                plain text to a private repository you own.
-              </>
-            }
-          >
-            <MemoryRepo environmentId={environmentId} threadId={threadId} />
-          </Row>
-        </div>
-      </div>
+    <CopiesFrame>
+      <Row
+        title="Company relay"
+        description={state ? relay : "Checking whether the relay offers encrypted copies."}
+        actions={
+          state === "unavailable" || !state ? undefined : state === "active" ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => void call({ action: "sync" })}
+              >
+                Sync now
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => void call({ action: "pause" })}
+              >
+                Turn off
+              </Button>
+            </>
+          ) : state === "paused" ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => void call({ action: "resume" })}
+              >
+                Turn on
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => setDialog({ kind: "remove" })}
+              >
+                Remove relay copy…
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={async () => {
+                const next = await call({ action: "setup" });
+                if (next?.phrase && next.pendingId)
+                  setDialog({
+                    kind: "setup",
+                    phrase: Redacted.value(next.phrase),
+                    pendingId: next.pendingId,
+                    saved: false,
+                  });
+              }}
+            >
+              Set up relay copy
+            </Button>
+          )
+        }
+      />
+      <GitRow>
+        <MemoryRepo environmentId={environmentId} threadId={threadId} />
+      </GitRow>
       {state === "off" && (
         <div className="grid min-w-0 gap-1.5">
           <h4 className="font-medium text-xs">Recovery</h4>
@@ -425,6 +456,6 @@ export function MemoryCopies({ environmentId, threadId }: ScopedThreadRef) {
           )}
         </DialogPopup>
       </Dialog>
-    </section>
+    </CopiesFrame>
   );
 }

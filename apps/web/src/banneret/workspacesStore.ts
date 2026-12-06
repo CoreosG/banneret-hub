@@ -16,7 +16,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnrolmentStore } from "./enrolmentStore";
 import {
-  joinedWorkspaces,
+  resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
   type ActiveWorkspaceId,
@@ -147,17 +147,19 @@ export function useAllWorkspaces(): BanneretWorkspace[] {
 
 /** The workspaces the person is in, merged across environments: what every scope reads. */
 export function useWorkspaces(): BanneretWorkspace[] {
-  return joinedWorkspaces(
-    useAllWorkspaces(),
+  const local = useWorkspacesStore((state) => state.local);
+  const byEnvironment = useWorkspacesStore((state) => state.byEnvironment);
+  return resolveJoinedWorkspaces(
+    [local, ...Object.values(byEnvironment)],
     useEnrolmentStore((state) => state.views),
-    useWorkspacesStore((state) => state.byEnvironment),
+    byEnvironment,
   );
 }
 
 /** {@link useWorkspaces} outside React. */
 export function currentWorkspaces(state = useWorkspacesStore.getState()): BanneretWorkspace[] {
-  return joinedWorkspaces(
-    resolveWorkspaces(state.local, ...Object.values(state.byEnvironment)),
+  return resolveJoinedWorkspaces(
+    [state.local, ...Object.values(state.byEnvironment)],
     useEnrolmentStore.getState().views,
     state.byEnvironment,
   );

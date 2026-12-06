@@ -2,7 +2,7 @@ import { useFeatureChoices } from "./featuresStore";
 import { WorkflowReview } from "./WorkflowReview";
 import { MemoryPreferences } from "./MemoryPreferences";
 import { MemoryRepo } from "./MemoryRepo";
-import { MemoryCopies } from "./MemoryCopies";
+import { MemoryCopies, MemoryCopiesUnchosen } from "./MemoryCopies";
 import { memoryNoteCountLabel } from "./memoryCounts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef, EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -123,6 +123,7 @@ function MemoryImportPicker({ environmentId }: { environmentId: EnvironmentId })
           Designate an orchestrator chat to manage notes.
         </p>
       )}
+      {!selected && <MemoryCopiesUnchosen />}
       {error && <p role="alert">{error}</p>}
     </div>
   );

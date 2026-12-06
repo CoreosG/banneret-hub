@@ -85,7 +85,6 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
@@ -5151,18 +5150,18 @@ describe("agent lease tools against the fake relay", () => {
               const heartbeatCaughtUp = Effect.gen(function* () {
                 const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
                 const { etag } = yield* device.signedGet("/relay/v1/capabilities");
-                yield* device.capabilitiesVersion.pipe(
-                  Effect.repeat({
-                    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- only the next heartbeat carries the version, and nothing signals that one was handled; this is a local read.
-                    schedule: Schedule.spaced("20 millis"),
-                    until: (version) => `"${version}"` === etag,
-                  }),
-                  Effect.timeoutOrElse({
-                    duration: 5000,
-                    orElse: () => Effect.die(new Error("no heartbeat named " + etag)),
-                  }),
-                );
-              });
+                for (;;) {
+                  // Taken before the read, so a heartbeat that ends in between still wakes this loop.
+                  const stepped = yield* device.nextChange;
+                  if (`"${yield* device.capabilitiesVersion}"` === etag) return;
+                  yield* stepped;
+                }
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: 5000,
+                  orElse: () => Effect.die(new Error("no heartbeat named the capabilities read")),
+                }),
+              );
               const admitted = (
                 name: "banneret_lease_take" | "banneret_lease_release",
                 params: object,

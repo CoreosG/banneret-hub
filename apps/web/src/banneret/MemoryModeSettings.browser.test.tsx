@@ -1,6 +1,6 @@
 import { act, render } from "../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { MemoryModeSettings } from "./MemoryModeSettings";
 import { MemoryModeNotice } from "./MemoryModeNotice";
@@ -84,15 +84,9 @@ it("cancels the import offer without saving or importing", async () => {
   await using screen = await render(<MemoryModeSettings environmentId={environmentId} enabled />);
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await expect.element(mode).toBeEnabled();
-  (mode.element() as HTMLElement).focus();
-  // An ArrowDown before the popup highlights the selected item leaves Layered picked.
-  await userEvent.keyboard("{Enter}");
-  const layered = page.getByRole("option", { name: "Layered" });
-  await expect.element(layered).toHaveAttribute("data-highlighted");
-  const banneretOnly = page.getByRole("option", { name: "Banneret-only" });
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(banneretOnly).toHaveAttribute("data-highlighted");
-  await userEvent.keyboard("{Enter}");
+  // By click: a keyboard pick depends on highlight timing and on where an earlier test left the pointer.
+  await mode.click();
+  await page.getByRole("option", { name: "Banneret-only" }).click();
   const dialog = page.getByRole("dialog", { name: "Import learned memory?" });
   await expect.element(dialog.getByRole("button", { name: "Choose files…" })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();

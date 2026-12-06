@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId, type MemoryRelayCopyView } from "@t3tools/cont
 import * as Redacted from "effect/Redacted";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import { MemoryCopies } from "./MemoryCopies";
+import { MemoryCopies, MemoryCopiesUnchosen } from "./MemoryCopies";
 import {
   expectClickable,
   expectNoOverlap,
@@ -123,13 +123,30 @@ it("restores through a preview and sends the phrase only as a redacted value", a
   expect(storageHolds(PHRASE)).toBe(false);
 });
 
-it("offers no relay copy or restore when the company relay does not", async () => {
+it("shows the relay copy as not offered, with no actions, when the relay does not offer it", async () => {
   hub("unavailable");
   await using screen = await render(<MemoryCopies {...ref} />);
   await expect.element(screen.getByText("Private Git repository")).toBeVisible();
   await expect.element(screen.getByText("Unencrypted")).toBeVisible();
-  expect(screen.getByText("Company relay").elements()).toHaveLength(0);
+  await expect.element(screen.getByText("Company relay")).toBeVisible();
+  await expect.element(screen.getByText("Not offered here.", { exact: false })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Set up relay copy" }).elements()).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Restore copy" }).elements()).toHaveLength(0);
+});
+
+it("shows both destinations before an orchestrator is chosen, without asking the server", async () => {
+  const calls = hub("off");
+  respond.mockClear();
+  await using screen = await render(<MemoryCopiesUnchosen />);
+  await expect.element(screen.getByRole("heading", { name: "Memory copies" })).toBeVisible();
+  await expect.element(screen.getByText("Company relay")).toBeVisible();
+  await expect.element(screen.getByText("Private Git repository")).toBeVisible();
+  await expect
+    .element(screen.getByText("Choose an orchestrator above", { exact: false }))
+    .toBeVisible();
+  expect(screen.getByRole("button").elements()).toHaveLength(0);
+  expect(respond).not.toHaveBeenCalled();
+  expect(calls).toHaveLength(0);
 });
 
 const frame = (child: React.ReactNode) => (
@@ -193,3 +210,26 @@ forEachViewport("Restore preview", async (at) => {
   expectClickable(parts.restore, "Restore notes");
   await at.screenshot();
 });
+
+forEachViewport(
+  "Memory copies before a choice and when the relay does not offer copies",
+  async (at) => {
+    hub("unavailable");
+    await using screen = await render(
+      frame(
+        <div className="grid gap-8">
+          <MemoryCopiesUnchosen />
+          <MemoryCopies {...ref} />
+        </div>,
+      ),
+    );
+    await expect.element(screen.getByText("Not offered here.", { exact: false })).toBeVisible();
+    const headings = screen.getByRole("heading", { name: "Memory copies" }).elements();
+    expect(headings).toHaveLength(2);
+    for (const [index, heading] of headings.entries())
+      expectUnclipped(heading, `heading ${index}`, "x");
+    expectNoPageScroll();
+    await at.screenshot();
+  },
+  [{ id: "1920x1080", width: 1920, height: 1080, deviceScaleFactor: 1 }],
+);

@@ -36,10 +36,8 @@ export function projectIdentityKeys(project: ProjectIdentity): string[] {
   return project.repositoryIdentity ? [workspaceProjectKey(project), path] : [path];
 }
 
-export function resolveWorkspaces(
-  ...lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>
-): BanneretWorkspace[] {
-  const live = mergeBanneretWorkspaces(...lists).filter((workspace) => !workspace.deleted);
+/** Each project goes to the one workspace that claims it newest; the rest lose that key. */
+function resolveOwnership(live: ReadonlyArray<BanneretWorkspace>): BanneretWorkspace[] {
   const owners = workspaceOwnersByKey(live);
   return live
     .map((workspace) => {
@@ -54,6 +52,27 @@ export function resolveWorkspaces(
           };
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+const liveWorkspaces = (lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>) =>
+  mergeBanneretWorkspaces(...lists).filter((workspace) => !workspace.deleted);
+
+export function resolveWorkspaces(
+  ...lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>
+): BanneretWorkspace[] {
+  return resolveOwnership(liveWorkspaces(lists));
+}
+
+/**
+ * The workspaces the person is in, with each project settled between those only: an Enterprise entry
+ * that is not joined never takes a project from one that is.
+ */
+export function resolveJoinedWorkspaces(
+  lists: ReadonlyArray<ReadonlyArray<BanneretWorkspace>>,
+  enrolments: Parameters<typeof joinedWorkspaces>[1],
+  copies?: EnvironmentWorkspaces,
+): BanneretWorkspace[] {
+  return resolveOwnership(joinedWorkspaces(liveWorkspaces(lists), enrolments, copies));
 }
 
 export function workspaceIdForProject(

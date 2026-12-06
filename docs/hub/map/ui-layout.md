@@ -143,8 +143,14 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/chat/chat.css:240-244].
 - **Personal's row:** Personal shows one row above its projects, the main orchestrator
   [apps/web/src/banneret/PersonalRows.tsx]; a named Solo workspace shows none.
-- **Company rows, in order:** Main orchestrator (not for outside collaborators; it reads **Set up orchestrator**,
-  quiet, after "Not now" or "I don't want one"), Today, Needs you with its count,
+- **Orchestrator row:** reads **Orchestrator** with its own icon, a light accent and a divider below it; the
+  thread's title is in its tooltip and its status (Working, Waiting or Needs you) at its end. The sidebar's thread
+  list leaves the main orchestrator out while this row shows it [apps/web/src/banneret/MainOrchestratorRow.tsx]
+  [apps/web/src/banneret/sidebarOrchestrators.ts]. _Agent decision:_ a project orchestrator stays listed once,
+  in its project's threads, because the project header has no fork seam for a row. Basis: line budget.
+- **Company rows, in order:** Orchestrator (not for outside collaborators; it reads **Set up orchestrator**,
+  quiet, after "Not now" or "I don't want one"), Today, Needs you with its count (the relay's count plus this
+  window's held calls),
   Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
@@ -164,14 +170,15 @@ reconciliation loop per relay when the switch is on.
   default and remembered per person on this device; Alt+G toggles it while the picker is open. When on, the list
   has one group per machine: this machine, then machines that answer by name, then machines not heard from. Each
   group starts with its No project row. A machine not heard from has one quiet line ("Not heard from for 2
-  hours") and no rows; a search hides it. Ctrl 1–9 number the project rows in the order shown, across groups,
+  hours") and no rows; a search hides it. Its second line says its projects show again on reconnect, or, for a
+  machine known only through a link, "Linked through <machine>; not answering". Ctrl 1–9 number the project rows in the order shown, across groups,
   and skip No project rows [apps/web/src/banneret/newThreadPickerGrouping.tsx].
   _Agent decisions:_ group headers are text (the machine's name), without the machine icon the mockup drew,
   because the palette's group label is plain text; "not heard from for" counts from when this window first saw
   the machine silent, since the Hub keeps no earlier time. Basis: no upstream edit fits the line budget, and no
   disconnect time reaches the client. A machine known only through a link is not heard from when its link does
-  not answer; the palette lists links for that only while grouping is switched on, because listing asks every
-  linked machine.
+  not answer; the palette lists links for that only while grouping is switched on, and reuses the answer for
+  30 seconds, because listing asks every linked machine [apps/web/src/banneret/pickerLinkHealth.ts].
 - **Agent decision: what counts as No project.** The server decides; clients read only its flags. No project is
   the machine's current scratch home, or a folder that is exactly one of the account's earlier scratch roots:
   `scratch` in T3 Code's data folder or in the Hub's default data folder (`~/.t3/scratch`, `~/.banneret/scratch`),
