@@ -13,6 +13,7 @@ import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { isPersonSession, isVerifiedPersonSession } from "./personSession.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
+import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import * as BanneretWorkspaces from "./Workspaces.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
@@ -53,6 +54,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
     ...(yield* projectOrchestratorRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
+    ...(yield* needsResolveRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),

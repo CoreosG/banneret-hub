@@ -38,6 +38,7 @@ export const rpcAggregates = {
   "server.banneretThreadCopy": "orchestration",
   "server.banneretOpenItems": "orchestration",
   "server.banneretOpenItemAct": "orchestration",
+  "server.banneretNeedsResolve": "orchestration",
   "server.banneretPeerGrants": "orchestration",
   "server.banneretPeerGrantRevoke": "orchestration",
 } as const;
