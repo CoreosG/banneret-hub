@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import type { ChatDelivery } from "@t3tools/contracts";
+import { ThreadId, type ChatDelivery } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,6 +19,7 @@ import {
   RECIPE_RUN_MAX_MS,
   settleKept,
   settleOk,
+  settleOrchestratorDraft,
   toRecipeRun,
   type RunRow,
 } from "./RecipeRuns.ts";
@@ -595,6 +596,152 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "only Hold for orchestrator delegates approval, and a pass returns it to its owner",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const recipes = yield* makeRecipes;
+        const context = {
+          approvalTo: { kind: "main" },
+          memoryBoxes: ["chat"],
+          skills: [],
+          files: [],
+        } as const;
+        yield* recipes.put(recipe({ posting: "keep" }), context);
+        const runs = yield* makeRecipeRuns(
+          () => Effect.succeed(origin),
+          () => Effect.undefined,
+          {
+            load: () => Effect.undefined,
+            approver: () => Effect.succeed(ThreadId.make("orchestrator")),
+            report: () => Effect.void,
+          },
+        );
+        const { calls, relay } = record();
+        yield* invokeWith(runs, relay, delivery());
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: { value: { result: "For the owner.", keep: false } },
+        });
+        yield* runs.reconcile(relay);
+        const ownerDraft = (yield* runs.store.get(origin, "d1"))!;
+        expect(ownerDraft.state).toBe("kept");
+        expect(yield* runs.store.reviewing(origin)).toEqual([]);
+        expect(yield* settleOrchestratorDraft(runs.store, relay, ownerDraft, "post")).toBe(false);
+        // The posting policy is checked even when an item reports an orchestrator state.
+        expect(
+          yield* settleOrchestratorDraft(
+            runs.store,
+            relay,
+            { ...ownerDraft, state: "reviewing" },
+            "post",
+          ),
+        ).toBe(false);
+        expect(calls).toEqual([]);
+
+        yield* recipes.put(recipe({ posting: "orchestrator" }), context);
+        yield* invokeWith(runs, relay, delivery({ id: "d2" }));
+        f.runs.set("run-2", {
+          id: "run-2",
+          status: "completed",
+          output: { value: { result: "For the orchestrator.", keep: false } },
+        });
+        yield* runs.reconcile(relay);
+        const [review] = yield* runs.store.reviewing(origin);
+        expect(review?.delivery).toBe("d2");
+        expect(
+          yield* settleOrchestratorDraft(runs.store, relay, review!, "edit", "Edited draft."),
+        ).toBe(true);
+        expect(yield* settleOrchestratorDraft(runs.store, relay, review!, "pass")).toBe(true);
+        expect(yield* settleOrchestratorDraft(runs.store, relay, review!, "post")).toBe(false);
+        expect(yield* runs.store.get(origin, "d2")).toMatchObject({
+          state: "kept",
+          draft: "Edited draft.",
+        });
+        expect(yield* settleKept(runs.store, relay, "d2", "post")).toBe(true);
+        expect(calls.at(-1)?.body.text).toBe("Edited draft.");
+      }),
+    );
+  },
+);
+
+it.effect("uses relay draft mode while active and quotes the original ask after expiry", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
+      const runs = yield* makeRuns();
+      const d = delivery({}, true);
+      const person = { id: "p1", login: "person-b" };
+      const ask = {
+        ...d.message.ask!,
+        mode: "draft",
+        to: { kind: "agent", handle: "h_recipe", owner: person },
+        from: { handle: "h_other", owner: person },
+        onBehalfOf: person,
+        choices: [],
+        receipts: [],
+        depth: 1,
+        createdAt: iso(NOW),
+        expiresAt: iso(NOW + 3600000),
+      } as const;
+      let state: "open" | "draft" | "expired" = "open";
+      const calls: Array<{ path: string; body: unknown }> = [];
+      const relay = {
+        origin,
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            if (method === "GET")
+              return { status: 200, body: { items: [{ ...ask, state }], nextCursor: null } };
+            calls.push({ path, body });
+            if (path === "asks/a1/answer") state = "draft";
+            return { status: 200, body: {} };
+          }),
+      } as unknown as RelayEnrolment;
+      yield* invokeWith(runs, relay, { ...d, message: { ...d.message, ask } });
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "A bad row.", keep: false } },
+      });
+      yield* runs.reconcile(relay);
+      expect(calls).toEqual([
+        { path: "asks/a1/answer", body: { asHandle: "h_recipe", text: "A bad row." } },
+      ]);
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({
+        state: "kept",
+        draft: "A bad row.",
+      });
+      state = "expired";
+      yield* TestClock.adjust("2 hours");
+      yield* runs.reconcile(relay);
+      expect(calls).toHaveLength(1);
+      expect(yield* settleKept(runs.store, relay, "d1", "post", "An invalid row.")).toBe(true);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toMatchObject({
+        path: "messages",
+        body: {
+          asHandle: "h_recipe",
+          text: "An invalid row.",
+          card: {
+            fields: expect.arrayContaining([
+              { label: "Answer to an expired ask", value: "Why did the export fail?" },
+            ]),
+          },
+        },
+      });
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({ state: "posted" });
+    }),
+  );
+});
 
 it.effect("a run that ends with no result says so, and its ask ends unanswered", () => {
   const f = fakes();

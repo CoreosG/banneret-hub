@@ -32,6 +32,7 @@ import {
 } from "./personSession.ts";
 import { autoBudgetRpcHandlers } from "./chat/AutoBudgets.ts";
 import { makeRecipeAccess, recipeRpcHandlers } from "./chat/RecipeRpc.ts";
+import { recipeSetupRpcHandlers } from "./chat/RecipeSetup.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -89,6 +90,7 @@ export const handlers = Effect.fnUntraced(function* (
     ),
     ...(yield* laneBriefRpcHandlers(person, laneAccess)),
     ...(yield* recipeRpcHandlers(person, recipeAccess)),
+    ...(yield* recipeSetupRpcHandlers(person, recipeAccess)),
     ...(yield* autoBudgetRpcHandlers(person)),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),

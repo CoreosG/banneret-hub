@@ -72,7 +72,7 @@ export const recipeView = (row: RecipeRow): BanneretRecipe => ({
   maxPerHour: row.max_per_hour,
   okBeforeRun: row.ok_before_run === 1,
   output: {
-    posting: row.posting === "keep" ? "keep" : "now",
+    posting: row.posting === "keep" || row.posting === "orchestrator" ? row.posting : "now",
     checkPresets: JSON.parse(row.check_presets),
     checkText: row.check_text,
   },

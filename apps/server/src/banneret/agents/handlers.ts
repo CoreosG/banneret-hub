@@ -92,6 +92,8 @@ import { AgentToolkit } from "./tools.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { moveHandler, orchestratorHandler, reason, usageSwitchHandler } from "./threadHandlers.ts";
 import { openItemHandler } from "./openItemHandler.ts";
+import { recipeApprovalHandler } from "./recipeApproval.ts";
+import { recipeProposalHandler } from "./recipeProposal.ts";
 import { projectOrchestratorHandler } from "../ProjectOrchestratorLive.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 
@@ -223,6 +225,14 @@ const make = Effect.gen(function* () {
   const openItemContext =
     yield* Effect.context<
       Exclude<Effect.Services<ReturnType<typeof openItemHandler>>, SqlClient.SqlClient>
+    >();
+  const recipeApprovalContext =
+    yield* Effect.context<
+      Exclude<Effect.Services<ReturnType<typeof recipeApprovalHandler>>, SqlClient.SqlClient>
+    >();
+  const recipeProposalContext =
+    yield* Effect.context<
+      Exclude<Effect.Services<ReturnType<typeof recipeProposalHandler>>, SqlClient.SqlClient>
     >();
   const projectOfferContext =
     yield* Effect.context<
@@ -542,6 +552,26 @@ const make = Effect.gen(function* () {
             Effect.mapError(reason),
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
             Effect.provideContext(openItemContext),
+          ),
+    ),
+    banneret_recipe_approval: McpToolAccess.actsAsCaller((input) =>
+      Option.isNone(pauseDatabase)
+        ? Effect.fail(invalid("Recipe approvals are unavailable."))
+        : callerThreadId.pipe(
+            Effect.flatMap((caller) => recipeApprovalHandler(caller, input)),
+            Effect.mapError(reason),
+            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+            Effect.provideContext(recipeApprovalContext),
+          ),
+    ),
+    banneret_recipe_propose: McpToolAccess.actsAsCaller((input) =>
+      Option.isNone(pauseDatabase)
+        ? Effect.fail(invalid("Recipe setup is unavailable."))
+        : callerThreadId.pipe(
+            Effect.flatMap((caller) => recipeProposalHandler(caller, input)),
+            Effect.mapError(reason),
+            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+            Effect.provideContext(recipeProposalContext),
           ),
     ),
     banneret_project_orchestrator: McpToolAccess.actsAsCaller((input) =>

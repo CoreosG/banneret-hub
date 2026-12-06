@@ -98,6 +98,7 @@ export function RecipeForm({
   const [skills, setSkills] = useState(start?.context?.skills.join("\n") ?? "");
   const [files, setFiles] = useState(start?.context?.files.join("\n") ?? "");
   const [reportTo, setReportTo] = useState(start?.context?.reportTo);
+  const [approvalTo, setApprovalTo] = useState(start?.context?.approvalTo);
   const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
   const reportProjects = projects.filter((project) => designations?.projects[project.id]);
   const providers = (useEnvironmentProviders().get(target.environmentId) ?? []).filter(
@@ -152,7 +153,9 @@ export function RecipeForm({
   const [overrides, setOverrides] = useState<readonly BudgetOverride[] | undefined>();
   const accountEntries = entries ?? saved0?.accounts ?? [];
   const overrideList = overrides ?? saved0?.overrides ?? [];
-  const [posting, setPosting] = useState<"now" | "keep">(start?.output.posting ?? "now");
+  const [posting, setPosting] = useState<BanneretRecipe["output"]["posting"]>(
+    start?.output.posting ?? "now",
+  );
   const [presets, setPresets] = useState<readonly string[]>(start?.output.checkPresets ?? []);
   const [checkText, setCheckText] = useState(start?.output.checkText ?? "");
   const [description, setDescription] = useState(current?.description ?? "");
@@ -169,6 +172,7 @@ export function RecipeForm({
     setSkills(next?.context?.skills.join("\n") ?? "");
     setFiles(next?.context?.files.join("\n") ?? "");
     setReportTo(next?.context?.reportTo);
+    setApprovalTo(next?.context?.approvalTo);
     setInstructions(next?.instructions ?? "");
     setMaxConcurrent(next?.maxConcurrent ?? 1);
     setWindowMinutes(next?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES);
@@ -182,6 +186,7 @@ export function RecipeForm({
   };
   const text = description.trim();
   const ready =
+    (posting !== "orchestrator" || approvalTo !== undefined) &&
     NAME.test(name) &&
     projectId !== "" &&
     instructions.trim().length > 0 &&
@@ -204,6 +209,7 @@ export function RecipeForm({
           skills: contextLines(skills),
           files: contextLines(files),
           ...(reportTo && { reportTo }),
+          ...(posting === "orchestrator" && approvalTo && { approvalTo }),
         },
         instructions: instructions.trim(),
         maxConcurrent,
@@ -590,6 +596,58 @@ export function RecipeForm({
                   Keep for my approval
                   <span className="text-xs text-muted-foreground">(nothing posts by itself)</span>
                 </label>
+                {(designations?.main ||
+                  reportProjects.length > 0 ||
+                  posting === "orchestrator") && (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name={ids + "-posting"}
+                      checked={posting === "orchestrator"}
+                      onChange={() => setPosting("orchestrator")}
+                    />
+                    Keep for the orchestrator's approval
+                  </label>
+                )}
+                {posting === "orchestrator" && (
+                  <label className="grid gap-1">
+                    Approving orchestrator
+                    <select
+                      className={"h-8 " + field}
+                      value={
+                        approvalTo?.kind === "project"
+                          ? `project:${approvalTo.projectId}`
+                          : (approvalTo?.kind ?? "")
+                      }
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setApprovalTo(
+                          value === "main"
+                            ? { kind: "main" }
+                            : value.startsWith("project:")
+                              ? { kind: "project", projectId: value.slice(8) }
+                              : undefined,
+                        );
+                      }}
+                    >
+                      <option value="">Choose an orchestrator</option>
+                      {(designations?.main || approvalTo?.kind === "main") && (
+                        <option value="main">Main orchestrator</option>
+                      )}
+                      {reportProjects.map((project) => (
+                        <option key={project.id} value={`project:${project.id}`}>
+                          {project.title}
+                        </option>
+                      ))}
+                      {approvalTo?.kind === "project" &&
+                        !reportProjects.some((project) => project.id === approvalTo.projectId) && (
+                          <option value={`project:${approvalTo.projectId}`} disabled>
+                            Project orchestrator unavailable
+                          </option>
+                        )}
+                    </select>
+                  </label>
+                )}
                 <p className="pt-1 font-medium">Check with me first if…</p>
                 {RECIPE_CHECK_PRESETS.map((preset) => (
                   <label key={preset} className="flex items-center gap-2">

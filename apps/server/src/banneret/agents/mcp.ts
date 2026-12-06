@@ -90,7 +90,11 @@ const toolkitLevels = Layer.unwrap(
           !(yield* usesOwnerAnswerPolicy(thread.threadId, run.userMessageId))
             ? "read"
             : level;
-        const allowed = answeringThisAsk || levelAllows(effective, target, tool);
+        // The recipe approval handler checks the action's level. Passing to the owner is always available.
+        const allowed =
+          target === "banneret_recipe_approval" ||
+          answeringThisAsk ||
+          levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
         if (!allowed)
           return yield* new McpSchema.InvalidParams({
@@ -178,6 +182,7 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   if (
     target === "banneret_orchestrator" ||
     target === "banneret_open_item" ||
+    target === "banneret_recipe_approval" ||
     target === "banneret_project_orchestrator"
   ) {
     if (method === "tools/call") return true;
@@ -186,6 +191,7 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
     );
     return yield* featureEnabled("orchestrators", origin ?? undefined);
   }
+  if (target === "banneret_recipe_propose") return thread.threadId.startsWith("recipe-setup-");
   if (threadToolNames.includes(target)) return true;
   if (target === "banneret_pause")
     return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
