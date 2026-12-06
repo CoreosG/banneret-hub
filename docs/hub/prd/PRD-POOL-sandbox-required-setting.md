@@ -26,7 +26,7 @@ Mechanism: the setting and its checks. The mechanism holds no value; absent mean
 
 ## Out of scope
 
-Sandboxes on personal machines (Dev Containers on each laptop).
+Dev Containers on each laptop. Sandboxes on a personal machine are in [PRD-POOL-sandbox-sign-ins](PRD-POOL-sandbox-sign-ins.md#sandboxes-on-personal-machines); a booking there counts for this setting (P9).
 
 ## Open points
 
