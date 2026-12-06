@@ -113,6 +113,13 @@ const reviewNote = Schema.Struct({
       ),
       seen: Schema.Int,
       reason: Schema.String,
+      /**
+       * The layers Change offers: those the chat that sent it ticked and the company allows, other than
+       * the one it saves into now. The server checks a change against the same list.
+       */
+      changeTo: Schema.optional(
+        Schema.Array(Schema.Literals(["project", "workspace", "personal"])),
+      ),
     }),
   ),
 });
@@ -458,6 +465,40 @@ export const MEMORY_RPCS = [
     success: Schema.Array(droppedCandidate),
     error,
   }),
+  /** Change: moves a queued proposal to another layer it may save into. */
+  Rpc.make("memory.retarget", {
+    payload: Schema.Struct({
+      threadId: ThreadId,
+      key: Schema.String,
+      version: bounded(64),
+      scope: Schema.Literals(["project", "workspace", "personal"]),
+    }),
+    success: Schema.Void,
+    error,
+  }),
+  /** + New note: a confirmed note the person wrote, "added by you". */
+  Rpc.make("memory.addNote", {
+    payload: Schema.Struct({
+      threadId: ThreadId,
+      scope: Schema.Literals(["project", "workspace", "personal"]),
+      text: bounded(4096),
+      kind: Schema.Literals(["rule", "fact", "preference"]),
+      pathGlobs: Schema.optional(Schema.Array(bounded(256)).check(Schema.isMaxLength(16))),
+    }),
+    success: Schema.Struct({ key: Schema.String }),
+    error,
+  }),
+  /** Delete with Undo: the note is kept for a few seconds and `memory.undoDelete` brings it back. */
+  Rpc.make("memory.deleteNote", {
+    payload: Schema.Struct({ threadId: ThreadId, key: Schema.String, version: bounded(64) }),
+    success: Schema.Struct({ undoId: Schema.String, expiresAt: NonNegativeInt }),
+    error,
+  }),
+  Rpc.make("memory.undoDelete", {
+    payload: Schema.Struct({ threadId: ThreadId, undoId: bounded(64) }),
+    success: Schema.Void,
+    error,
+  }),
   /** The person puts a dropped candidate back into the queue. */
   Rpc.make("memory.restoreDropped", {
     payload: Schema.Struct({ threadId: ThreadId, key: Schema.String }),
@@ -531,6 +572,10 @@ export const MEMORY_RPC_SCOPES = {
   "memory.targets": AuthSettingsWriteScope,
   "memory.review": AuthSettingsWriteScope,
   "memory.dropped": AuthSettingsWriteScope,
+  "memory.retarget": AuthSettingsWriteScope,
+  "memory.addNote": AuthSettingsWriteScope,
+  "memory.deleteNote": AuthSettingsWriteScope,
+  "memory.undoDelete": AuthSettingsWriteScope,
   "memory.restoreDropped": AuthSettingsWriteScope,
   "memory.skills": AuthOrchestrationOperateScope,
   "memory.list": AuthOrchestrationOperateScope,
@@ -561,6 +606,10 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.targets": "leases",
   "memory.review": "leases",
   "memory.dropped": "leases",
+  "memory.retarget": "leases",
+  "memory.addNote": "leases",
+  "memory.deleteNote": "leases",
+  "memory.undoDelete": "leases",
   "memory.restoreDropped": "leases",
   "memory.skills": "leases",
   "memory.list": "leases",

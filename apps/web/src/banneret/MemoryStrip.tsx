@@ -56,6 +56,10 @@ const confirm = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:confirm-proposals",
   tag: "memory.confirmProposals",
 });
+const retargetNote = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-retarget",
+  tag: "memory.retarget",
+});
 const summary = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-summary",
   tag: "memory.summary",
@@ -221,6 +225,18 @@ export function useMemoryStrip(
     notes.value?.scope === scope && !notes.error && place !== undefined
       ? notes.value.notes.filter((note) => note.place === place)
       : undefined;
+  /** Change: move a queued proposal to another layer; the server checks it against the sender's boxes. */
+  async function retarget(
+    note: Pick<MemoryReviewNote, "key" | "version">,
+    scope: "project" | "workspace" | "personal",
+  ) {
+    const result = await runAtomCommand(appAtomRegistry, retargetNote, {
+      environmentId,
+      input: { threadId, key: note.key, version: note.version, scope },
+    });
+    refresh((n) => n + 1);
+    if (result._tag !== "Success") throw new Error("Could not change the layer.");
+  }
   async function apply(
     note: Pick<MemoryReviewNote, "key" | "version">,
     action: MemoryReviewAction,
@@ -270,6 +286,7 @@ export function useMemoryStrip(
           writable={writable}
           apply={apply}
           proposals={proposals}
+          retarget={retarget}
         />
       ),
   };
@@ -327,6 +344,7 @@ export function useMemoryStrip(
           <MemoryNotes
             expanded
             proposals={proposals}
+            retarget={retarget}
             threadId={threadId}
             lockedSkills={(catalog.value ?? []).filter((s) => s.locked).map((s) => s.name)}
             notes={(loadedNotes ?? []).filter((n) =>
@@ -461,6 +479,7 @@ export function useMemoryStrip(
                   place={place}
                   revision={revision}
                   refresh={() => refresh((n) => n + 1)}
+                  canRestore
                 />
               )}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}
@@ -471,6 +490,7 @@ export function useMemoryStrip(
                   writable={writable}
                   apply={apply}
                   proposals={proposals}
+                  retarget={retarget}
                   threadId={threadId}
                 />
               )}

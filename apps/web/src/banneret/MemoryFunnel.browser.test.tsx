@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
-import { DroppedByOrchestrator, SentToOrchestrator } from "./MemoryFunnel";
+import { DroppedByOrchestrator, FunnelLine, SentToOrchestrator } from "./MemoryFunnel";
 import { MemoryNotes, useMemoryProposalReview } from "./MemoryReview";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 
@@ -182,6 +182,7 @@ it("lists dropped candidates collapsed with the reason and days left, and restor
       place="p"
       revision={0}
       refresh={refresh}
+      canRestore
     />,
   );
   const section = screen.getByText("Dropped by orchestrator (1)");
@@ -200,6 +201,24 @@ it("lists dropped candidates collapsed with the reason and days left, and restor
   expect(refresh).toHaveBeenCalled();
 });
 
+it("shows a project orchestrator what was dropped but offers no Restore", async () => {
+  using _clock = fixedClock();
+  rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [dropped] });
+  await using screen = await render(
+    <DroppedByOrchestrator
+      environmentId={"environment-1" as never}
+      threadId={"project-orchestrator" as never}
+      place="p"
+      revision={0}
+      refresh={vi.fn()}
+      canRestore={false}
+    />,
+  );
+  await userEvent.click(screen.getByText("Dropped by orchestrator (1)"));
+  await expect.element(screen.getByText(/Dropped: Not a rule\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Restore idea" }).query()).toBeNull();
+});
+
 it("shows no dropped list when nothing was dropped", async () => {
   rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [] });
   await using screen = await render(
@@ -209,6 +228,7 @@ it("shows no dropped list when nothing was dropped", async () => {
       place="p"
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   expect(screen.getByText(/Dropped by orchestrator/).query()).toBeNull();
@@ -224,6 +244,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
       place="p"
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
@@ -236,6 +257,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
       place={undefined}
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
@@ -250,6 +272,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
         place={place}
         revision={revision}
         refresh={vi.fn()}
+        canRestore
       />
     );
   }
@@ -283,6 +306,7 @@ forEachViewport("memory queue with origin chains and the dropped list", async ({
         place="p"
         revision={0}
         refresh={vi.fn()}
+        canRestore
       />
     </div>,
   );
@@ -304,4 +328,38 @@ forEachViewport("memory queue with origin chains and the dropped list", async ({
   } finally {
     html.classList.toggle("dark", original);
   }
+});
+
+it("offers Change only for the layers the server lists, and moves the proposal there", async () => {
+  const change = vi.fn().mockResolvedValue(undefined);
+  const note = {
+    ...candidate,
+    funnel: { ...candidate.funnel, changeTo: ["project"] },
+  } as never;
+  await using screen = await render(<FunnelLine note={note} change={change} />);
+  await screen.getByText("Change").click();
+  // Only the listed layer: not Personal, which the sending chat did not tick.
+  expect(screen.getByRole("button", { name: "Personal · all your workspaces" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Project" }).click();
+  expect(change).toHaveBeenCalledWith("project");
+  // With nothing listed, or no way to change, there is no Change link.
+  await using none = await render(
+    <FunnelLine
+      note={{ ...candidate, funnel: { ...candidate.funnel, changeTo: [] } } as never}
+      change={change}
+    />,
+  );
+  expect(none.getByText("Change").query()).toBeNull();
+});
+
+it("says so when a change was refused, and leaves the proposal where it was", async () => {
+  const change = vi.fn().mockRejectedValue(new Error("no"));
+  const note = { ...candidate, funnel: { ...candidate.funnel, changeTo: ["project"] } } as never;
+  await using screen = await render(<FunnelLine note={note} change={change} />);
+  await screen.getByText("Change").click();
+  await screen.getByRole("button", { name: "Project" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("It could not be moved. It may have changed, or that layer is not allowed.");
+  await expect.element(screen.getByText(/Saves into Workspace/)).toBeVisible();
 });

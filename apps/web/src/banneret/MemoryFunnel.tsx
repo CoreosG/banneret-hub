@@ -22,7 +22,7 @@ const restoreDropped = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 /** The layer a note saves into, as the review screens name it. */
-function layerLabel(scope: string) {
+export function layerLabel(scope: string) {
   switch (scope) {
     case "personal":
       return "Personal · all your workspaces";
@@ -58,7 +58,17 @@ function seenLabel(funnel: Pick<Funnel, "kind" | "seen">) {
  * What the queue shows beside a proposal: its origin chain, how often it came up, the orchestrator's
  * one-line reason, and the layer it saves into (Personal says it applies in every workspace).
  */
-export function FunnelLine({ note }: { note: MemoryReviewNote }) {
+export function FunnelLine({
+  note,
+  change,
+}: {
+  note: MemoryReviewNote;
+  /** Moves the proposal to another layer. Offered only for the layers the server lists. */
+  change?: ((scope: "project" | "workspace" | "personal") => Promise<void>) | undefined;
+}) {
+  const [moving, setMoving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const targets = note.funnel?.changeTo ?? [];
   // A proposal that did not come through the funnel keeps its row as it was, unless it reaches further.
   if (!note.funnel && note.scope !== "personal") return null;
   const seen = note.funnel ? seenLabel(note.funnel) : undefined;
@@ -79,7 +89,39 @@ export function FunnelLine({ note }: { note: MemoryReviewNote }) {
       <p>
         Saves into <span data-memory-layer={note.scope}>{layerLabel(note.scope)}</span>
         {note.scope === "personal" && ". Applies in all your workspaces."}
+        {change && targets.length > 0 && (
+          <details data-memory-change className="ml-1 inline-block align-top">
+            <summary className="cursor-pointer text-primary">Change</summary>
+            <span className="mt-1 grid gap-0.5">
+              {targets.map((layer) => (
+                <button
+                  key={layer}
+                  type="button"
+                  disabled={moving}
+                  className="rounded border px-1.5 py-0.5 text-start hover:bg-accent"
+                  onClick={async () => {
+                    setMoving(true);
+                    setFailed(false);
+                    try {
+                      await change(layer);
+                    } catch {
+                      setFailed(true);
+                    }
+                    setMoving(false);
+                  }}
+                >
+                  {layerLabel(layer)}
+                </button>
+              ))}
+            </span>
+          </details>
+        )}
       </p>
+      {failed && (
+        <p role="alert">
+          It could not be moved. It may have changed, or that layer is not allowed.
+        </p>
+      )}
     </div>
   );
 }
@@ -118,7 +160,14 @@ export function DroppedByOrchestrator({
   place,
   revision,
   refresh,
-}: ScopedThreadRef & { place: string | undefined; revision: number; refresh: () => void }) {
+  canRestore,
+}: ScopedThreadRef & {
+  place: string | undefined;
+  revision: number;
+  refresh: () => void;
+  /** Only the main orchestrator, for a verified person, restores; a project orchestrator only reads. */
+  canRestore: boolean;
+}) {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const list = useChatRead(async () => {
@@ -152,27 +201,29 @@ export function DroppedByOrchestrator({
               Dropped: {item.reason || "No reason given."} · Kept{" "}
               {countLabel(daysLeft(item.expiresAt), "more day")}
             </p>
-            <div>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                aria-label={`Restore ${item.key}`}
-                onClick={async () => {
-                  setBusy(true);
-                  setError(false);
-                  const result = await runAtomCommand(appAtomRegistry, restoreDropped, {
-                    environmentId,
-                    input: { threadId, key: item.key },
-                  });
-                  setBusy(false);
-                  if (result._tag === "Success") refresh();
-                  else setError(true);
-                }}
-              >
-                Restore
-              </Button>
-            </div>
+            {canRestore && (
+              <div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  aria-label={`Restore ${item.key}`}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(false);
+                    const result = await runAtomCommand(appAtomRegistry, restoreDropped, {
+                      environmentId,
+                      input: { threadId, key: item.key },
+                    });
+                    setBusy(false);
+                    if (result._tag === "Success") refresh();
+                    else setError(true);
+                  }}
+                >
+                  Restore
+                </Button>
+              </div>
+            )}
           </li>
         ))}
       </ul>
