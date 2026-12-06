@@ -175,21 +175,16 @@ function stableStringify(value) {
   return JSON.stringify(value);
 }
 
+// An element never has a `v`; generaltranslation's `isVariable` is exactly that.
 function isVariable(child) {
-  if (typeof child.k !== "string") return false;
-  const keys = Object.keys(child).length;
-  const hasIndex = typeof child.i === "number";
-  const hasValue = typeof child.v === "string";
-  return (
-    keys === 1 || (keys === 2 && (hasIndex || hasValue)) || (keys === 3 && hasIndex && hasValue)
-  );
+  return typeof child.v === "string";
 }
 
 // Mirrors generaltranslation's sanitizeJsxChildren: elements hash by content and branches only.
 function sanitizeJsx(children) {
   if (Array.isArray(children)) return children.map(sanitizeJsx);
   if (!children || typeof children !== "object") return children;
-  if (isVariable(children)) return { k: children.k, ...(children.v && { v: children.v }) };
+  if (isVariable(children)) return { ...(children.k && { k: children.k }), v: children.v };
   const sanitized = {};
   if (children.c) sanitized.c = sanitizeJsx(children.c);
   if (children.d?.b) {
@@ -219,7 +214,7 @@ export function catalogKeyRenames(englishCatalog) {
   const renames = new Map();
   for (const [key, source] of Object.entries(englishCatalog)) {
     if (JSON.stringify(rebrandValue(source)) === JSON.stringify(source)) continue;
-    const format = ["ICU", "JSX"].find((f) => hashCatalogSource(source, f) === key);
+    const format = ["ICU", "JSX", "MESSAGE_TREE"].find((f) => hashCatalogSource(source, f) === key);
     if (format === undefined) {
       throw new Error(
         `Banneret brand: cannot reproduce translation key ${key} for ${JSON.stringify(source)}; ` +
@@ -277,12 +272,17 @@ export function banneretBrandPlugin({ vite = false, cli = false } = {}) {
       const code = JSON.stringify(rebrandCatalog(catalog, renamesFor(NodePath.dirname(file))));
       return vite ? code : { code, moduleType: "json" };
     },
-    transform(code, id) {
-      const file = id.split("?")[0];
-      if (!SOURCE_PATTERN.test(file) || file.includes("node_modules")) return null;
-      const text = rebrandSource(code, file, { cli });
-      const rebranded = cli ? titleServerEntry(text, file) : text;
-      return rebranded === code ? null : { code: rebranded, map: null };
+    // Ahead of the General Translation compiler, whose own hook is "pre": it hashes each message from
+    // the text it is given, so the hashes must come from the rewritten text the renamed keys match.
+    transform: {
+      order: "pre",
+      handler(code, id) {
+        const file = id.split("?")[0];
+        if (!SOURCE_PATTERN.test(file) || file.includes("node_modules")) return null;
+        const text = rebrandSource(code, file, { cli });
+        const rebranded = cli ? titleServerEntry(text, file) : text;
+        return rebranded === code ? null : { code: rebranded, map: null };
+      },
     },
   };
 }

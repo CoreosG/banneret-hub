@@ -9,8 +9,11 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  banneretBrandPlugin,
   ENV_RENAMES,
   SCHEME_RULES,
+  catalogKeyRenames,
+  hashCatalogSource,
   rebrandSource,
   rebrandText,
   titleServerEntry,
@@ -144,6 +147,28 @@ describe("copy the 0.1.1217 check found", () => {
     expect(rebrandText(read("apps/web/src/banneret/linkOriginLabel.ts"))).toContain(
       "/^(?:T3\\x20Code|Banneret Hub) · /",
     );
+  });
+});
+
+describe("translation catalogs", () => {
+  it("rewrites sources ahead of the compiler that hashes their messages", () => {
+    const { transform } = banneretBrandPlugin({ vite: true });
+    expect(transform).toMatchObject({ order: "pre" });
+  });
+
+  it("re-keys a message tree: the keys tagged templates compile to", () => {
+    const source = [["organization"], " manages T3 Code updates."];
+    const key = hashCatalogSource(source, "MESSAGE_TREE");
+    expect(key).toBe("1c0b60942485e277");
+    const renames = catalogKeyRenames({ [key]: source });
+    expect(renames.get(key)).toBe(
+      hashCatalogSource([["organization"], " manages Banneret Hub updates."], "MESSAGE_TREE"),
+    );
+  });
+
+  it.each(["apps/web", "apps/mobile"])("reproduces every key the %s catalog renames", (app) => {
+    const catalog = JSON.parse(read(`${app}/src/i18n/translations/en.json`));
+    expect(() => catalogKeyRenames(catalog)).not.toThrow();
   });
 });
 
