@@ -59,9 +59,10 @@ const signIn = Effect.fn("regression.signIn")(function* (baseUrl: string) {
 
 export const test = base.extend<{ t3: T3 }>({
   t3: async ({ app, browser }, use) => {
-    const { state, cleanup } = makeState(HUB_HOME);
+    const { state, cleanup, trackProject } = makeState(HUB_HOME);
     await use({
       ...state,
+      trackProject,
       open: async (target = "/") => {
         const baseUrl = app.baseUrl ?? "";
         await browser.setCookies(await runPromise(signIn(baseUrl)));

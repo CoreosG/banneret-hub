@@ -16,7 +16,10 @@ export declare function rebrandSource(
   file: string,
   options?: { readonly cli?: boolean },
 ): string;
-export declare function hashCatalogSource(source: unknown, dataFormat: "ICU" | "JSX"): string;
+export declare function hashCatalogSource(
+  source: unknown,
+  dataFormat: "ICU" | "JSX" | "MESSAGE_TREE",
+): string;
 export declare function catalogKeyRenames(
   englishCatalog: Record<string, unknown>,
 ): Map<string, string>;

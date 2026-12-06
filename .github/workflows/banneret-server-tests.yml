@@ -1,7 +1,7 @@
 # Banneret Hub: runs the fork-owned server tests (relay enrolment, workspaces, the real-server wiring
 # check), the identity check and brand rewrite tests (including the built server's identity), the
 # contracts they share with the web app, the web app's fork-owned unit tests, the desktop app's
-# fork-owned and startup tests, and the server, web, desktop and contracts typechecks.
+# fork-owned and startup tests, and the server, web, desktop, contracts and scripts typechecks.
 # Upstream CI is disabled here. Browser tests run in banneret-web-tests.yml.
 name: Banneret server tests
 
@@ -21,6 +21,8 @@ on:
       - pnpm-workspace.yaml
       - package.json
       - scripts/banneret/**
+      - scripts/scenarios/**
+      - scripts/tsconfig.json
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
       - .github/actions/setup-ci-deps/**
@@ -39,6 +41,8 @@ on:
       - pnpm-workspace.yaml
       - package.json
       - scripts/banneret/**
+      - scripts/scenarios/**
+      - scripts/tsconfig.json
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
       - .github/actions/setup-ci-deps/**
@@ -91,6 +95,10 @@ jobs:
       - name: Contracts typecheck
         working-directory: packages/contracts
         run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
+
+      - name: Scripts typecheck
+        working-directory: scripts
+        run: ../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
       # The fork's attach to a running server, and upstream's tests of the startup it hooks into.
       - name: Desktop fork-owned and startup tests
