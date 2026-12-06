@@ -90,7 +90,14 @@ export interface FakePullRequestDetail {
 
 /** Serves the fake host until the scope closes. */
 export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(function* (
-  options: { readonly detail?: FakePullRequestDetail } = {},
+  options: {
+    readonly detail?: FakePullRequestDetail;
+    readonly reply?: (request: {
+      readonly method: string;
+      readonly path: string;
+      readonly body: unknown;
+    }) => Promise<unknown>;
+  } = {},
 ) {
   const detail = options.detail;
   const fs = yield* FileSystem.FileSystem;
@@ -426,7 +433,15 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     const gitPrefix = `/${OWNER}/${REPO}.git/`;
     let operation: string | undefined;
     let response: HttpServerResponse.HttpServerResponse;
-    if (url.pathname.startsWith(gitPrefix)) {
+    const reply = options.reply;
+    const custom = reply
+      ? yield* Effect.flatMap(request.json.pipe(Effect.orElseSucceed(() => undefined)), (body) =>
+          Effect.promise(() => reply({ method: request.method, path: url.pathname, body })),
+        )
+      : undefined;
+    if (custom !== undefined) {
+      response = HttpServerResponse.jsonUnsafe(custom);
+    } else if (url.pathname.startsWith(gitPrefix)) {
       // Dumb HTTP: a static info/refs makes git fall back to reading the bare repository's files.
       response = yield* serveGit(url.pathname.slice(gitPrefix.length));
     } else if (url.pathname === "/api/graphql") {
