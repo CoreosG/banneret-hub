@@ -135,16 +135,15 @@ const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
 ) {
   const from = yield* decodeFrom(flags.from);
   if (Option.isSome(flags.link)) {
-    const link = yield* links.live(flags.link.value.trim());
+    const named = flags.link.value.trim();
+    const link = yield* links.live(named);
     if (link === undefined) {
-      const outgoing = (yield* links.outgoing).find(
-        (own) => own.environmentId === flags.link.value.trim(),
-      );
+      const outgoing = (yield* links.outgoing).find((own) => own.environmentId === named);
       return yield* new CrossWorkspaceError({
         detail:
           outgoing === undefined
-            ? `No live link session ${flags.link.value} here. List them with: t3 thread cross-workspace list`
-            : `${flags.link.value} is this machine's link to ${outgoing.label}, not a session here. ${OUTGOING_NOTE}`,
+            ? `No live link session ${named} here. List them with: t3 thread cross-workspace list`
+            : `${named} is this machine's link to ${outgoing.label}, not a session here. ${OUTGOING_NOTE}`,
       });
     }
     if (from !== undefined && link.environmentId !== from)

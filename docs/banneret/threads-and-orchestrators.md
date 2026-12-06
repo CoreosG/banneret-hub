@@ -85,6 +85,6 @@ cross-workspace access`.
 Grants for linked threads made before this release do not carry over, and linking an environment again starts a new
 link that needs its own grant. Grant again with `t3 thread cross-workspace grant --from <environment id> <thread>`;
 a link made before this release is not found by `--from`, so use `--link <link id>` from
-the incoming links in `t3 thread cross-workspace list`. An environment records itself on the link it makes *to* this
+the incoming links in `t3 thread cross-workspace list`. An environment records itself on the link it makes _to_ this
 machine, so to record one, link from that environment to this one with a pairing code made here; linking from this
 machine to it records nothing here.
