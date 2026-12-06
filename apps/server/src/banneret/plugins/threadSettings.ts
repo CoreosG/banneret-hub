@@ -134,6 +134,7 @@ const plainNames: Record<string, string> = {
   banneret_lease_withdraw: "Withdraw a lease request",
   banneret_memory_flag: "Flag a memory",
   banneret_memory_propose: "Propose a memory",
+  banneret_memory_triage: "Triage memory candidates",
   banneret_memory_use: "Record a memory as used",
   banneret_needs: "Change Needs you",
   banneret_orchestrator: "Change orchestrators",

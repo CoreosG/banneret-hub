@@ -235,6 +235,15 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
         Effect.provideContext(memoryContext),
       ))
     );
+  // Only an orchestrator triages candidates, whatever boxes it ticks.
+  if (target === "banneret_memory_triage")
+    return (
+      (yield* serves("memory")) &&
+      (yield* memoryAccess(thread.threadId, caller.environmentId).pipe(
+        Effect.map((access) => access.orchestrator),
+        Effect.provideContext(memoryContext),
+      ))
+    );
   if (memoryNames.includes(target))
     return (
       (yield* serves("memory")) &&

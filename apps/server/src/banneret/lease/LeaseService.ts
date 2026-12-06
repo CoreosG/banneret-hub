@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
+import { forwardCandidate, recoverForwards, roleKey } from "../memory/funnel.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
@@ -1347,6 +1348,19 @@ const memoryRpcError = (error: { message: string; code?: string }) =>
     detail: error.message,
   });
 
+/**
+ * The dropped candidates a person may see or restore from this thread: the main orchestrator's queue covers
+ * every project; a project orchestrator's covers only its own, never another project's.
+ */
+const reviewedQueue = Effect.fn("BanneretMemory.reviewedQueue")(function* (
+  access: Effect.Success<ReturnType<typeof memoryAccess>>,
+  threadId: ThreadId,
+) {
+  if (access.main) return undefined;
+  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+  return roleKey(false, thread.projectId);
+});
+
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
@@ -1688,6 +1702,7 @@ export const rpcHandlers = {
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
     const timelineThread = forTimeline ? threadId : undefined;
+    if (access.orchestrator) yield* recoverForwards(access);
     const own = access.orchestrator
       ? yield* access.openPersonal(
           (s) => s.list(pendingOnly, access.main, timelineThread),
@@ -1697,20 +1712,63 @@ export const rpcHandlers = {
       : [];
     const shared = yield* access.open((s) => {
       if (access.orchestrator) return s.list(pendingOnly, access.main, timelineThread);
-      const pending = s.correctionKeys(threadId);
+      // A chat shows no proposal cards: what it proposed went to its orchestrator. It lists only notes
+      // already confirmed from its own turns, for its timeline.
       const local = s.correctionKeys(threadId, false);
       return s
         .list(pendingOnly)
         .filter(
           (note) =>
-            pending.has(note.key) ||
-            (local.has(note.key) &&
-              note.origin?.threadId === threadId &&
-              note.origin.turn &&
-              !["disputed", "proposed"].includes(note.trust)),
+            local.has(note.key) &&
+            note.origin?.threadId === threadId &&
+            note.origin.turn &&
+            !["disputed", "proposed"].includes(note.trust),
         );
     });
     return [...shared, ...own];
+  }, Effect.mapError(memoryRpcError)),
+  "memory.dropped": Effect.fn("BanneretMemory.dropped")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    const queue = yield* reviewedQueue(access, threadId);
+    return yield* access.open((s) =>
+      s.droppedCandidates(queue).map((c) => ({
+        key: c.key,
+        text: c.text,
+        kind: c.kind,
+        scope: c.scope,
+        why: c.why ?? "",
+        reason: c.dropReason,
+        seen: c.seen,
+        chain: [...c.chain],
+        droppedAt: c.droppedAt,
+        expiresAt: c.expiresAt,
+      })),
+    );
+  }, Effect.mapError(memoryRpcError)),
+  /** The person puts a dropped candidate back into the queue, as a pending proposal to review. */
+  "memory.restoreDropped": Effect.fn("BanneretMemory.restoreDropped")(function* ({
+    threadId,
+    key,
+  }: {
+    threadId: ThreadId;
+    key: string;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    const queue = yield* reviewedQueue(access, threadId);
+    yield* recoverForwards(access);
+    const candidate = yield* access.open((s) => s.droppedCandidate(key, queue));
+    // One step, refused if the candidate changed or was removed since the person saw it.
+    yield* forwardCandidate(access, {
+      candidate,
+      from: "dropped",
+      chain: candidate.chain,
+      reason: "Restored by you.",
+      scope: candidate.scope,
+    });
   }, Effect.mapError(memoryRpcError)),
   "memory.review": Effect.fn("BanneretMemory.review")(function* ({
     threadId,
@@ -1759,6 +1817,7 @@ export const rpcHandlers = {
     const own = access.orchestrator
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
       : undefined;
+    const queue = access.orchestrator ? yield* reviewedQueue(access, threadId) : undefined;
     // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
     // side is a local reference, so its text is read from the Personal store here and not before.
     const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
@@ -1785,6 +1844,7 @@ export const rpcHandlers = {
           disputed: counts.disputed + (own?.disputed ?? 0),
           ...(serves ? { omitted } : {}),
           ...clashes,
+          dropped: store.droppedCandidates(queue).length,
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1797,12 +1857,10 @@ export const rpcHandlers = {
             : {}),
         };
       }
-      const proposed = store.correctionKeys(threadId).size;
-      return proposed ||
-        omitted ||
-        layerConflicts.length ||
-        store.correctionKeys(threadId, false).size
-        ? { cardsOnly: true, total: proposed, proposed, disputed: 0, omitted, ...clashes }
+      // A chat shows no proposal cards, only that it sent some to its orchestrator.
+      const sent = store.sentFrom(threadId);
+      return sent || omitted || layerConflicts.length || store.correctionKeys(threadId, false).size
+        ? { cardsOnly: true, total: 0, proposed: 0, disputed: 0, omitted, sent, ...clashes }
         : null;
     });
   }, Effect.mapError(memoryRpcError)),
@@ -1854,6 +1912,33 @@ export const rpcHandlers = {
   [TASK_LEASE_WS_METHODS.withdraw]: (input: TaskLeaseRef) => withdrawTask(input),
 };
 
+/**
+ * Only a person's session confirms, edits, dismisses or restores memory. An agent's session, which the CLI
+ * and MCP clients carry as a bot, is refused whatever scopes it holds.
+ */
+const personOnly = (person: Effect.Effect<boolean>) => {
+  const guard =
+    <I, A, E, R>(handler: (input: I) => Effect.Effect<A, E, R>) =>
+    (input: I) =>
+      Effect.flatMap(person, (ok): Effect.Effect<A, E | TaskLeaseError, R> =>
+        ok
+          ? handler(input)
+          : Effect.fail(
+              new TaskLeaseError({
+                reason: "unavailable",
+                detail: "Only a person can confirm or change memory, from their own device.",
+              }),
+            ),
+      );
+  return {
+    "memory.review": guard(rpcHandlers["memory.review"]),
+    "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
+    "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
+    // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
+    "memory.dropped": guard(rpcHandlers["memory.dropped"]),
+  };
+};
+
 export const sessionHandlers = (
   session: EnvironmentAuth.AuthenticatedSession,
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
@@ -1870,6 +1955,7 @@ export const sessionHandlers = (
       });
     return yield* rpcHandlers[TASK_LEASE_WS_METHODS.take](input);
   }),
+  ...personOnly(isVerifiedPersonSession(session, auth)),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input, "person", session),
   "memory.workflow": Effect.fn(function* (

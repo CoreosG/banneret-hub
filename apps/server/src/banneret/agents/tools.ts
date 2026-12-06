@@ -511,6 +511,22 @@ export const memoryNames = [
 ];
 export const AgentToolkit = Toolkit.make(
   writes(
+    Tool.make("banneret_memory_triage", {
+      ...poolOptions,
+      description:
+        "For orchestrators: triage the memory proposals your chats and subagents sent you as candidates. `list` shows them. `drop` (with a one-line `reason`), `merge` (into another item), `rewrite` (new `text`) or `forward` (with a one-line `reason`, and optionally `box`) decide each one. Forwarded items wait in the person's review queue; only the person confirms. A repeated correction already in the queue can be merged into but never dropped.",
+      parameters: Schema.Struct({
+        action: Schema.Literals(["list", "drop", "merge", "rewrite", "forward"]),
+        key: Schema.optional(key),
+        reason: Schema.optional(bounded(200)),
+        into: Schema.optional(key),
+        text: Schema.optional(bounded(4096)),
+        box: Schema.optional(ProposalBox),
+      }),
+      success: Schema.Struct({ data: Schema.String }),
+    }),
+  ),
+  writes(
     Tool.make("banneret_pause", {
       ...poolOptions,
       description:
@@ -550,7 +566,10 @@ export const AgentToolkit = Toolkit.make(
         why: bounded(512),
         box: Schema.optional(ProposalBox),
       }),
-      success: Schema.Struct({ key: Schema.String, status: Schema.Literal("proposed") }),
+      success: Schema.Struct({
+        key: Schema.String,
+        status: Schema.Literals(["proposed", "sent_to_orchestrator"]),
+      }),
     }),
   ),
   reads(

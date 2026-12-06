@@ -98,8 +98,41 @@ const reviewNote = Schema.Struct({
   flaggedBy: Schema.String,
   reason: Schema.String,
   version: Schema.String,
+  /** Set on a proposal that came through the funnel: where it came from and why it is in the queue. */
+  funnel: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(["candidate", "correction", "own"]),
+      chain: Schema.Array(
+        Schema.Struct({
+          role: Schema.Literals(["chat", "subagent", "projectOrchestrator", "main"]),
+          threadId: Schema.String,
+          title: Schema.String,
+        }),
+      ),
+      seen: Schema.Int,
+      reason: Schema.String,
+    }),
+  ),
 });
 export type MemoryReviewNote = typeof reviewNote.Type;
+const droppedCandidate = Schema.Struct({
+  key: Schema.String,
+  text: Schema.String,
+  kind: Schema.String,
+  scope: Schema.String,
+  why: Schema.String,
+  reason: Schema.String,
+  seen: Schema.Int,
+  chain: Schema.Array(
+    Schema.Struct({
+      role: Schema.Literals(["chat", "subagent", "projectOrchestrator", "main"]),
+      threadId: Schema.String,
+      title: Schema.String,
+    }),
+  ),
+  droppedAt: Schema.Int,
+  expiresAt: Schema.Int,
+});
 const memoryProposalConfirmation = Schema.Struct({ id: bounded(64), expiresAt: NonNegativeInt });
 export type MemoryProposalConfirmation = typeof memoryProposalConfirmation.Type;
 const memoryConfirmProposalsInput = Schema.Union([
@@ -376,6 +409,9 @@ export const MEMORY_RPCS = [
         ),
         /** Keys held in two boxes: the thread follows the more specific one until the person chooses. */
         layerConflicts: Schema.optional(Schema.Array(contradiction)),
+        /** Proposals this chat sent to its orchestrator, and candidates its orchestrator dropped (the person's view). */
+        sent: Schema.optional(Schema.Int),
+        dropped: Schema.optional(Schema.Int),
         main: Schema.optional(Schema.Boolean),
         cardsOnly: Schema.optional(Schema.Boolean),
         total: Schema.Int,
@@ -409,6 +445,18 @@ export const MEMORY_RPCS = [
     error,
   }),
   Rpc.make("memory.review", { payload: memoryReviewInput, success: Schema.Void, error }),
+  /** Candidates an orchestrator dropped, still inside their keep time. */
+  Rpc.make("memory.dropped", {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.Array(droppedCandidate),
+    error,
+  }),
+  /** The person puts a dropped candidate back into the queue. */
+  Rpc.make("memory.restoreDropped", {
+    payload: Schema.Struct({ threadId: ThreadId, key: Schema.String }),
+    success: Schema.Void,
+    error,
+  }),
   Rpc.make("memory.importProvider", {
     payload: providerImport,
     success: Schema.Struct({
@@ -475,6 +523,8 @@ export const MEMORY_RPC_SCOPES = {
   "memory.exportFiles": AuthSettingsWriteScope,
   "memory.targets": AuthSettingsWriteScope,
   "memory.review": AuthSettingsWriteScope,
+  "memory.dropped": AuthSettingsWriteScope,
+  "memory.restoreDropped": AuthSettingsWriteScope,
   "memory.skills": AuthOrchestrationOperateScope,
   "memory.list": AuthOrchestrationOperateScope,
   "memory.switchNotice": AuthOrchestrationOperateScope,
@@ -503,6 +553,8 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.exportFiles": "leases",
   "memory.targets": "leases",
   "memory.review": "leases",
+  "memory.dropped": "leases",
+  "memory.restoreDropped": "leases",
   "memory.skills": "leases",
   "memory.list": "leases",
   "memory.switchNotice": "leases",
