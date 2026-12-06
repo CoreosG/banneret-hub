@@ -19,6 +19,7 @@ import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { handleId } from "./AgentChat.ts";
+import { makeRecipes } from "./Recipes.ts";
 
 interface Row {
   readonly conversation_id: string;
@@ -80,6 +81,7 @@ export const makeLaneAccess = Effect.gen(function* () {
       )
     : Option.none();
   const feed = yield* BanneretRelayFeed;
+  const recipes = yield* makeRecipes;
   // The server provides both; a build without them would refuse every subscription, so say so.
   if (Option.isNone(threads) || Option.isNone(relays))
     yield* Effect.logWarning("Agent lane: no thread store here, so no agent can be subscribed");
@@ -87,7 +89,9 @@ export const makeLaneAccess = Effect.gen(function* () {
     offered: feed.agentLane,
     localAgent: Effect.fn("BanneretLane.localAgent")(
       function* (relayOrigin: string, handle: string) {
-        if (Option.isNone(threads) || Option.isNone(relays)) return false;
+        // A recipe is saved on this machine for this workspace's relay: it is here by being saved.
+      if ((yield* recipes.byHandle(relayOrigin, handle)) !== undefined) return true;
+      if (Option.isNone(threads) || Option.isNone(relays)) return false;
         const snapshot = yield* threads.value.getShellSnapshot({ location: "active" });
         const thread = snapshot.threads.find(
           (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,

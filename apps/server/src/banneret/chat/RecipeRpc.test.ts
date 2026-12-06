@@ -1,0 +1,213 @@
+import { expect, it } from "@effect/vitest";
+import { BANNERET_RECIPE_WS_METHODS, type BanneretRecipeSaveInput } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { builtInSecrets } from "../safety/secretScan.ts";
+import { guardLaneChat, makeLaneAccess } from "./LaneBriefs.ts";
+import { makeRecipeRunStore } from "./RecipeRuns.ts";
+import { makeRecipeAccess, recipeRpcHandlers, type RecipeAccess } from "./RecipeRpc.ts";
+import { makeRecipes, recipeHandleId } from "./Recipes.ts";
+
+const origin = "https://relay.example.test";
+const calls: Array<{ method: string; path: string; body: any }> = [];
+let refuse: ((path: string) => unknown) | undefined;
+const relay = {
+  origin,
+  secretScanner: Effect.succeed(builtInSecrets),
+  status: Effect.succeed({ machineId: "m_here" }),
+  signedChat: (method: string, path: string, body?: unknown) => {
+    calls.push({ method, path, body });
+    const error = refuse?.(method + " " + path);
+    return error ? Effect.fail(error) : Effect.succeed({ status: 200, body: {} });
+  },
+} as unknown as RelayEnrolment;
+const layer = Layer.mergeAll(
+  SqlitePersistence.layerMemory,
+  Layer.succeed(BanneretEnrolment, {
+    ...BanneretEnrolment.defaultValue(),
+    relay: (o: string) => Effect.succeed(o === origin ? relay : undefined),
+  }),
+);
+const access = (overrides: Partial<RecipeAccess> = {}): RecipeAccess => ({
+  offered: () => Effect.succeed(true),
+  projectInWorkspace: (_origin, project) => Effect.succeed(project === "project-1"),
+  ...overrides,
+});
+const input: BanneretRecipeSaveInput = {
+  relayOrigin: origin,
+  name: "export-bot",
+  projectId: "project-1",
+  instructions: "Summarize export failures.",
+  maxConcurrent: 2,
+  startWindowMinutes: 15,
+  output: { posting: "now", checkPresets: ["changes_code"], checkText: "" },
+};
+const reset = () => {
+  calls.length = 0;
+  refuse = undefined;
+};
+
+it.effect("only a person saves, lists, deletes or decides on recipes", () =>
+  Effect.gen(function* () {
+    reset();
+    const asAgent = yield* recipeRpcHandlers(Effect.succeed(false), access());
+    const m = BANNERET_RECIPE_WS_METHODS;
+    const denied = [
+      asAgent[m.list]({ relayOrigin: origin }),
+      asAgent[m.save](input),
+      asAgent[m.remove]({ relayOrigin: origin, id: "r_1" }),
+      asAgent[m.runs]({ relayOrigin: origin }),
+      asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "post" }),
+    ];
+    for (const attempt of denied) expect((yield* Effect.flip(attempt)).code).toBe("not_person");
+    expect(calls).toEqual([]);
+    expect(yield* (yield* makeRecipes).list(origin)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("saves a recipe on this machine and tells the relay only its handle", () =>
+  Effect.gen(function* () {
+    reset();
+    const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    const m = BANNERET_RECIPE_WS_METHODS;
+    const saved = yield* person[m.save](input);
+    expect(saved).toMatchObject({ name: "export-bot", projectId: "project-1", maxConcurrent: 2 });
+    expect(saved.handleId).toBe(recipeHandleId(saved.id));
+    // What the relay hears: a recipe handle with a name and this machine. Nothing else.
+    expect(calls).toEqual([
+      {
+        method: "PUT",
+        path: "handles/" + saved.handleId,
+        body: { kind: "recipe", name: "export-bot", provider: "recipe", machineId: "m_here" },
+      },
+    ]);
+    expect(JSON.stringify(calls)).not.toContain("Summarize");
+    expect(JSON.stringify(calls)).not.toContain("project-1");
+    expect(yield* person[m.list]({ relayOrigin: origin })).toEqual([saved]);
+    // Editing keeps the handle and changes the saved recipe for later runs.
+    const edited = yield* person[m.save]({ ...input, id: saved.id, instructions: "Be brief." });
+    expect(edited.handleId).toBe(saved.handleId);
+    expect((yield* person[m.list]({ relayOrigin: origin }))[0]?.instructions).toBe("Be brief.");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("saves nothing when the relay offers no recipes, the project is elsewhere, or a secret is in it", () =>
+  Effect.gen(function* () {
+    reset();
+    const m = BANNERET_RECIPE_WS_METHODS;
+    const off = yield* recipeRpcHandlers(
+      Effect.succeed(true),
+      access({ offered: () => Effect.succeed(false) }),
+    );
+    expect((yield* Effect.flip(off[m.save](input))).code).toBe("recipes_unavailable");
+    const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    expect((yield* Effect.flip(person[m.save]({ ...input, projectId: "elsewhere" }))).code).toBe(
+      "invalid",
+    );
+    const secret = yield* Effect.flip(
+      person[m.save]({ ...input, instructions: "use ghp_" + "a".repeat(36) }),
+    );
+    expect(secret.code).toBe("secret");
+    expect((yield* Effect.flip(person[m.save]({ ...input, id: "r_missing" }))).code).toBe(
+      "not_found",
+    );
+    // None of these reached the relay or the store.
+    expect(calls).toEqual([]);
+    expect(yield* (yield* makeRecipes).list(origin)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a name the relay refuses saves nothing here", () =>
+  Effect.gen(function* () {
+    reset();
+    refuse = () => ({ code: "malformed", message: "That chat name is taken.", status: 400 });
+    const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    expect((yield* Effect.flip(person[BANNERET_RECIPE_WS_METHODS.save](input))).code).toBe(
+      "name_taken",
+    );
+    expect(yield* (yield* makeRecipes).list(origin)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("deleting a recipe retires its handle; its runs in progress stay", () =>
+  Effect.gen(function* () {
+    reset();
+    const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    const m = BANNERET_RECIPE_WS_METHODS;
+    const saved = yield* person[m.save](input);
+    const store = yield* makeRecipeRunStore;
+    yield* store.insert(
+      {
+        origin,
+        delivery: "d1",
+        handle: saved.handleId,
+        recipe: saved.id,
+        name: "export-bot",
+        conversation: "c1",
+        root: "root1",
+        message: "m1",
+        ask: null,
+        state: "running",
+        created: 1,
+        project: "project-1",
+        posting: "now",
+      },
+      1,
+    );
+    calls.length = 0;
+    yield* person[m.remove]({ relayOrigin: origin, id: saved.id });
+    expect(calls).toEqual([{ method: "DELETE", path: "handles/" + saved.handleId, body: undefined }]);
+    expect(yield* person[m.list]({ relayOrigin: origin })).toEqual([]);
+    expect(yield* person[m.runs]({ relayOrigin: origin, recipeId: saved.id })).toHaveLength(1);
+    // Nothing waits to be decided.
+    expect(
+      (yield* Effect.flip(person[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "post" })))
+        .code,
+    ).toBe("not_found");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recipe is subscribed by a person, as a local agent, and no one else's handle is", () =>
+  Effect.gen(function* () {
+    reset();
+    const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
+    const saved = yield* person[BANNERET_RECIPE_WS_METHODS.save](input);
+    const lane = yield* makeLaneAccess;
+    // Saved here for this relay: it counts as this machine's. Another relay's, or unknown, does not.
+    expect(yield* lane.localAgent(origin, saved.handleId)).toBe(true);
+    expect(yield* lane.localAgent("https://other.example.test", saved.handleId)).toBe(false);
+    expect(yield* lane.localAgent(origin, "h_someone_elses")).toBe(false);
+    const subscribed: string[] = [];
+    const chat = (i: { action: { kind: string } }) => {
+      subscribed.push(i.action.kind);
+      return Effect.succeed({ ok: true as const, value: null });
+    };
+    const subscribe = {
+      relayOrigin: origin,
+      action: {
+        kind: "subscribeLane",
+        id: "c1",
+        agent: saved.handleId,
+        lane: { agentLane: true, description: "Summarizes export failures." },
+      },
+    } as const;
+    expect(yield* guardLaneChat(Effect.succeed(false), lane, chat as never)(subscribe as never)).toMatchObject({
+      ok: false,
+      code: "not_person",
+    });
+    yield* guardLaneChat(Effect.succeed(true), lane, chat as never)(subscribe as never);
+    expect(subscribed).toEqual(["subscribeLane"]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("makeRecipeAccess builds without the server's project services", () =>
+  Effect.gen(function* () {
+    const built = yield* makeRecipeAccess;
+    // A server built without them offers nothing rather than guessing.
+    expect(yield* built.projectInWorkspace(origin, "project-1")).toBe(false);
+    expect(yield* built.offered(origin)).toBe(false);
+  }).pipe(Effect.provide(layer)),
+);
