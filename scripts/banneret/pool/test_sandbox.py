@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
@@ -13,6 +14,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sandbox import Bookings, Podman, pin_mount
+from sandbox_network import bridge_name, rules
 
 
 class SandboxTest(unittest.TestCase):
@@ -294,6 +296,49 @@ class SandboxTest(unittest.TestCase):
         self.jobs.step(next(iter(self.jobs.jobs)), [])
         self.runtime.clean.assert_called_once()
         self.assertEqual(self.report.call_args.args[1]["reason"], "runtime_failed")
+
+    def test_personal_network_rules_block_host_routes_and_tailnet_with_an_owner_exception(self):
+        bridge = bridge_name("booking")
+        policy = rules(bridge, ["203.0.113.0/24", "fd7a:115c:a1e0::/48"], ["192.168.10.5/32"])
+        self.assertIn("100.64.0.0/10", policy)
+        self.assertIn("203.0.113.0/24", policy)
+        self.assertIn("fd7a:115c:a1e0::/48", policy)
+        self.assertIn("ip6 daddr != 2000::/3 drop", policy)
+        self.assertLess(policy.index("192.168.10.5"), policy.index("192.168.0.0/16"))
+        self.assertEqual(policy.count(f'iifname "{bridge}"'), 7)
+
+    def test_personal_container_requires_auto_namespace_and_verified_firewall(self):
+        podman = Podman()
+        home = self.jobs.path.parent / "owner"
+        graph = home / "storage"
+        graph.mkdir(parents=True)
+        job = dict(id="sandbox", name="banneret-" + "a" * 64, image="example/image@" + self.digest,
+                   personal="personal-test", network_allow=[],
+                   limits={"cpu": 1, "memory": "1G", "disk": "1G"},
+                   sign_ins={"claudeAgent": ".claude"})
+        info = {"store": {"graphRoot": str(graph)}, "host": {"security": {"rootless": True}}}
+        with (patch("sandbox.booking_account", return_value=SimpleNamespace(pw_dir=str(home))),
+              patch.object(podman, "personal_environment", return_value={}),
+              patch.object(podman, "personal_command", return_value=json.dumps(info)),
+              patch.object(podman, "clean_mounts"),
+              patch.object(podman, "clean_personal_network"),
+              patch.object(podman, "mount_source", return_value=home / "locked"),
+              patch.object(podman, "personal_mounts", return_value=({"claudeAgent": (1, 2)}, [])),
+              patch.object(podman, "command", return_value="b" * 64) as command,
+              patch.object(podman, "verify"),
+              patch.object(podman, "verify_personal_network", side_effect=RuntimeError("Firewall missing")),
+              patch("sandbox_network.host_routes", return_value=[]),
+              patch("sandbox_network.protected_network", return_value=nullcontext("c" * 64))):
+            with self.assertRaisesRegex(RuntimeError, "Firewall missing"):
+                podman.create(job)
+        calls = [call.args for call in command.call_args_list]
+        create = next(args for args in calls if args[1] == "create")
+        self.assertIn("--userns=auto", create)
+        self.assertIn("--no-hosts", create)
+        self.assertIn(f"{home}/locked:/run/banneret-sign-ins/claudeAgent:ro,nosuid,nodev,noexec,idmap", create)
+        self.assertIn("BANNERET_SANDBOX_IMAGE=" + job["image"], create)
+        self.assertEqual(create[create.index("--network") + 1], job["name"])
+        self.assertNotIn("start", [args[1] for args in calls])
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

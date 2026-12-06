@@ -6,7 +6,7 @@ import os
 import pwd
 import re
 import stat
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import subprocess
 import sys
 import time
@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from relay import save
+import sandbox_network
 
 SIGN_IN_ENV = {
     "claudeAgent": "CLAUDE_CONFIG_DIR",
@@ -189,12 +190,18 @@ def remove_mounts(directory):
 
 
 class Podman:
-    def personal_command(self, job, *args):
+    def personal_environment(self, job):
         account = booking_account(job)
         if account.pw_uid != os.getuid() or os.getuid() != os.geteuid():
             raise RuntimeError("Personal sandboxes run as their host's owner")
         runtime = personal_runtime_root(account.pw_uid).parent
         env = {**os.environ, "HOME": account.pw_dir, "XDG_RUNTIME_DIR": str(runtime)}
+        env.pop("CONTAINER_HOST", None)
+        env.pop("CONTAINER_CONNECTION", None)
+        return env
+
+    def personal_command(self, job, *args):
+        env = self.personal_environment(job)
         try:
             return subprocess.run(["/usr/bin/podman", *args], env=env, text=True,
                                   capture_output=True, timeout=45, check=True).stdout.strip()
@@ -245,6 +252,15 @@ class Podman:
                 or labels.get("banneret.sandbox") != job["id"]
                 or (running and info.get("State", {}).get("Running") is not True)):
             raise RuntimeError("Sandbox container identity changed")
+        if job.get("personal"):
+            host = info.get("HostConfig") or {}
+            attached = (info.get("NetworkSettings") or {}).get("Networks") or {}
+            if host.get("UsernsMode") != "auto":
+                raise RuntimeError("Personal sandbox user namespace changed")
+            if host.get("NetworkMode") != job["name"] or (running and set(attached) != {job["name"]}):
+                raise RuntimeError("Personal sandbox network changed")
+            if running:
+                self.verify_personal_network(job)
         expected = job.get("mount_inodes", {})
         configured = job.get("sign_ins", {})
         missing = job.get("missing_sign_ins", [])
@@ -311,22 +327,64 @@ class Podman:
             for provider in identities:
                 source = self.mount_source(job, provider)
                 target = f"{SIGN_IN_ROOT}/{provider}"
-                mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
+                options = "ro,nosuid,nodev,noexec"
+                if job.get("personal"):
+                    options += ",idmap"
+                mounts.extend(["--volume", f"{source}:{target}:{options}",
                                "-e", f"{SIGN_IN_ENV[provider]}={target}"])
-        cid = self.command(job, "create", *timeout, "--pull=never", "--name", job["name"],
-                           "--runtime=runsc", "--image-volume=ignore", "--security-opt=no-new-privileges",
-                           "--cap-drop=ALL", "--cpus", str(size["cpu"]), "--memory", size["memory"],
-                           "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
-                           "--label", "banneret.booking=" + job["name"],
-                           "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
-                           *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
-        job.update(container_id=cid, mount_inodes=identities, missing_sign_ins=missing)
-        self.verify(job, running=False)
-        if host_until is not None and time.time() >= host_until:
-            raise RuntimeError("Sandbox host deadline elapsed before startup")
-        self.command(job, "start", cid)
-        self.verify(job)
+        isolation, firewall = [], nullcontext(None)
+        if job.get("personal"):
+            bridge = sandbox_network.bridge_name(job["name"])
+            self.clean_personal_network(job)
+            self.command(job, "network", "create", "--ipv6", "--disable-dns",
+                         "--label", "banneret.booking=" + job["name"],
+                         "--opt", "com.docker.network.bridge.name=" + bridge, job["name"])
+            job["denied_routes"] = sandbox_network.host_routes()
+            firewall = sandbox_network.protected_network(
+                self.personal_environment(job), bridge, job["denied_routes"], job["network_allow"])
+            isolation = ["--userns=auto", "--network", job["name"], "--no-hosts",
+                         "--dns", "1.1.1.1", "--dns", "9.9.9.9",
+                         "-e", "BANNERET_SANDBOX_IMAGE=" + job["image"]]
+        with firewall as receipt:
+            if receipt is not None:
+                job["firewall"] = receipt
+            cid = self.command(job, "create", *timeout, "--pull=never", "--name", job["name"],
+                               "--runtime=runsc", "--image-volume=ignore", "--security-opt=no-new-privileges",
+                               "--cap-drop=ALL", "--cpus", str(size["cpu"]), "--memory", size["memory"],
+                               "--storage-opt", "size=" + size["disk"], "--label", "banneret.sandbox=" + job["id"],
+                               "--label", "banneret.booking=" + job["name"], *isolation,
+                               "-p", "127.0.0.1::3793", "-e", "BANNERET_HOME=/tmp/banneret",
+                               *mounts, "--entrypoint", "banneret", job["image"], "serve", "--host", "0.0.0.0", "--port", "3793")
+            job.update(container_id=cid, mount_inodes=identities, missing_sign_ins=missing)
+            self.verify(job, running=False)
+            if host_until is not None and time.time() >= host_until:
+                raise RuntimeError("Sandbox host deadline elapsed before startup")
+            if receipt is not None:
+                self.verify_personal_network(job)
+            self.command(job, "start", cid)
+            self.verify(job)
         return missing
+
+    def verify_personal_network(self, job):
+        if sandbox_network.host_routes() != job.get("denied_routes"):
+            raise RuntimeError("Personal sandbox host routes changed")
+        bridge = sandbox_network.bridge_name(job["name"])
+        receipt = self.personal_command(job, *sandbox_network.netns_args("verify", bridge))
+        if receipt != job.get("firewall"):
+            raise RuntimeError("Personal sandbox firewall changed")
+
+    def clean_personal_network(self, job):
+        name = job["name"]
+        args = ("network", "ls", "--filter", "label=banneret.booking=" + name, "--format", "{{.Name}}")
+        names = self.command(job, *args).splitlines()
+        if names and names != [name]:
+            raise RuntimeError("Cannot verify personal sandbox network")
+        if names:
+            self.command(job, "network", "rm", name)
+            if self.command(job, *args):
+                raise RuntimeError("Personal sandbox network still present")
+        if names or job.get("firewall"):
+            self.personal_command(job, *sandbox_network.netns_args("clean", sandbox_network.bridge_name(name)))
 
     def machine(self, job):
         path = "/tmp/banneret/userdata/banneret/relays/" + hashlib.sha256(job["origin"].encode()).hexdigest()[:16] + ".json"
@@ -352,6 +410,8 @@ class Podman:
         if self.containers(job) or (recorded and self.container_exists(job, recorded)):
             raise RuntimeError("Container still present")
         self.clean_mounts(job)
+        if job.get("personal"):
+            self.clean_personal_network(job)
 
     def container_exists(self, job, cid):
         rows = self.command(job, "ps", "-a", "--no-trunc", "--filter",
@@ -372,6 +432,10 @@ class Bookings:
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.config, self.runtime, self.report, self.boot, self.now = config, runtime, report, boot, now
         self.personal_owner = personal_owner
+        self.network_allow = (
+            sandbox_network.networks(config["runner"].get("network_allow", []))
+            if personal_owner is not None else []
+        )
         self.sign_ins = (config.get("runner") or {}).get("sign_ins", {})
         if not isinstance(self.sign_ins, dict) or any(
                 provider not in SIGN_IN_ENV or not isinstance(path, str) or any(
@@ -482,6 +546,7 @@ class Bookings:
                               machine=None, reason=None, until=self.now()+180, idle=self.now())
         if self.personal_owner is not None:
             self.jobs[key]["personal"] = host["id"]
+            self.jobs[key]["network_allow"] = self.network_allow
         if self.sign_ins:
             self.jobs[key]["sign_ins"] = self.sign_ins
         if queue_policy is not None:
@@ -524,8 +589,9 @@ class Bookings:
 
     def send(self, j, state, **extra):
         try:
+            machine = None if j.get("personal") and state != "running" else j["machine"]
             return self.report("sandboxes/"+quote(j["id"], safe="")+"/state",
-                               dict(offerId=j["offer"], state=state, machineId=j["machine"], reason=j["reason"], **extra))
+                               dict(offerId=j["offer"], state=state, machineId=machine, reason=j["reason"], **extra))
         except HTTPError as error:
             if error.code not in (403, 409):
                 raise
