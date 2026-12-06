@@ -1104,6 +1104,16 @@ it.effect("reads this chat's own summary for the Memory page, and nothing for an
     const summary = yield* rpcHandlers["memory.chatSummary"]({ threadId });
     expect(summary?.text).toBe("Goal: ship the release.");
     expect(summary?.place).toContain(":");
+    // The summary is still on disk, but a chat without memory on shows nothing.
+    yield* saveThreadMemory(threadId, ["workspace", "personal"]);
+    expect(yield* rpcHandlers["memory.chatSummary"]({ threadId })).toBeNull();
+    yield* saveThreadMemory(threadId, ["chat", "workspace", "personal"]);
+    expect((yield* rpcHandlers["memory.chatSummary"]({ threadId }))?.text).toBe(
+      "Goal: ship the release.",
+    );
+    guestShare = true;
+    expect(yield* rpcHandlers["memory.chatSummary"]({ threadId })).toBeNull();
+    guestShare = false;
     const as = (subject: string) =>
       sessionHandlers(
         { sessionId: "session-1" } as never,
