@@ -210,3 +210,26 @@ forEachViewport("Restore preview", async (at) => {
   expectClickable(parts.restore, "Restore notes");
   await at.screenshot();
 });
+
+forEachViewport(
+  "Memory copies before a choice and when the relay does not offer copies",
+  async (at) => {
+    hub("unavailable");
+    await using screen = await render(
+      frame(
+        <div className="grid gap-8">
+          <MemoryCopiesUnchosen />
+          <MemoryCopies {...ref} />
+        </div>,
+      ),
+    );
+    await expect.element(screen.getByText("Not offered here.", { exact: false })).toBeVisible();
+    const headings = screen.getByRole("heading", { name: "Memory copies" }).elements();
+    expect(headings).toHaveLength(2);
+    for (const [index, heading] of headings.entries())
+      expectUnclipped(heading, `heading ${index}`, "x");
+    expectNoPageScroll();
+    await at.screenshot();
+  },
+  [{ id: "1920x1080", width: 1920, height: 1080, deviceScaleFactor: 1 }],
+);
