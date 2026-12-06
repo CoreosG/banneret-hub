@@ -448,8 +448,15 @@ forEachViewport("Banneret chip and settings popover", async (at) => {
   await userEvent.click(page.getByRole("button", { name: "Tools", exact: true }));
   await expect.element(page.getByRole("radiogroup", { name: "Change a task" })).toBeVisible();
   const panel = document.querySelector<HTMLElement>("[data-banneret-settings]")!;
+  // The popup scales in from 98%, so its rect is short until that transition ends.
+  await Promise.all(
+    document
+      .getAnimations()
+      .filter((animation) => (animation.effect as KeyframeEffect | null)?.target?.contains(panel))
+      .map((animation) => animation.finished),
+  );
   expectUnclipped(panel, "Banneret settings popover");
-  expect(panel.getBoundingClientRect().width).toBe(416);
+  expect(panel.offsetWidth).toBe(416);
   await at.screenshot();
 });
 

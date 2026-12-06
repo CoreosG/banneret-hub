@@ -117,13 +117,13 @@ const decodeFrom = (from: Option.Option<string>) =>
       ),
   });
 const describeLink = (link: LinkSession) =>
-  [link.linkId, link.label ?? "(no name)", link.environmentId ?? "(environment not recorded)"].join(
-    "  ",
-  );
+  [link.linkId, link.label ?? "(no name)", link.environmentId ?? "not recorded"].join("  ");
 
 /**
  * The link session a linked thread's grant names. `--link` names one live session; `--from` finds
- * the one live link that said it comes from that environment, and refuses when several did.
+ * the one live link that said it comes from that environment, and refuses when several or none
+ * did. A link's name never stands in for its environment, and an environment is never recorded
+ * after pairing, so a link paired without one is granted only by `--link`.
  */
 const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
   links: Effect.Success<typeof linkSessions>,
@@ -150,7 +150,7 @@ const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
     detail: [
       matching.length > 0
         ? `Several links here came from ${from}. Name one with --link <id>:`
-        : `No live link here came from ${from}. Link that environment again, or name a link with --link <id>:`,
+        : `No link on this machine records environment ${from}. Re-pair that machine to record it, or grant with --link <id> from this list:`,
       ...candidates.map(describeLink),
     ].join("\n"),
   });

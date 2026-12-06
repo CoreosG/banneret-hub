@@ -40,6 +40,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { anyDesignationChange } from "../OrchestratorState.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import {
   ThreadManagementService,
@@ -632,9 +633,14 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
     if (!shell || shell.linkOrigin || isDelegatedAppThread(shell)) return false;
     if (hops === 0) runId ??= shell.activeRunId;
     if (!runId) return false;
-    const records = yield* threads.getThreadRecords(current, ["runs"], { runIds: [runId] });
-    // A guest's message reaches the thread as the host's own, so a shared thread never counts.
-    if (records.thread?.guestShare) return false;
+    const records = yield* threads.getThreadRecords(current, ["runs", "messages"], {
+      runIds: [runId],
+      messageRunIds: [runId],
+      messageRoles: ["user"],
+    });
+    // A guest's message reaches the thread as the host's own, so a shared thread never counts,
+    // nor a turn a guest's message is in after the share ends.
+    if (records.thread?.guestShare || records.messages.some((m) => m.context?.guest)) return false;
     const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
     if (!messageId || answeringAsk(messageId)) return false;
     const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
@@ -659,7 +665,11 @@ const changes = Stream.unwrap(
       () => Effect.sync(() => listeners.delete(queue)),
     );
     const features = yield* Features;
-    return Stream.merge(Stream.fromQueue(queue), features.changes);
+    // A thread made or unmade an orchestrator gets that role's Memory default.
+    return Stream.merge(
+      Stream.merge(Stream.fromQueue(queue), features.changes),
+      anyDesignationChange,
+    );
   }),
 );
 

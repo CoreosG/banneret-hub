@@ -30,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
@@ -270,6 +271,7 @@ it.effect("searches only threads the caller can reach", () =>
                   hit(companyThread, "user"),
                 ],
               }),
+            search: () => Effect.succeed({ matches: [] }),
           }),
         ),
       ),
@@ -333,6 +335,57 @@ const scopedServices = Layer.build(
     ),
     Layer.provide(MilestoneHub.layer),
   ),
+);
+
+it.effect("finds visible message hits that hidden threads crowd out of the first search", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const context = yield* Layer.build(
+      scopedThreads.pipe(
+        Layer.provide(threadMocks),
+        Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+        Layer.provide(
+          Layer.mock(ThreadSearch)({
+            // Upstream keeps only its 50 best message hits, here all in a hidden thread.
+            searchThreads: () =>
+              Effect.succeed({
+                matches: Array.from({ length: 50 }, () => searchHit(companyThread, "user")),
+              }),
+            search: () =>
+              Effect.succeed({ matches: [companyThread, personalThread].map(searchMatch) }),
+          }),
+        ),
+      ),
+    );
+    const search = Context.get(context, ThreadSearch);
+    const { matches } = yield* search
+      .searchThreads({ query: "work", projectId: scratch, limit: 10 })
+      .pipe(Effect.provideService(McpInvocationContext, orchestratorCaller));
+    expect(matches.map((match) => [match.threadId, match.source, match.title])).toEqual([
+      [personalThread, "user", personalThread],
+    ]);
+    // Upstream drops archived threads' hits after its cut, so it can return fewer than it kept.
+    const fewer = Context.get(
+      yield* Layer.build(
+        scopedThreads.pipe(
+          Layer.provide(threadMocks),
+          Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+          Layer.provide(
+            Layer.mock(ThreadSearch)({
+              searchThreads: () => Effect.succeed({ matches: [searchHit(companyThread, "user")] }),
+              search: () =>
+                Effect.succeed({ matches: [companyThread, personalThread].map(searchMatch) }),
+            }),
+          ),
+        ),
+      ),
+      ThreadSearch,
+    );
+    const few = yield* fewer
+      .searchThreads({ query: "work", projectId: scratch, limit: 10 })
+      .pipe(Effect.provideService(McpInvocationContext, orchestratorCaller));
+    expect(few.matches.map((match) => match.threadId)).toEqual([personalThread]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
 it.effect("lets a peer link discover only its own link's threads, at any access", () =>
@@ -488,6 +541,52 @@ const notFound = {
   interrupt: "ThreadManagementThreadNotFoundError",
   command: "OrchestratorProjectionError",
 };
+
+const peerAgent = ThreadId.make("peer-agent");
+it.effect("lets an agent in a thread a peer link started discover only what that link may", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    // The agent's own thread sits in the company workspace, as a local caller's would.
+    yield* recordScratchOwner(peerAgent, company.id);
+    const agentShell = {
+      ...liveThreadShell(peerAgent),
+      projectId: scratch,
+      linkOrigin: { sessionId: "peer", label: "Peer" },
+    };
+    const all = [...shells, agentShell];
+    const mocks = yield* Layer.build(
+      Layer.mock(ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(all.find((shell) => shell.id === id) ?? null),
+        listProjectThreads: () => Effect.succeed(all),
+      }),
+    );
+    const [threads, , , discoverableItems] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      {} as never,
+      { listShells: () => Effect.succeed([]) },
+    );
+    const agent = caller({
+      thread: {
+        threadId: peerAgent,
+        providerSessionId: "provider-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    });
+    const seen = Effect.gen(function* () {
+      const listed = yield* threads.listProjectThreads({ includeSubagents: false });
+      return {
+        listed: listed.map((thread) => thread.id).includes(companyThread),
+        read: (yield* threads.getThreadShell(companyThread)) !== null,
+        items: yield* discoverableItems(agent, [[companyThread], [peerThread]]),
+      };
+    }).pipe(Effect.provideService(McpInvocationContext, agent));
+    const asLink = { listed: false, read: false, items: [false, true] };
+    expect(yield* seen).toEqual(asLink);
+    // A grant naming the thread is a local caller's grant; this agent acts for the link.
+    yield* (yield* crossWorkspaceGrants).grant(peerAgent);
+    expect(yield* seen).toEqual(asLink);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
 
 it.effect("reaches another workspace's thread from a Full access link only with its grant", () =>
   Effect.gen(function* () {
@@ -934,12 +1033,21 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
       task("remote", remoteThread),
       task("unbound", null),
     ];
+    const created: Array<ScheduledTask> = [];
     const service = Context.get(
       yield* Layer.build(
         scopedScheduledTasks.pipe(
           Layer.provide(discoveryLayer),
           Layer.provide(
-            Layer.mock(ScheduledTaskService)({ list: () => Effect.succeed({ tasks }) }),
+            Layer.mock(ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [...tasks, ...created] }),
+              upsert: () =>
+                Effect.sync(() => {
+                  const made = task(`made-by-${created.length}`, null);
+                  created.push(made);
+                  return { task: made };
+                }),
+            }),
           ),
         ),
       ),
@@ -956,8 +1064,23 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
     expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound"]);
     expect(yield* listed()).toEqual([]);
     expect(yield* listed(cli)).toEqual(every);
+    // A task bound to no thread is found by who created it: a link finds its own, and a local
+    // caller those created from its workspace.
+    const create = (scope: McpInvocationScope) => service.upsert({} as never).pipe(asCaller(scope));
+    const companyCaller = caller({
+      thread: {
+        threadId: companyThread,
+        providerSessionId: "provider-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    });
+    yield* create(peer("full-access"));
+    yield* create(companyCaller);
+    expect(yield* listed(peer("full-access"))).toEqual(["peer", "made-by-0"]);
+    expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound", "made-by-0"]);
+    expect(yield* listed(companyCaller)).toEqual(["company", "made-by-1"]);
     yield* grantOrchestrator;
-    expect(yield* listed(orchestratorCaller)).toEqual(every);
+    expect(yield* listed(orchestratorCaller)).toEqual([...every, "made-by-0", "made-by-1"]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -1009,7 +1132,14 @@ it.effect(
         run("plain", []),
         run("remote", [step(remoteThread, "elsewhere")]),
         run("about-company", [], companyThread),
+        // A run whose own steps name nothing, over a child run in the company thread.
+        run("parent", []),
+        run("child", [step(companyThread)]),
       ];
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE workflow_runs (run_id TEXT PRIMARY KEY, parent_run_id TEXT)`;
+      yield* sql`INSERT INTO workflow_runs (run_id, parent_run_id) VALUES
+        ('parent', NULL), ('child', 'parent')`;
       const questions = runs.map(
         ({ run }) => ({ runId: run.runId }) as unknown as WorkflowQuestion,
       );
@@ -1087,7 +1217,11 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readThread: () =>
         Effect.succeed({
           thread: related(peerThread, companyThread),
-          items: [{ senderThreadId: companyThread }, { senderThreadId: peerThread }],
+          // Copied items name the thread they were forked from.
+          items: [
+            { senderThreadId: companyThread, sourceThreadId: companyThread },
+            { senderThreadId: peerThread, sourceThreadId: peerThread },
+          ],
         }),
     } as unknown as OrchestratorMcpService["Service"];
     expect(scopeRelatedThreads(upstream, Option.none())).toBe(upstream);
@@ -1102,6 +1236,7 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
           readParent: read.thread.parentThreadId,
           readChildren: read.thread.pendingBackgroundTasks?.map((task) => task.childThreadId),
           senders: read.items.map((item) => item.senderThreadId),
+          sources: read.items.map((item) => item.sourceThreadId),
         };
       });
     const redacted = {
@@ -1110,6 +1245,8 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readParent: null,
       readChildren: [undefined, peerThread],
       senders: [undefined, peerThread],
+      // A hidden fork source reads as the thread itself.
+      sources: [peerThread, peerThread],
     };
     const unchanged = {
       parents: [companyThread, remoteThread],
@@ -1117,6 +1254,7 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readParent: companyThread,
       readChildren: [companyThread, peerThread],
       senders: [companyThread, peerThread],
+      sources: [companyThread, peerThread],
     };
     expect(yield* shown(peer("full-access"))).toEqual(redacted);
     expect(yield* shown(orchestratorCaller)).toEqual(redacted);
@@ -1169,6 +1307,10 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       yield* link("link-laptop", "T3 Code · Laptop", "laptop");
       yield* link("link-desk-1", "T3 Code · Desk", "desk");
       yield* link("link-desk-2", "T3 Code · Desk again", "desk");
+      // Paired before environments were recorded: listed by its name only.
+      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        issued_at, expires_at) VALUES ('link-old', 'mcp-client', '', 'bearer-access-token',
+        'T3 Code · Old', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
     });
     yield* seeded.pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
@@ -1191,8 +1333,26 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
     );
     expect(mismatched.message).toContain("did not come from laptop");
-    const missing = yield* Effect.flip(run("grant", "--from", "nowhere", "remote-orchestrator"));
-    expect(missing.message).toContain("No live link here came from nowhere");
+    // No link records the environment: the command fails, names the way out and lists the links.
+    const unrecorded = yield* Effect.exit(run("grant", "--from", "old", "remote-orchestrator"));
+    const exitCodes: Array<number> = [];
+    Runtime.defaultTeardown(unrecorded, (code) => exitCodes.push(code));
+    expect(exitCodes).toEqual([1]);
+    const missing = yield* Effect.flip(run("grant", "--from", "old", "remote-orchestrator"));
+    expect(missing.message.split("\n")).toEqual(
+      expect.arrayContaining([
+        "No link on this machine records environment old. Re-pair that machine to record it, or grant with --link <id> from this list:",
+        "link-old  T3 Code · Old  not recorded",
+        "link-laptop  T3 Code · Laptop  laptop",
+      ]),
+    );
+    // A link's name never stands in for the environment it did not record.
+    const byName = yield* Effect.flip(
+      run("grant", "--from", "T3 Code · Old", "remote-orchestrator"),
+    );
+    expect(byName.message).toContain("No link on this machine records environment T3 Code · Old");
+    yield* run("grant", "--link", "link-old", "remote-orchestrator");
+    yield* run("revoke", "--link", "link-old", "remote-orchestrator");
     yield* run("revoke", "--from", "laptop", "remote-orchestrator");
     yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
     const revoked = (yield* TestConsole.logLines).length;

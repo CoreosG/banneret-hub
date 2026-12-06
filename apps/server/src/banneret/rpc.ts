@@ -63,7 +63,7 @@ export const sessionServices = Effect.gen(function* () {
   const setupSync = yield* SetupSync;
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
-  // The settings feed lists a thread's own tools; unset in a session it would list none of them.
+  // Without it the Banneret menu lists every write tool, not the ones the thread's agent is offered.
   const offeredBuiltins = yield* ThreadSettings.OfferedBuiltins;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
