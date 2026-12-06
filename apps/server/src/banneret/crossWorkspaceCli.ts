@@ -161,7 +161,7 @@ const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
   return undefined;
 });
 
-const named = (threadId: ThreadId, link: LinkSession | undefined) =>
+const named = (threadId: ThreadId, link: Pick<LinkSession, "linkId" | "label"> | undefined) =>
   link === undefined
     ? threadId
     : `${threadId} through link ${link.linkId} (${link.label ?? "no name"})`;
@@ -204,7 +204,7 @@ const revokeCommand = Command.make("revoke", {
         const threadId = yield* decodeThreadId(flags.thread);
         // A link that ended can still hold a grant; `--link` revokes it whether or not it is live.
         const link = Option.isSome(flags.link)
-          ? { linkId: flags.link.value.trim(), label: null, environmentId: null }
+          ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
         yield* grants.revoke(threadId, link?.linkId);
         yield* Console.log(`${named(threadId, link)} now reaches only its own workspace.`);
