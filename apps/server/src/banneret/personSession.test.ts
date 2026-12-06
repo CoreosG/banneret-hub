@@ -342,7 +342,7 @@ it.effect("every person-only action refuses a session that is not the person's",
         watch({
           scope: "personal",
           threadId: ThreadId.make("t"),
-          settings: DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
+          patch: DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
         }),
       ),
     ).toMatchObject({ code: "not_a_person" });

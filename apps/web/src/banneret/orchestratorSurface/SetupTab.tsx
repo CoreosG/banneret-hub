@@ -4,7 +4,7 @@
 // The server refuses a session that is not a person's; the controls only stand aside for one that cannot.
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import type { OrchestratorWatchSettings, ScopedThreadRef } from "@t3tools/contracts";
+import type { OrchestratorWatchPatch, ScopedThreadRef } from "@t3tools/contracts";
 import { orchestratorWatchSettingsProblem } from "@t3tools/contracts";
 import { InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -14,27 +14,27 @@ import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { cn } from "../../lib/utils";
 import { UsageBar } from "../usageGuard/UsageBar";
-import { accountState, shortLabel, stateWord } from "../usageGuard/logic";
+import { shortLabel, stateWord } from "../usageGuard/logic";
 import { useCanChangeUsageGuard, useUsageGuard } from "../usageGuard/store";
 import type { OrchestratorRole } from "./role";
 import { SurfaceSection } from "./SurfaceSection";
 import {
   CHECKS,
+  checkPatch,
   checksSummary,
   DEFAULT_QUIET_HOURS,
   INTERVAL_CHOICES,
+  modePatch,
   quietSummary,
   scheduledRows,
   scheduledSummary,
   WAITING_NOTE,
   WAKE_CHOICES,
-  withCheck,
-  withMode,
-  withQuietHours,
 } from "./watchModel";
 import { watchCommand } from "./watchRpc";
-import { useWatch } from "./watchStore";
+import { useClock, useWatch } from "./watchStore";
 
+const MODES = ["reactive", "proactive"] as const;
 const selectClass =
   "h-7 rounded-md border border-input bg-background px-1.5 text-sm text-foreground disabled:opacity-60";
 
@@ -87,7 +87,7 @@ export function SetupTab(props: {
   // reads values. The server refuses a change from any other session regardless.
   const person = useCanChangeUsageGuard(threadRef.environmentId);
   const allowed = operate && person;
-  const [now] = useState(() => props.now ?? Date.now());
+  const now = useClock(props.now);
   const [draftProblem, setDraftProblem] = useState<string | undefined>();
   const status = watch.status;
   const disabled = watch.busy;
@@ -95,17 +95,22 @@ export function SetupTab(props: {
   const toggle = (id: string) => () => props.toggle(id);
   const kind = role.role === "main" ? "main orchestrator" : "project orchestrator";
 
-  function change(settings: OrchestratorWatchSettings) {
-    const problem = orchestratorWatchSettingsProblem(settings);
+  /** Saves only what changed; the server merges it. A change that would leave the settings invalid is not sent. */
+  function change(patch: OrchestratorWatchPatch) {
+    if (!status) return;
+    const problem = orchestratorWatchSettingsProblem({ ...status.settings, ...patch });
     setDraftProblem(problem);
-    if (!problem) void watch.save(settings);
+    if (!problem) void watch.save(patch);
   }
 
   const accounts = (usage?.accounts ?? []).filter(
     (account) =>
       account.enabled && account.workspaces.some((view) => view.workspaceId === workspaceId),
   );
-  const usageProblem = accounts.filter((account) => accountState(account) !== "normal");
+  // This workspace's own state for each account, not the most urgent one across the workspaces that use it.
+  const stateHere = (account: (typeof accounts)[number]) =>
+    account.workspaces.find((view) => view.workspaceId === workspaceId)?.state ?? "normal";
+  const usageProblem = accounts.filter((account) => stateHere(account) !== "normal");
 
   return (
     <div data-testid="orchestrator-setup">
@@ -128,19 +133,36 @@ export function SetupTab(props: {
                 role="radiogroup"
                 aria-label="Orchestrator mode"
                 className="flex gap-0.5 px-1 pb-1"
+                onKeyDown={(event) => {
+                  const step =
+                    event.key === "ArrowRight" || event.key === "ArrowDown"
+                      ? 1
+                      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                        ? -1
+                        : 0;
+                  if (step === 0 || disabled) return;
+                  event.preventDefault();
+                  const at = MODES.indexOf(status.settings.mode);
+                  const next = MODES[(at + step + MODES.length) % MODES.length]!;
+                  change(modePatch(status.settings, next));
+                  document.getElementById(`orchestrator-mode-${next}`)?.focus();
+                }}
               >
-                {(["reactive", "proactive"] as const).map((mode) => (
+                {MODES.map((mode) => (
                   <button
                     key={mode}
+                    id={`orchestrator-mode-${mode}`}
                     type="button"
                     role="radio"
                     aria-checked={status.settings.mode === mode}
+                    // One stop in the tab order, on the chosen mode; the arrow keys move and choose.
+                    tabIndex={status.settings.mode === mode ? 0 : -1}
                     disabled={disabled}
                     onClick={() =>
-                      status.settings.mode !== mode && change(withMode(status.settings, mode))
+                      status.settings.mode !== mode && change(modePatch(status.settings, mode))
                     }
                     className={cn(
-                      "h-7 flex-1 cursor-pointer rounded-md font-medium text-sm text-muted-foreground disabled:cursor-default disabled:opacity-60",
+                      "h-7 flex-1 cursor-pointer rounded-md font-medium text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:opacity-60",
                       status.settings.mode === mode && "bg-foreground/9 text-foreground",
                     )}
                   >
@@ -218,7 +240,6 @@ export function SetupTab(props: {
                       value={status.settings.intervalMinutes}
                       onChange={(event) =>
                         change({
-                          ...status.settings,
                           intervalMinutes: Number(
                             event.target.value,
                           ) as (typeof INTERVAL_CHOICES)[number],
@@ -253,7 +274,7 @@ export function SetupTab(props: {
                             aria-label={label}
                             checked={status.settings.triggers.includes(id)}
                             disabled={disabled}
-                            onCheckedChange={(on) => change(withCheck(status.settings, id, on))}
+                            onCheckedChange={(on) => change(checkPatch(status.settings, id, on))}
                           />
                         ) : (
                           <span className="text-sm">
@@ -280,7 +301,7 @@ export function SetupTab(props: {
                       checked={status.settings.quietHours !== null}
                       disabled={disabled}
                       onCheckedChange={(on) =>
-                        change(withQuietHours(status.settings, on ? DEFAULT_QUIET_HOURS : null))
+                        change({ quietHours: on ? DEFAULT_QUIET_HOURS : null })
                       }
                     />
                   ) : (
@@ -301,12 +322,12 @@ export function SetupTab(props: {
                           value={status.settings.quietHours.start}
                           onChange={(event) =>
                             event.target.value &&
-                            change(
-                              withQuietHours(status.settings, {
+                            change({
+                              quietHours: {
                                 start: event.target.value,
                                 end: status.settings.quietHours!.end,
-                              }),
-                            )
+                              },
+                            })
                           }
                         />
                         <input
@@ -317,12 +338,12 @@ export function SetupTab(props: {
                           value={status.settings.quietHours.end}
                           onChange={(event) =>
                             event.target.value &&
-                            change(
-                              withQuietHours(status.settings, {
+                            change({
+                              quietHours: {
                                 start: status.settings.quietHours!.start,
                                 end: event.target.value,
-                              }),
-                            )
+                              },
+                            })
                           }
                         />
                       </Row>
@@ -342,9 +363,7 @@ export function SetupTab(props: {
                       className={selectClass}
                       disabled={disabled}
                       value={status.settings.maxWakesPerHour}
-                      onChange={(event) =>
-                        change({ ...status.settings, maxWakesPerHour: Number(event.target.value) })
-                      }
+                      onChange={(event) => change({ maxWakesPerHour: Number(event.target.value) })}
                     >
                       {[...new Set([...WAKE_CHOICES, status.settings.maxWakesPerHour])]
                         .toSorted((a, b) => a - b)
@@ -372,15 +391,15 @@ export function SetupTab(props: {
                 onToggle={toggle("notify")}
               >
                 <Row
-                  label="Tell me when it wakes the orchestrator"
-                  note="Uses your notification settings."
+                  label="Ping me when it needs me"
+                  note="After a wake, the orchestrator posts an open item or a message for what it cannot do itself, and pings you only when this is on."
                 >
                   {allowed ? (
                     <Switch
                       aria-label="Notify me"
                       checked={status.settings.notify}
                       disabled={disabled}
-                      onCheckedChange={(notify) => change({ ...status.settings, notify })}
+                      onCheckedChange={(notify) => change({ notify })}
                     />
                   ) : (
                     <span className="text-sm">{status.settings.notify ? "On" : "Off"}</span>
@@ -403,7 +422,7 @@ export function SetupTab(props: {
               : usageProblem
                   .map(
                     (account) =>
-                      `${shortLabel(account)} · ${stateWord({ state: accountState(account) }).toLowerCase()}`,
+                      `${shortLabel(account)} · ${stateWord({ state: stateHere(account) }).toLowerCase()}`,
                   )
                   .join(" · ")
           }

@@ -4,6 +4,7 @@ import {
   type BanneretFeedNeedsItem,
   DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
   ORCHESTRATOR_WATCH_METHOD,
+  type OrchestratorWatchPatch,
   type OrchestratorWatchSettings,
   type OrchestratorWatchTrigger,
   ProjectId,
@@ -23,6 +24,7 @@ import {
   inQuietHours,
   makeWatcher,
   rpcHandlers,
+  statusOf,
   wakeNote,
   wakeReason,
   withSettings,
@@ -107,7 +109,7 @@ const world = () => {
   });
   const person = rpcHandlers(Effect.succeed(true))[ORCHESTRATOR_WATCH_METHOD];
   const save = (settings: OrchestratorWatchSettings) =>
-    person({ scope: "personal", threadId: THREAD, settings });
+    person({ scope: "personal", threadId: THREAD, patch: settings });
   const status = () => person({ scope: "personal", threadId: THREAD });
   const at = (ms: number) => TestClock.setTime(ms);
   return { reads, state, sent, receipts, watcher, save, status, at, hooks };
@@ -346,7 +348,7 @@ describe("orchestrator Proactive watcher", () => {
       const w = world();
       const asBot = rpcHandlers(Effect.succeed(false))[ORCHESTRATOR_WATCH_METHOD];
       expect(
-        (yield* Effect.flip(asBot({ scope: "personal", threadId: THREAD, settings: proactive() })))
+        (yield* Effect.flip(asBot({ scope: "personal", threadId: THREAD, patch: proactive() })))
           .code,
       ).toBe("not_a_person");
       expect((yield* w.status()).settings.mode).toBe("reactive");
@@ -382,6 +384,34 @@ describe("orchestrator Proactive watcher", () => {
         lastCheckAt: null,
       });
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "a change names only the fields it changes, so one screen never overwrites another's save",
+    () =>
+      Effect.gen(function* () {
+        yield* claim;
+        const w = world();
+        const person = rpcHandlers(Effect.succeed(true))[ORCHESTRATOR_WATCH_METHOD];
+        const patch = (changes: OrchestratorWatchPatch) =>
+          person({ scope: "personal", threadId: THREAD, patch: changes });
+        yield* patch({ mode: "proactive", intervalMinutes: 15 });
+        // A screen that read the settings before the interval changed now saves only the wake cap.
+        yield* patch({ maxWakesPerHour: 2 });
+        yield* patch({ notify: false });
+        const saved = (yield* w.status()).settings;
+        expect(saved).toMatchObject({
+          mode: "proactive",
+          intervalMinutes: 15,
+          maxWakesPerHour: 2,
+          notify: false,
+        });
+        expect(saved.triggers).toHaveLength(6);
+        // A patch that would make the merged settings invalid is refused whole.
+        const refused = yield* Effect.flip(patch({ triggers: [] }));
+        expect(refused.code).toBe("invalid_settings");
+        expect((yield* w.status()).settings.triggers).toHaveLength(6);
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect(
@@ -605,6 +635,30 @@ describe("watcher rules", () => {
     expect(withSettings(entry, { ...DEFAULT_ORCHESTRATOR_WATCH_SETTINGS }, 9).state).toEqual(
       freshState,
     );
+  });
+
+  it("switching to Reactive and back keeps the last hour's wakes, so the hourly cap does not start over", () => {
+    const entry = {
+      settings: proactive({ maxWakesPerHour: 2 }),
+      state: {
+        ...freshState,
+        wakes: [1_000, 2_000],
+        lastWakeAt: 2_000,
+        lastWakeReason: "an approval",
+      },
+    };
+    const reactive = withSettings(entry, { ...DEFAULT_ORCHESTRATOR_WATCH_SETTINGS }, 3_000);
+    expect(reactive.state).toMatchObject({
+      wakes: [1_000, 2_000],
+      lastWakeAt: 2_000,
+      lastWakeReason: "an approval",
+      pending: [],
+      nextCheckAt: null,
+    });
+    const again = withSettings(reactive, proactive({ maxWakesPerHour: 2 }), 4_000);
+    expect(again.state.wakes).toEqual([1_000, 2_000]);
+    expect(again.state.epoch).toBe(4_000);
+    expect(statusOf(again, 5_000).wakesThisHour).toBe(2);
   });
 
   it("the note carries counts and safe labels, and the reason reads plainly", () => {

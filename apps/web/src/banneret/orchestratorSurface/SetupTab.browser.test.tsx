@@ -8,9 +8,9 @@ import {
 } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { thread } from "./surface.testkit";
 import { fakeWatch, NOW, usageFor, watchStatus } from "./setup.testkit";
@@ -35,7 +35,7 @@ const role = {
   projectId: null,
 } as never;
 const toggled = vi.fn();
-function Tab({ folded = [] as string[], workspaceId = "company" }) {
+function Tab({ folded = [] as string[], workspaceId = "company", live = false }) {
   return (
     <div className="w-[24rem]">
       <SetupTab
@@ -45,7 +45,7 @@ function Tab({ folded = [] as string[], workspaceId = "company" }) {
         workspaceName={workspaceId === "personal" ? "Personal" : "Company workspace"}
         folded={folded}
         toggle={toggled}
-        now={NOW}
+        {...(live ? {} : { now: NOW })}
       />
     </div>
   );
@@ -103,8 +103,8 @@ it("turns Proactive on with the server's settings, and shows the checks it then 
   await using screen = await mount();
   await screen.getByRole("radio", { name: "Proactive" }).click();
   await expect.poll(() => watch.saved.length).toBe(1);
-  expect(watch.saved[0]).toMatchObject({ mode: "proactive", intervalMinutes: 10, notify: true });
-  expect(watch.saved[0]!.triggers).toHaveLength(6);
+  // Only the mode is sent; the server merges it onto the interval, checks and the rest it holds.
+  expect(watch.saved[0]).toEqual({ mode: "proactive" });
   await expect.element(screen.getByRole("radio", { name: "Proactive" })).toBeChecked();
   await expect
     .element(screen.getByText(/The watcher is not an agent and uses no model usage/))
@@ -135,13 +135,21 @@ it("saves a changed interval, check, quiet hours, wake cap and notification", as
   await screen.getByLabelText("Check every").selectOptions("5");
   await expect.poll(() => watch.saved.at(-1)?.intervalMinutes).toBe(5);
   await screen.getByLabelText("Stuck tasks").click();
-  await expect.poll(() => watch.saved.at(-1)?.triggers.includes("stuckTasks")).toBe(false);
+  await expect.poll(() => watch.saved.at(-1)?.triggers?.includes("stuckTasks")).toBe(false);
   await screen.getByLabelText("Quiet hours", { exact: true }).click();
   await expect.poll(() => watch.saved.at(-1)?.quietHours).toEqual({ start: "22:00", end: "07:00" });
   await screen.getByLabelText("Most wakes per hour").selectOptions("2");
   await expect.poll(() => watch.saved.at(-1)?.maxWakesPerHour).toBe(2);
   await screen.getByLabelText("Notify me").click();
   await expect.poll(() => watch.saved.at(-1)?.notify).toBe(false);
+  // Each save named only the field it changed, so no save carries another setting's old value.
+  expect(watch.saved.map((patch) => Object.keys(patch))).toEqual([
+    ["intervalMinutes"],
+    ["triggers"],
+    ["quietHours"],
+    ["maxWakesPerHour"],
+    ["notify"],
+  ]);
 });
 
 it("will not save quiet hours that start and end together, or a Proactive mode with no check", async () => {
@@ -237,4 +245,77 @@ it("folds a section through the panel's own memory", async () => {
     .toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: /^Mode/ }).click();
   expect(toggled).toHaveBeenCalledWith("mode");
+});
+
+it("words the notification setting as what the server does: it pings only when the orchestrator needs you", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  arrange(watchStatus({ mode: "proactive" }));
+  await using screen = await mount();
+  const notifications = screen.getByRole("button", { name: /^Notifications/ });
+  await expect.element(notifications).toBeVisible();
+  const setup = screen.getByTestId("orchestrator-setup");
+  const text = () => setup.element().textContent ?? "";
+  await expect.poll(text).toContain("Ping me when it needs me");
+  expect(text()).toContain("pings you only when this is on");
+  expect(text()).not.toContain("Tell me when it wakes");
+});
+
+it("summarises usage by this workspace's own state, not the worst state in any workspace", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  arrange();
+  const base = usageFor("company");
+  const claude = base.accounts[0]!;
+  const personalView = {
+    ...claude.workspaces[0]!,
+    workspaceId: "personal",
+    name: "Personal",
+    state: "stopped" as const,
+  };
+  usage.value = {
+    ...base,
+    accounts: [
+      {
+        ...claude,
+        workspaces: [personalView, { ...claude.workspaces[0]!, state: "warned" as const }],
+      },
+    ],
+  };
+  await using screen = await mount();
+  const header = screen.getByRole("button", { name: /^Usage/ });
+  const summary = () => header.element().textContent ?? "";
+  await expect.poll(summary).toContain("warn reached");
+  expect(summary()).not.toContain("stopped");
+});
+
+it("is a radio group: one tab stop on the chosen mode, and the arrow keys move and choose", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const watch = arrange();
+  await using screen = await mount();
+  const reactive = screen.getByRole("radio", { name: "Reactive" });
+  const proactive = screen.getByRole("radio", { name: "Proactive" });
+  await expect.element(reactive).toHaveAttribute("tabindex", "0");
+  await expect.element(proactive).toHaveAttribute("tabindex", "-1");
+  (reactive.element() as HTMLElement).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.poll(() => watch.saved).toEqual([{ mode: "proactive" }]);
+  await expect.element(proactive).toBeChecked();
+  await expect.element(proactive).toHaveFocus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.poll(() => watch.saved.at(-1)).toEqual({ mode: "reactive" });
+  await expect.element(reactive).toHaveFocus();
+});
+
+it("moves the times on with the clock, not from when the tab opened", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
+  arrange(watchStatus({ mode: "proactive" }));
+  await using screen = await mount({ live: true });
+  await expect.element(screen.getByText("2 min ago")).toBeVisible();
+  await vi.advanceTimersByTimeAsync(120_000);
+  await expect.element(screen.getByText("4 min ago")).toBeVisible();
+  await expect.element(screen.getByText("in 6 min")).toBeVisible();
 });

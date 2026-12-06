@@ -4,7 +4,7 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import {
   ORCHESTRATOR_WATCH_METHOD,
   type EnvironmentId,
-  type OrchestratorWatchSettings,
+  type OrchestratorWatchPatch,
   type OrchestratorWatchStatus,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -20,9 +20,10 @@ export interface WatchTarget {
 }
 export interface WatchClient {
   readonly read: (target: WatchTarget) => Promise<OrchestratorWatchStatus>;
+  /** Changes only the fields named; the server merges them onto what it holds. */
   readonly save: (
     target: WatchTarget,
-    settings: OrchestratorWatchSettings,
+    patch: OrchestratorWatchPatch,
   ) => Promise<OrchestratorWatchStatus>;
 }
 
@@ -33,14 +34,14 @@ export const watchCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 async function call(
   target: WatchTarget,
-  settings: OrchestratorWatchSettings | undefined,
+  patch: OrchestratorWatchPatch | undefined,
 ): Promise<OrchestratorWatchStatus> {
   const result = await runAtomCommand(appAtomRegistry, watchCommand, {
     environmentId: target.environmentId as EnvironmentId,
     input: {
       scope: target.scope,
       threadId: target.threadId as never,
-      ...(settings ? { settings } : {}),
+      ...(patch ? { patch } : {}),
     },
   });
   if (result._tag === "Success") return result.value;
@@ -49,5 +50,5 @@ async function call(
 
 export const rpcWatchClient: WatchClient = {
   read: (target) => call(target, undefined),
-  save: (target, settings) => call(target, settings),
+  save: (target, patch) => call(target, patch),
 };

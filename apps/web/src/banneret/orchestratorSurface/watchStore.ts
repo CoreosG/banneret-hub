@@ -1,9 +1,9 @@
 // Banneret Hub: the Setup tab's read of an orchestrator's mode. One slot for each orchestrator, shared by
 // everything that shows it. The server is the authority: a save returns the status it now holds, and the
 // tab reads again every half minute while it is open. The server refuses a session that is not a person's.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type { OrchestratorWatchSettings, OrchestratorWatchStatus } from "@t3tools/contracts";
+import type { OrchestratorWatchPatch, OrchestratorWatchStatus } from "@t3tools/contracts";
 
 import { rpcWatchClient, type WatchClient, type WatchTarget } from "./watchRpc";
 import { watchProblemWord } from "./watchModel";
@@ -46,13 +46,13 @@ async function read(target: WatchTarget) {
   }
 }
 
-async function save(target: WatchTarget, settings: OrchestratorWatchSettings) {
+async function save(target: WatchTarget, patch: OrchestratorWatchPatch) {
   change(keyOf(target), (slot) => {
     const { error: _error, ...rest } = slot;
     return { ...rest, busy: true };
   });
   try {
-    const status = await client().save(target, settings);
+    const status = await client().save(target, patch);
     change(keyOf(target), (slot) => {
       const { error: _error, ...rest } = slot;
       return { ...rest, status, busy: false };
@@ -85,7 +85,18 @@ export function useWatch(target: WatchTarget) {
     busy: slot.busy,
     error: slot.error,
     unavailable: slot.unavailable === true,
-    save: (settings: OrchestratorWatchSettings) =>
-      save({ environmentId, scope, threadId }, settings),
+    save: (patch: OrchestratorWatchPatch) => save({ environmentId, scope, threadId }, patch),
   };
+}
+
+/** The current time, moved on every 15 seconds, for "2 min ago". A fixed time (tests) stays. */
+export function useClock(fixed?: number) {
+  const [now, setNow] = useState(() => fixed ?? Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clock for relative times
+  useEffect(() => {
+    if (fixed !== undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [fixed]);
+  return fixed ?? now;
 }

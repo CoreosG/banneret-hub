@@ -86,14 +86,28 @@ export class OrchestratorWatchError extends Schema.TaggedError<OrchestratorWatch
 export const ORCHESTRATOR_WATCH_METHOD = "server.banneretOrchestratorWatch" as const;
 
 /**
- * With `settings`, saves them (a person's session only); without, reads. `scope` is the workspace key
+ * A change to some of the settings. Only the fields it names change; the server merges them onto what it
+ * holds, so a screen that saved one setting never writes back an old copy of another.
+ */
+export const OrchestratorWatchPatch = Schema.Struct({
+  mode: Schema.optionalKey(OrchestratorWatchSettings.fields.mode),
+  intervalMinutes: Schema.optionalKey(OrchestratorWatchSettings.fields.intervalMinutes),
+  triggers: Schema.optionalKey(OrchestratorWatchSettings.fields.triggers),
+  quietHours: Schema.optionalKey(OrchestratorWatchSettings.fields.quietHours),
+  maxWakesPerHour: Schema.optionalKey(OrchestratorWatchSettings.fields.maxWakesPerHour),
+  notify: Schema.optionalKey(OrchestratorWatchSettings.fields.notify),
+});
+export type OrchestratorWatchPatch = typeof OrchestratorWatchPatch.Type;
+
+/**
+ * With `patch`, changes the named settings (a person's session only); without, reads. `scope` is the workspace key
  * the orchestrator's designations sit under (`personal` or a company workspace's id).
  */
 export const OrchestratorWatchRpc = Rpc.make(ORCHESTRATOR_WATCH_METHOD, {
   payload: Schema.Struct({
     scope: Schema.NonEmptyString,
     threadId: ThreadId,
-    settings: Schema.optionalKey(OrchestratorWatchSettings),
+    patch: Schema.optionalKey(OrchestratorWatchPatch),
   }),
   success: OrchestratorWatchStatus,
   error: Schema.Union([EnvironmentAuthorizationError, OrchestratorWatchError]),
