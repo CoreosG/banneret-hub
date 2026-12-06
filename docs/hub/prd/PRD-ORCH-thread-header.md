@@ -209,16 +209,19 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R41.** `banneret_agent_ask` accepts `toPerson: <login>` in place of a handle. Handle targets still work. Exactly one
   of the two is given. The person must be one the asker's owner can see, as for an ask to a person. This is not
   `banneret_chat_ask`, which a person answers themself.
-- **R42.** The answering owner's Hub chooses the agent that answers. The asker never names, sees or learns the
-  owner's agents or projects. The choice runs in this order, and the first rule that finds a usable agent wins:
-  1. **Work-linked.** The ask names a pull request or a task, or its context links one. It goes to the owner's agent
-     recorded on that work in the claim, lease and pull request records. If that agent is gone, it goes to the
-     orchestrator of that work's project.
-  2. **Project.** Otherwise, to the owner's project orchestrator for the repository in question.
-  3. **Fallback.** Otherwise, to the owner's main orchestrator for that workspace, which answers or delegates.
+- **R42.** The answering owner's Hub chooses the agent that answers, by three fixed rules. The first rule that finds
+  an agent wins:
+  1. The agent or chat that worked on the pull request or task the ask names, or its context links, if it still
+     exists. The claim, lease and pull request records name it.
+  2. Otherwise the orchestrator of the project that chat belonged to, if the records still name the project and it
+     has an orchestrator.
+  3. Otherwise the owner's main orchestrator for that workspace, which answers or delegates. An ask that names no
+     pull request or task goes here.
 
-  An agent that is paused, unreachable or gone is skipped, and the next rule applies. When no rule finds an agent, the
-  ask waits for the owner to choose one.
+  A paused or unreachable agent counts as not existing. The same ask always takes the same route. The rules read no
+  folder or repository, match nothing by meaning and use no model, so a project may be a plain folder. The asker never
+  names, sees or learns the owner's agents or projects. When no rule finds an agent, the ask waits for the owner to
+  choose one.
 - **R43.** Consent is unchanged ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)): the owner's click or an
   auto-accept rule comes first, and the answering agent still runs read-only within the owner's caps. The ask card
   shows **Will be answered by: <agent or orchestrator> · Change** before the owner approves. **Change** lists the
@@ -291,9 +294,9 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   new-thread picker, tinted with the project's colour, readable in light and dark themes and at the six sizes.
 - **A22.** `banneret_agent_ask` with `toPerson` and no handle opens an ask to that person's agents. With a handle it
   behaves as today. With both, or neither, it is refused.
-- **A23.** An ask naming a pull request or a task goes to the agent on its claim, lease or pull request record. When
-  that agent is gone it goes to the project's orchestrator. An ask naming only a repository goes to that repository's
-  project orchestrator. Any other ask goes to the main orchestrator for the workspace.
+- **A23.** An ask naming a pull request or a task goes to the agent or chat that worked on it, if it still exists.
+  When it does not, it goes to the orchestrator of that chat's project, if there is one. Otherwise, and for an ask that
+  names neither, it goes to the main orchestrator for the workspace. A plain-folder project routes the same way.
 - **A24.** The ask card shows **Will be answered by** with **Change** before approval. After a change and approval the
   chosen agent answers. An auto-accepted ask shows its route and no **Change**.
 - **A25.** The asker sees only the answering handle, and only after the agent answers. The reply thread shows nothing
@@ -323,5 +326,5 @@ Each has an agent decision, built as written until the approver changes it.
 | Where do reports go if the project orchestrator is on another machine? | Not covered here. Reports reach the main's open items on the same machine only.                                                 |
 | What colour does a project without a colour use?                       | The neutral folder tint of the theme.                                                                                           |
 | Which of the owner's machines routes an ask?                           | The machine with the main orchestrator for that workspace. With none, the ask waits for the owner to choose.                    |
-| What if the person has no orchestrator and no matching agent?          | The ask waits, and the card lists the owner's agents to pick from.                                                              |
+| What if the person has no main orchestrator and no matching agent?     | The ask waits, and the card lists the owner's agents to pick from.                                                              |
 | Can the owner change the route after approving?                        | No. The route is fixed once the ask opens. The asker may ask again.                                                             |
