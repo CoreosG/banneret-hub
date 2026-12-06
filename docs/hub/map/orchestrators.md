@@ -276,7 +276,11 @@ An orchestrator follows upstream's move to another machine; there is no second w
   record another machine changed meanwhile, or a relay that cannot be reached, fails the move: the thread stays
   an ordinary one here and the role stays where the relay says. A retry of the same move finishes the job. A No
   project thread lands in this machine's No project, in its own folder, with its workspace recorded; the
-  company must be joined here and its relay must list the sending machine.
+  company must be joined here and its relay must list the sending machine. A Personal claim from a
+  sender listed by one of the receiving machine's company relays, or from a link with no recorded
+  sending machine, is refused into a project on a company-enrolled receiver. Into No project it
+  arrives unassigned, with no role or resumed agent turn, until the person assigns it. The link
+  identifies the machine. It carries no proof of the source thread's Personal workspace.
 - **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it. It gives
   up its roles only once the relay names the thread it moved to as their holder; until then the role stays, so it
   never vanishes between two machines (a destination that wrote nothing, or wrote as another person, leaves it).
