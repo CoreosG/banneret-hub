@@ -49,6 +49,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { MemoryChip } from "./memoryChip/MemoryChip";
 
 export const banneretSettingsFeed = createEnvironmentRpcSubscriptionAtomFamily(
   connectionAtomRuntime,
@@ -748,8 +749,21 @@ function useThreadSettings(thread: ScopedThreadRef) {
   return { target, writable: writable && !state?.warning, state };
 }
 
-/** The composer chip: the Banneret mark, and what this thread changed. */
+/** The composer's Banneret chips: the settings chip, and what memory adds to each turn. */
 export const BanneretChip = memo(function BanneretChip(props: {
+  thread: ScopedThreadRef;
+  size: "sm" | "xs";
+}) {
+  return (
+    <>
+      <SettingsChip {...props} />
+      <MemoryChip {...props} />
+    </>
+  );
+});
+
+/** The composer chip: the Banneret mark, and what this thread changed. */
+const SettingsChip = memo(function SettingsChip(props: {
   thread: ScopedThreadRef;
   size: "sm" | "xs";
 }) {

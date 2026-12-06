@@ -2,8 +2,12 @@
 """Pool administration entry point."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
+import platform
+import pwd
+import stat
 import sys
 import time
 from pathlib import Path
@@ -16,6 +20,37 @@ from provision import HOMES, IMAGE, checked_seat_policy, filesystem, filesystem_
 from cryptography.exceptions import InvalidSignature
 from sandbox import Bookings, Podman
 from relay import join, pool_post, post, save, utc
+
+
+def personal_host(file):
+    uid = os.getuid()
+    if platform.system() != "Linux" or uid == 0 or uid != os.geteuid():
+        raise ValueError("Personal hosts run on Linux as their owner")
+    with file.open() as config_file:
+        info = os.fstat(config_file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022:
+            raise ValueError("Only the owner may write a personal host file")
+        config = json.load(config_file)
+    if not config.get("runner") or "accounts" in config["runner"]:
+        raise ValueError("Personal hosts require a runner and use the owner's account")
+    origin = config["origin"]
+    home = Path(pwd.getpwuid(uid).pw_dir)
+    key = hashlib.sha256(origin.encode()).hexdigest()[:16]
+    directory = home / ".local/state/banneret-pool" / key
+    for private in (directory.parent, directory):
+        info = private.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            raise ValueError("Personal host state must be owner-only")
+    fd = os.open(directory / "credential.json", os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as credential:
+        info = os.fstat(credential.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+            raise ValueError("Personal host credential must be owner-only")
+        state = json.load(credential)
+    if state["origin"] != origin or not state.get("person"):
+        raise ValueError("Register this machine as a personal host first")
+    config["limits"].update(id=state["host"], workspaces="off", showNames="off")
+    return directory, config, state
 
 
 def main():
@@ -31,6 +66,8 @@ def main():
     cleanup = commands.add_parser("cleanup")
     cleanup.add_argument("sandbox_id")
     cleanup.add_argument("offer_id")
+    for cmd in (agent, cleanup):
+        cmd.add_argument("--personal", type=Path, metavar="HOST_FILE")
     seat = commands.add_parser("seat")
     seat.add_argument("person")
     seat.add_argument("login")
@@ -53,7 +90,13 @@ def main():
         return
     if root != Path("/") and args.command in ("seat", "filesystem"):
         raise ValueError("Fixture roots use the injected command runner")
-    directory = root / "var/lib/banneret-pool"
+    personal = getattr(args, "personal", None)
+    if personal and root != Path("/"):
+        raise ValueError("Personal hosts use the current machine")
+    if personal:
+        directory, config, state = personal_host(personal)
+    else:
+        directory = root / "var/lib/banneret-pool"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077:
         raise ValueError("Host state must be owner-only")
@@ -61,17 +104,18 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.command == "filesystem":
             return filesystem(root, args.size, filesystem_uuid(root), yes_format=args.yes_format)
-        with (root / "etc/banneret-pool.json").open() as host_file:
-            config = json.load(host_file)
-            info = os.fstat(host_file.fileno())
-            if (config.get("runner") or {}).get("sign_ins") and (info.st_uid != 0 or info.st_mode & 0o022):
-                raise ValueError("The host config for provider sign-ins must be writable only by root")
-        credentials = directory / "credential.json"
-        if args.command == "join":
-            return join(credentials, config["origin"], config["limits"]["id"], config["hubVersion"])
-        state = json.loads(credentials.read_text())
-        if (state["host"], state["origin"]) != (config["limits"]["id"], config["origin"]):
-            raise ValueError("Configuration and host credential disagree")
+        if not personal:
+            with (root / "etc/banneret-pool.json").open() as host_file:
+                config = json.load(host_file)
+                info = os.fstat(host_file.fileno())
+                if (config.get("runner") or {}).get("sign_ins") and (info.st_uid != 0 or info.st_mode & 0o022):
+                    raise ValueError("The host config for provider sign-ins must be writable only by root")
+            credentials = directory / "credential.json"
+            if args.command == "join":
+                return join(credentials, config["origin"], config["limits"]["id"], config["hubVersion"])
+            state = json.loads(credentials.read_text())
+            if (state["host"], state["origin"]) != (config["limits"]["id"], config["origin"]):
+                raise ValueError("Configuration and host credential disagree")
         policy = directory / "policy.json"
         if args.command == "seat":
             return provision(root, directory, args.person, args.login, args.uid, args.port,
@@ -81,7 +125,8 @@ def main():
             if root != Path("/"):
                 raise ValueError("Fixture roots use the injected sandbox runtime")
             boot = (root / "proc/sys/kernel/random/boot_id").read_text().strip()
-            bookings = Bookings(directory, config, Podman(), lambda path, body: pool_post(state, path, body), boot)
+            bookings = Bookings(directory, config, Podman(), lambda path, body: pool_post(state, path, body),
+                                boot, personal_owner=state["person"] if personal else None)
         if args.command == "cleanup":
             if not bookings:
                 raise ValueError("No quarantined booking")
@@ -91,7 +136,7 @@ def main():
             previous = json.loads(policy.read_text()) if policy.exists() else {}
             warnings = previous.get("warnings", config["warnings"])
             seats_path = directory / "seats.json"
-            all_seats = json.loads(seats_path.read_text()) if seats_path.exists() else []
+            all_seats = json.loads(seats_path.read_text()) if not personal and seats_path.exists() else []
             seats = [s for s in all_seats if s["ready"]]
             flags = previous.get("flags", ())
             quotas = []
@@ -105,6 +150,9 @@ def main():
                 quotas.append(quota_rows(report, scale, warnings["quota_percent"]))
             facts = collect(root, config, warnings, seats, quotas, history, utc(),
                             oom_kill="oom_kill" in previous.get("flags", ()))
+            if personal:
+                facts["personalRuntime"] = {key: config["runner"][key] for key in ("time_limit", "idle_limit")
+                                            if key in config["runner"]}
             directives = []
             if bookings:
                 slots = config["limits"]["sandbox_slots"] if config.get("runner") else {}
@@ -136,6 +184,16 @@ def main():
                         if pull["offer"]:
                             bookings.accept(pull["offer"], size, effective, all_seats)
             except (URLError, TimeoutError, InvalidSignature, ValueError) as err:
+                if personal and isinstance(err, HTTPError) and err.code in (401, 403, 404):
+                    try:
+                        _, _, updated = personal_host(personal)
+                    except (OSError, ValueError, KeyError):
+                        updated = state
+                    if updated["machineId"] != state["machineId"]:
+                        state.update(updated)
+                        continue
+                    bookings.retire_personal_host()
+                    raise RuntimeError("Personal host authorization ended") from None
                 if args.once:
                     raise
                 print("Pool report failed:", type(err).__name__, file=sys.stderr, flush=True)
@@ -156,4 +214,6 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, RuntimeError, OSError, KeyError) as error:
+        if "--personal" in sys.argv and isinstance(error, (OSError, KeyError)):
+            sys.exit("Personal host state or configuration is unavailable")
         sys.exit(str(error))

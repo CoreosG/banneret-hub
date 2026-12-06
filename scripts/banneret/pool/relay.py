@@ -61,6 +61,8 @@ def signed_request(state, method, target, body=None, *, enrolled=True, direct=Fa
 
 
 def join(file, origin, host, version):
+    if host.startswith("personal-"):
+        raise ValueError("Shared pool host IDs cannot start with personal-")
     if file.exists():
         state = json.loads(file.read_text())
         if (origin, host) != (state["origin"], state["host"]):

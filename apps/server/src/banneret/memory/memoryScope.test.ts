@@ -958,6 +958,40 @@ it.effect("memory chip reads carry the server's person verdict on the wire", () 
   }).pipe(Effect.provide(layers)),
 );
 
+it.effect("an agent gets the roundup count without the proposed notes", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const access = yield* memoryAccess(threadId, environmentId);
+    yield* access.open((store) =>
+      store.propose({
+        key: "roundup-private",
+        text: "Private proposal text.",
+        why: "Private reason.",
+        kind: "project",
+        scope: "workspace",
+        source: "chat",
+      }),
+    );
+    const person = memoryChipRpcHandlers(Effect.succeed(true))[MEMORY_ROUNDUP_WS_METHOD];
+    const agent = memoryChipRpcHandlers(Effect.succeed(false))[MEMORY_ROUNDUP_WS_METHOD];
+    yield* person({ kind: "set", mode: "onOpen" });
+    const read = { kind: "read", threadId, opening: true } as const;
+    expect(yield* person(read)).toMatchObject({
+      mode: "onOpen",
+      due: true,
+      count: 1,
+      items: [{ key: "roundup-private", text: "Private proposal text.", why: "Private reason." }],
+    });
+    expect(yield* agent(read)).toEqual({
+      person: false,
+      mode: "onOpen",
+      due: false,
+      count: 1,
+      items: [],
+    });
+  }).pipe(Effect.provide(layers)),
+);
+
 it.effect(
   "offers Change only the layers the sending chat ticked, and the server checks a change against them",
   () =>

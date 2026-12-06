@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { useEnrolmentStore } from "../enrolmentStore";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { personKey, useSurfaceState } from "./surfaceState";
+import { personKey, type SurfaceTab, useSurfaceState } from "./surfaceState";
 
 export interface OrchestratorSurface {
   readonly id: "orchestrator";
@@ -35,11 +35,25 @@ export function openOrchestratorSurface(ref: ScopedThreadRef, where: Where) {
   });
 }
 
-/** The same, on the Work tab: where the sidebar's Needs you lands. */
-export function showOrchestratorWork(ref: ScopedThreadRef, where: Where) {
+function showOrchestratorTab(ref: ScopedThreadRef, where: Where, tab: SurfaceTab) {
   const login = useEnrolmentStore
     .getState()
     .views[ref.environmentId]?.find((view) => view.relayOrigin === where.relayOrigin)?.me?.login;
-  useSurfaceState.getState().setTab(personKey(where.relayOrigin, login), "work");
+  const key = personKey(where.relayOrigin, login);
+  const state = useSurfaceState.getState();
+  state.setTab(key, tab);
+  if (tab === "memory" && state.byPerson[key]?.folded.includes("memory-review")) {
+    state.toggleFolded(key, "memory-review");
+  }
   openOrchestratorSurface(ref, where);
+}
+
+/** Where the sidebar's Needs you lands. */
+export function showOrchestratorWork(ref: ScopedThreadRef, where: Where) {
+  showOrchestratorTab(ref, where, "work");
+}
+
+/** Where the roundup opens To review. */
+export function showOrchestratorMemory(ref: ScopedThreadRef, where: Where) {
+  showOrchestratorTab(ref, where, "memory");
 }

@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 from facts import collect, quota_rows
+from relay import join
 from provision import DATA, HOMES, checked_seat_policy, filesystem, provision
 
 KIT = Path(__file__).resolve().parent
@@ -44,6 +45,14 @@ class PoolKit(unittest.TestCase):
         self.assertEqual(policy["extension"], "never")
         self.assertNotIn("extend", policy)
         self.assertEqual(policy["per_person"], {"running": 1, "waiting": 1})
+
+    def test_shared_enrolment_rejects_reserved_personal_host_id(self):
+        credential = self.state / "credential.json"
+        with patch("relay.post") as post:
+            with self.assertRaisesRegex(ValueError, "cannot start with personal-"):
+                join(credential, "https://relay.example", "personal-name", "1.0.0")
+        post.assert_not_called()
+        self.assertFalse(credential.exists())
 
     def test_seat_checks_the_current_host_file(self):
         local = self.config["limits"]

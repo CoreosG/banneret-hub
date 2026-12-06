@@ -2745,6 +2745,37 @@ credentials never belong in the field. Omission leaves the list as stored. An em
 The booking owner can read a stored nonempty list. A successful host state acknowledgement returns
 `PoolHostStateReceipt`, with the booking ID, state, machine ID, confirmed end time and reason.
 
+#### Sandbox control mode
+
+Set `pool.sandbox_control` to true to advertise the `sandbox_control` Pool flag. With the flag,
+the signed booking request accepts `control: "inside" | "outside"`. An omitted mode means
+inside. Store the mode with the booking and return it only on the owner's booking receipt.
+Existing receipts retain their stored mode after the relay disables the flag. Forward the original signed bytes when offering the booking. Never derive the mode from
+an unsigned host directive. Cancel, extend and state updates cannot change it.
+
+`pool.sandboxes.control` lists the relay's allowed modes. Omission allows both modes.
+A host that supports mode selection reports its own `control` list in facts, using both
+modes when its local setting is absent. A baseline report without the field offers inside
+only. Return the intersection as `control` in the effective facts reply and in each
+host's Pool view policy. An empty intersection offers no booking. Refuse an unavailable
+mode with 403 `not_offered`, and withdraw queued bookings if their mode ceases to be offered
+before an offer. Running bookings keep the mode they started with.
+
+`noSeatBookings` is an optional `on` or `off` switch on requested and reported host
+limits. The reply returns `on` only if both are on. For a participating shared host,
+refuse the booking with 403 `not_offered` when the caller has no ready seat, the host
+reports zero eligible mappings as `mappedAccountCount`, and the switch is off.
+A positive count leaves account resolution to the host without revealing who has a mapping.
+The count travels only from the host to the relay. The host checks a seat or mapping
+before starting any booking. With the switch on, a caller without an account can use
+outside mode. If a request reaches the host without an eligible account for its mode and
+policy, the host ends it with an account-missing reason.
+
+The relay rejects any `missingSignIns` report for an outside booking. Outside tool
+traffic goes directly to one private TLS endpoint on the pool host. The enrolled machine
+key from the signed booking signs a fresh challenge bound to the booking, its requesting
+machine and the target endpoint. The direct connection adds no relay endpoint or tool records.
+
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
 | Workspace asked | Founder approves or declines | Relay keeps the request |
