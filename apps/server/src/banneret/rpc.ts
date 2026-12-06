@@ -17,6 +17,7 @@ import { UsageGuard } from "./usageGuard/Guard.ts";
 import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
+import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
@@ -78,6 +79,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...(yield* projectOrchestratorRpcHandlers(person)),
     ...(yield* needsResolveRpcHandlers(person)),
     ...memoryChipRpcHandlers(person),
+    ...(yield* orchestratorSetupRpcHandlers(person)),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth, person),

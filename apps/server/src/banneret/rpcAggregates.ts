@@ -4,6 +4,7 @@ import {
   MEMORY_CHIP_RPC_AGGREGATES,
   ORCHESTRATOR_WATCH_RPC_AGGREGATES,
   PROJECT_ORCHESTRATOR_RPC_AGGREGATES,
+  ORCHESTRATOR_SETUP_RPC_AGGREGATES,
   PERSON_DEVICE_RPC_AGGREGATES,
   setupSyncMethod,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ export const rpcAggregates = {
   ...PROJECT_ORCHESTRATOR_RPC_AGGREGATES,
   ...MEMORY_CHIP_RPC_AGGREGATES,
   ...PERSON_DEVICE_RPC_AGGREGATES,
+  ...ORCHESTRATOR_SETUP_RPC_AGGREGATES,
   "server.banneretFeaturesWatch": "orchestration",
   "server.banneretFeaturesSet": "orchestration",
   "server.banneretSettingsWatch": "orchestration",
