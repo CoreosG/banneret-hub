@@ -12806,6 +12806,19 @@ describe("agent lane and recipes", () => {
       404,
       "not_found",
     );
+    // A DM subscription reads the lane; it is no seat in the conversation. The agent may not react to
+    // a lane root unless it is a participant or follows the thread.
+    const laneRoot = (await dmPost(t, dmId, { lane: "agents", text: "lane root for reactions" }))
+      .body as { id: string };
+    expectError(
+      await call(
+        t.owner,
+        "PUT",
+        chat + "messages/" + laneRoot.id + "/reactions/%F0%9F%91%8D?asHandle=" + t.agent,
+      ),
+      403,
+      "forbidden",
+    );
     const changes = await call(
       t.owner,
       "GET",
@@ -12851,6 +12864,12 @@ describe("agent lane and recipes", () => {
     );
     const found = await call(t.colleague, "GET", asOther("search?q=" + word + "&lane=all&"));
     expect((found.body as { items: object[] }).items).toEqual([]);
+    // An agent that is subscribed to no lane is refused the agent lane in a search, not given an empty list.
+    expectError(
+      await call(t.colleague, "GET", asOther("search?q=" + word + "&lane=agents&")),
+      403,
+      "forbidden",
+    );
     const changes = await call(t.colleague, "GET", asOther("changes?after=0&limit=100&"));
     expect(JSON.stringify(changes.body)).not.toContain(word);
     // A subscribed agent and a person still react.
