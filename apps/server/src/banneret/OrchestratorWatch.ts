@@ -8,6 +8,7 @@ import {
   ORCHESTRATOR_WATCH_METHOD,
   OrchestratorWatchError,
   OrchestratorWatchSettings,
+  type OrchestratorWatchPatch,
   OrchestratorWatchTrigger,
   orchestratorWatchSettingsProblem,
   type OrchestratorWatchStatus,
@@ -311,9 +312,16 @@ export const withSettings = (
   settings: OrchestratorWatchSettings,
   now: number,
 ): Entry => {
-  if (settings.mode === "reactive") return { settings, state: freshState };
+  // Reactive runs nothing, but the last hour's wakes stay counted: switching away and back never
+  // starts the hourly cap over.
+  const wakeMemory = {
+    wakes: before?.state.wakes ?? [],
+    lastWakeAt: before?.state.lastWakeAt ?? null,
+    lastWakeReason: before?.state.lastWakeReason ?? null,
+  };
+  if (settings.mode === "reactive") return { settings, state: { ...freshState, ...wakeMemory } };
   if (before === undefined || before.settings.mode === "reactive")
-    return { settings, state: { ...freshState, epoch: now } };
+    return { settings, state: { ...freshState, ...wakeMemory, epoch: now } };
   const kept = (trigger: OrchestratorWatchTrigger) => settings.triggers.includes(trigger);
   const before_ = before.settings;
   const rescheduled =
@@ -581,7 +589,7 @@ export const rpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
     function* (input: {
       readonly scope: string;
       readonly threadId: ThreadId;
-      readonly settings?: OrchestratorWatchSettings;
+      readonly patch?: OrchestratorWatchPatch;
     }) {
       const state = (yield* readDesignations)[input.scope];
       const holds =
@@ -593,20 +601,23 @@ export const rpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
           message: "That thread is not an orchestrator in this workspace.",
         });
       const now = yield* Clock.currentTimeMillis;
-      if (input.settings === undefined)
+      if (input.patch === undefined)
         return statusOf((yield* readWatchFile)[input.scope]?.[input.threadId], now);
       if (!(yield* isPerson))
         return yield* new OrchestratorWatchError({
           code: "not_a_person",
           message: "Only a person can change an orchestrator's mode.",
         });
-      const problem = orchestratorWatchSettingsProblem(input.settings);
+      // Merged onto what is held under the file lock, so another screen's change is never overwritten.
+      const patch = input.patch;
+      let problem: string | undefined;
+      yield* updateEntry(input.scope, input.threadId, (before) => {
+        const merged = { ...(before?.settings ?? DEFAULT_ORCHESTRATOR_WATCH_SETTINGS), ...patch };
+        problem = orchestratorWatchSettingsProblem(merged);
+        return problem === undefined ? withSettings(before, merged, now) : before;
+      });
       if (problem !== undefined)
         return yield* new OrchestratorWatchError({ code: "invalid_settings", message: problem });
-      const settings = input.settings;
-      yield* updateEntry(input.scope, input.threadId, (before) =>
-        withSettings(before, settings, now),
-      );
       return statusOf((yield* readWatchFile)[input.scope]?.[input.threadId], now);
     },
     Effect.mapError((error) =>
