@@ -653,6 +653,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
+      readonly shortLived?: true;
       readonly client: AuthClientMetadata;
       /**
        * `otherSessionRevocationCount` read before the sign-in was approved. The session is
@@ -1720,6 +1721,7 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
+        ...(input.shortLived === true ? { shortLived: true, ttl: Duration.minutes(5) } : {}),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(

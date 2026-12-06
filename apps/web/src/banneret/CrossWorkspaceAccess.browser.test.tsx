@@ -1,5 +1,10 @@
 import { render } from "../../test/render";
-import { CROSS_WORKSPACE_WS_METHODS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  type BanneretPersonRequest,
+  CROSS_WORKSPACE_WS_METHODS,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { PeerGrantsSection } from "./CrossWorkspaceAccess";
@@ -49,10 +54,7 @@ const waitingRequest = {
 const revokeRequest = { ...waitingRequest, id: "r2", action: "revoke" as const };
 
 /** `open` requests this session may read; `hidden` more that it may only count. */
-function machine(
-  open: ReadonlyArray<typeof waitingRequest | typeof revokeRequest> = [],
-  hidden = 0,
-) {
+function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, person = true) {
   const grants = [
     grant,
     {
@@ -69,11 +71,14 @@ function machine(
     if (tag === CROSS_WORKSPACE_WS_METHODS.list)
       return {
         _tag: "Success",
-        value: {
-          grants: [...grants],
-          requests: [...requests],
-          waiting: requests.length + hidden,
-        },
+        value: person
+          ? {
+              person,
+              grants: [...grants],
+              requests: [...requests],
+              waiting: requests.length + hidden,
+            }
+          : { person, grants: [], requests: [], waiting: requests.length + hidden },
       };
     if (tag === CROSS_WORKSPACE_WS_METHODS.act) {
       if (input.kind === "revoke") {
@@ -144,23 +149,83 @@ it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers 
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
-    { environmentId, input: { kind: "decide", id: "r1", decision: "confirm" } },
+    {
+      environmentId,
+      // The answer names what was on screen: the request's action and target.
+      input: {
+        kind: "decide",
+        id: "r1",
+        decision: "confirm",
+        action: "grant",
+        threadId: "local-orchestrator",
+        linkId: null,
+      },
+    },
   );
   await expect.poll(() => rows.elements().length).toBe(1);
   await userEvent.click(page.getByRole("button", { name: "Decline" }));
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
-    { environmentId, input: { kind: "decide", id: "r2", decision: "decline" } },
+    {
+      environmentId,
+      input: {
+        kind: "decide",
+        id: "r2",
+        decision: "decline",
+        action: "revoke",
+        threadId: "local-orchestrator",
+        linkId: null,
+      },
+    },
   );
   await expect.poll(() => rows.elements().length).toBe(0);
 });
 
 it("says a request waits, and offers no buttons, to a session that is not the person's", async () => {
-  machine([], 1);
+  machine([], 1, false);
   mayRevoke.value = false;
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
   await expect.element(page.getByText("1 request waiting for the person")).toBeVisible();
+  // No grant, link or environment is named to a session that is not the person's.
+  expect(page.getByText("Plan the release").elements()).toHaveLength(0);
+  expect(page.getByText("No thread on another machine", { exact: false }).elements()).toHaveLength(
+    0,
+  );
   expect(page.getByTestId("person-request").elements()).toHaveLength(0);
   expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
+});
+
+it("shows the link id of a request for a thread on another machine, and sends it back", async () => {
+  const onLink = {
+    ...waitingRequest,
+    id: "r3",
+    threadId: ThreadId.make("remote-orchestrator"),
+    threadTitle: null,
+    linkId: "link-9",
+    linkLabel: "T3 Code · Laptop",
+    environmentId: EnvironmentId.make("laptop"),
+  };
+  machine([onLink]);
+  mayRevoke.value = true;
+  await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
+  await expect
+    .element(page.getByText("Asked in a terminal on this machine · T3 Code · Laptop · link link-9"))
+    .toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
+    {
+      environmentId,
+      input: {
+        kind: "decide",
+        id: "r3",
+        decision: "confirm",
+        action: "grant",
+        threadId: "remote-orchestrator",
+        linkId: "link-9",
+      },
+    },
+  );
 });

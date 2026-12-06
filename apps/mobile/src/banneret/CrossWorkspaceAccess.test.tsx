@@ -205,7 +205,7 @@ describe("CrossWorkspaceAccess", () => {
 
   it("lists each grant with its thread, link and environment", async () => {
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 0 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     await render();
     expect(mocks.list).toHaveBeenCalledExactlyOnceWith({ environmentId, input: {} });
@@ -215,7 +215,9 @@ describe("CrossWorkspaceAccess", () => {
   });
 
   it("explains how to grant when the list is empty", async () => {
-    mocks.list.mockResolvedValue(AsyncResult.success({ grants: [], requests: [], waiting: 0 }));
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: true, grants: [], requests: [], waiting: 0 }),
+    );
     await render();
     expect(container.textContent).toContain(
       "No thread on another machine has cross-workspace access here",
@@ -226,16 +228,27 @@ describe("CrossWorkspaceAccess", () => {
 
   it("says how many requests from a terminal wait for a person", async () => {
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 2 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 2 }),
     );
     await render();
     expect(container.textContent).toContain("2 requests from a terminal wait for a person");
   });
 
+  it("names no grant to a session that is not a person's", async () => {
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: false, grants: [], requests: [], waiting: 1 }),
+    );
+    await render();
+    expect(container.textContent).toContain("1 request from a terminal wait for a person");
+    expect(container.textContent).toContain("show on a device the person has confirmed");
+    expect(container.textContent).not.toContain("No thread on another machine");
+    expect(container.querySelector("button")).toBeNull();
+  });
+
   it("hides Revoke without the access write scope", async () => {
     mocks.canRevoke = false;
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 0 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     await render();
     expect(container.textContent).toContain("Fix the build");
@@ -244,7 +257,7 @@ describe("CrossWorkspaceAccess", () => {
 
   it("removes the row after a successful revoke", async () => {
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 0 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     mocks.revoke.mockResolvedValue(AsyncResult.success(undefined));
     await render();
@@ -262,7 +275,7 @@ describe("CrossWorkspaceAccess", () => {
   it("keeps the row and shows the refusal when the session is not a person's", async () => {
     const message = "Only a person can revoke a grant, from the Hub on their device.";
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 0 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     mocks.revoke.mockResolvedValue(
       AsyncResult.failure(Cause.fail(new BanneretCrossWorkspaceError({ message }))),
@@ -276,7 +289,7 @@ describe("CrossWorkspaceAccess", () => {
 
   it("shows on the environment screen without orchestration read or server config", async () => {
     mocks.list.mockResolvedValue(
-      AsyncResult.success({ grants: [grant], requests: [], waiting: 0 }),
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     await act(async () =>
       root.render(

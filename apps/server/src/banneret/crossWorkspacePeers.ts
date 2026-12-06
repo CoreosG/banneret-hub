@@ -21,6 +21,8 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
 import { personRequests, type PersonRequest } from "./personRequests.ts";
 
+const UNCHECKED = "This could not be checked now. Try again, or decline this request.";
+
 /** What a linked peer did with a thread it named by ID. */
 export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
 
@@ -138,7 +140,10 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
       }),
     );
   });
-  /** Why a confirmation cannot apply now: the thread is gone, or the link session ended. */
+  /**
+   * Why a confirmation cannot apply now. It fails closed: a grant needs a thread that is live here, or a link
+   * session that is live, and a missing service or a failed read is a reason, never a pass.
+   */
   const cannotApply = Effect.fn("Banneret.cannotApplyPersonRequest")(function* (
     row: PersonRequest,
   ) {
@@ -147,28 +152,28 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
       return (yield* sessions.live(row.linkId)) === undefined
         ? "That link session has ended, so the grant would reach nothing. Decline this request."
         : undefined;
-    return (yield* localThread(row.threadId)) === null
+    if (Option.isNone(threads)) return UNCHECKED;
+    const shell = yield* threads.value.getThreadShell(row.threadId);
+    return shell === null || shell === undefined || shell.deletedAt
       ? "That thread no longer exists. Decline this request."
       : undefined;
   });
   const check = (row: PersonRequest) =>
-    cannotApply(row).pipe(
-      Effect.orElseSucceed(
-        () => "This could not be checked now. Try again, or decline this request.",
-      ),
-    );
+    cannotApply(row).pipe(Effect.orElseSucceed(() => UNCHECKED));
   return {
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
         yield* grants.ready;
         yield* requests.ready;
+        const open = yield* requests.pending();
+        // What a grant or a request names is the person's to read: another session learns only how many wait.
+        if (!(yield* personSession))
+          return { person: false, grants: [], requests: [], waiting: open.length };
         const rows = yield* grants.listLinks;
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
-        const open = yield* requests.pending();
-        // The ask is the person's to read; another session learns only that one waits.
-        const shown = (yield* personSession) ? yield* described(open) : [];
         return {
+          person: true,
           grants: rows.map((row): BanneretPeerGrant => {
             const session = linked.get(row.linkId);
             const environmentId = session?.environmentId ?? null;
@@ -179,7 +184,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
               environmentLabel: environmentId === null ? null : (names.get(environmentId) ?? null),
             };
           }),
-          requests: shown,
+          requests: yield* described(open),
           waiting: open.length,
         };
       },
@@ -201,7 +206,12 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
       }
       yield* requests.ready.pipe(Effect.mapError(failed("Could not read the requests.")));
       const decided = yield* requests
-        .decide(input.id, input.decision, check)
+        .decide(
+          input.id,
+          input.decision,
+          { action: input.action, threadId: input.threadId, linkId: input.linkId },
+          check,
+        )
         .pipe(Effect.mapError(failed("Could not record that answer.")));
       if (decided === undefined)
         return yield* new BanneretCrossWorkspaceError({ message: "That request is gone." });

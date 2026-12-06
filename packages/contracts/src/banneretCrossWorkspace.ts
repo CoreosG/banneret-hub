@@ -45,8 +45,9 @@ export const BanneretPersonRequest = Schema.Struct({
 export type BanneretPersonRequest = typeof BanneretPersonRequest.Type;
 
 export const BanneretPeerGrantList = Schema.Struct({
+  /** Whether the session is a person's. Any other session gets no grant, request or name: `waiting` alone. */
+  person: Schema.Boolean,
   grants: Schema.Array(BanneretPeerGrant),
-  /** Open requests. Only a person's own session is sent them; any other session gets `waiting` alone. */
   requests: Schema.Array(BanneretPersonRequest),
   waiting: Schema.Int,
 });
@@ -62,6 +63,10 @@ export const BanneretPeerGrantAct = Schema.Union([
     kind: Schema.Literal("decide"),
     id: Schema.String,
     decision: Schema.Literals(["confirm", "decline"]),
+    /** What the person was shown. The server answers only a request that is exactly this. */
+    action: Schema.Literals(["grant", "revoke"]),
+    threadId: ThreadId,
+    linkId: Schema.NullOr(Schema.String),
   }),
 ]);
 export type BanneretPeerGrantAct = typeof BanneretPeerGrantAct.Type;

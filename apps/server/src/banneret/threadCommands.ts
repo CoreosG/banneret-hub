@@ -2,4 +2,5 @@
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
 
+export { keepCliSessionAlive } from "./cliSession.ts";
 export const banneretThreadCommands = [crossWorkspaceCommand, scratchOwnersCommand] as const;

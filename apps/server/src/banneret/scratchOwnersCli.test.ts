@@ -1,17 +1,15 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as NetService from "@t3tools/shared/Net";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { Command } from "effect/cli";
+import * as TestConsole from "effect/testing/TestConsole";
+import * as Layer from "effect/Layer";
 
-import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
+import { SCRATCH_OWNERS_REPAIR_HINT, scratchOwnersCommand } from "./scratchOwnersCli.ts";
 
-it.effect("shows nothing and changes nothing when no server runs", () =>
+it.effect("only points to the app: it shows no workspace or thread, and changes nothing", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -20,25 +18,14 @@ it.effect("shows nothing and changes nothing when no server runs", () =>
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
     yield* fs.writeFileString(file, "{broken");
 
-    const error = yield* Command.runWith(scratchOwnersCommand, { version: "0.0.0" })([
+    yield* Command.runWith(scratchOwnersCommand, { version: "0.0.0" })([
       "repair",
       "--base-dir",
       baseDir,
-    ]).pipe(Effect.flip);
+    ]);
 
-    assert.strictEqual(error._tag, "ScratchOwnersCliError");
-    assert.include(error.message, "No running T3 Code server");
+    assert.deepStrictEqual(yield* TestConsole.logLines, [SCRATCH_OWNERS_REPAIR_HINT]);
     assert.strictEqual(yield* fs.readFileString(file), "{broken");
     assert.deepStrictEqual(yield* fs.readDirectory(path.dirname(file)), ["scratch-owners.json"]);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, TestConsole.layer))),
 );

@@ -78,6 +78,13 @@ const requestOf = (row: Row, now: number): PersonRequest | undefined =>
 
 export type Decision = "confirm" | "decline";
 
+/** What the person was shown when they answered. */
+export interface Shown {
+  readonly action: PersonRequestAction;
+  readonly threadId: ThreadId;
+  readonly linkId: string | null;
+}
+
 export interface Decided {
   readonly state: PersonRequestState;
   /** True only when this call changed a grant. */
@@ -152,6 +159,7 @@ export const personRequests = Effect.gen(function* () {
   const decide = Effect.fn("PersonRequests.decide")(function* (
     id: string,
     decision: Decision,
+    shown: Shown,
     check: (request: PersonRequest) => Effect.Effect<string | undefined>,
   ) {
     const now = yield* Clock.currentTimeMillis;
@@ -166,15 +174,28 @@ export const personRequests = Effect.gen(function* () {
               WHERE id = ${id} AND state = 'pending'`;
           return { state: request.state, applied: false } satisfies Decided;
         }
+        // The answer is to what the person saw: a request that is not exactly that is not answered.
+        if (
+          shown.action !== request.action ||
+          shown.threadId !== request.threadId ||
+          shown.linkId !== request.linkId
+        )
+          return {
+            state: "pending",
+            applied: false,
+            refusal: "That request is not the one you were shown. Reload and look again.",
+          } satisfies Decided;
         if (decision === "confirm") {
           const refusal = yield* check(request);
           if (refusal !== undefined)
             return { state: "pending", applied: false, refusal } satisfies Decided;
         }
         const next = decision === "confirm" ? "confirmed" : "declined";
+        // The check may take time: whether the request is still open is read at the update itself.
+        const at = yield* Clock.currentTimeMillis;
         const moved = yield* sql<{ readonly id: string }>`UPDATE banneret_person_requests
-          SET state = ${next}, decided_at = ${now}
-          WHERE id = ${id} AND state = 'pending' AND expires_at > ${now} RETURNING id`;
+          SET state = ${next}, decided_at = ${at}
+          WHERE id = ${id} AND state = 'pending' AND expires_at > ${at} RETURNING id`;
         if (moved.length === 0) return { state: "expired", applied: false } satisfies Decided;
         if (decision === "decline") return { state: "declined", applied: false } satisfies Decided;
         yield* request.action === "grant"

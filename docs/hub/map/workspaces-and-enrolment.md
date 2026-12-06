@@ -114,7 +114,7 @@ Rules:
   unambiguous main orchestrator designation for an existing thread. A thread with no entry, or whose
   workspace has been deleted, belongs to Personal; a thread whose owner was lost belongs to no workspace. Ownership leaves the thread and its folder in place.
   An unreadable file blocks No project create and move until a person repairs it, from the switcher's
-  warning. `t3 thread scratch-owners repair` only shows the preview, from the running server: the CLI is not a person, so the repair is made in the app. The repair previews
+  warning. `t3 thread scratch-owners repair` only says to use the app, and shows nothing: a shell is not a person, and the preview names workspaces and thread titles. The repair previews
   what it recovers, backs the old file up beside it (mode 0600) and, after a confirm, keeps the entries
   that name Personal or a known workspace and the owners that main designations name. A thread nothing
   durable names an owner for is not put in Personal: it is recorded as unassigned, hidden from agents,

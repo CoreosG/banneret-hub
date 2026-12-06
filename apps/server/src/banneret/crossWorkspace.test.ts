@@ -1307,7 +1307,7 @@ it.effect(
             const requests = yield* personRequests;
             yield* requests.ready;
             for (const open of yield* requests.pending())
-              yield* requests.decide(open.id, decision, () => Effect.undefined);
+              yield* requests.decide(open.id, decision, shownOf(open), () => Effect.undefined);
           }).pipe(
             Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
             Effect.scoped,
@@ -1492,6 +1492,18 @@ it.effect(
 
 // What a person is asked, and how an answer changes a grant (personRequests.ts).
 const noCheck = () => Effect.undefined;
+/** What the app shows and sends back for a request. */
+const shownOf = (row: {
+  action: "grant" | "revoke";
+  threadId: ThreadId;
+  linkId: string | null;
+}) => ({
+  action: row.action,
+  threadId: row.threadId,
+  linkId: row.linkId,
+});
+const grantShown = shownOf({ action: "grant", threadId: orchestrator, linkId: null });
+const revokeShown = shownOf({ action: "revoke", threadId: orchestrator, linkId: null });
 const withRequests = Effect.gen(function* () {
   const requests = yield* personRequests;
   yield* requests.ready;
@@ -1516,28 +1528,28 @@ it.effect("a confirmation applies the request once, a decline applies nothing", 
   Effect.gen(function* () {
     const { requests, grants } = yield* withRequests;
     const grant = yield* requests.ask("grant", orchestrator);
-    expect(yield* requests.decide(grant, "confirm", noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
       state: "confirmed",
       applied: true,
     });
     expect(yield* grants.list).toEqual([orchestrator]);
     // Deciding again answers with the state it is in, and applies nothing.
-    expect(yield* requests.decide(grant, "confirm", noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
       state: "confirmed",
       applied: false,
     });
-    expect(yield* requests.decide(grant, "decline", noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "decline", grantShown, noCheck)).toEqual({
       state: "confirmed",
       applied: false,
     });
     const declined = yield* requests.ask("revoke", orchestrator);
-    expect(yield* requests.decide(declined, "decline", noCheck)).toEqual({
+    expect(yield* requests.decide(declined, "decline", revokeShown, noCheck)).toEqual({
       state: "declined",
       applied: false,
     });
     expect(yield* grants.list).toEqual([orchestrator]);
     const revoke = yield* requests.ask("revoke", orchestrator);
-    yield* requests.decide(revoke, "confirm", noCheck);
+    yield* requests.decide(revoke, "confirm", revokeShown, noCheck);
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.pending()).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
@@ -1552,7 +1564,7 @@ it.effect("a request expires after 24 hours and then applies nothing", () =>
     yield* TestClock.adjust("1 hour");
     expect(yield* requests.state(id)).toBe("expired");
     expect(yield* requests.pending()).toEqual([]);
-    expect(yield* requests.decide(id, "confirm", noCheck)).toEqual({
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
       state: "expired",
       applied: false,
     });
@@ -1570,7 +1582,7 @@ it.effect("two confirmations at once apply the request once", () =>
     const id = yield* requests.ask("grant", orchestrator);
     const answers = yield* Effect.forEach(
       [1, 2, 3],
-      () => requests.decide(id, "confirm", noCheck),
+      () => requests.decide(id, "confirm", grantShown, noCheck),
       { concurrency: "unbounded" },
     );
     expect(answers.filter((answer) => answer?.applied).length).toBe(1);
@@ -1588,7 +1600,7 @@ it.effect("a row written as confirmed grants nothing: only a decision applies", 
       VALUES ('forged', 'grant', ${orchestrator}, NULL, 'confirmed', 0, 9999999999999)`;
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.pending()).toEqual([]);
-    expect(yield* requests.decide("forged", "confirm", noCheck)).toEqual({
+    expect(yield* requests.decide("forged", "confirm", grantShown, noCheck)).toEqual({
       state: "confirmed",
       applied: false,
     });
@@ -1603,14 +1615,16 @@ it.effect("a confirmation the server cannot apply stays pending, and can be decl
   Effect.gen(function* () {
     const { requests, grants } = yield* withRequests;
     const id = yield* requests.ask("grant", orchestrator);
-    expect(yield* requests.decide(id, "confirm", () => Effect.succeed("Gone."))).toEqual({
+    expect(
+      yield* requests.decide(id, "confirm", grantShown, () => Effect.succeed("Gone.")),
+    ).toEqual({
       state: "pending",
       applied: false,
       refusal: "Gone.",
     });
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.state(id)).toBe("pending");
-    expect(yield* requests.decide(id, "decline", noCheck)).toEqual({
+    expect(yield* requests.decide(id, "decline", grantShown, noCheck)).toEqual({
       state: "declined",
       applied: false,
     });
@@ -1628,7 +1642,12 @@ it.effect("only a person answers in the app, and others learn that a request wai
       Effect.provide(mocks),
     );
     const refused = yield* Effect.flip(
-      agent[CROSS_WORKSPACE_WS_METHODS.act]({ kind: "decide", id, decision: "confirm" }),
+      agent[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id,
+        decision: "confirm",
+        ...grantShown,
+      }),
     );
     expect(refused.message).toMatch(/Only a person/);
     expect(yield* grants.list).toEqual([]);
@@ -1659,7 +1678,12 @@ it.effect("only a person answers in the app, and others learn that a request wai
       }),
     ]);
     expect(
-      yield* person[CROSS_WORKSPACE_WS_METHODS.act]({ kind: "decide", id, decision: "confirm" }),
+      yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id,
+        decision: "confirm",
+        ...grantShown,
+      }),
     ).toEqual({ state: "confirmed" });
     expect(yield* grants.list).toEqual([orchestrator]);
     expect(
@@ -1667,6 +1691,9 @@ it.effect("only a person answers in the app, and others learn that a request wai
         kind: "decide",
         id: linked,
         decision: "decline",
+        action: "grant",
+        threadId: remoteOrchestrator,
+        linkId: "peer",
       }),
     ).toEqual({ state: "declined" });
     expect(yield* grants.listLinks).toEqual([]);
@@ -1684,15 +1711,158 @@ it.effect("holds a confirmation back when the thread is gone or the link has end
     const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
       Effect.provide(mocks),
     );
-    for (const id of [lost, ended]) {
+    for (const [id, threadId, linkId] of [
+      [lost, missing, null],
+      [ended, remoteOrchestrator, "no-such-link"],
+    ] as const) {
       const answer = yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
         kind: "decide",
         id,
         decision: "confirm",
+        action: "grant",
+        threadId,
+        linkId,
       });
       expect(answer).toMatchObject({ state: "pending", refusal: expect.any(String) });
     }
     expect(yield* grants.list).toEqual([]);
     expect(yield* grants.listLinks).toEqual([]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("shows a session that is not a person no grant, link, environment or title", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const mocks = yield* Layer.build(threadMocks);
+    yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* requests.ask("grant", orchestrator);
+    const agent = yield* crossWorkspaceRpcHandlers(Effect.succeed(false)).pipe(
+      Effect.provide(mocks),
+    );
+    const seen = yield* agent[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(seen).toEqual({ person: false, grants: [], requests: [], waiting: 1 });
+    expect(JSON.stringify(seen)).not.toMatch(/Laptop|laptop|remote-orchestrator|peer/);
+    const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+      Effect.provide(mocks),
+    );
+    const shown = yield* person[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(shown.person).toBe(true);
+    expect(shown.grants.map((grant) => [grant.linkLabel, grant.environmentId])).toEqual([
+      ["T3 Code · Laptop", laptop],
+    ]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect(
+  "fails closed: no live thread, no thread service, or a failed lookup is no confirmation",
+  () =>
+    Effect.gen(function* () {
+      const { requests, grants } = yield* withRequests;
+      const confirm = (handlers: Effect.Success<ReturnType<typeof crossWorkspaceRpcHandlers>>) =>
+        Effect.gen(function* () {
+          const id = yield* requests.ask("grant", orchestrator);
+          return yield* handlers[CROSS_WORKSPACE_WS_METHODS.act]({
+            kind: "decide",
+            id,
+            decision: "confirm",
+            ...grantShown,
+          });
+        });
+      // No thread service at all: the thread cannot be seen to exist.
+      const unserved = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+      expect(yield* confirm(unserved)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      // A lookup that fails.
+      const failing = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: () => Effect.fail(new Error("database is locked") as never),
+          }),
+        ),
+      );
+      expect(yield* confirm(failing)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      // A thread that was deleted.
+      const deleted = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed({
+                ...liveThreadShell(id),
+                deletedAt: "2026-01-01T00:00:00Z",
+              } as never),
+          }),
+        ),
+      );
+      expect(yield* confirm(deleted)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      expect(yield* grants.list).toEqual([]);
+      // A live thread is the one that confirms.
+      const mocks = yield* Layer.build(threadMocks);
+      const live = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(mocks),
+      );
+      expect(yield* confirm(live)).toEqual({ state: "confirmed" });
+      expect(yield* grants.list).toEqual([orchestrator]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("answers only the request the person was shown", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    const mismatches = [
+      { ...grantShown, action: "revoke" as const },
+      { ...grantShown, threadId: remoteOrchestrator },
+      { ...grantShown, linkId: "peer" },
+    ];
+    for (const shown of mismatches)
+      for (const decision of ["confirm", "decline"] as const)
+        expect(yield* requests.decide(id, decision, shown, noCheck)).toMatchObject({
+          state: "pending",
+          applied: false,
+          refusal: expect.stringContaining("not the one you were shown"),
+        });
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(id)).toBe("pending");
+    // A request for a link is shown with its link id, and only that link's id answers it.
+    const linked = yield* requests.ask("grant", remoteOrchestrator, "peer");
+    const shown = shownOf({ action: "grant", threadId: remoteOrchestrator, linkId: "peer" });
+    expect(
+      yield* requests.decide(linked, "confirm", { ...shown, linkId: "other" }, noCheck),
+    ).toMatchObject({
+      state: "pending",
+    });
+    expect(yield* requests.decide(linked, "confirm", shown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: true,
+    });
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: true,
+    });
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("reads the expiry at the update itself, after a slow check", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    yield* TestClock.adjust("1439 minutes");
+    // Still open when the decision starts, and over by the time the check is done.
+    const slow = () => Effect.as(TestClock.adjust("2 minutes"), undefined);
+    expect(yield* requests.decide(id, "confirm", grantShown, slow)).toEqual({
+      state: "expired",
+      applied: false,
+    });
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(id)).toBe("expired");
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

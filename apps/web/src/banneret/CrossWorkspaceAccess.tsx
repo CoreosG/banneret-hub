@@ -58,7 +58,8 @@ const requestTitle = (request: BanneretPersonRequest) =>
 const requestDetail = (request: BanneretPersonRequest) =>
   [
     "Asked in a terminal on this machine",
-    request.linkId === null ? "a thread here" : (request.linkLabel ?? `link ${request.linkId}`),
+    request.linkId === null ? "a thread here" : (request.linkLabel ?? "Ended link"),
+    request.linkId !== null && `link ${request.linkId}`,
     request.threadTitle && request.threadId,
   ]
     .filter(Boolean)
@@ -110,7 +111,15 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.act, {
       environmentId,
-      input: { kind: "decide", id: request.id, decision },
+      // What was on screen, so the server answers only a request that is exactly this.
+      input: {
+        kind: "decide",
+        id: request.id,
+        decision,
+        action: request.action,
+        threadId: request.threadId,
+        linkId: request.linkId,
+      },
     });
     setDeciding(null);
     if (reply._tag !== "Success") setProblem(failure(reply.cause, "Could not record that answer."));
@@ -154,17 +163,21 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
             </div>
           ))
         : null}
-      {loaded.kind === "ready" && loaded.requests.length === 0 && loaded.waiting > 0 ? (
+      {loaded.kind === "ready" && !loaded.person ? (
         <SettingsRow
-          title={`${loaded.waiting} request${loaded.waiting === 1 ? "" : "s"} waiting for the person`}
-          description="Confirm or decline from a device you have confirmed in Settings."
+          title={
+            loaded.waiting === 0
+              ? "Only a person's confirmed device can see these"
+              : `${loaded.waiting} request${loaded.waiting === 1 ? "" : "s"} waiting for the person`
+          }
+          description="Grants, requests and the names they carry show on a device the person has confirmed in Settings."
         />
       ) : null}
       {loaded.kind === "loading" ? (
         <SettingsRow title="Loading grants…" role="status" />
       ) : loaded.kind === "failed" ? (
         <SettingsRow title="Could not load grants" description={loaded.message} />
-      ) : loaded.grants.length === 0 ? (
+      ) : !loaded.person ? null : loaded.grants.length === 0 ? (
         <SettingsRow
           title="No thread on another machine has cross-workspace access here"
           description="Ask for one with: t3 thread cross-workspace grant --link <session> <thread>, then confirm it here. Without one, a linked thread reaches only its own link's work."

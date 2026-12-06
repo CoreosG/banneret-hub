@@ -51,6 +51,8 @@ type Loaded =
   | {
       readonly kind: "ready";
       readonly grants: ReadonlyArray<BanneretPeerGrant>;
+      /** Whether this session is a person's: any other is sent no grant, only how many requests wait. */
+      readonly person: boolean;
       /** Requests from the CLI that a person confirms in the web app. */
       readonly waiting: number;
     };
@@ -88,7 +90,12 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       setLoaded(
         AsyncResult.isFailure(reply)
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
-          : { kind: "ready", grants: reply.value.grants, waiting: reply.value.waiting },
+          : {
+              kind: "ready",
+              grants: reply.value.grants,
+              person: reply.value.person,
+              waiting: reply.value.waiting,
+            },
       );
     });
     return () => {
@@ -130,6 +137,10 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       ) : loaded.kind === "failed" ? (
         <Text selectable className="p-4 text-sm text-danger-foreground">
           {loaded.message}
+        </Text>
+      ) : !loaded.person ? (
+        <Text className="p-4 text-sm text-foreground-muted">
+          Grants and the names they carry show on a device the person has confirmed in Settings.
         </Text>
       ) : loaded.grants.length === 0 ? (
         <View className="gap-1 p-4">

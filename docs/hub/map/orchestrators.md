@@ -504,9 +504,9 @@ One caller reaches threads in **every workspace on this machine**, and the same 
   Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
   granted and each thread keeps its own workspace.
 - **The CLI is not that caller.** `thread list`, `show` and `send`, and the `workflow` and `feedback` commands, run
-  with an ordinary session of the machine's account (30 days at most, revoked when the command ends). Anyone who can
+  with a short-lived session of the machine's account: five minutes, renewed each minute while the command runs and revoked when it ends, so a crash never leaves a long-lived token. Anyone who can
   run a shell can run them, so they reach the workspace the check gives any client with no thread, never every
-  workspace. **Agent decision.** Nothing in the server treats "can run the CLI" as proof of a person.
+  workspace. Nothing in the server treats "can run the CLI" as proof of a person.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
 the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each
@@ -514,9 +514,11 @@ open request as **Waiting for you** with **Confirm** and **Decline**. A request 
 `declined` or `expired` (24 hours after it was made), and then never changes. Confirming applies the grant or revoke in
 the same database transaction that marks the request confirmed, so nothing is half applied, and two confirmations at
 once apply it once. Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how
-many requests wait, not what they are. The request holds ids only: the thread's title and the link's name are read
+many requests wait, not a grant, request, link, environment or thread name. A decision names the action, thread and
+link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
+read at the moment of the update, so a slow check cannot confirm it past its time. The request holds ids only: the thread's title and the link's name are read
 from the server when it is shown, never from the CLI. A confirmation is held back, and the request stays pending,
-when the thread no longer exists or the link session has ended. Asking again while one is open is the same request.
+when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
 **Agent decision.** An agent that can read and write the server's database can still edit the grants table
 directly: this closes the CLI path, not raw access to the database.
 
