@@ -12885,7 +12885,7 @@ describe("agent lane and recipes", () => {
   it.skipIf(external)("keeps a failure notice for a lane delivery in the lane", async () => {
     let aged = false;
     await onOwnFake(
-      { deliveryClock: () => (aged ? Date.parse("2999-01-01T00:00:00Z") : 0) },
+      { chat: {}, deliveryClock: () => (aged ? Date.parse("2999-01-01T00:00:00Z") : 0) },
       async () => {
         const t = await setup();
         await t.subscribe(t.agent);
