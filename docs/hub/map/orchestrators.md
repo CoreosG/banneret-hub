@@ -454,8 +454,8 @@ did not start, the same line discovery draws; a linked grant does not widen disc
 **Link environment binding.** A grant matches the environment the link was made from, never the one a request's
 header claims. The linking side names its environment in the redirect URI it registers when it links; the client
 id signs that URI, and the token exchange records the environment against the new session. A request whose
-`T3-Sender-Thread` names another environment reaches no thread by ID, not even its own link's. A link made before
-this binding matches no grant until it is made again. **Agent decision.** The environment is what the linking side
+`T3-Sender-Thread` names another environment reaches no thread by ID, not even its own link's. A link paired before
+this binding binds on first use to the first environment its header names, then is held to it the same way. **Agent decision.** The environment is what the linking side
 declares when a person pairs it, so a link cannot switch environments per request; a linking machine that lies at
 pairing time already holds the access the person gave it.
 [apps/server/src/banneret/peerLinkEnvironment.ts]

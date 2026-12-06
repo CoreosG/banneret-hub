@@ -6,6 +6,7 @@ import {
   type BanneretPeerGrant,
   type BanneretPeerGrantRevokeInput,
   CROSS_WORKSPACE_WS_METHODS,
+  type EnvironmentId,
   type OrchestrationV2ThreadShell as ThreadShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,16 @@ export const makePeerReach = Effect.gen(function* () {
   const environments = yield* peerLinkEnvironments;
   const unreadable = (what: string) => (cause: unknown) =>
     Effect.logWarning(`Could not read ${what}.`, cause).pipe(Effect.as(undefined));
+  // A session paired before links were bound at pairing binds to the first environment it names.
+  const bindOnFirstUse = Effect.fn("Banneret.bindLinkOnFirstUse")(
+    function* (sessionId: string, environmentId: EnvironmentId) {
+      if (yield* environments.bindOnFirstUse(sessionId, environmentId)) {
+        yield* Effect.logInfo(`Bound link to environment ${environmentId}`, { session: sessionId });
+      }
+      return yield* environments.of(sessionId);
+    },
+    Effect.catch(unreadable("a peer link's environment")),
+  );
   return Effect.fn("Banneret.peerReach")(function* (
     link: McpClientCaller,
     target: ThreadShell,
@@ -36,9 +47,13 @@ export const makePeerReach = Effect.gen(function* () {
     targetWorkspace: Effect.Effect<string | null>,
   ) {
     const sender = link.senderThread;
-    const bound = yield* environments
+    const recorded = yield* environments
       .of(link.sessionId)
       .pipe(Effect.catch(unreadable("a peer link's environment")));
+    const bound =
+      recorded !== undefined || sender === undefined
+        ? recorded
+        : yield* bindOnFirstUse(link.sessionId, sender.environmentId);
     if (sender !== undefined && bound !== undefined && sender.environmentId !== bound) {
       yield* Effect.logWarning("Refused a linked request naming another environment", {
         linkEnvironment: bound,

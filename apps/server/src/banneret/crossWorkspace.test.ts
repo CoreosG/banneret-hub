@@ -476,11 +476,6 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     const denied = ["read", "send", "wait", "interrupt", "command"].map(
       (op) => `Denied cross-workspace access ${op} company company`,
     );
-    // An unbound link (made before this release) matches no grant at all.
-    yield* grants.grant(remoteOrchestrator, laptop);
-    expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
-    yield* grants.revoke(remoteOrchestrator, laptop);
-
     yield* bindPeer(laptop);
     expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
     // A grant names the environment as well as the thread, and a local grant is no peer grant.
@@ -520,6 +515,38 @@ it.effect("refuses a linked request whose sender names another environment than 
     // Even the link's own threads refuse it, so the claim never reaches a message's sender.
     expect(yield* ops(spoofed, peerThread)).toEqual(notFound);
     expect(yield* ops(peerFrom(laptop, "full-access"), peerThread)).toEqual(reached);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("binds a link paired before binding to the first environment it names", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const ops = yield* peerOps;
+    const grants = yield* crossWorkspaceGrants;
+    yield* grants.grant(remoteOrchestrator, laptop);
+    const bindLines: Array<string> = [];
+    // No binding was recorded at pairing; the first request binds it and its grant works.
+    const first = yield* ops(peerFrom(laptop, "full-access"), companyThread).pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              const [text] = message as [string];
+              if (text.startsWith("Bound link")) bindLines.push(text);
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    );
+    expect(first).toEqual(reached);
+    expect(bindLines).toEqual([`Bound link to environment ${laptop}`]);
+    // From then on another environment's header reaches nothing, even with its own grant.
+    const desktop = EnvironmentId.make("desktop");
+    yield* grants.grant(remoteOrchestrator, desktop);
+    expect(yield* ops(peerFrom(desktop, "full-access"), companyThread)).toEqual(notFound);
+    expect(yield* ops(peerFrom(desktop, "full-access"), peerThread)).toEqual(notFound);
+    expect(yield* ops(peerFrom(laptop, "full-access"), companyThread)).toEqual(reached);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

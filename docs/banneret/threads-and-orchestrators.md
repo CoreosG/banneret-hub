@@ -64,6 +64,5 @@ with **Revoke**. The list names a thread once it has called this machine.
 
 A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
 To let it read, message, wait on, interrupt or change another thread here by ID, grant it with `--from`; without a
-grant the thread reads as not found. A grant works only for links made after this release, so if a granted thread
-is still refused, link that environment again. The server logs each such call as `Granted cross-workspace access`
+grant the thread reads as not found. The server logs each such call as `Granted cross-workspace access`
 or `Denied cross-workspace access`.

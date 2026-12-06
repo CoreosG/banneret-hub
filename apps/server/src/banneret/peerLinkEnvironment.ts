@@ -28,7 +28,7 @@ const ready = (sql: SqlClient.SqlClient) =>
 
 /**
  * Records which environment a new peer link session belongs to. A link that names none (an older
- * linking side) stays unbound, and so gets no cross-workspace grants until it links again.
+ * linking side, or one paired before this) binds on first use instead.
  */
 export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironment")(
   function* (
@@ -50,7 +50,10 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
   ),
 );
 
-/** The environment each link session was bound to when it was established. */
+/**
+ * The environment each link session is bound to: at pairing, or for a session paired before
+ * binding existed, by the first sender environment it names (`bindOnFirstUse`).
+ */
 export const peerLinkEnvironments = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return {
@@ -63,6 +66,19 @@ export const peerLinkEnvironments = Effect.gen(function* () {
         Effect.map((rows) =>
           rows[0] === undefined ? undefined : EnvironmentId.make(rows[0].environment_id),
         ),
+      ),
+    /**
+     * Binds an unbound session to `environmentId` unless a concurrent request bound it first.
+     * True when this call bound it.
+     */
+    bindOnFirstUse: (sessionId: string, environmentId: EnvironmentId) =>
+      ready(sql).pipe(
+        Effect.andThen(
+          sql`INSERT INTO banneret_peer_link_environments (session_id, environment_id)
+              VALUES (${sessionId}, ${environmentId})
+              ON CONFLICT (session_id) DO NOTHING RETURNING session_id`,
+        ),
+        Effect.map((rows) => rows.length > 0),
       ),
   };
 });
