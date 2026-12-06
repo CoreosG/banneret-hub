@@ -140,12 +140,10 @@ async function setupChannel(
   scenario: ChatScenario,
   size: { readonly width: number; readonly height: number } | null = { width: 1440, height: 900 },
 ) {
-  const {
-    id: platformId,
-    root: message,
-    people,
-    machineId,
-  } = await commands.companyChat(`${scenario}:start`);
+  const started = await commands.companyChat(`${scenario}:start`);
+  const { id: platformId, root: message, people } = started;
+  // The machine Ada's agents are registered on: the lane scenario's start names it.
+  const machineId = "machineId" in started ? String(started.machineId) : undefined;
   resources.defer(() => commands.companyChat(`${scenario}:stop`));
   // The sidebar shows only pinned chats, so these cases pin the channel they open from it.
   const pinned = await commands.companyChat(`${scenario}:call`, { kind: "pin", id: platformId });
