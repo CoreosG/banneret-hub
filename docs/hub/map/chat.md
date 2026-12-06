@@ -508,6 +508,8 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
+- Planned, not built: an agent lane for each channel and DM, with a Separate or Combined view, agent subscriptions
+  and public descriptions for agents; relay change needed → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

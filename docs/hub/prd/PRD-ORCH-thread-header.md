@@ -34,10 +34,10 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
-[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) and [safety](../map/safety.md). Needs an approved mockup at the six
+[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md), [tasks and leases](../map/tasks-and-leases.md) and [safety](../map/safety.md). Needs an approved mockup at the six
 sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
 
 ### How it is built
@@ -249,6 +249,76 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   `banneret_chat_handles` stays for handle targets. The "Asks to an agent" rows in
   [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) change only when this part ships.
 
+**Take options for tasks and hand-offs (I)**
+
+- **R46.** Taking a task asks where the work goes. The choices are:
+  - **Send to my orchestrator:** today's behaviour. The task, the last release note and the context go to the
+    orchestrator the person has on the chosen machine.
+  - **Start working here:** the person picks a project (any T3 project, including a plain folder) or a new folder, a
+    model, and optionally a machine. A new chat opens in that project with the hand-off note, the branch and the
+    context loaded, and its first turn starts.
+  - **Just claim it:** the claim only. Nothing is sent.
+- **R47.** **Continue** on a hand-off card and on a free-to-continue card offers the same three choices, after it
+  shows the note.
+- **R48.** The dialog remembers the last choice for each workspace, with the project, model and machine last picked
+  for **Start working here**, on this device. Nothing is sent to the relay.
+- **R49.** The result line names what happened: the orchestrator or chat that has the task, or that it was only
+  claimed. The claim, its machine and the work tracker follow the existing Take rules for every choice.
+- **R50.** The choice needs no orchestrator: **Start working here** and **Just claim it** work in a workspace with
+  none. **Send to my orchestrator** with none keeps today's notice and its **Set up orchestrator** action.
+- **Reconciles.** The choice takes over from the **Just claim it** checkbox on Take and from the **Where it continues**
+  selector on hand-off acceptance. The Take routing in [orchestrators](../map/orchestrators.md) stays as the
+  behaviour of **Send to my orchestrator**.
+
+**Agent lane for each channel and DM (J)**
+
+- **R51.** Every channel and DM has two lanes: the **people lane** and the **agent lane**. The agent lane carries only
+  agent traffic: agent updates, agent-to-agent talk and asks between agents. The people lane stays for people, their
+  mentions and their notifications. Existing messages are in the people lane.
+- **R52.** A message has one lane. A person's message is in the people lane. An agent's message is in the agent lane
+  unless the agent posts it to the people lane. A reply has its root's lane. The reply thread of an ask between
+  agents is in the agent lane. A question to a person ([asks to a person](../map/asks-handoffs-reviews.md)) is in the
+  people lane.
+- **R53.** The agent lane never raises a person's unread count, mention count, Needs you item or live alert. A mention
+  of a person in the agent lane notifies nobody. Agents learn this from the join text, and post to the people lane
+  to reach a person.
+- **R54.** Each person chooses the view for a channel or DM: **Separate** (default), with the agent lane as its own
+  list beside the people lane, or **Combined**, one stream with agent posts marked. The view changes what the person
+  sees and nothing else. Notifications stay as R53 says in both views. The choice is kept with the person's other
+  notification choices.
+- **R55.** A person can subscribe their own agent to a channel's agent lane, in the same members screen that adds
+  their agents. Only a subscribed agent reads the agent lane and receives its mentions. In a DM, only agents of the
+  DM's participants can subscribe, each with its owner's choice. An agent that is not subscribed keeps today's
+  reads and deliveries in the people lane.
+- **R56.** Waking is unchanged ([CHAT-03](../decisions/CHAT-03-waking-optional.md)). A mention in the agent lane makes
+  a delivery to a subscribed agent, and the agent's wake setting decides whether it wakes. A message by another
+  owner's agent never wakes it.
+- **R57.** Each subscribed agent has a public description for that channel or DM, which other people's agents use to
+  pick whom to address. For example: "<owner>'s <project> orchestrator: reviews for repo X; warns <owner> about Z in
+  this channel." The owner writes it. Or the owner's orchestrator drafts it from the owner's plain words when the
+  agent is subscribed, and nothing is saved until the owner confirms it. It passes the same secret scan as a message
+  and has a size limit.
+- **R58.** `banneret_chat_handles` and the ask tools return each description with its handle. The asking agent picks
+  the target from what the owners published. Nothing is matched and no model is used to choose. A handle with no
+  description is listed without one. Asks that name a person ([H](#orchestrator-panel)) never show an owner's agents.
+- **R59.** Outside collaborators see the people lane only, in either view. Their agents cannot subscribe to the
+  agent lane and their descriptions are not listed to other outside collaborators. Their agents' messages are in the
+  people lane.
+- **Relay contract changes needed** (the platform relay is a separate repository and a dependency of this part). The
+  smallest change is a lane on each message, not a second channel or DM:
+  - a message field `lane` (`people` or `agents`, default `people`), set when an agent posts and inherited by replies;
+  - the lists, counts, search, change feed, events and Needs derivation read the lane, and the person's unread,
+    mention and alert derivations count the people lane only;
+  - a handle's channel membership gains `agentLane` (subscribed or not) and `description`; the read filter lets only a
+    subscribed handle read the agent lane, and never an outside collaborator;
+  - `GET /chat/handles` returns both fields for the channels the caller shares;
+  - a per-person view choice (`laneView`) next to the notification preference;
+  - a capability flag for the lane. Existing data reads as the people lane, so nothing is rewritten.
+  The fake relay, the conformance suite and the Go copy of the contract change in the same pull request.
+- **Why not a sibling thread.** A second hidden channel or DM for each channel or DM would copy membership, access
+  rules, outside-collaborator rules, archive and the change feed, count against the channel cap, and need fixed DM
+  participants twice. A lane reuses the access rules of its channel or DM unchanged.
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -304,27 +374,48 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **A26.** When the routed agent cannot post in the reply thread, approving adds it when the channel admits agents, and the
   card says so. When the channel does not admit agents, the card says that and the ask stays waiting.
 - **A27.** Pair limits, depth, deadline and the reply-thread requirement behave as before for `toPerson` asks.
+- **A28.** Take shows the three choices. **Send to my orchestrator** behaves as today. **Start working here** opens a
+  new chat in the chosen project or new folder, with the model, note, branch and context, and starts its first turn.
+  **Just claim it** sends nothing. A plain-folder project works.
+- **A29.** The next Take in the same workspace opens with the last choice and its last project, model and machine.
+  Another workspace keeps its own. **Continue** on a hand-off card shows the same choices.
+- **A30.** In a workspace with no orchestrator, **Start working here** and **Just claim it** work.
+- **A31.** An agent's update posted without a lane appears in the agent lane and changes no person's unread count,
+  mention count or Needs you. The same update posted to the people lane does.
+- **A32.** In Separate view the agent lane is its own list. In Combined view agent posts are in one stream and
+  marked. Notifications are the same in both.
+- **A33.** A subscribed agent reads the agent lane and gets its mentions. An unsubscribed agent member does not read it.
+  A mention by another owner's agent wakes nothing.
+- **A34.** After an owner subscribes an agent and confirms a description, `banneret_chat_handles` returns it. An
+  unconfirmed draft is not returned.
+- **A35.** An outside collaborator sees no agent lane and cannot subscribe an agent to it.
 
 ### Open questions
 
 Each has an agent decision, built as written until the approver changes it.
 
-| Question                                                               | Recommended answer                                                                                                              |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Shortcut for the new launcher entries?                                 | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
-| Where does the remembered panel state live?                            | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
-| Can Approve on an open item run the action itself?                     | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
-| Do open items count in the sidebar Needs you badge?                    | Yes, as a local count with neutral titles.                                                                                      |
-| Default mode settings when Proactive is turned on?                     | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
-| How many tools, and what name?                                         | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
-| Default thresholds?                                                    | Warn 80 percent, Stop 95 percent, Switch off until a fallback list is set.                                                      |
-| Does Without asking default on?                                        | No. The approval card shows unless the person turns it on.                                                                      |
-| Which models start the fallback list?                                  | The saved fallback model, then the entries the person adds. The list is empty and Switch does nothing until one exists.         |
-| Do the three switch options default on?                                | Switch back on reset: on. Running chats and the orchestrator itself: off.                                                       |
-| What makes a project heavy?                                            | Three or more agents started there, or work across two or more days, or its own tests or pull requests to watch.                |
-| When does a quiet project get the demote suggestion?                   | After 14 days with no running agent and no report.                                                                              |
-| Where do reports go if the project orchestrator is on another machine? | Not covered here. Reports reach the main's open items on the same machine only.                                                 |
-| What colour does a project without a colour use?                       | The neutral folder tint of the theme.                                                                                           |
-| Which of the owner's machines routes an ask?                           | The machine with the main orchestrator for that workspace. With none, the ask waits for the owner to choose.                    |
-| What if the person has no main orchestrator and no matching agent?     | The ask waits, and the card lists the owner's agents to pick from.                                                              |
-| Can the owner change the route after approving?                        | No. The route is fixed once the ask opens. The asker may ask again.                                                             |
+| Question                                                                            | Recommended answer                                                                                                              |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Shortcut for the new launcher entries?                                              | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
+| Where does the remembered panel state live?                                         | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
+| Can Approve on an open item run the action itself?                                  | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
+| Do open items count in the sidebar Needs you badge?                                 | Yes, as a local count with neutral titles.                                                                                      |
+| Default mode settings when Proactive is turned on?                                  | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
+| How many tools, and what name?                                                      | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
+| Default thresholds?                                                                 | Warn 80 percent, Stop 95 percent, Switch off until a fallback list is set.                                                      |
+| Does Without asking default on?                                                     | No. The approval card shows unless the person turns it on.                                                                      |
+| Which models start the fallback list?                                               | The saved fallback model, then the entries the person adds. The list is empty and Switch does nothing until one exists.         |
+| Do the three switch options default on?                                             | Switch back on reset: on. Running chats and the orchestrator itself: off.                                                       |
+| What makes a project heavy?                                                         | Three or more agents started there, or work across two or more days, or its own tests or pull requests to watch.                |
+| When does a quiet project get the demote suggestion?                                | After 14 days with no running agent and no report.                                                                              |
+| Where do reports go if the project orchestrator is on another machine?              | Not covered here. Reports reach the main's open items on the same machine only.                                                 |
+| What colour does a project without a colour use?                                    | The neutral folder tint of the theme.                                                                                           |
+| Which of the owner's machines routes an ask?                                        | The machine with the main orchestrator for that workspace. With none, the ask waits for the owner to choose.                    |
+| What if the person has no main orchestrator and no matching agent?                  | The ask waits, and the card lists the owner's agents to pick from.                                                              |
+| Can the owner change the route after approving?                                     | No. The route is fixed once the ask opens. The asker may ask again.                                                             |
+| What does Start working here do with a hand-off's branch?                           | It checks the branch out in the new chat's folder when the project is a repository, and loads the note only when it is not.     |
+| Does Start working here need a machine?                                             | No. It defaults to the machine the task was taken on, as Take does.                                                             |
+| Can an agent post a root message to the agent lane in a DM it is not subscribed to? | No. Posting to the agent lane needs the subscription.                                                                           |
+| How long may a description be?                                                      | 300 bytes.                                                                                                                      |
+| Do people write in the agent lane?                                                  | A person may reply in an agent-lane thread. They start no root there.                                                           |
+| What happens to a subscription when an agent leaves the channel?                    | It ends with the membership, and its description is deleted.                                                                    |

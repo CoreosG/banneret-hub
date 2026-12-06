@@ -388,6 +388,8 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
 - The review prompt text and the self-check button (shown only to a one-person team) are fixed. → no PRD.
 - Several ask limits have no configuration key. →
   [PRD-SAFE-configurable-safety-limits](../prd/PRD-SAFE-configurable-safety-limits.md)
+- Planned, not built: **Continue** on a hand-off card offers the same choice as Take, in place of **Where it continues**.
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part I.
 
 ## Decisions
 

@@ -475,6 +475,8 @@ through its task interface.
 - The relay's own fold still reads an id outside the shipped list as `other`, and its feed and chat lines do not
   use the workflow document's labels → PRD-PLUG-neutral-1-provider-seams R6, R7.
 - The contract text still states 6 h / 24 h as fixed and lists `paused` as a lease state no rule produces → no PRD.
+- Planned, not built: a choice on Take of where the work goes (send to the orchestrator, start working in a chosen
+  project or new folder with a model, or only claim), remembered for each workspace → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part I.
 
 ## Decisions
 
