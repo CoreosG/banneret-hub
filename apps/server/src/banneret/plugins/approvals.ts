@@ -10,7 +10,6 @@ import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import * as NodeSqlite from "node:sqlite";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
-import * as Clock from "effect/Clock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -29,7 +28,13 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
-import { approvalStore, expiredByAgeMessage, type Approval, type Choice } from "./approvalStore.ts";
+import {
+  approvalStore,
+  type Approval,
+  type Choice,
+  type HeldCallCapReached,
+  isHeldCallCapReached,
+} from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import {
@@ -107,6 +112,16 @@ interface Machine {
   ) => Effect.Effect<Approval, McpSchema.InvalidParams>;
 }
 const machines = new Map<string, Machine>();
+/** What a hold yields: the call, or the reason a thread already holds too many. Other failures stay failures. */
+const holdOrRefuse = (hold: () => Approval): Approval | HeldCallCapReached => {
+  try {
+    return hold();
+  } catch (cause) {
+    if (isHeldCallCapReached(cause)) return cause;
+    throw cause;
+  }
+};
+
 export const approvalMachine = (id: EnvironmentId) =>
   Effect.fromNullishOr(machines.get(id)).pipe(
     Effect.mapError(() => error("The approval service is unavailable.")),
@@ -228,6 +243,18 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         const shell = yield* threads.getThreadShell(ThreadId.make(row.threadId));
         return shell?.activeRunId === row.turn && !shell.archivedAt && !shell.deletedAt;
       });
+      // Calls and rules of a thread that was archived or deleted are deleted with it, after their waiters hear.
+      const purgeGone = Effect.gen(function* () {
+        for (const id of store.threads()) {
+          const shell = yield* threads.getThreadShell(ThreadId.make(id));
+          if (shell && !shell.archivedAt && !shell.deletedAt) continue;
+          for (const row of store.list(id)) {
+            if (row.state === "pending") store.expire(row.id);
+            yield* wake(row.id, resultError("The original turn has ended."));
+          }
+          store.deleteThread(id);
+        }
+      }).pipe(Effect.orElseSucceed(() => undefined));
       const destination = Effect.fn(function* (id: ThreadId, endpoint?: string) {
         const shell = yield* threads.getThreadShell(id);
         if (!shell) return yield* error("Thread unavailable.");
@@ -374,21 +401,13 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         yield* wake(row.id, result);
         return result;
       });
-      const expired = (row: Approval) =>
-        resultError(
-          row.reason === expiredByAgeMessage ? row.reason : "The original turn has ended.",
-        );
+      // A held call waits for a person until its turn ends; no clock expires it.
+      const expired = (_row: Approval) => resultError("The original turn has ended.");
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending" && !(yield* current(row))) store.expire(row.id);
         const actual = store.get(row.id);
         if (actual.state === "expired") yield* wake(row.id, expired(actual));
         return actual;
-      });
-      // Needs you keeps a call that expired by age until its thread starts another turn.
-      const stillWaiting = Effect.fn(function* (row: Approval) {
-        if (row.state === "pending") return true;
-        const shell = yield* threads.getThreadShell(ThreadId.make(row.threadId));
-        return !!shell && shell.latestRunId === row.turn && !shell.archivedAt && !shell.deletedAt;
       });
       const machine: Machine = {
         answering: (thread) =>
@@ -453,31 +472,36 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
-            const row = store.hold(
-              {
-                threadId: thread,
-                threadTitle:
-                  messageId && answeringAsk(messageId)
-                    ? shell.title + " (answering an agent question)"
-                    : shell.title,
-                sensitive,
-                destination: bound.key,
-                turn: shell.activeRunId,
-                source,
-                name,
-                args: safe.args,
-                context: safe.context,
-                allowAlways:
-                  !card &&
-                  !safe.masked &&
-                  !sensitive &&
-                  own &&
-                  !(messageId && answeringAsk(messageId)),
-              },
-              original.args,
-              eligible && setting.value === "auto",
-              ruleEligible,
+            const turn = shell.activeRunId;
+            const held = holdOrRefuse(() =>
+              store.hold(
+                {
+                  threadId: thread,
+                  threadTitle:
+                    messageId && answeringAsk(messageId)
+                      ? shell.title + " (answering an agent question)"
+                      : shell.title,
+                  sensitive,
+                  destination: bound.key,
+                  turn,
+                  source,
+                  name,
+                  args: safe.args,
+                  context: safe.context,
+                  allowAlways:
+                    !card &&
+                    !safe.masked &&
+                    !sensitive &&
+                    own &&
+                    !(messageId && answeringAsk(messageId)),
+                },
+                original.args,
+                eligible && setting.value === "auto",
+                ruleEligible,
+              ),
             );
+            if (isHeldCallCapReached(held)) return resultError(held.message);
+            const row = held;
             if (row.state === "refused") return resultError(row.reason);
 
             const waiter = Deferred.makeUnsafe<McpSchema.CallToolResult>();
@@ -501,14 +525,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         ),
         list: Effect.fn(
           function* (thread) {
+            yield* purgeGone;
             const rows = yield* Effect.forEach(store.list(thread), (row) =>
               row.state === "pending" ? expire(row) : Effect.succeed(row),
             );
-            if (thread) return rows;
-            return yield* Effect.filter(
-              rows.filter((r) => r.state === "pending" || r.reason === expiredByAgeMessage),
-              stillWaiting,
-            );
+            return thread ? rows : rows.filter((r) => r.state === "pending");
           },
           Effect.mapError((e) => error(e.message)),
         ),
@@ -548,27 +569,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           store.expire(row.id);
           yield* wake(row.id, resultError("The original turn has ended."));
         }
+        yield* purgeGone;
         yield* changed;
       }).pipe(Effect.forever, Effect.forkScoped);
-      // A single timer follows the oldest pending row, including rows recovered at startup.
-      yield* machine.updates.pipe(
-        Stream.switchMap(() =>
-          Stream.fromEffect(
-            Effect.gen(function* () {
-              for (const id of waiting.keys()) {
-                const row = store.get(id);
-                if (row.state === "expired") yield* wake(id, expired(row));
-              }
-              const first = store.pending()[0];
-              if (!first) return yield* Effect.never;
-              yield* Effect.sleep(Math.max(0, first.expiresAt - (yield* Clock.currentTimeMillis)));
-              yield* changed;
-            }),
-          ),
-        ),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
       machines.set(env, machine);
       yield* Effect.addFinalizer(() => Effect.sync(() => machines.delete(env)));
     }),

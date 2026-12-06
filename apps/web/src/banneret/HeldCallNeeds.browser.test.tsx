@@ -49,7 +49,7 @@ const heldMove: CallApproval = {
   name: "banneret_chat_post",
   args: '{"channel":"general","text":"Done"}',
   allowAlways: false,
-  expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
+  created: Date.parse("2026-12-04T09:00:00.000Z"),
   state: "pending",
   actor: "",
   reason: "",
@@ -58,8 +58,8 @@ const heldMove: CallApproval = {
 type Decision = { id: string; choice: "once" | "always" | "refuse" | "dismiss"; reason: string };
 
 /**
- * One machine's held calls, answered like the server: Needs you sees pending rows and expired ones
- * until they are dismissed, and a dismissed row leaves the thread too.
+ * One machine's held calls, answered like the server: Needs you sees pending rows only, a thread also
+ * sees a call whose turn ended (expired) until it is dismissed, and a dismissed row leaves the thread.
  */
 function serveHeld(resources: AsyncDisposableStack, initial: readonly CallApproval[]) {
   let calls = [...initial];
@@ -68,7 +68,7 @@ function serveHeld(resources: AsyncDisposableStack, initial: readonly CallApprov
   const view = (threadId?: string) =>
     threadId
       ? calls.filter((call) => call.threadId === threadId)
-      : calls.filter((call) => call.state === "pending" || call.state === "expired");
+      : calls.filter((call) => call.state === "pending");
   const publish = () => {
     for (const { queue, threadId } of watchers) Queue.offerUnsafe(queue, view(threadId));
   };
@@ -107,7 +107,7 @@ function serveHeld(resources: AsyncDisposableStack, initial: readonly CallApprov
       }),
     ),
   );
-  /** What the machine's own timer does when a held call reaches its expiry. */
+  /** What the machine does when a held call's turn ends. */
   const expireAll = () => {
     calls = calls.map((call) => (call.state === "pending" ? { ...call, state: "expired" } : call));
     publish();
@@ -224,13 +224,13 @@ forEachViewport("Needs you with one held call", async (at) => {
   await at.screenshot();
 });
 
-// A call held at HELD expires a day later on the machine's clock; it sits at the thread's last turn.
+// A call held at HELD waits for a person with no clock; it sits at the thread's last turn.
 const HELD = Date.parse("2026-12-04T09:00:00.000Z");
 const lapsing: CallApproval = {
   ...heldMove,
   id: "lapsing",
   turn: thread.runs.at(-1)!.id,
-  expiresAt: HELD + 24 * 3_600_000,
+  created: HELD,
 };
 const expiredLine = () => page.getByText("Expired, ask again");
 const threadRoute = {
@@ -238,53 +238,41 @@ const threadRoute = {
   params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
 } as const;
 
-it("counts a held call down in Needs you and the thread, then shows it expired until dismissed", async () => {
+it("keeps a held call in Needs you and the thread however long it waits, and shows it expired in the thread once its turn ends", async () => {
   await using resources = new AsyncDisposableStack();
-  // The countdown and expiry read the clock from the first render.
   resources.use(fakeTimers({ now: HELD + 30_000, shouldAdvanceTime: true }));
   const { decided, expireAll, router, app } = await start(resources, "/needs", true, [lapsing]);
   await using _app = app;
-  await expect.element(page.getByText("Expires in 23 h")).toBeVisible();
+  await expect.element(question()).toBeVisible();
+  await expect.element(page.getByText(/Expires in/)).not.toBeInTheDocument();
+
+  // A week later nothing has changed: no clock turns the call over.
+  vi.advanceTimersByTime(7 * 24 * 3_600_000);
+  await expect.element(question()).toBeVisible();
+  await expect.element(expiredLine()).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
 
   await router.navigate(threadRoute);
   await userEvent.click(page.getByRole("button", { name: "Review decisions" }));
-  await expect.element(page.getByText("Expires in 23 h")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
 
-  // The card turns over on this client's clock, before the machine says so.
-  vi.advanceTimersByTime(24 * 3_600_000);
-  await expect.element(expiredLine()).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+  // Only the end of its turn expires it, and then it waits in its thread for a Dismiss.
   expireAll();
   await expect.element(expiredLine()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Deny" })).not.toBeInTheDocument();
 
   await router.navigate({ to: "/needs" });
-  await expect.element(expiredLine()).toBeVisible();
-  for (const name of ["Approve once", "Deny"])
-    await expect.element(page.getByRole("button", { name })).not.toBeInTheDocument();
-  await expect.element(sidebarNeeds()).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
-  expect(decided).toEqual([{ id: lapsing.id, choice: "dismiss", reason: "" }]);
   await expect.element(expiredLine()).not.toBeInTheDocument();
+  await expect.element(sidebarNeeds()).not.toBeInTheDocument();
 
   await router.navigate(threadRoute);
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-chat-composer-footer]")).not.toBeNull(),
-  );
+  await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
+  expect(decided).toEqual([{ id: lapsing.id, choice: "dismiss", reason: "" }]);
   await expect.element(expiredLine()).not.toBeInTheDocument();
 });
 
 const expired: CallApproval = { ...lapsing, state: "expired" };
-
-forEachViewport("Needs you with an expired held call", async (at) => {
-  await using resources = new AsyncDisposableStack();
-  const { app } = await start(resources, "/needs", false, [expired]);
-  await using _app = app;
-  await expect.element(expiredLine()).toBeVisible();
-  expectUnclipped(expiredLine().element(), "expired line");
-  expectUnclipped(page.getByRole("button", { name: "Dismiss" }).element(), "Dismiss");
-  await at.screenshot();
-});
 
 forEachViewport("A thread with an expired held call", async (at) => {
   await using resources = new AsyncDisposableStack();

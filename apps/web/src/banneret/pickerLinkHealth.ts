@@ -7,8 +7,14 @@ import { connectionAtomRuntime } from "../connection/runtime";
 
 export const LINK_HEALTH_FRESH_MS = 30_000;
 
-export const linkHealth = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+/** What the probe is called, which RPC it asks, and how long its answer stays fresh. */
+export const LINK_HEALTH_QUERY = {
   label: "banneret:new-thread-picker:link-health",
   tag: WS_METHODS.peerLinksList,
   staleTimeMs: LINK_HEALTH_FRESH_MS,
-});
+} as const;
+
+export const linkHealth = createEnvironmentRpcQueryAtomFamily(
+  connectionAtomRuntime,
+  LINK_HEALTH_QUERY,
+);

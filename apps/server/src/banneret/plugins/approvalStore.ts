@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashing and SQLite writes are synchronous within one decision.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
+import * as Schema from "effect/Schema";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -21,24 +22,29 @@ export interface HeldCall {
   context: string;
   allowAlways: boolean;
 }
-/** `dismiss` hides an expired call from its thread and Needs you; it decides nothing. */
+/** `dismiss` hides an expired call (its turn ended) from its thread; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
 /**
  * What let a call run: a person's decision on its card, an always rule, or its row set to Auto.
  * Empty while nobody has let it run.
  */
 export type Authorized = "" | "person" | "rule" | "auto";
-/** How long a held call waits for a person before it expires. */
-export const heldCallLifetimeMs = 86_400_000;
-/** What the agent reads when nobody decided its call in time. */
-export const expiredByAgeMessage = "This approval expired after 24 hours; ask again.";
 /** What the agent reads when the person denies a call without giving a reason. */
 export const deniedWithoutReason = "The person denied this call.";
+/** Calls one thread may have waiting for a person at once; a newer one is refused until a decision frees a place. */
+export const HELD_CALLS_PER_THREAD = 20;
+export class HeldCallCapReached extends Schema.TaggedError<HeldCallCapReached>()(
+  "HeldCallCapReached",
+  {},
+) {
+  override get message() {
+    return `This thread already has ${HELD_CALLS_PER_THREAD} calls waiting for a person to decide. Stop asking and wait for a decision.`;
+  }
+}
+export const isHeldCallCapReached = Schema.is(HeldCallCapReached);
 export interface Approval extends HeldCall {
   id: string;
   created: number;
-  /** When a pending call expires, on this machine's clock. */
-  expiresAt: number;
   state: "pending" | "running" | "ran" | "failed" | "unknown" | "refused" | "expired";
   actor: string;
   reason: string;
@@ -105,7 +111,6 @@ export function approvalStore(
     allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
     actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
-    CREATE TABLE IF NOT EXISTS dismissed(id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
@@ -122,22 +127,14 @@ export function approvalStore(
     db.exec("ALTER TABLE calls ADD COLUMN decided INTEGER NOT NULL DEFAULT 0");
   const nextDecision = "(SELECT COALESCE(MAX(decided),0)+1 FROM calls)";
   const maskedCallKey = NodeCrypto.randomBytes(32);
-  // Only an age expiry gets this reason, which keeps it apart from a turn that ended.
-  function expireOld() {
-    db.prepare(
-      "UPDATE calls SET state='expired', reason=? WHERE state='pending' AND created<=unixepoch('subsec')*1000-?",
-    ).run(expiredByAgeMessage, heldCallLifetimeMs);
-  }
   function unpack(row: Record<string, unknown>) {
     return maskRow({
       ...row,
       sensitive: !!row.sensitive,
       allowAlways: !!row.allowAlways,
-      expiresAt: Math.round(Number(row.created)) + heldCallLifetimeMs,
     } as unknown as Approval);
   }
   function getRow(id: string) {
-    expireOld();
     const row = db.prepare("SELECT * FROM calls WHERE id=?").get(id);
     if (!row) throw new Error("Call approval not found.");
     return row;
@@ -146,27 +143,15 @@ export function approvalStore(
   return {
     get,
     list(thread?: string) {
-      expireOld();
       return (
         thread
           ? db
               .prepare(
-                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
+                "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) ORDER BY created",
               )
               .all(thread)
-          : db
-              .prepare(
-                "SELECT * FROM calls WHERE (state='pending' OR (state='expired' AND reason=? AND id NOT IN (SELECT id FROM dismissed))) ORDER BY created",
-              )
-              .all(expiredByAgeMessage)
+          : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
-    },
-    /** Pending calls, oldest first, for the expiry timer. */
-    pending() {
-      return db
-        .prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created")
-        .all()
-        .map(unpack);
     },
     /**
      * `allowed`: the call's row is on Auto, so it runs like one an always rule matches.
@@ -195,8 +180,18 @@ export function approvalStore(
         db
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
-      const id = NodeCrypto.randomUUID();
       const authorized: Authorized = rule ? "rule" : allowed ? "auto" : "";
+      // A call that waits for a person is bounded per thread; one a rule or Auto row runs is not held at all.
+      if (
+        !authorized &&
+        Number(
+          db
+            .prepare("SELECT COUNT(*) AS n FROM calls WHERE threadId=? AND state='pending'")
+            .get(threadId)?.n,
+        ) >= HELD_CALLS_PER_THREAD
+      )
+        throw new HeldCallCapReached();
+      const id = NodeCrypto.randomUUID();
       db.prepare(
         `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"})`,
       ).run(
@@ -221,8 +216,10 @@ export function approvalStore(
       if (choice === "dismiss") {
         const row = getRow(id);
         if (row.state !== "expired") throw new Error("Only an expired call can be dismissed.");
-        db.prepare("INSERT OR IGNORE INTO dismissed VALUES(?)").run(id);
-        return { call: get(id), won: true };
+        // A dismissed call is deleted: nothing keeps it.
+        const call = get(id);
+        db.prepare("DELETE FROM calls WHERE id=?").run(id);
+        return { call, won: true };
       }
       let won = false;
       db.exec("BEGIN IMMEDIATE");
@@ -262,6 +259,18 @@ export function approvalStore(
         maskRow({ reason }).reason,
         id,
       );
+    },
+    /** Every thread that still has a row. */
+    threads() {
+      return db
+        .prepare("SELECT DISTINCT threadId FROM calls")
+        .all()
+        .map((row) => String(row.threadId));
+    },
+    /** Deletes every call and rule of a thread that is archived or deleted. */
+    deleteThread(threadId: string) {
+      db.prepare("DELETE FROM calls WHERE threadId=?").run(threadId);
+      db.prepare("DELETE FROM rules WHERE threadId=?").run(threadId);
     },
     expire(id: string) {
       db.prepare("UPDATE calls SET state='expired' WHERE id=? AND state='pending'").run(id);

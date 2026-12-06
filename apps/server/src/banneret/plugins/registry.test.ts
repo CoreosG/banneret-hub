@@ -21,7 +21,6 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { approvalLifecycle, approvalMachine } from "./approvals.ts";
-import { expiredByAgeMessage, heldCallLifetimeMs } from "./approvalStore.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 import { McpServer } from "effect/ai";
 import * as Queue from "effect/Queue";
@@ -37,6 +36,7 @@ import { ServerConfig } from "../../config.ts";
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
 import { liveThreadShell, idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { approvalStore } from "./approvalStore.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { memoryAccess } from "../memory/access.ts";
@@ -62,6 +62,7 @@ const thread = {
   activeRunId: RunId.make("turn"),
   latestRunId: RunId.make("turn"),
 };
+let archivedAt: string | null = null;
 const layers = Layer.mergeAll(
   Activity.layer,
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -70,7 +71,8 @@ const layers = Layer.mergeAll(
     getThread: () => Effect.succeed(idleThreadProjection(thread).thread),
   }),
   Layer.mock(ThreadManagementService)({
-    getThreadShell: () => Effect.succeed(thread),
+    getThreadShell: () =>
+      Effect.succeed(archivedAt === null ? thread : { ...thread, archivedAt: archivedAt as never }),
     getThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
   }),
   Layer.mock(ProjectService)({
@@ -370,29 +372,81 @@ it.live(
         expect(yield* Fiber.join(denied)).toMatchObject({ result: { isError: true } });
         expect(writes).toEqual([changed]);
 
-        // Nobody decides within 24 hours: the agent hears why, and Needs you keeps the call
-        // until someone dismisses it.
+        // Nobody decides for a long while: the call stays held, in Needs you, until someone answers.
         yield* setLevel(threadId, pluginSource("starter"), "read_write");
-        const lapsing = yield* submit({
+        const waiting = yield* submit({
           ...request,
           params: { ...request.params, arguments: { task: "T401" } },
         }).pipe(Effect.forkChild);
         const fourth = yield* nextCard;
-        expect(fourth.expiresAt).toBe(Math.round(fourth.created) + heldCallLifetimeMs);
+        expect(fourth).not.toHaveProperty("expiresAt");
         const stored = (yield* workspacesFilePath).replace(/workspaces\.json$/, "approvals.sqlite");
         {
           using db = new NodeSqlite.DatabaseSync(stored);
           db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(
-            heldCallLifetimeMs,
+            30 * 86_400_000,
             fourth.id,
           );
         }
         expect((yield* approvals.list()).map((row) => [row.id, row.state])).toEqual([
-          [fourth.id, "expired"],
+          [fourth.id, "pending"],
         ]);
-        yield* approvals.decide(fourth.id, "dismiss", "Ana", "");
-        expect(JSON.stringify(yield* Fiber.join(lapsing))).toContain(expiredByAgeMessage);
+        yield* approvals.decide(fourth.id, "refuse", "Ana", "Not this one.");
+        expect(JSON.stringify(yield* Fiber.join(waiting))).toContain("Not this one.");
         expect(yield* approvals.list()).toEqual([]);
+
+        // A thread holds at most 20 calls waiting for a person; the next is refused with the reason, and a
+        // decision makes room. Twenty rows are made through a second handle on the same file.
+        const askAs = (n: number) =>
+          submit({
+            ...request,
+            params: { ...request.params, arguments: { task: `T5${String(n).padStart(2, "0")}` } },
+          });
+        const pendingOf = () =>
+          approvals
+            .list(threadId)
+            .pipe(Effect.map((rows) => rows.filter((r) => r.state === "pending")));
+        {
+          using db = new NodeSqlite.DatabaseSync(stored);
+          const other = approvalStore(db);
+          for (let n = 1; n <= 20; n++)
+            other.hold({
+              threadId,
+              threadTitle: "Builder",
+              destination: "tracker",
+              sensitive: false,
+              turn: "turn",
+              source: pluginSource("starter"),
+              name: "delete_issue",
+              args: JSON.stringify({ n }),
+              context: "{}",
+              allowAlways: false,
+            });
+        }
+        const full = yield* pendingOf();
+        expect(full).toHaveLength(20);
+        expect(JSON.stringify(yield* askAs(21))).toContain("20 calls waiting for a person");
+        yield* approvals.decide(full[0]!.id, "refuse", "Ana", "Make room.");
+        const late = yield* askAs(22).pipe(Effect.forkChild);
+        yield* approvals.updates.pipe(
+          Stream.mapEffect(() => pendingOf()),
+          Stream.filter(
+            (rows) => rows.length === 20 && rows.some((row) => row.args.includes("T522")),
+          ),
+          Stream.runHead,
+        );
+
+        // Archiving the thread ends the waiting call and deletes every row and rule of the thread.
+        archivedAt = "2026-12-06T00:00:00.000Z";
+        expect(yield* approvals.list(threadId)).toEqual([]);
+        expect(JSON.stringify(yield* Fiber.join(late))).toContain("The original turn has ended.");
+        {
+          using db = new NodeSqlite.DatabaseSync(stored);
+          expect(
+            db.prepare("SELECT COUNT(*) AS n FROM calls WHERE threadId=?").get(threadId),
+          ).toEqual({ n: 0 });
+        }
+        archivedAt = null;
       }
       if (templateEndpoint) {
         const skills = yield* send(

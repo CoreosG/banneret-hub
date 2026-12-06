@@ -1,4 +1,3 @@
-import { toServerClock } from "@t3tools/client-runtime/clock";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -19,14 +18,12 @@ import { toastManager } from "../components/ui/toast";
 import { heldCallHash } from "./heldCallHash";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useDeadlinePassed } from "../hooks/useDeadline";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { useEnvironmentsWithScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useNowMs } from "./ui/RelativeTime";
 
 export const callApprovalsFeed = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "Local call approvals",
@@ -37,22 +34,6 @@ const decision = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: "plugins.decide",
 });
 type Choice = "once" | "always" | "refuse" | "dismiss";
-
-/** "23 h", "12 min", "under a minute": what is left before a held call expires. */
-function expiresInLabel(leftMs: number): string {
-  if (leftMs >= 3_600_000) return `${Math.floor(leftMs / 3_600_000)} h`;
-  if (leftMs >= 60_000) return `${Math.floor(leftMs / 60_000)} min`;
-  return "under a minute";
-}
-
-/** The machine stamps `expiresAt` on its own clock, so the countdown reads that clock too. */
-function useExpiry(call: CallApproval, environmentId: EnvironmentId | undefined) {
-  const offset = environmentId ? toServerClock(environmentId, 0) : 0;
-  const passed = useDeadlinePassed(call.state === "pending" ? call.expiresAt - offset : null);
-  // The tick is floored to the minute, so count from its end: the label never promises extra time.
-  const left = call.expiresAt - offset - (useNowMs() + 60_000);
-  return { expired: call.state === "expired" || passed, left: expiresInLabel(left) };
-}
 
 const stateLabel: Record<CallApproval["state"], string> = {
   pending: "Waiting for you",
@@ -89,7 +70,7 @@ export function CallApprovalCard({
     if (focused) card.current?.scrollIntoView({ block: "center" });
   }, [focused]);
   const shown = call.state === "pending" ? (answer ?? call) : call;
-  const expiry = useExpiry(shown, environmentId);
+  const expired = call.state === "expired";
   const title =
     inNeeds && environmentId ? (
       <Link
@@ -120,20 +101,16 @@ export function CallApprovalCard({
       data-focused={focused || undefined}
       className={cn(
         "my-2 grid gap-2 rounded-lg border bg-card p-3 text-sm",
-        expiry.expired ? "border-border text-muted-foreground" : "border-warning/40",
+        expired ? "border-border text-muted-foreground" : "border-warning/40",
         focused && "ring-2 ring-primary ring-inset",
       )}
     >
       <header className="flex items-center gap-2">
         <KeyRoundIcon
-          className={cn("size-4", expiry.expired ? "text-muted-foreground" : "text-warning")}
+          className={cn("size-4", expired ? "text-muted-foreground" : "text-warning")}
         />
         <strong>Approve this exact call?</strong>
-        {!expiry.expired && (
-          <span className="ml-auto text-xs">
-            {shown.state === "pending" ? `Expires in ${expiry.left}` : stateLabel[shown.state]}
-          </span>
-        )}
+        {!expired && <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>}
       </header>
       <>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3">
@@ -153,7 +130,7 @@ export function CallApprovalCard({
           {JSON.stringify(JSON.parse(call.args), null, 2)}
         </pre>
       </>
-      {expiry.expired ? (
+      {expired ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status">Expired, ask again</p>
           <Button

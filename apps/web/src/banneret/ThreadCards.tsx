@@ -12,6 +12,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover"
 import { useLocation } from "@tanstack/react-router";
 import { useCallApprovalCards } from "./CallApprovals";
 import { heldCallHash } from "./heldCallHash";
+import { ThreadHeldContinue } from "./HeldContinue";
 import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
 import { ThreadSignIns } from "./SourceSignIns";
@@ -169,6 +170,7 @@ export function ThreadCards({
               footer: (
                 <>
                   {footer}
+                  <ThreadHeldContinue {...thread} />
                   <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
                   <UsageSwitchCards thread={thread} />

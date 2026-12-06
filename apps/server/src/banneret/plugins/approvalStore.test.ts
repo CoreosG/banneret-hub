@@ -7,8 +7,8 @@ import * as NodeSqlite from "node:sqlite";
 import {
   approvalStore,
   deniedWithoutReason,
-  expiredByAgeMessage,
-  heldCallLifetimeMs,
+  HELD_CALLS_PER_THREAD,
+  HeldCallCapReached,
 } from "./approvalStore.ts";
 
 const call = {
@@ -181,31 +181,27 @@ test("Needs you lists every thread's held calls until each is decided or expires
   expect(store.list("a")).toMatchObject([{ id: move.id, state: "running", actor: "Needs you" }]);
 });
 
-test("a held call carries its expiry, and one that expires by age waits in Needs you until dismissed", () => {
+test("a held call has no clock: only the end of its turn expires it, and then only its thread lists it", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const held = store.hold(call);
-  const created = db.prepare("SELECT created FROM calls WHERE id=?").get(held.id)?.created;
-  expect(held.expiresAt).toBe(Math.round(Number(created)) + heldCallLifetimeMs);
-  expect(store.list()[0]?.expiresAt).toBe(held.expiresAt);
+  expect(held).not.toHaveProperty("expiresAt");
   expect(() => store.decide(held.id, "dismiss", "Ana", "")).toThrow();
 
-  // A turn that ended is not an age expiry, so it never waits in Needs you.
+  // A turn that ended expires the call; it never waits in Needs you.
   const ended = store.hold({ ...call, name: "ended" });
   store.expire(ended.id);
   expect(store.get(ended.id)).toMatchObject({ state: "expired", reason: "" });
 
-  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(heldCallLifetimeMs, held.id);
-  expect(store.get(held.id)).toMatchObject({ state: "expired", reason: expiredByAgeMessage });
-  expect(store.pending()).toEqual([]);
+  // Held a year ago and still pending: no age expires it.
+  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(365 * 86_400_000, held.id);
+  expect(store.get(held.id)).toMatchObject({ state: "pending", reason: "" });
   expect(store.list().map((row) => row.id)).toEqual([held.id]);
   expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id, ended.id]);
 
-  expect(store.decide(held.id, "dismiss", "Ana", "").call.state).toBe("expired");
-  expect(store.list()).toEqual([]);
-  expect(store.list(call.threadId).map((row) => row.id)).toEqual([ended.id]);
-  store.decide(ended.id, "dismiss", "Ana", "");
-  expect(store.list(call.threadId)).toEqual([]);
+  expect(store.decide(ended.id, "dismiss", "Ana", "").call.state).toBe("expired");
+  expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id]);
+  expect(store.decide(held.id, "once", "Ana", "").won).toBe(true);
 });
 
 test("a Deny covers one call: the same call in a later turn is held again", () => {
@@ -258,4 +254,37 @@ test("opens a store written before calls recorded what let them run", () => {
   const store = approvalStore(db);
   expect(store.get("old")).toMatchObject({ state: "pending", authorized: "", decided: 0 });
   expect(store.decide("old", "once", "Ana", "").call).toMatchObject({ authorized: "person" });
+});
+
+test("a thread holds a bounded number of calls for a person, and a decision makes room", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const held = Array.from({ length: HELD_CALLS_PER_THREAD }, (_, n) =>
+    store.hold({ ...call, args: JSON.stringify({ n }) }),
+  );
+  expect(() => store.hold({ ...call, args: '{"n":"over"}' })).toThrow(HeldCallCapReached);
+  expect(() => store.hold({ ...call, args: '{"n":"over"}' })).toThrow(/20 calls waiting/);
+  // Another thread has its own room, and a call a rule or Auto row runs is not held at all.
+  expect(store.hold({ ...call, threadId: "other" }).state).toBe("pending");
+  expect(store.hold({ ...call, args: '{"n":"auto"}' }, '{"n":"auto"}', true).state).toBe("running");
+  store.decide(held[0]!.id, "refuse", "Ana", "No");
+  expect(store.hold({ ...call, args: '{"n":"over"}' }).state).toBe("pending");
+});
+
+test("a dismissed call, and every call and rule of an archived or deleted thread, are deleted", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const ended = store.hold({ ...call, name: "ended" });
+  store.expire(ended.id);
+  expect(store.decide(ended.id, "dismiss", "Ana", "").call.id).toBe(ended.id);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM calls").get()).toEqual({ n: 0 });
+  expect(() => store.get(ended.id)).toThrow();
+
+  const first = store.hold(call);
+  store.decide(first.id, "always", "Ana", "");
+  store.hold({ ...call, threadId: "kept" });
+  expect(store.threads().toSorted()).toEqual(["kept", "thread"]);
+  store.deleteThread("thread");
+  expect(store.threads()).toEqual(["kept"]);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM rules").get()).toEqual({ n: 0 });
 });

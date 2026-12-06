@@ -46,6 +46,7 @@ import {
   rolesToFollow,
   syncCompanyQuietly,
 } from "./OrchestratorRelay.ts";
+import { holdContinuation } from "./HeldContinuations.ts";
 import { readRelayDesignations } from "./relay/Designations.ts";
 import {
   recordScratchOwner,
@@ -530,10 +531,11 @@ export const importLayer = Layer.effect(
           )).unassigned;
         /**
          * A Personal claim nobody can vouch for lands owned by no workspace, and its agent does not
-         * continue until a person has assigned it: no continuation prompt goes with it.
+         * continue until a person has assigned it: no continuation prompt goes with it. The prompt is kept,
+         * and the person's Continue sends it once they have chosen the thread's workspace.
          */
         const importUnassigned = (input: typeof landing) => {
-          const { continuationPrompt: _held, ...held } = input;
+          const { continuationPrompt, ...held } = input;
           const threadId = importedThreadId(input.source) as ThreadId;
           // Read as no caller, so a hidden (unassigned) thread still reads as there.
           const shell = asNoCaller(threads.getThreadShell(threadId));
@@ -551,7 +553,7 @@ export const importLayer = Layer.effect(
                 reserveUnassigned(threadId),
                 "This machine cannot record who owns this thread.",
               ).pipe(Effect.mapError(() => deny("This thread's workspace cannot be recorded.")));
-              return yield* imports.importThread(held).pipe(
+              const arrived = yield* imports.importThread(held).pipe(
                 Effect.onExit((exit) =>
                   Effect.gen(function* () {
                     const absent =
@@ -564,6 +566,20 @@ export const importLayer = Layer.effect(
                   }).pipe(Effect.ignore, Effect.uninterruptible),
                 ),
               );
+              // Kept once the thread exists; a machine that cannot keep it just offers no Continue.
+              if (continuationPrompt !== undefined)
+                yield* withHubState(
+                  holdContinuation(threadId, {
+                    prompt: continuationPrompt,
+                    title: input.title,
+                    from: {
+                      environmentId: input.source.environmentId,
+                      threadId: input.source.threadId,
+                    },
+                  }),
+                  "no state",
+                ).pipe(Effect.ignore);
+              return arrived;
             }),
           );
         };

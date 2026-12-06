@@ -33,6 +33,7 @@ import {
 } from "../components/ui/select";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { HeldMessageCard } from "./HeldContinue";
 import { useScratchOwners } from "./scratchOwnership";
 
 export const repairCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -166,6 +167,21 @@ export function ScratchOwnersRepairDialog() {
                   ? describeScratchOwnersRepair(row.result)
                   : (row.message ?? "Reading what can be recovered…")}
               </AlertDialogDescription>
+              {row.result?.state === "repaired" && row.result.continuable.length > 0 && (
+                <section aria-label="Continue" className="grid gap-1">
+                  <p className="text-sm">
+                    These hand-offs waited for you. Read the message each one holds, then continue
+                    it. The thread keeps offering it until it is sent.
+                  </p>
+                  {row.result.continuable.map((thread) => (
+                    <HeldMessageCard
+                      key={thread.threadId}
+                      environmentId={row.environmentId}
+                      held={thread}
+                    />
+                  ))}
+                </section>
+              )}
               {row.result?.state === "preview" && row.result.unassigned.length > 0 && (
                 <ul aria-label="Unassigned" className="grid max-h-64 gap-1.5 overflow-y-auto">
                   {row.result.unassigned.map((thread) => (
