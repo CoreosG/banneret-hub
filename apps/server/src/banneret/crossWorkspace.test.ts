@@ -980,12 +980,21 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
       task("remote", remoteThread),
       task("unbound", null),
     ];
+    const created: Array<ScheduledTask> = [];
     const service = Context.get(
       yield* Layer.build(
         scopedScheduledTasks.pipe(
           Layer.provide(discoveryLayer),
           Layer.provide(
-            Layer.mock(ScheduledTaskService)({ list: () => Effect.succeed({ tasks }) }),
+            Layer.mock(ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [...tasks, ...created] }),
+              upsert: () =>
+                Effect.sync(() => {
+                  const made = task(`made-by-${created.length}`, null);
+                  created.push(made);
+                  return { task: made };
+                }),
+            }),
           ),
         ),
       ),
@@ -1002,8 +1011,23 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
     expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound"]);
     expect(yield* listed()).toEqual([]);
     expect(yield* listed(cli)).toEqual(every);
+    // A task bound to no thread is found by who created it: a link finds its own, and a local
+    // caller those created from its workspace.
+    const create = (scope: McpInvocationScope) => service.upsert({} as never).pipe(asCaller(scope));
+    const companyCaller = caller({
+      thread: {
+        threadId: companyThread,
+        providerSessionId: "provider-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    });
+    yield* create(peer("full-access"));
+    yield* create(companyCaller);
+    expect(yield* listed(peer("full-access"))).toEqual(["peer", "made-by-0"]);
+    expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound", "made-by-0"]);
+    expect(yield* listed(companyCaller)).toEqual(["company", "made-by-1"]);
     yield* grantOrchestrator;
-    expect(yield* listed(orchestratorCaller)).toEqual(every);
+    expect(yield* listed(orchestratorCaller)).toEqual([...every, "made-by-0", "made-by-1"]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

@@ -4,7 +4,7 @@ import {
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -182,6 +182,46 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
     );
   });
+
+  /**
+   * Whether `caller` may discover each scheduled task bound to no thread. A link finds the tasks it
+   * created. A local caller finds those created from a thread in its workspace, or, with no creating
+   * thread recorded, those that work in a project of its workspace.
+   */
+  const discoverableUnbound = Effect.fn("Banneret.discoverableUnbound")(function* (
+    scope: McpInvocationScope,
+    items: ReadonlyArray<UnboundTask>,
+  ) {
+    const caller = yield* actingFor(scope);
+    if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
+    const link = linkOf(caller);
+    if (link !== undefined) return items.map((item) => item.creator?.linkId === link.sessionId);
+    const parent = yield* callerShell(caller);
+    if (parent?.deletedAt) return items.map(() => false);
+    return yield* Effect.forEach(items, (item) =>
+      Effect.gen(function* () {
+        const creatorId = item.creator?.threadId;
+        const creator = creatorId
+          ? yield* threads.getThreadShell(creatorId).pipe(Effect.orElseSucceed(() => null))
+          : null;
+        const subject = creator ?? {
+          id: ThreadId.make(`scheduled-task:${item.id}`),
+          projectId: item.projectId,
+        };
+        const shown = yield* filter(projects, caller.environmentId, parent, [subject]).pipe(
+          Effect.orElseSucceed(() => []),
+        );
+        return shown.length > 0;
+      }),
+    );
+  });
+
+  /** Who creates a scheduled task, for `discoverableUnbound`. */
+  const creatorOf = (scope: McpInvocationScope) =>
+    Effect.map(actingFor(scope), (caller): TaskCreator => ({
+      threadId: caller.thread?.threadId ?? null,
+      linkId: linkOf(caller)?.sessionId ?? null,
+    }));
 
   /** The ids among `threadIds` the current caller may discover; all of them outside MCP. */
   const visibleIds = (threadIds: ReadonlyArray<ThreadId>) =>
@@ -390,8 +430,23 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     OrchestratorV2.of(orchestrator),
     visibleIds,
     discoverableItems,
+    discoverableUnbound,
+    creatorOf,
   ] as const;
 });
+
+/** The thread and link a scheduled task was created from; null where there was none. */
+export interface TaskCreator {
+  readonly threadId: ThreadId | null;
+  readonly linkId: string | null;
+}
+
+/** A scheduled task bound to no thread, with its creator when one was recorded. */
+export interface UnboundTask {
+  readonly id: string;
+  readonly projectId: ProjectId;
+  readonly creator: TaskCreator | undefined;
+}
 
 /** Which threads an MCP caller may discover, for Banneret wrappers outside `scopedThreads`. */
 export class ThreadDiscovery extends Context.Service<
@@ -401,6 +456,11 @@ export class ThreadDiscovery extends Context.Service<
       caller: McpInvocationScope,
       items: ReadonlyArray<ReadonlyArray<ThreadId>>,
     ) => Effect.Effect<ReadonlyArray<boolean>>;
+    readonly discoverableUnbound: (
+      caller: McpInvocationScope,
+      items: ReadonlyArray<UnboundTask>,
+    ) => Effect.Effect<ReadonlyArray<boolean>>;
+    readonly creatorOf: (caller: McpInvocationScope) => Effect.Effect<TaskCreator>;
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
@@ -438,16 +498,20 @@ const scopedThreadSearch = (
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine, visibleIds, discoverableItems] = yield* makeAgentWorkspaceThreads(
-      yield* ThreadManagementService,
-      yield* OrchestratorV2,
-      yield* ProjectService,
-    );
+    const [threads, engine, visibleIds, discoverableItems, discoverableUnbound, creatorOf] =
+      yield* makeAgentWorkspaceThreads(
+        yield* ThreadManagementService,
+        yield* OrchestratorV2,
+        yield* ProjectService,
+      );
     const search = scopedThreadSearch(yield* ThreadSearch, visibleIds);
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
-      Context.add(ThreadDiscovery, ThreadDiscovery.of({ discoverableItems })),
+      Context.add(
+        ThreadDiscovery,
+        ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf }),
+      ),
     );
   }),
 );
