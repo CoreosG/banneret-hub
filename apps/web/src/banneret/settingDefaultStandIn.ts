@@ -23,10 +23,8 @@ const key = "textGenerationModelSelection";
  * back to (serverSettings.ts, fallbackTextGenerationProvider); nobody chose it, so it is shown as
  * the built-in default. A fallback narrowed by an administrator's provider limits is not recognised.
  */
-export function withDefaultStandIn(settings: ServerSettings): ServerSettings {
-  const builtIn = DEFAULT_SERVER_SETTINGS[key];
-  if (isModelSelectionProviderEnabled(settings, builtIn)) return settings;
-  const fallback = fallbackTextGenerationModelSelection(
+function standIn(settings: ServerSettings) {
+  return fallbackTextGenerationModelSelection(
     settings.providerInstances,
     (instanceId, driver) =>
       resolveProviderInstanceEnabled(
@@ -34,9 +32,29 @@ export function withDefaultStandIn(settings: ServerSettings): ServerSettings {
       ),
     { defaultModelSelection: settings.defaultModelSelection },
   );
+}
+
+export function withDefaultStandIn(settings: ServerSettings): ServerSettings {
+  const builtIn = DEFAULT_SERVER_SETTINGS[key];
+  if (isModelSelectionProviderEnabled(settings, builtIn)) return settings;
+  const fallback = standIn(settings);
   return fallback !== null && Equal.equals(settings[key], fallback)
     ? { ...settings, [key]: builtIn }
     : settings;
+}
+
+/**
+ * What a setting's built-in default really resolves to here: the text generation model's is the
+ * stand-in model while the built-in one cannot run, so the "Default" row names the model in use.
+ */
+export function builtInDefault<K extends keyof ServerSettings>(
+  settings: ServerSettings,
+  name: K,
+): ServerSettings[K] {
+  const builtIn = DEFAULT_SERVER_SETTINGS[name];
+  if (name !== key || isModelSelectionProviderEnabled(settings, DEFAULT_SERVER_SETTINGS[key]))
+    return builtIn;
+  return (standIn(settings) ?? builtIn) as ServerSettings[K];
 }
 
 /**

@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import type { ComponentProps as ReactComponentProps } from "react";
 import { SidebarProjectFolderHeader as BaseFolderHeader } from "../../components/sidebar/SidebarProjectFolderHeader";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { ProjectOrchestratorRow } from "../ProjectOrchestratorRow";
 import { StatusButton } from "./Panel";
 import { useSetupSync } from "./Settings";
 
@@ -45,7 +46,17 @@ export function projectSetupMenu<T extends string>(
 
 export { sidebarFolderRowId } from "../../components/sidebar/SidebarProjectFolderHeader";
 
+/** The folder header, then the project's orchestrator row while the folder is open. */
 export function SidebarProjectFolderHeader(props: ReactComponentProps<typeof BaseFolderHeader>) {
+  return (
+    <>
+      <SyncedFolderHeader {...props} />
+      {!props.collapsed && <ProjectOrchestratorRow group={props.group} />}
+    </>
+  );
+}
+
+function SyncedFolderHeader(props: ReactComponentProps<typeof BaseFolderHeader>) {
   const { group } = props;
   const navigate = useNavigate();
   const { view } = useSetupSync(group.environmentId, group.id);

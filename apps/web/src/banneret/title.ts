@@ -27,10 +27,10 @@ export function title(router: AppRouter) {
   let isDraft = readDraft();
   return {
     read: () => (isDraft ? m(msg("New thread")) : null),
-    update: () => {
+    update: (onChange: () => void) => {
       const wasDraft = isDraft;
       isDraft = readDraft();
-      return wasDraft !== isDraft;
+      if (wasDraft !== isDraft) onChange();
     },
   };
 }

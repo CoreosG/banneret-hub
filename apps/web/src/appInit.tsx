@@ -207,12 +207,11 @@ function startDocumentTitle(router: AppRouter): void {
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
     const nextOnGuestPage = readOnGuestPage();
-    const draftChanged = draft.update();
+    draft.update(write);
     if (
       nextOnGuestPage === onGuestPage &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
-      if (draftChanged) write();
       return;
     }
     openThreadRef = next;
