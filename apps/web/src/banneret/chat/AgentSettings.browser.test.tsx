@@ -344,7 +344,9 @@ forEachViewport("agent settings with preference-only editing", async (at) => {
 
 it("shows the daily cap where the usage threshold was, with today's count, and saves or clears it", async () => {
   caps.saved = [];
-  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async () => ({ items: [], nextCursor: null }));
+  using _rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async () => ({ items: [], nextCursor: null }));
   const env = EnvironmentId.make("desk");
   const enterprise = {
     environmentId: env,
@@ -369,8 +371,7 @@ it("shows the daily cap where the usage threshold was, with today's count, and s
   expect(screen.getByText(/only below usage/i).elements()).toHaveLength(0);
   const cap = screen.getByRole("spinbutton", { name: /Auto-accept at most/ });
   await expect.element(cap).toHaveValue(5);
-  await expect.element(screen.getByText(/Today 2 accepted by a rule/)).toBeVisible();
-  await expect.element(screen.getByText(/counted on Desk, the machine that decides/)).toBeVisible();
+  await expect.element(screen.getByText(/Today, counted on Desk: 2/)).toBeVisible();
   // With the cap set and the relay still deciding, the owner is told the limits are not active yet.
   await expect.element(screen.getByText(/Limits not active yet/)).toBeVisible();
   await cap.fill("3");
@@ -382,7 +383,9 @@ it("shows the daily cap where the usage threshold was, with today's count, and s
 });
 
 it("shows no 'not active yet' line once the relay lets this machine decide, nor when no limit is set", async () => {
-  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async () => ({ items: [], nextCursor: null }));
+  using _rpc = vi
+    .spyOn(chatRpc, "run")
+    .mockImplementation(async () => ({ items: [], nextCursor: null }));
   const env = EnvironmentId.make("desk");
   const enterprise = {
     environmentId: env,
@@ -403,6 +406,6 @@ it("shows no 'not active yet' line once the relay lets this machine decide, nor 
       save={() => {}}
     />,
   );
-  await expect.element(screen.getByText(/Today 2 accepted by a rule/)).toBeVisible();
+  await expect.element(screen.getByText(/Today, counted on Desk: 2/)).toBeVisible();
   expect(screen.getByText(/Limits not active yet/).elements()).toHaveLength(0);
 });

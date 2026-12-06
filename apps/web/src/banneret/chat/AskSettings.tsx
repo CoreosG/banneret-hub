@@ -23,7 +23,8 @@ export function AskSettings({
     budgets.value !== undefined &&
     (budgets.value.dailyCap !== undefined ||
       budgets.value.recipes.some(
-        (r) => r.accounts.length > 0 || r.overrides.some((o) => o.accounts.length > 0 || o.dailyCap),
+        (r) =>
+          r.accounts.length > 0 || r.overrides.some((o) => o.accounts.length > 0 || o.dailyCap),
       ));
   const people = enterprise.feed.team?.value?.people ?? [];
   const configurable = enterprise.feed.chatFlags?.includes("chat_policy");
@@ -79,7 +80,7 @@ export function AskSettings({
         <button>Save limits</button>
       </form>
       {hasBudget && policy.autoDecision !== "owner_machine" && (
-        <p role="status" data-limits-inactive>
+        <p role="status" data-limits-inactive className="max-w-prose">
           Limits not active yet. Your daily cap and account lists apply once this machine decides
           for the relay, which only the machine that holds your main orchestrator does.
         </p>
@@ -113,10 +114,10 @@ export function AskSettings({
           />{" "}
           questions a day
         </label>
-        <small>
-          Your local day, counted on {enterprise.enrolment.label ?? "this machine"}, the machine that
-          decides. Today {budgets.value?.today.overall ?? 0} accepted by a rule. When it is
-          reached, further questions wait for your click.
+        <small className="max-w-prose">
+          Today, counted on {enterprise.enrolment.label ?? "this machine"}:{" "}
+          {budgets.value?.today.overall ?? 0} accepted by a rule. At the cap, questions wait for
+          your click.
         </small>
         <button>Save daily cap</button>
         {capError && <p role="alert">{capError}</p>}
