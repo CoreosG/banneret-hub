@@ -51,8 +51,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
           driver: ProviderDriverKind.make("cursor"),
           enabled: true,
         },
-        [ProviderInstanceId.make("grok")]: {
-          driver: ProviderDriverKind.make("grok"),
+        [ProviderInstanceId.make("opencode")]: {
+          driver: ProviderDriverKind.make("opencode"),
           enabled: true,
         },
       },
@@ -139,7 +139,7 @@ function setup(resources: DisposableStack) {
         CODEX_PROVIDER,
         provider("kiro-work", "kiro", "kiro-model", "Kiro model"),
         provider("cursor-work", "cursor", "cursor-model", "Cursor model"),
-        provider("grok", "grok", "grok-model", "Grok model"),
+        provider("opencode", "opencode", "opencode-model", "OpenCode model"),
       ],
     }),
   );
@@ -227,11 +227,11 @@ it("shows the notice on an unstarted company thread and copies a prompt for the 
   await expect.element(page.getByRole("button", { name: "Kiro model", exact: true })).toBeVisible();
   await expect.element(copy()).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Kiro model", exact: true }).click();
-  await page.getByRole("button", { name: "Grok", exact: true }).click();
-  await page.getByRole("option", { name: /Grok model/ }).click();
-  await expect.element(title("Grok")).toBeVisible();
-  await expect.element(copy("Grok")).toBeVisible();
-  await expect.element(dismiss("Grok")).toBeVisible();
+  await page.getByRole("button", { name: "OpenCode", exact: true }).click();
+  await page.getByRole("option", { name: /OpenCode model/ }).click();
+  await expect.element(title("OpenCode")).toBeVisible();
+  await expect.element(copy("OpenCode")).toBeVisible();
+  await expect.element(dismiss("OpenCode")).toBeVisible();
 });
 
 it("dismisses the notice for the thread when storage writes fail", async () => {
@@ -273,10 +273,12 @@ it("shows the notice for the handoff destination on a started thread", async () 
   await expect.element(title("Kiro")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Kiro model", exact: true }).click();
-  await page.getByRole("button", { name: "Grok", exact: true }).click();
-  await page.getByRole("option", { name: /Grok model/ }).click();
-  await expect.element(page.getByRole("button", { name: "Grok model", exact: true })).toBeVisible();
-  await expect.element(title("Grok")).toBeVisible();
+  await page.getByRole("button", { name: "OpenCode", exact: true }).click();
+  await page.getByRole("option", { name: /OpenCode model/ }).click();
+  await expect
+    .element(page.getByRole("button", { name: "OpenCode model", exact: true }))
+    .toBeVisible();
+  await expect.element(title("OpenCode")).toBeVisible();
 });
 
 it("skips the unsupported provider notice for Cursor", async () => {
