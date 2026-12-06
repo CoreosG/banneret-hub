@@ -438,20 +438,32 @@ Peer links never pass either test: a linked client is never the local CLI, and a
 **Agent decision.** An agent with shell access on this machine runs as the machine's account and can run the CLI
 itself; the boundary is that agents get no MCP tool for it.
 
-**Grants for linked threads.** `thread cross-workspace grant --from <environmentId> <thread>` grants a thread on a
-linked environment, keyed by that environment and thread on the target machine; `revoke --from` takes it back and
-`list` shows local and linked grants. The linked thread is the one its machine names on each call
-(`T3-Sender-Thread`). Settings → Environments → Cross-workspace access lists the linked grants with Revoke; the
-list and revoke calls need access read and write, revoke also needs a person's session at a device (a session the
-CLI issued is refused), and nothing in the app or MCP grants. The approved rule, enforced from the next release: a linked peer at any access may read, send to or
-wait on a thread its own link did not start only when this machine holds a grant for the calling thread; otherwise
-it gets the same not-found result as discovery. **This release does not enforce it.** Every direct-ID call a Full
-access peer makes outside its own link's threads logs `Would deny cross-workspace access` (caller environment and
-thread, target thread and workspace, operation) or, with a grant, `Granted cross-workspace access`. A peer below
-Full access already reaches only its own link's threads. **Agent decision.** "Outside the caller's workspace" for a
-linked peer means a thread its own link did not start, the same line discovery draws; a linked grant does not yet
-widen discovery. A grant matches the environment and thread the peer names in its header; the link's session does
-not record the linking environment's id yet, so enforcement needs that binding first.
+**Grants for linked threads.** A linked thread's grant names the link session on this machine that a person here
+approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link
+only). `thread cross-workspace grant --from <environmentId> <thread>` finds the one live link that said it comes
+from that environment and stores its link id; when several did, it refuses and asks for `--link <id>`, which names a
+link directly (also the way to grant a link paired before links recorded their environment). `revoke` takes the
+same flags, and `list` shows each grant's thread, link id, link name and environment, then the live links.
+Settings → Environments → Cross-workspace access shows the same with Revoke; the list and revoke calls need access
+read and write, revoke also needs a person's session at a device (a session the CLI issued is refused), and nothing
+in the app or MCP grants. Grants made before grants named links do not carry over; grant again with the commands
+above. A new link session (linking again) needs a new grant.
+
+The approved rule, enforced: a linked peer at any access may read, send to, wait on, interrupt or command a thread
+its own link did not start only when this machine holds a grant for its link and calling thread; otherwise it gets
+the same not-found result as discovery, and a grant that cannot be read grants nothing. Each such call logs
+`Granted cross-workspace access` or `Denied cross-workspace access` (link, caller environment and thread, target
+thread and workspace, operation), including a below-Full link's by-ID denials. A peer below Full access reaches only
+its own link's threads, and a grant does not widen that. A context transfer shows only when the caller reaches both
+of its threads. A tool that changes a named thread the caller cannot reach (a workflow stop, a settle, a force stop
+and the rest) ends with thread_not_found before it touches the thread, as a thread that does not exist does. **Agent decision.** "Outside the caller's workspace" for a linked peer means a thread its own link
+did not start, the same line discovery draws; a linked grant does not widen discovery.
+
+**Link environment label.** The linking side names its environment in the redirect URI it registers when it links;
+the client id signs that URI, and the token exchange records it against the new session, or fails the pairing if it
+cannot. It is a label for finding a link, never authority: two links can name the same environment, and only the
+granted link's calls match.
+[apps/server/src/banneret/peerLinkEnvironment.ts]
 [apps/server/src/banneret/crossWorkspacePeers.ts]
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
