@@ -1,7 +1,12 @@
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
-import { clearScratchOwner, moveScratchOwner, readScratchWorkspaceId } from "./ScratchOwnership.ts";
+import {
+  clearScratchOwner,
+  moveScratchOwner,
+  readScratchOwners,
+  readScratchWorkspaceId,
+} from "./ScratchOwnership.ts";
 import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
@@ -336,8 +341,20 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
   let projectId = thread.projectId;
   if (target.kind === "scratch") {
-    projectId = yield* joinHomeScratch(thread);
+    // The owner comes first: the home holds every workspace's No project threads, and a thread there
+    // without its owner would show in Personal. A thread that is No project already (an earlier root)
+    // is discoverable from the destination once the owner is set, so a failed join gives it back.
+    const owners = yield* readScratchOwners;
+    const previous = Object.hasOwn(owners, thread.id) ? owners[thread.id] : undefined;
     yield* moveScratchOwner(thread.id, target.workspaceId);
+    projectId = yield* joinHomeScratch(thread).pipe(
+      Effect.onError(() =>
+        (previous === undefined
+          ? clearScratchOwner(thread.id)
+          : moveScratchOwner(thread.id, previous)
+        ).pipe(Effect.ignore),
+      ),
+    );
   }
   yield* dropThreadRoles(
     thread.id,

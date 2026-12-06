@@ -116,6 +116,8 @@ function world(options: Options = {}) {
     failReadback: false,
     promoted: false,
     moved: false,
+    /** Runs right after a thread's project changes to the one it joins. */
+    afterAdopt: Effect.void,
   };
   const projects = [
     shellOf(company, "/company/app"),
@@ -253,6 +255,7 @@ function world(options: Options = {}) {
               projectId: command["projectId"] as ProjectId,
               worktreePath: (command["folder"] as string | undefined) ?? null,
             });
+            yield* control.afterAdopt;
           } else if (command.type === "thread.fork") {
             const source = threads.get(command["sourceThreadId"] as string);
             const target = {
@@ -1030,6 +1033,45 @@ it.effect(
   },
 );
 
+it.effect(
+  "a company No project thread is never in Personal, not even while it joins the shared home",
+  () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        const check = yield* makeWorkspaceThreadListFilter;
+        const projects = yield* ProjectService;
+        const seenFrom = (caller: string, threadId: string) =>
+          check(projects, LOCAL, w.threads.get(caller), [w.threads.get(threadId)!]).pipe(
+            Effect.map((found) => found.length === 1),
+          );
+        // A Personal thread and a Studio thread share the one home; each is visible only to its own.
+        w.patch("in-other", { projectId: ProjectId.make("studio-app") });
+        w.projects.push(shellOf(ProjectId.make("studio-app"), "/studio/app"));
+        let seenInPersonalAfterJoin = true;
+        w.control.afterAdopt = Effect.gen(function* () {
+          seenInPersonalAfterJoin = yield* seenFrom("in-personal", "in-company");
+        }).pipe(Effect.orDie);
+        yield* move(destination("in-company"), moveSession);
+        expect(seenInPersonalAfterJoin).toBe(false);
+        w.control.afterAdopt = Effect.void;
+        yield* move(destination("in-personal", "personal"), moveSession);
+        expect(w.threads.get("in-company")?.projectId).toBe(scratch);
+        expect(w.threads.get("in-personal")?.projectId).toBe(scratch);
+        expect(yield* readScratchOwners).toMatchObject({ "in-company": "studio" });
+        expect(yield* seenFrom("in-personal", "in-company")).toBe(false);
+        expect(yield* seenFrom("in-company", "in-personal")).toBe(false);
+        expect(yield* seenFrom("in-company", "in-company")).toBe(true);
+        expect(yield* seenFrom("in-personal", "in-personal")).toBe(true);
+        expect(yield* seenFrom("in-other", "in-company")).toBe(true);
+        expect(w.control.homes).toBe(0);
+        expect(w.projects).toHaveLength(5);
+      }),
+    );
+  },
+);
+
 it.effect("retags No project on the same machine and updates workspace visibility", () => {
   const w = world();
   return w.run(
@@ -1121,6 +1163,40 @@ const earlierWorld = (sample: (typeof earlierRoots)[number]) => {
   };
   return { w, landed };
 };
+
+it.effect(
+  "a failed join of the home gives a No project thread of an earlier root its owner back",
+  () => {
+    const w = world({ failAdopt: true });
+    w.projects.push({ ...shellOf(legacy, "/old/scratch"), legacyScratch: true as const });
+    for (const name of ["old-unowned", "old-company"])
+      w.threads.set(name, {
+        ...liveThreadShell(id(name)),
+        projectId: legacy,
+        worktreePath: `/old/scratch/2026-11-25-${name}`,
+        status: "idle",
+      });
+    w.projects.push(shellOf(ProjectId.make("studio-app"), "/studio/app"));
+    w.patch("in-other", { projectId: ProjectId.make("studio-app") });
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        yield* recordScratchOwner(id("old-company"), companyWorkspaceId);
+        const check = yield* makeWorkspaceThreadListFilter;
+        const projects = yield* ProjectService;
+        const inStudio = (name: string) =>
+          check(projects, LOCAL, w.threads.get("in-other"), [w.threads.get(name)!]);
+        for (const name of ["old-unowned", "old-company"]) {
+          const error = yield* move(destination(name), moveSession).pipe(Effect.flip);
+          expect(error.message).toContain("Could not move the thread.");
+          expect(w.threads.get(name)?.projectId).toBe(legacy);
+          expect(yield* inStudio(name)).toEqual([]);
+        }
+        expect(yield* readScratchOwners).toEqual({ "old-company": companyWorkspaceId });
+      }),
+    );
+  },
+);
 
 it.effect.each(earlierRoots)(
   "a No project thread in $name moves to another workspace's No project",
