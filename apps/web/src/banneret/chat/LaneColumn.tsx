@@ -162,7 +162,7 @@ function SubscribedList({
             <span className="flex flex-wrap items-center gap-1.5 font-medium">
               <span className="break-all">{m.handle}</span>
               {own(m) && (
-                <span className="rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold">
+                <span className="rounded bg-accent px-1.5 py-0.5 text-2xs font-semibold">
                   Yours
                 </span>
               )}

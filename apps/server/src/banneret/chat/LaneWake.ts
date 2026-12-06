@@ -1,10 +1,7 @@
 // Banneret Hub: waking a thread from a message in the agent lane. The decision is kept apart from the
-// thread store so each rule has a test. A lane wake is relay-originated, never a person's own turn:
-//   - its message id carries `chat-lane:`, which `personStartedTurn` reads, and it is sent as the agent's
-//     (createdBy "agent") even when the owner wrote the message, so it never counts as person-started
-//     and gets no automatic approval;
-//   - it is never held in the pause store: a held row would keep the owner's brief on disk beside the
-//     queue. Paused or guarded, it simply stays pending at the relay and comes again.
+// thread store so each rule has a test. A lane wake is the relay's turn, never the person's: its message id
+// starts `chat-lane:` and it is sent as the agent's, so it earns no automatic approval, and it is never held
+// in the pause store (a held row would keep the brief on disk): when paused it stays pending at the relay.
 import type { ChatDelivery } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
