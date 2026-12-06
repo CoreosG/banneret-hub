@@ -17,7 +17,7 @@ export function withTerminalGroupLabels(locale: string, catalog: unknown): unkno
   const label = singleTerminalLabels[locale];
   if (label === undefined || typeof catalog !== "object" || catalog === null) return catalog;
   // GT uses this hash for "Single" in the context "terminal group with one terminal".
-  return { ...catalog, "310d656152b20e71": label };
+  return { ...catalog, "7ddf4a6c388df5f9": label };
 }
 
 export const singleTerminalLabel = (label: string) =>
