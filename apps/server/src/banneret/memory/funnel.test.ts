@@ -138,6 +138,41 @@ it("counts the same rule from two subagents once, naming both in its chain", () 
   });
 });
 
+it("a memory model's verdict replaces the word-overlap check where it answered", () => {
+  const w = world();
+  const raise = (key: string, text: string, verdicts?: ReadonlyMap<string, boolean>) =>
+    w.shared((s) =>
+      s.raiseCandidate({
+        holder,
+        proposal: body(key, text),
+        chain: [chat],
+        projectId: "app",
+        verdicts,
+      }),
+    );
+  raise("lint-a", "Always run the linter before pushing.");
+  // Different words, same instruction: the model says so, and it is one item seen twice.
+  expect(
+    raise(
+      "lint-b",
+      "Lint your changes ahead of any push.",
+      new Map([["Always run the linter before pushing.", true]]),
+    ),
+  ).toMatchObject({ key: "lint-a", seen: 2 });
+  // Same words, but the model says they are not the same rule: two items.
+  expect(
+    raise(
+      "lint-c",
+      "Always run the linter before pushing.",
+      new Map([["Always run the linter before pushing.", false]]),
+    ),
+  ).toMatchObject({ key: "lint-c", seen: 1 });
+  expect(w.shared((s) => s.heldCandidates(holder))).toHaveLength(2);
+  expect(w.shared((s) => s.comparableTexts(holder))).toContain(
+    "Always run the linter before pushing.",
+  );
+});
+
 it.effect("an orchestrator drops with a reason, merges, rewrites, and cannot confirm", () =>
   Effect.gen(function* () {
     const w = world();

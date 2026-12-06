@@ -19,3 +19,4 @@ export * from "./banneretPersonasHub.ts";
 export * from "./banneretPersonDevices.ts";
 export * from "./banneretOrchestratorWatch.ts";
 export * from "./banneretProjectOrchestrator.ts";
+export * from "./banneretMemoryChip.ts";
