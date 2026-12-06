@@ -90,11 +90,11 @@ export async function recipeRuns(
   return reply.value;
 }
 
-/** The owner decides on a kept result: post it, or discard it. */
+/** The owner decides: post or discard a kept result, or Run or Skip a run that waits for the OK. */
 export async function decideKept(
   { environmentId, relayOrigin }: RelayTarget,
   deliveryId: string,
-  decision: "post" | "discard",
+  decision: "post" | "discard" | "run" | "skip",
 ) {
   const reply = await runAtomCommand(appAtomRegistry, decideCommand, {
     environmentId,

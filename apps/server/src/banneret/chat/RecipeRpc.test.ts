@@ -48,6 +48,8 @@ const input: BanneretRecipeSaveInput = {
   instructions: "Summarize export failures.",
   maxConcurrent: 2,
   startWindowMinutes: 15,
+  maxPerHour: 6,
+  okBeforeRun: true,
   output: { posting: "now", checkPresets: ["changes_code"], checkText: "" },
 };
 const reset = () => {
@@ -66,6 +68,8 @@ it.effect("only a person saves, lists, deletes or decides on recipes", () =>
       asAgent[m.remove]({ relayOrigin: origin, id: "r_1" }),
       asAgent[m.runs]({ relayOrigin: origin }),
       asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "post" }),
+      asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "run" }),
+      asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "skip" }),
     ];
     for (const attempt of denied) expect((yield* Effect.flip(attempt)).code).toBe("not_person");
     expect(calls).toEqual([]);
@@ -79,7 +83,13 @@ it.effect("saves a recipe on this machine and tells the relay only its handle", 
     const person = yield* recipeRpcHandlers(Effect.succeed(true), access());
     const m = BANNERET_RECIPE_WS_METHODS;
     const saved = yield* person[m.save](input);
-    expect(saved).toMatchObject({ name: "export-bot", projectId: "project-1", maxConcurrent: 2 });
+    expect(saved).toMatchObject({
+      name: "export-bot",
+      projectId: "project-1",
+      maxConcurrent: 2,
+      maxPerHour: 6,
+      okBeforeRun: true,
+    });
     expect(saved.handleId).toBe(recipeHandleId(saved.id));
     // What the relay hears: a recipe handle with a name and this machine. Nothing else.
     expect(calls).toEqual([
@@ -92,6 +102,10 @@ it.effect("saves a recipe on this machine and tells the relay only its handle", 
     expect(JSON.stringify(calls)).not.toContain("Summarize");
     expect(JSON.stringify(calls)).not.toContain("project-1");
     expect(yield* person[m.list]({ relayOrigin: origin })).toEqual([saved]);
+    // Turning the OK off is a person's save like any other: it is stored as the person set it.
+    const off = yield* person[m.save]({ ...input, id: saved.id, okBeforeRun: false });
+    expect(off.okBeforeRun).toBe(false);
+    yield* person[m.save]({ ...input, id: saved.id });
     // Editing keeps the handle and changes the saved recipe for later runs.
     const edited = yield* person[m.save]({ ...input, id: saved.id, instructions: "Be brief." });
     expect(edited.handleId).toBe(saved.handleId);
@@ -159,6 +173,10 @@ it.effect("deleting a recipe retires its handle; its runs in progress stay", () 
         ask: null,
         state: "running",
         created: 1,
+        expires: 2,
+        window_ms: 900_000,
+        invoker: null,
+        invocation: null,
         project: "project-1",
         posting: "now",
       },

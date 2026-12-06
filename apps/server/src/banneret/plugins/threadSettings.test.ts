@@ -472,6 +472,8 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       // person's: the message id says the relay started it.
       expect(yield* started("laneOwner")).toBe(false);
       expect(yield* started("laneAsAgent")).toBe(false);
+      // A recipe's run is never the person's own turn, whoever the first message says wrote it.
+      expect(yield* started("recipe-run-0123")).toBe(false);
       // A message from a linked environment.
       expect(yield* started("linkedMessage")).toBe(false);
       // A local agent thread that is itself answering another person.
@@ -499,6 +501,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       laneAsAgent: {
         turn: { createdBy: "agent", creationSource: "server", messageId: "chat-lane:o:h:d2" },
       },
+      "recipe-run-0123": { turn: { createdBy: "user", creationSource: "server" } },
       linkedMessage: { turn: { createdBy: "agent", linkedSender: true } },
       relayed: { turn: { createdBy: "agent", senderThreadId: "answering" } },
       answering: { turn: { createdBy: "agent", messageId: "agent-ask:a2:d2" } },

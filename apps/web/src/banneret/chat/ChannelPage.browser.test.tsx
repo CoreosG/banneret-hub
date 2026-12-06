@@ -1461,6 +1461,8 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
       instructions,
       maxConcurrent: 1,
       startWindowMinutes: 15,
+      maxPerHour: 6,
+      okBeforeRun: true,
       output: { posting: "keep", checkPresets: ["changes_code"], checkText: "" },
     }),
   ]);
@@ -1480,6 +1482,28 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
   await proof("agent-lane-recipe-kept");
   await row.getByRole("button", { name: "Post" }).click();
   await vi.waitFor(() => expect(recipeStore.decisions).toEqual([["d_kept", "post"]]));
+});
+
+it("asks before each run unless a person turns it off, and keeps the hourly cap", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  // On by default.
+  await expect.element(dialog.getByRole("checkbox", { name: "OK before each run" })).toBeChecked();
+  await dialog.getByRole("textbox", { name: "Recipe name" }).fill("quiet-bot");
+  await dialog.getByRole("textbox", { name: "Instructions" }).fill("Read only.");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Reads quietly.");
+  await dialog.getByRole("spinbutton", { name: "Most runs in an hour" }).fill("3");
+  await dialog.getByRole("checkbox", { name: "OK before each run" }).click();
+  await dialog.getByRole("button", { name: "Save and subscribe" }).click();
+  await vi.waitFor(() =>
+    expect(recipeStore.saves.at(-1)).toMatchObject({
+      name: "quiet-bot",
+      maxPerHour: 3,
+      okBeforeRun: false,
+    }),
+  );
 });
 
 it("offers no recipe when the relay does not offer them", async () => {

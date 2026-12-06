@@ -376,7 +376,7 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    { forThread: resolve, workspaceRelay } = yield* makeThreadRelayResolvers,
+    { forThread: resolve, workspaceRelay, projectRelay } = yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
   const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
@@ -403,7 +403,7 @@ export const makeDeliveries = Effect.gen(function* () {
   const agentLane = (relayOrigin: string) => Effect.suspend(() => laneOffered(relayOrigin));
   let recipesFlag: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
   const recipesOffered = (relayOrigin: string) => Effect.suspend(() => recipesFlag(relayOrigin));
-  const recipeRuns = yield* makeRecipeRuns;
+  const recipeRuns = yield* makeRecipeRuns(projectRelay);
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -840,7 +840,9 @@ export const makeDeliveries = Effect.gen(function* () {
               relay,
               row,
               (reason) => call("POST", path + "/refuse", { ...body, reason }).pipe(Effect.asVoid),
-              call("POST", path + "/claim", body).pipe(Effect.flatMap((r) => decodeDelivery(r.body))),
+              call("POST", path + "/claim", body).pipe(
+                Effect.flatMap((r) => decodeDelivery(r.body)),
+              ),
             ),
             Effect.succeed("wait" as const),
             relay,

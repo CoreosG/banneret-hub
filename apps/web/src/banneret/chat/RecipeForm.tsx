@@ -5,7 +5,9 @@ import {
   RECIPE_CHECK_PRESETS,
   RECIPE_CHECK_TEXT_MAX,
   RECIPE_INSTRUCTIONS_MAX,
+  RECIPE_DEFAULT_PER_HOUR,
   RECIPE_MAX_CONCURRENT,
+  RECIPE_MAX_PER_HOUR,
   RECIPE_START_WINDOW_MINUTES,
   type BanneretRecipe,
 } from "@t3tools/contracts";
@@ -69,6 +71,9 @@ export function RecipeForm({
   const [windowMinutes, setWindowMinutes] = useState(
     start?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES,
   );
+  const [perHour, setPerHour] = useState(start?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
+  // On unless a person turned it off for this recipe.
+  const [okBeforeRun, setOkBeforeRun] = useState(start?.okBeforeRun ?? true);
   const [posting, setPosting] = useState<"now" | "keep">(start?.output.posting ?? "now");
   const [presets, setPresets] = useState<readonly string[]>(start?.output.checkPresets ?? []);
   const [checkText, setCheckText] = useState(start?.output.checkText ?? "");
@@ -84,6 +89,8 @@ export function RecipeForm({
     setInstructions(next?.instructions ?? "");
     setMaxConcurrent(next?.maxConcurrent ?? 1);
     setWindowMinutes(next?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES);
+    setPerHour(next?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
+    setOkBeforeRun(next?.okBeforeRun ?? true);
     setPosting(next?.output.posting ?? "now");
     setPresets(next?.output.checkPresets ?? []);
     setCheckText(next?.output.checkText ?? "");
@@ -109,6 +116,8 @@ export function RecipeForm({
         instructions: instructions.trim(),
         maxConcurrent,
         startWindowMinutes: windowMinutes,
+        maxPerHour: perHour,
+        okBeforeRun,
         output: {
           posting,
           checkPresets: presets as BanneretRecipe["output"]["checkPresets"],
@@ -293,6 +302,34 @@ export function RecipeForm({
                     className={"h-8 w-20 " + field}
                   />
                   minutes, else it is refused
+                </label>
+                <label className="flex items-center gap-2">
+                  Most runs in an hour
+                  <input
+                    type="number"
+                    aria-label="Most runs in an hour"
+                    min={1}
+                    max={RECIPE_MAX_PER_HOUR}
+                    value={perHour}
+                    onChange={(e) =>
+                      setPerHour(
+                        Math.max(1, Math.min(RECIPE_MAX_PER_HOUR, Number(e.target.value) || 1)),
+                      )
+                    }
+                    className={"h-8 w-20 " + field}
+                  />
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    aria-label="OK before each run"
+                    checked={okBeforeRun}
+                    onChange={(e) => setOkBeforeRun(e.target.checked)}
+                  />
+                  OK before each run
+                  <span className="text-xs text-muted-foreground">
+                    (each waits for you in Needs you)
+                  </span>
                 </label>
               </fieldset>
               <fieldset className="grid gap-2 text-sm" disabled={busy}>

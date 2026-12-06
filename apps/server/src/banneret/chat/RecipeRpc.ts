@@ -20,7 +20,7 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
-import { makeRecipeRunStore, settleKept, toRecipeRun } from "./RecipeRuns.ts";
+import { makeRecipeRunStore, settleKept, settleOk, toRecipeRun } from "./RecipeRuns.ts";
 import {
   encodePresets,
   makeRecipes,
@@ -49,13 +49,13 @@ export const makeRecipeAccess = Effect.gen(function* () {
   const feed = yield* BanneretRelayFeed;
   return {
     offered: feed.recipes,
-    projectInWorkspace: Effect.fn("BanneretRecipes.projectInWorkspace")(function* (
-      relayOrigin: string,
-      projectId: string,
-    ) {
-      if (Option.isNone(resolvers)) return false;
-      return (yield* resolvers.value.projectRelay(ProjectId.make(projectId))) === relayOrigin;
-    }, Effect.orElseSucceed(() => false)),
+    projectInWorkspace: Effect.fn("BanneretRecipes.projectInWorkspace")(
+      function* (relayOrigin: string, projectId: string) {
+        if (Option.isNone(resolvers)) return false;
+        return (yield* resolvers.value.projectRelay(ProjectId.make(projectId))) === relayOrigin;
+      },
+      Effect.orElseSucceed(() => false),
+    ),
   } satisfies RecipeAccess;
 });
 
@@ -98,7 +98,8 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
       const relay = yield* relayFor(input.relayOrigin);
       const existing =
         input.id === undefined ? undefined : yield* recipes.get(input.relayOrigin, input.id);
-      if (input.id !== undefined && !existing) return yield* fail("not_found", "That recipe is gone.");
+      if (input.id !== undefined && !existing)
+        return yield* fail("not_found", "That recipe is gone.");
       if (!(yield* access.projectInWorkspace(input.relayOrigin, input.projectId)))
         return yield* fail("invalid", "Choose a project of this workspace on this machine.");
       const scanner = yield* relay.secretScanner.pipe(
@@ -109,7 +110,10 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         scanner.has({ text: input.output.checkText }) ||
         scanner.has({ text: input.name })
       )
-        return yield* fail("secret", "This recipe looks like it contains a secret. It was not saved.");
+        return yield* fail(
+          "secret",
+          "This recipe looks like it contains a secret. It was not saved.",
+        );
       const id = existing?.id ?? "r_" + NodeCrypto.randomBytes(12).toString("hex");
       const handle = recipeHandleId(id);
       const status = yield* relay.status;
@@ -140,6 +144,8 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         instructions: input.instructions,
         max_concurrent: input.maxConcurrent,
         start_window_minutes: input.startWindowMinutes,
+        max_per_hour: input.maxPerHour,
+        ok_before_run: input.okBeforeRun ? 1 : 0,
         posting: input.output.posting,
         check_presets: encodePresets(input.output.checkPresets),
         check_text: input.output.checkText,
@@ -175,10 +181,12 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
     ) {
       yield* person;
       const relay = yield* relayFor(input.relayOrigin);
-      const done = yield* settleKept(runs, relay, input.deliveryId, input.decision).pipe(
-        Effect.mapError((e) => fail("relay_failed", e.message)),
-      );
-      if (!done) return yield* fail("not_found", "That result is no longer waiting.");
+      const answer =
+        input.decision === "run" || input.decision === "skip"
+          ? settleOk(runs, relay, input.deliveryId, input.decision)
+          : settleKept(runs, relay, input.deliveryId, input.decision);
+      const done = yield* answer.pipe(Effect.mapError((e) => fail("relay_failed", e.message)));
+      if (!done) return yield* fail("not_found", "That is no longer waiting for you.");
     }),
   };
 });

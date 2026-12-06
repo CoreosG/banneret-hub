@@ -10,7 +10,11 @@ import { decideKept, recipeRuns } from "./recipes";
 
 const STATE_TEXT: Record<BanneretRecipeRun["state"], string> = {
   queued: "Waiting to start",
+  awaiting_ok: "Waiting for your OK in Needs you",
   running: "Running",
+  stopping: "Stopping",
+  posting: "Posting",
+  skipped: "Skipped",
   kept: "Kept for you",
   posted: "Posted",
   discarded: "Discarded",

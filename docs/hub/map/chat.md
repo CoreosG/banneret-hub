@@ -246,28 +246,41 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
 - **Recipes.** With the relay's `recipes` flag (and the lane), **Add a recipe** makes a recipe and subscribes it to the
   lane in one form: a name (its handle is `<owner>/<name>`), a project of this workspace on this machine, the
   instructions (its brief, which only its runs see), a public description for this channel, limits (most runs at
-  once, a start window of 15 minutes by default) and output rules (**Post right away** or **Keep for my approval**,
+  once, a start window of 15 minutes by default, most runs in an hour, and **OK before each run**, on by default) and output rules (**Post right away** or **Keep for my approval**,
   and conditions to **check with me first**). A recipe is saved on this machine only; the relay learns its handle (kind
   `recipe`, a name, this machine) and the description of the subscription. Only a person saves, changes, deletes or
   decides, verified on the server (`isVerifiedPersonSession`). Editing changes future runs only; deleting retires the
   handle and runs in progress finish. [apps/server/src/banneret/chat/RecipeRpc.ts]
   [apps/web/src/banneret/chat/RecipeForm.tsx]
 - **A recipe run.** A mention (or an ask) in the lane for a recipe handle starts one run: a new chat in the recipe's
-  project, on its model (the project's pick when none is set), approval-required, sent as the relay's turn (a
-  `chat-lane:` message id, as the agent's, so it is never the person's and nothing on it is approved automatically)
-  with the recipe's instructions as the brief and the lane's words as quoted data. The run returns its result as data
-  and the Hub posts it once, in the invocation's reply thread, as the recipe's handle (an ask is answered when it is
-  still open). State per delivery, kept on this machine: queued, running, then posted, failed or expired; a kept
-  result waits as kept, then posted or discarded. The relay delivery is consumed only once the run is saved as
-  running, so a restart resumes from the saved row. The start window is measured from the invocation: a delivery
-  older than the window, or one that could not start inside it (all slots busy, paused, the usage guard stopping the
-  model), is refused and the relay writes `not_delivered`. A run that has not ended after 30 minutes is stopped and
-  fails; one that ends with no result posts a line saying so and its ask ends unanswered. The recipe's row in the lane
-  shows its runs to its owner; a kept result shows **Post** and **Discard**, and never posts by itself.
-  [apps/server/src/banneret/chat/RecipeRuns.ts] [apps/web/src/banneret/chat/RecipeRunsList.tsx]
-- **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **OK before each
-  run**, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
-  a kept result in Needs you, the usage guard's Switch for a recipe, the auto-accept budgets of part K (they need the
+  project, on its model (the project's pick when none is set), `approval-required`, sent as the relay's turn (a
+  `chat-lane:` message id, as the agent's) with the recipe's instructions as the brief and the lane's words as quoted
+  data. In a recipe's chat (a thread id starting `recipe-run-`) every tool call except a read waits for the owner's
+  approval: `banneret_agent_answer`, `banneret_agent_ask` and the other Banneret write tools included, no call runs
+  by an automatic rule, and `personStartedTurn` is false whatever the message id says. The run returns its result as
+  data and the Hub posts it once, in the invocation's reply thread, as the recipe's handle (an ask is answered while
+  it is open). [apps/server/src/banneret/chat/RecipeRuns.ts] [apps/server/src/banneret/plugins/approvals.ts]
+- **OK before each run.** Unless a person turned it off for the recipe, an eligible delivery is claimed and kept as
+  **Run <recipe>?** in Needs you, quoting the invocation as what someone wrote, with **Run** and **Skip**. Both are
+  person-only and one conditional update each. Nothing starts until Run; Skip refuses the delivery. The start window
+  runs while it waits, and when the delivery or the window ends the run expires and its place is free.
+  [apps/web/src/banneret/RecipeRunNeeds.tsx]
+- **Run states** (per delivery, on this machine; each move is one conditional update, so only one caller wins):
+  queued or awaiting_ok, then running, then posting and posted; a kept result is `kept`, then posting or discarded; a
+  run over 30 minutes is `stopping` (the interrupt is retried) and fails only once it has really stopped; a run that
+  ends with no result, or whose project left the company's workspace, fails; one that never started expires or is
+  skipped. A result is recorded as `posting` before the relay is called, so a retry that finds its own answer
+  already landed (the ask closed) counts it as posted and posts nothing twice. The relay delivery is consumed only
+  once the run is saved as running. The project is checked again against the invoking relay's workspace just before
+  the chat is made; a moved project refuses the delivery (`project_moved`).
+- **Limits.** Most runs at once, and most runs in a rolling hour counted on this machine from when each run started
+  (default 6); a run over either waits inside its start window. The start window is measured from the invocation
+  (15 minutes by default): a delivery older than it, or one that could not start inside it (busy, paused, the usage
+  guard stopping the model), is refused and the relay writes `not_delivered`. A run that ends with no result posts a
+  line saying so and its ask ends unanswered. The recipe's row shows its runs to its owner; a kept result shows
+  **Post** and **Discard**.
+- **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
+  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the auto-accept budgets of part K (they need the
   relay's `autoDecision` policy field and `ruleMatch` on asks, which relay v1 does not have), the guided setup chat, an
   orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
   it).

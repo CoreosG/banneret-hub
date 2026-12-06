@@ -14,12 +14,24 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { isLaneWake } from "./LaneWake.ts";
-import { makeRecipeRuns, RECIPE_RUN_MAX_MS, settleKept, type RunRow } from "./RecipeRuns.ts";
+import {
+  makeRecipeRuns,
+  RECIPE_RUN_MAX_MS,
+  settleKept,
+  settleOk,
+  toRecipeRun,
+  type RunRow,
+} from "./RecipeRuns.ts";
 import { makeRecipes, type RecipeRow } from "./Recipes.ts";
 
 const origin = "https://relay.example.test";
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+type Runs = Effect.Success<ReturnType<typeof makeRecipeRuns>>;
+/** The company a project belongs to now: the relay of the lane that invoked, unless a test moves it. */
+const makeRuns = (home: string | null | undefined = origin) =>
+  makeRecipeRuns(() => Effect.succeed(home));
 
 const recipe = (overrides: Partial<RecipeRow> = {}): RecipeRow => ({
   origin,
@@ -32,6 +44,9 @@ const recipe = (overrides: Partial<RecipeRow> = {}): RecipeRow => ({
   instructions: "Summarize export failures.",
   max_concurrent: 1,
   start_window_minutes: 15,
+  max_per_hour: 6,
+  // Most tests start at once; the OK step has its own cases.
+  ok_before_run: 0,
   posting: "now",
   check_presets: JSON.stringify(["changes_code"]),
   check_text: "mentions the billing team",
@@ -74,6 +89,7 @@ interface Fakes {
   sent: Array<Record<string, any>>;
   created: Array<Record<string, any>>;
   interrupted: string[];
+  interruptFails: boolean;
   /** What the run's record says, by run id. */
   runs: Map<string, Record<string, unknown>>;
   receipts: Set<string>;
@@ -82,6 +98,7 @@ const fakes = (): Fakes => ({
   sent: [],
   created: [],
   interrupted: [],
+  interruptFails: false,
   runs: new Map(),
   receipts: new Set(),
 });
@@ -113,10 +130,12 @@ const layers = (f: Fakes) =>
           turnItems: [],
         } as never),
       interruptThread: ({ runId }: any) =>
-        Effect.sync(() => {
-          f.interrupted.push(runId);
-          return { type: "no_active_run" } as never;
-        }),
+        f.interruptFails
+          ? Effect.fail(new Error("the provider did not answer") as never)
+          : Effect.sync(() => {
+              f.interrupted.push(runId);
+              return { type: "no_active_run" } as never;
+            }),
     }),
     Layer.mock(ServerSettingsService)({ getSettings: Effect.succeed({} as never) }),
     Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -150,12 +169,7 @@ const run = <A, E>(
   >,
 ) => body.pipe(Effect.provide(layers(f)));
 
-const invokeWith = (
-  runs: Effect.Success<typeof makeRecipeRuns>,
-  relay: RelayEnrolment,
-  d: ChatDelivery,
-  log: string[] = [],
-) =>
+const invokeWith = (runs: Runs, relay: RelayEnrolment, d: ChatDelivery, log: string[] = []) =>
   runs.invoke(
     relay,
     d,
@@ -175,7 +189,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe());
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         const log: string[] = [];
         const calls: Array<{ method: string; path: string; body: any }> = [];
         expect(yield* invokeWith(runs, relayOf(calls), delivery(), log)).toBe("consume");
@@ -221,7 +235,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe());
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         const relay = relayOf([]);
         expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
         // The delivery came again (the consume was lost): nothing more is created or sent.
@@ -240,7 +254,7 @@ it.effect("waits while all slots are busy, then takes the freed slot", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
+      const runs = yield* makeRuns();
       const relay = relayOf([]);
       expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
       const log: string[] = [];
@@ -269,7 +283,7 @@ it.effect("refuses an invocation older than the start window, and never starts i
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       yield* (yield* makeRecipes).put(recipe({ start_window_minutes: 15 }));
-      const runs = yield* makeRecipeRuns;
+      const runs = yield* makeRuns();
       const log: string[] = [];
       const old = delivery({
         message: { ...delivery().message, createdAt: iso(NOW - 16 * 60_000) },
@@ -297,7 +311,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe());
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         // A run saved as queued whose first turn could not be sent yet.
         yield* runs.store.insert(
           {
@@ -312,6 +326,10 @@ it.effect(
             ask: null,
             state: "queued",
             created: NOW - 60_000,
+            expires: NOW + 3_600_000,
+            window_ms: 15 * 60_000,
+            invoker: "person-a",
+            invocation: "why?",
             project: "project-1",
             posting: "now",
           },
@@ -337,7 +355,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe());
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         const held = yield* Effect.provideService(
           invokeWith(runs, relayOf([]), delivery()),
           UsageGuard,
@@ -365,7 +383,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe());
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         const log: string[] = [];
         const peopleLane = delivery({ message: { ...delivery().message, lane: undefined } });
         expect(yield* invokeWith(runs, relayOf([]), peopleLane, log)).toBe("done");
@@ -383,7 +401,7 @@ const started = (f: Fakes, ask = false) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
     yield* (yield* makeRecipes).put(recipe());
-    const runs = yield* makeRecipeRuns;
+    const runs = yield* makeRuns();
     yield* invokeWith(runs, relayOf([]), delivery({}, ask));
     return runs;
   });
@@ -492,7 +510,7 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
-        const runs = yield* makeRecipeRuns;
+        const runs = yield* makeRuns();
         yield* invokeWith(runs, relayOf([]), delivery({}, true));
         f.runs.set("run-1", {
           id: "run-1",
@@ -535,22 +553,37 @@ it.effect("a run that ends with no result says so, and its ask ends unanswered",
   );
 });
 
-it.effect("stops and fails a run that takes too long", () => {
+it.effect("a run that takes too long is stopped, and fails only once it has really stopped", () => {
   const f = fakes();
   return run(
     f,
     Effect.gen(function* () {
-      const runs = yield* started(f);
+      const runs = yield* started(f, true);
       const calls: Array<{ method: string; path: string; body: any }> = [];
       yield* runs.reconcile(relayOf(calls));
       expect(f.interrupted).toEqual([]);
       yield* TestClock.setTime(NOW + RECIPE_RUN_MAX_MS + 120_000);
+      // The interrupt fails: the run is `stopping`, nothing is said yet, and it is tried again.
+      f.interruptFails = true;
+      yield* runs.reconcile(relayOf(calls));
+      expect(f.interrupted).toEqual([]);
+      expect(calls).toEqual([]);
+      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("stopping");
+      f.interruptFails = false;
       yield* runs.reconcile(relayOf(calls));
       expect(f.interrupted).toEqual(["run-1"]);
+      // Interrupted, but the run is not stopped yet: still not terminal, and its slot is still held.
+      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("stopping");
+      expect(yield* runs.store.active(origin, "r_1")).toBe(1);
+      f.runs.set("run-1", { id: "run-1", status: "interrupted" });
+      yield* runs.reconcile(relayOf(calls));
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "failed",
         reason: "timed_out",
       });
+      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
+      expect(calls[0]!.body).toMatchObject({ none: true, reason: "timed_out" });
+      expect(yield* runs.store.active(origin, "r_1")).toBe(0);
     }),
   );
 });
@@ -589,6 +622,309 @@ it.effect("moves a run only along the table's edges", () => {
       yield* runs.store.move(row, ["running"], "posted", NOW);
       yield* runs.store.move(row, ["running"], "failed", NOW);
       expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+    }),
+  );
+});
+
+const record = () => {
+  const calls: Array<{ method: string; path: string; body: any }> = [];
+  return { calls, relay: relayOf(calls) };
+};
+
+it.effect(
+  "a run waits for its owner's OK, quoting the invocation, and Run or Skip is person-only state",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe({ ok_before_run: 1 }));
+        const runs = yield* makeRuns();
+        const { calls, relay } = record();
+        const log: string[] = [];
+        // Eligible, so it is claimed and kept, but nothing starts and the delivery is not consumed.
+        expect(yield* invokeWith(runs, relay, delivery(), log)).toBe("wait");
+        expect(yield* invokeWith(runs, relay, delivery(), log)).toBe("wait");
+        expect(f.sent).toEqual([]);
+        const row = (yield* runs.store.get(origin, "d1"))!;
+        expect(row).toMatchObject({ state: "awaiting_ok", invoker: "person-a" });
+        expect(toRecipeRun(row)).toMatchObject({
+          state: "awaiting_ok",
+          recipeName: "export-bot",
+          invocation: {
+            from: "person-a",
+            text: expect.stringContaining("why did the export fail?"),
+          },
+        });
+        // The start window still applies while it waits.
+        yield* TestClock.setTime(NOW + 14 * 60_000);
+        expect(yield* invokeWith(runs, relay, delivery(), log)).toBe("wait");
+        // Run: it starts at the next pass, once.
+        yield* TestClock.setTime(NOW);
+        expect(yield* settleOk(runs.store, relay, "d1", "run")).toBe(true);
+        expect(yield* settleOk(runs.store, relay, "d1", "run")).toBe(false);
+        expect(yield* settleOk(runs.store, relay, "d1", "skip")).toBe(false);
+        expect(yield* invokeWith(runs, relay, delivery(), log)).toBe("consume");
+        expect(f.sent).toHaveLength(1);
+        expect(calls).toEqual([]);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "Skip refuses the delivery and ends the run; the window ends a run nobody answered",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe({ ok_before_run: 1 }));
+        const runs = yield* makeRuns();
+        const { calls, relay } = record();
+        yield* invokeWith(runs, relay, delivery());
+        yield* invokeWith(runs, relay, delivery({ id: "d2" }));
+        expect(yield* settleOk(runs.store, relay, "d1", "skip")).toBe(true);
+        expect(calls).toEqual([
+          {
+            method: "POST",
+            path: "deliveries/d1/refuse",
+            body: { asHandle: "h_recipe", reason: "skipped" },
+          },
+        ]);
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("skipped");
+        // A skipped run never starts, even when its delivery comes again.
+        const log: string[] = [];
+        expect(yield* invokeWith(runs, relay, delivery(), log)).toBe("done");
+        expect(log).toEqual(["refuse:skipped"]);
+        expect(f.sent).toEqual([]);
+        // d2 is never answered: reconciliation expires it inside the window's end and frees it.
+        yield* TestClock.setTime(NOW + 16 * 60_000);
+        calls.length = 0;
+        yield* runs.reconcile(relay);
+        expect(yield* runs.store.get(origin, "d2")).toMatchObject({
+          state: "expired",
+          reason: "start_window",
+        });
+        expect(calls).toEqual([
+          {
+            method: "POST",
+            path: "deliveries/d2/refuse",
+            body: { asHandle: "h_recipe", reason: "start_window_passed" },
+          },
+        ]);
+        expect(yield* settleOk(runs.store, relay, "d2", "run")).toBe(false);
+      }),
+    );
+  },
+);
+
+it.effect("Run and Skip clicked together: one wins", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      yield* (yield* makeRecipes).put(recipe({ ok_before_run: 1 }));
+      const runs = yield* makeRuns();
+      const { relay } = record();
+      yield* invokeWith(runs, relay, delivery());
+      const outcomes = yield* Effect.all(
+        [
+          settleOk(runs.store, relay, "d1", "run"),
+          settleOk(runs.store, relay, "d1", "skip"),
+          settleOk(runs.store, relay, "d1", "run"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(outcomes.filter(Boolean)).toHaveLength(1);
+    }),
+  );
+});
+
+it.effect(
+  "a queued run whose delivery expires is expired by reconciliation and frees its place",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe({ start_window_minutes: 60 }));
+        const runs = yield* makeRuns();
+        const { calls, relay } = record();
+        // The usage guard holds the run in the queue.
+        yield* Effect.provideService(invokeWith(runs, relay, delivery()), UsageGuard, {
+          ...UsageGuard.defaultValue(),
+          holds: () => Effect.succeed("stopped"),
+        });
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("queued");
+        // Its delivery (an hour out) ends before the window (an hour from the message): the earlier one wins.
+        yield* TestClock.setTime(NOW + 3_600_000 + 1);
+        yield* runs.reconcile(relay);
+        expect(yield* runs.store.get(origin, "d1")).toMatchObject({
+          state: "expired",
+          reason: "delivery_expired",
+        });
+        expect(calls.map((c) => c.path)).toEqual(["deliveries/d1/refuse"]);
+        expect(yield* runs.store.open(origin)).toEqual([]);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "refuses a run whose project is no longer in the workspace of the relay that invoked it",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const { relay } = record();
+        for (const home of ["https://other.example.test", null, undefined]) {
+          const runs = yield* makeRecipeRuns(() => Effect.succeed(home));
+          const log: string[] = [];
+          const d = delivery({ id: "d-" + String(home) });
+          expect(yield* invokeWith(runs, relay, d, log)).toBe("done");
+          expect(log).toEqual(["claim", "refuse:project_moved"]);
+          expect(yield* runs.store.get(origin, d.id)).toMatchObject({
+            state: "failed",
+            reason: "project_moved",
+          });
+        }
+        // Nothing was created or sent.
+        expect(f.created).toEqual([]);
+        expect(f.sent).toEqual([]);
+        // A read that fails is not a refusal: it waits.
+        const unreadable = yield* makeRecipeRuns(() => Effect.fail("store unavailable"));
+        expect(yield* invokeWith(unreadable, relay, delivery({ id: "d-unread" }))).toBe("wait");
+        expect((yield* unreadable.store.get(origin, "d-unread"))?.state).toBe("queued");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "starts at most the recipe's hourly cap in a rolling hour, counted on this machine",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe({ max_per_hour: 2, max_concurrent: 4 }));
+        const runs = yield* makeRuns();
+        const { relay } = record();
+        const at = (id: string, created: number) =>
+          delivery({
+            id,
+            message: { ...delivery().message, createdAt: iso(created) },
+            expiresAt: iso(NOW + 5 * 3_600_000),
+          });
+        expect(yield* invokeWith(runs, relay, at("d1", NOW - 1000))).toBe("consume");
+        yield* TestClock.setTime(NOW + 20 * 60_000);
+        expect(yield* invokeWith(runs, relay, at("d2", NOW + 20 * 60_000 - 1000))).toBe("consume");
+        yield* TestClock.setTime(NOW + 40 * 60_000);
+        // Two runs started inside the hour: the next waits (its window is still open for it).
+        const third = delivery({
+          id: "d3",
+          message: { ...delivery().message, createdAt: iso(NOW + 39 * 60_000) },
+        });
+        expect(yield* invokeWith(runs, relay, third)).toBe("wait");
+        expect(f.sent).toHaveLength(2);
+        // The first falls out of the rolling hour: one place is free.
+        yield* TestClock.setTime(NOW + 61 * 60_000);
+        const fourth = delivery({
+          id: "d4",
+          message: { ...delivery().message, createdAt: iso(NOW + 60 * 60_000) },
+          expiresAt: iso(NOW + 5 * 3_600_000),
+        });
+        expect(yield* invokeWith(runs, relay, fourth)).toBe("consume");
+        expect(f.sent).toHaveLength(3);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "records the result as being posted before the relay is called, and never posts twice",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        const runs = yield* started(f, true);
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: { value: { result: "A bad row.", keep: false } },
+        });
+        const states: string[] = [];
+        const calls: Array<{ path: string }> = [];
+        // The first answer reaches the relay, but this machine does not learn it (the reply is lost).
+        const lost = {
+          origin,
+          signedChat: (_m: string, path: string) =>
+            runs.store.get(origin, "d1").pipe(
+              Effect.flatMap((row) => {
+                states.push(row?.state ?? "none");
+                calls.push({ path });
+                return Effect.fail({ code: "unreachable", retryable: true, message: "lost" });
+              }),
+            ),
+        } as unknown as RelayEnrolment;
+        yield* runs.reconcile(lost);
+        expect(states).toEqual(["posting"]);
+        expect(yield* runs.store.get(origin, "d1")).toMatchObject({
+          state: "posting",
+          attempts: 1,
+        });
+        // The retry finds the ask closed by its own first answer: that counts as posted, and nothing else is sent.
+        const retry = record();
+        const closedRelay = relayOf(retry.calls, (path) =>
+          path.startsWith("asks/") ? { code: "ask_closed" } : undefined,
+        );
+        yield* runs.reconcile(closedRelay);
+        expect(retry.calls.map((c) => c.path)).toEqual(["asks/a1/answer"]);
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+        yield* runs.reconcile(closedRelay);
+        expect(retry.calls).toHaveLength(1);
+      }),
+    );
+  },
+);
+
+it.effect("Post and Discard on a kept result: only one wins, and Post twice posts once", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      const runs = yield* started(f);
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "Keep me.", keep: true, keepReason: "check" } },
+      });
+      yield* runs.reconcile(relayOf([]));
+      const { calls, relay } = record();
+      const outcomes = yield* Effect.all(
+        [
+          settleKept(runs.store, relay, "d1", "post"),
+          settleKept(runs.store, relay, "d1", "discard"),
+          settleKept(runs.store, relay, "d1", "post"),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(outcomes.filter(Boolean)).toHaveLength(1);
+      const state = (yield* runs.store.get(origin, "d1"))?.state;
+      expect(["posted", "discarded"]).toContain(state);
+      // Exactly the winner's relay call: one post (or one discard), never both.
+      expect(calls.length).toBeLessThanOrEqual(1);
+      expect(calls.some((c) => c.body?.text === "Keep me.")).toBe(state === "posted");
     }),
   );
 });

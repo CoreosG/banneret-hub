@@ -19,6 +19,9 @@ export const RECIPE_CHECK_TEXT_MAX = 400;
 /** A run that waits for a free slot or a reachable machine starts within this, else it is refused. */
 export const RECIPE_START_WINDOW_MINUTES = 15;
 export const RECIPE_MAX_CONCURRENT = 4;
+/** Most runs one recipe may start in a rolling hour. */
+export const RECIPE_MAX_PER_HOUR = 60;
+export const RECIPE_DEFAULT_PER_HOUR = 6;
 
 /** What a person can ask a run to check before it posts: the run judges them. */
 export const RECIPE_CHECK_PRESETS = [
@@ -51,6 +54,10 @@ const RecipeFields = {
   ),
   maxConcurrent: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: RECIPE_MAX_CONCURRENT })),
   startWindowMinutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 })),
+  /** Runs started in a rolling hour, counted on this machine; the next waits inside its start window. */
+  maxPerHour: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: RECIPE_MAX_PER_HOUR })),
+  /** On by default: each run waits for the owner's Run in Needs you. Turning it off is a person's choice. */
+  okBeforeRun: Schema.Boolean,
   output: RecipeOutputRules,
 };
 
@@ -79,21 +86,31 @@ export const BanneretRecipeDeleteInput = Schema.Struct({
 });
 export type BanneretRecipeDeleteInput = typeof BanneretRecipeDeleteInput.Type;
 
-/** queued -> running -> posted | failed | expired; kept -> posted | discarded. */
+/**
+ * queued (or awaiting_ok, until its owner says Run or Skip) -> running -> posting -> posted; running ->
+ * kept -> posting | discarded; running -> stopping -> failed; queued -> failed | expired | skipped.
+ */
 const RECIPE_RUN_STATES = [
   "queued",
+  "awaiting_ok",
   "running",
+  "stopping",
+  "posting",
   "kept",
   "posted",
   "discarded",
   "failed",
   "expired",
+  "skipped",
 ] as const;
 
 export const BanneretRecipeRun = Schema.Struct({
   deliveryId: Schema.String,
   recipeId: Schema.String,
+  recipeName: Schema.String,
   state: Schema.Literals(RECIPE_RUN_STATES),
+  /** Who invoked the recipe and what they wrote, to the owner only: the "Run?" item quotes it. */
+  invocation: Schema.optionalKey(Schema.Struct({ from: Schema.String, text: Schema.String })),
   conversationId: Schema.String,
   /** The run's chat, which only the owner opens. */
   threadId: Schema.optionalKey(Schema.String),
@@ -114,7 +131,8 @@ export type BanneretRecipeRunsInput = typeof BanneretRecipeRunsInput.Type;
 export const BanneretRecipeKeptInput = Schema.Struct({
   relayOrigin: Schema.String,
   deliveryId: Schema.String,
-  decision: Schema.Literals(["post", "discard"]),
+  /** `post` or `discard` a kept result; `run` or `skip` a run that waits for the owner's OK. */
+  decision: Schema.Literals(["post", "discard", "run", "skip"]),
 });
 export type BanneretRecipeKeptInput = typeof BanneretRecipeKeptInput.Type;
 
