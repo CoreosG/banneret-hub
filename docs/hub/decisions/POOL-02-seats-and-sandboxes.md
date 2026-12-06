@@ -36,7 +36,7 @@ record as first approved:
 
 - The boundary "Does not cover sandboxes on personal machines." A sandbox may run on a machine its owner owns.
   It runs under the owner's own OS account. Its sign-in folders are mounted read-only under the rules that seats
-  follow: a source owned by the owner's own account, no symlinks, each opened folder pinned and checked before
+  follow: a source owned by the owner's own account, no symlinks, each opened folder locked in place and checked before
   launch and during recovery. Company limits on such a machine are enforced by a machine its owner controls.
 - The decision point that a sandbox runs under the owner's seat account, or an account mapped in
   `runner.accounts`. A person with no seat may also book, in outside control mode only, under a fresh throwaway
