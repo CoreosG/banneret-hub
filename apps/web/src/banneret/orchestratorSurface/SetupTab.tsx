@@ -1,7 +1,7 @@
-// Banneret Hub: the Orchestrator surface's Setup tab. Mode (Reactive or Proactive), what is scheduled, the
-// checks, quiet hours and limits, notifications, and each account's usage. It reads and saves through the
-// machine's own mode RPC and the usage guard's feed; a section with no server behind it is not drawn.
-// The server refuses a session that is not a person's; the controls only stand aside for one that cannot.
+// Banneret Hub: the Orchestrator surface's Setup tab: mode, schedule, checks, quiet hours, usage, and the
+// machines, access and rules. It reads through the machine's own RPCs and the usage guard's feed; a section
+// with no server behind it is not drawn. The server refuses a session that is not a person's, and the controls
+// only stand aside for one that cannot.
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import type { OrchestratorWatchPatch, ScopedThreadRef } from "@t3tools/contracts";
@@ -17,6 +17,7 @@ import { UsageBar } from "../usageGuard/UsageBar";
 import { shortLabel, stateWord } from "../usageGuard/logic";
 import { useCanChangeUsageGuard, useUsageGuard } from "../usageGuard/store";
 import type { OrchestratorRole } from "./role";
+import { SetupLists } from "./SetupLists";
 import { SurfaceSection } from "./SurfaceSection";
 import {
   CHECKS,
@@ -463,6 +464,13 @@ export function SetupTab(props: {
           </div>
         </SurfaceSection>
       ) : null}
+      <SetupLists
+        threadRef={threadRef}
+        workspaceId={workspaceId}
+        folded={props.folded}
+        toggle={props.toggle}
+        now={now}
+      />
     </div>
   );
 }
