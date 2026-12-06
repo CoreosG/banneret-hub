@@ -1,7 +1,10 @@
 import { BANNERET_RELAY_RPC_AGGREGATES } from "@t3tools/contracts";
 
-import { ORCHESTRATOR_WATCH_RPC_AGGREGATES, setupSyncMethod } from "@t3tools/contracts";
-import { PROJECT_ORCHESTRATOR_RPC_AGGREGATES, setupSyncMethod } from "@t3tools/contracts";
+import {
+  ORCHESTRATOR_WATCH_RPC_AGGREGATES,
+  PROJECT_ORCHESTRATOR_RPC_AGGREGATES,
+  setupSyncMethod,
+} from "@t3tools/contracts";
 
 export const rpcAggregates = {
   "workspaceFiles.move": "workspace",

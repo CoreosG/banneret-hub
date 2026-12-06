@@ -12,7 +12,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -63,13 +62,6 @@ export const heaviness = (facts: ProjectFacts, now: number) => {
     reasons,
   };
 };
-
-/** Where project orchestrators' reports are kept. The open items store plugs in here; until then none is known. */
-export class ProjectReportLog extends Context.Reference<{
-  readonly lastReportAt: (workspace: string, project: ProjectId) => Effect.Effect<number | null>;
-}>("t3/banneret/ProjectReportLog", {
-  defaultValue: () => ({ lastReportAt: () => Effect.succeed(null) }),
-}) {}
 
 const OfferStatus = Schema.Literals(["open", "designated", "not_now", "never"]);
 const StoredOffer = Schema.Struct({

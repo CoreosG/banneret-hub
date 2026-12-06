@@ -201,7 +201,6 @@ const make = Effect.gen(function* () {
       Effect.Services<
         | ReturnType<typeof moveHandler>
         | ReturnType<typeof orchestratorHandler>
-        | ReturnType<typeof projectOrchestratorHandler>
         | ReturnType<typeof checkTask>
         | ReturnType<typeof takeTask>
         | ReturnType<typeof releaseTask>
@@ -211,6 +210,10 @@ const make = Effect.gen(function* () {
   const openItemContext =
     yield* Effect.context<
       Exclude<Effect.Services<ReturnType<typeof openItemHandler>>, SqlClient.SqlClient>
+    >();
+  const projectOfferContext =
+    yield* Effect.context<
+      Exclude<Effect.Services<ReturnType<typeof projectOrchestratorHandler>>, SqlClient.SqlClient>
     >();
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (Option.isSome(turnEnd))
@@ -511,12 +514,21 @@ const make = Effect.gen(function* () {
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
             Effect.provideContext(openItemContext),
           ),
+    ),
     banneret_project_orchestrator: McpToolAccess.actsAsCaller((input) =>
-      callerThreadId.pipe(
-        Effect.flatMap((caller) => projectOrchestratorHandler(caller, input)),
-        Effect.mapError(reason),
-        Effect.provideContext(threadContext),
-      ),
+      Option.isNone(pauseDatabase)
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "feature_unavailable",
+              message: "Project orchestrators are unavailable.",
+            }),
+          )
+        : callerThreadId.pipe(
+            Effect.flatMap((caller) => projectOrchestratorHandler(caller, input)),
+            Effect.mapError(reason),
+            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+            Effect.provideContext(projectOfferContext),
+          ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(({ action = "pause" }) =>
       Effect.gen(function* () {

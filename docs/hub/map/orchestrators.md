@@ -825,8 +825,8 @@ Besides "Moving a thread", what ships:
   grows heavier. Only the person's session answers (Use an existing chat, Create one, Not now, Never; the project's
   thread menu turns offers back on), and that click is the only designation; an agent's `set` of a project slot is
   refused. The main's list gives each project orchestrator's status, running agents and last report, and suggests
-  Demote or Keep after 14 days with no agents and no report. Reports are open items tagged with the project; until
-  the open items store exists the last report is unknown
+  Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
+  orchestrator raised, tagged with its project
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
 - Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
   Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source

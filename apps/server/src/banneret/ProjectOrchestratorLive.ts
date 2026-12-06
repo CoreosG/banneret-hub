@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { CommandId } from "@t3tools/contracts";
@@ -19,12 +20,12 @@ import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { assertOwnCaller, ownScope } from "./agents/threadHandlers.ts";
 import { featureEnabled } from "./Features.ts";
+import { makeOpenItems } from "./OpenItems.ts";
 import { discardThread, launchThread, selection } from "./Orchestrator.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
 import {
   makeOffers,
   offerRpcErrors,
-  ProjectReportLog,
   type OfferDeps,
   type OfferScope,
   type ProjectFacts,
@@ -42,7 +43,7 @@ const makeLiveDeps = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectService;
   const folders = yield* ManagedProjectFolders;
-  const reports = yield* ProjectReportLog;
+  const items = yield* makeOpenItems;
 
   const scopeOf = (scope: OfferScope) =>
     loadScopes().pipe(Effect.map((all) => all.find((candidate) => candidate.key === scope.key)));
@@ -139,7 +140,18 @@ const makeLiveDeps = Effect.gen(function* () {
       ),
     ),
     discard: (threadId: ThreadId) => discardThread(threadId),
-    lastReportAt: reports.lastReportAt,
+    // A report is an open item the project orchestrator raised, tagged with its project.
+    lastReportAt: (workspace: string, project: ProjectId) =>
+      items.list({ workspace, show: "all", limit: 500 }).pipe(
+        Effect.map((listed) => {
+          const times = listed.items
+            .filter((entry) => entry.project === project)
+            .map((entry) => DateTime.make(entry.updatedAt))
+            .flatMap((time) => (Option.isSome(time) ? [ms(time.value)] : []));
+          return times.length === 0 ? null : Math.max(...times);
+        }),
+        Effect.orElseSucceed(() => null),
+      ),
   };
   // The services the designation and launch code reads, supplied once, so the offer rules ask for none.
   const context = yield* Effect.context<
