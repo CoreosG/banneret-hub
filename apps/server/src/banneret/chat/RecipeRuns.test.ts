@@ -31,7 +31,7 @@ const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 type Runs = Effect.Success<ReturnType<typeof makeRecipeRuns>>;
 /** The company a project belongs to now: the relay of the lane that invoked, unless a test moves it. */
 const makeRuns = (home: string | null | undefined = origin) =>
-  makeRecipeRuns(() => Effect.succeed(home));
+  makeRecipeRuns(() => Effect.succeed(home), () => Effect.undefined);
 
 const recipe = (overrides: Partial<RecipeRow> = {}): RecipeRow => ({
   origin,
@@ -786,7 +786,7 @@ it.effect(
         yield* (yield* makeRecipes).put(recipe());
         const { relay } = record();
         for (const home of ["https://other.example.test", null, undefined]) {
-          const runs = yield* makeRecipeRuns(() => Effect.succeed(home));
+          const runs = yield* makeRecipeRuns(() => Effect.succeed(home), () => Effect.undefined);
           const log: string[] = [];
           const d = delivery({ id: "d-" + String(home) });
           expect(yield* invokeWith(runs, relay, d, log)).toBe("done");
@@ -800,7 +800,7 @@ it.effect(
         expect(f.created).toEqual([]);
         expect(f.sent).toEqual([]);
         // A read that fails is not a refusal: it waits.
-        const unreadable = yield* makeRecipeRuns(() => Effect.fail("store unavailable"));
+        const unreadable = yield* makeRecipeRuns(() => Effect.fail("store unavailable"), () => Effect.undefined);
         expect(yield* invokeWith(unreadable, relay, delivery({ id: "d-unread" }))).toBe("wait");
         expect((yield* unreadable.store.get(origin, "d-unread"))?.state).toBe("queued");
       }),

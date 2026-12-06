@@ -2,6 +2,7 @@ import { answerModeSentence } from "./answerMode";
 import type { AgentAskPolicy, AgentAskPolicyEdit, AgentAskRule } from "@t3tools/contracts";
 import { useState } from "react";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
+import { autoBudgets, saveDailyCap } from "./autoBudgets";
 import { handles, useChatRead } from "./client";
 
 export function AskSettings({
@@ -14,6 +15,17 @@ export function AskSettings({
   save: (edit: AgentAskPolicyEdit) => void;
 }) {
   const [scope, setScope] = useState("person");
+  const [capRevision, setCapRevision] = useState(0);
+  const [capError, setCapError] = useState("");
+  const budgets = useChatRead(() => autoBudgets(enterprise.target), capRevision);
+  // A budget exists here; it only applies once the relay lets this machine decide (`owner_machine`).
+  const hasBudget =
+    budgets.value !== undefined &&
+    (budgets.value.dailyCap !== undefined ||
+      budgets.value.recipes.some(
+        (r) =>
+          r.accounts.length > 0 || r.overrides.some((o) => o.accounts.length > 0 || o.dailyCap),
+      ));
   const people = enterprise.feed.team?.value?.people ?? [];
   const configurable = enterprise.feed.chatFlags?.includes("chat_policy");
   const sources = configurable ? people : people.filter((p) => p.admission !== "outside");
@@ -66,6 +78,49 @@ export function AskSettings({
           <input name="seconds" type="number" min={1} required defaultValue={policy.maxSeconds} />
         </label>
         <button>Save limits</button>
+      </form>
+      {hasBudget && policy.autoDecision !== "owner_machine" && (
+        <p role="status" data-limits-inactive className="max-w-prose">
+          Limits not active yet. Your daily cap and account lists apply once this machine decides
+          for the relay, which only the machine that holds your main orchestrator does.
+        </p>
+      )}
+      <form
+        key={"cap:" + (budgets.value?.dailyCap ?? "none")}
+        className="grid gap-1"
+        data-auto-daily-cap
+        onSubmit={(e) => {
+          e.preventDefault();
+          const raw = String(new FormData(e.currentTarget).get("cap") ?? "").trim();
+          saveDailyCap(enterprise.target, raw === "" ? null : Number(raw)).then(
+            () => {
+              setCapError("");
+              setCapRevision((n) => n + 1);
+            },
+            (cause: unknown) =>
+              setCapError(cause instanceof Error ? cause.message : "Could not save the cap."),
+          );
+        }}
+      >
+        <label>
+          Auto-accept at most{" "}
+          <input
+            name="cap"
+            type="number"
+            min={1}
+            max={1000}
+            placeholder="no cap"
+            defaultValue={budgets.value?.dailyCap}
+          />{" "}
+          questions a day
+        </label>
+        <small className="max-w-prose">
+          Today, counted on {enterprise.enrolment.label ?? "this machine"}:{" "}
+          {budgets.value?.today.overall ?? 0} accepted by a rule. At the cap, questions wait for
+          your click.
+        </small>
+        <button>Save daily cap</button>
+        {capError && <p role="alert">{capError}</p>}
       </form>
       {policy.effectiveAnswerMode?.source === "owner" && (
         <label>

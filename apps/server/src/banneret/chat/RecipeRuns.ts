@@ -368,6 +368,8 @@ export const settleOk = Effect.fn("RecipeRuns.settleOk")(function* (
 export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   /** The relay of the company a project belongs to now, read at the moment a run would start. */
   projectRelay: (projectId: ProjectId) => Effect.Effect<string | null | undefined, PE>,
+  /** The model this machine picked when it accepted an ask by rule, if it picked one. */
+  chosenFor: (origin: string, askId: string) => Effect.Effect<ModelSelection | undefined>,
 ) {
   const store = yield* makeRecipeRunStore;
   const recipes = yield* makeRecipes;
@@ -409,10 +411,13 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
     if (home._tag === "Failure") return "wait" as const;
     if (home.success !== relay.origin) return "refuse" as const;
     const threadId = recipeThreadId(relay.origin, row.delivery);
+    // The account a budget picked when it accepted the ask by rule decides the model; else the recipe's own.
+    const picked = row.ask === null ? undefined : yield* chosenFor(relay.origin, row.ask);
     const chosen: ModelSelection | undefined =
-      recipe.model_instance && recipe.model
+      picked ??
+      (recipe.model_instance && recipe.model
         ? ({ instanceId: recipe.model_instance, model: recipe.model } as ModelSelection)
-        : undefined;
+        : undefined);
     const { modelSelection } = yield* modelForNewThread(project, chosen).pipe(
       Effect.provideContext(modelContext),
     );

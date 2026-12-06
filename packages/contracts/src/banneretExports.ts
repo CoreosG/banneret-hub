@@ -10,6 +10,7 @@ export * from "./banneretOpenItems.ts";
 export * from "./banneretNeedsLocator.ts";
 export * from "./banneretLane.ts";
 export * from "./banneretRecipes.ts";
+export * from "./banneretAutoBudgets.ts";
 export * from "./banneretFeatures.ts";
 export * from "./banneretUsageGuard.ts";
 export * from "./banneretThreadSettings.ts";

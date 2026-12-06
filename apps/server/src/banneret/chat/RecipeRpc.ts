@@ -20,6 +20,7 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
+import { makeAutoBudgets } from "./AutoBudgets.ts";
 import { makeRecipeRunStore, settleKept, settleOk, toRecipeRun } from "./RecipeRuns.ts";
 import {
   encodePresets,
@@ -69,6 +70,7 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
 ) {
   const recipes = yield* makeRecipes;
   const runs = yield* makeRecipeRunStore;
+  const budgets = yield* makeAutoBudgets;
   const enrolment = yield* BanneretEnrolment;
   const person = Effect.flatMap(personSession, (isPerson) =>
     isPerson
@@ -169,6 +171,7 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         Effect.mapError((e) => fail("relay_failed", e.message)),
       );
       yield* recipes.remove(input.relayOrigin, input.id);
+      yield* budgets.clearRecipe(input.relayOrigin, input.id);
     }),
     [BANNERET_RECIPE_WS_METHODS.runs]: Effect.fn("BanneretRecipes.runs")(function* (
       input: BanneretRecipeRunsInput,

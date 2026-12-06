@@ -279,9 +279,27 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   guard stopping the model), is refused and the relay writes `not_delivered`. A run that ends with no result posts a
   line saying so and its ask ends unanswered. The recipe's row shows its runs to its owner; a kept result shows
   **Post** and **Discard**.
+- **Auto-accept budgets** (part K). When a budget lives on this machine (a usage guard account that is on, a recipe's
+  account list, or a daily cap) the Hub sets the policy's `autoDecision` to `owner_machine`, and back to `relay` when
+  none is left. The relay then keeps a question that matched an auto rule waiting, marked `ruleMatch`, and this machine
+  accepts it by rule only when a budget allows it; otherwise it waits for the owner's click and the card says why (no
+  allowed account is under its limit, usage cannot be read, the account is stopped, no model, the daily cap is
+  reached). A recipe's list is the usage guard's accounts in order, each on or off and "only while under N%"; the run
+  uses the first account that is on, readable, not stopped by the guard and under its limit, on the recipe's model
+  when that model is on the account's provider and on the account's saved fallback otherwise (no list: its own model
+  within the guard). An override stands in for the list for one requester an auto rule names, with its own accounts
+  and an optional daily cap (person, then agent, then role when several name the requester). A subscribed agent keeps
+  its own model and guard. The overall daily cap counts
+  questions accepted by a rule in the owner's local day on this machine; each is counted once, after the relay
+  accepted it. Lists, overrides, caps, counts and reasons stay on this machine and are written only by a person
+  (server-verified). Only the Hub that holds the workspace's main orchestrator (the one that routes asks) writes
+  `autoDecision`, decides and counts, so the cap is counted on that one machine and its label says so; another Hub
+  never accepts by rule, and a recipe or agent on another machine waits for a click. Until the relay's setting
+  is `owner_machine`, Settings says "Limits not active yet". Usage that cannot be read accepts nothing, for a recipe
+  with no list too. [apps/server/src/banneret/chat/AutoBudgets.ts]
+  [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
 - **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
-  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the auto-accept budgets of part K (they need the
-  relay's `autoDecision` policy field and `ruleMatch` on asks, which relay v1 does not have), the guided setup chat, an
+  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the guided setup chat, an
   orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
   it).
 
@@ -583,7 +601,7 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
-- Planned, not built: the rest of part J and part K: what "Not shipped" lists under Agent lane. The agent lane, its view choice, subscribing an existing agent with a description and a brief, and recipes with their runs and output rules are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
+- Planned, not built: the rest of part J: what "Not shipped" lists under Agent lane. The agent lane, its view choice, subscribing an existing agent with a description and a brief, recipes with their runs and output rules, and the auto-accept budgets of part K are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

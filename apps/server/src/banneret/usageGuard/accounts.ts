@@ -8,11 +8,18 @@ export interface BudgetEntry {
   /** "Only while under N%": usable while the used percent is below it. */
   readonly underPercent?: number;
 }
-export type BudgetSkip = "off" | "unreadable" | "stopped" | "over_limit";
-export type BudgetWait = "no_account_on" | "unreadable" | "stopped" | "no_account_under_limit";
+export type BudgetSkip = "off" | "unreadable" | "stopped" | "over_limit" | "no_model";
+export type BudgetWait =
+  | "no_account_on"
+  | "unreadable"
+  | "stopped"
+  | "no_account_under_limit"
+  | "no_model";
 export interface BudgetLookup {
   readonly reading: Reading;
   readonly stopped: boolean;
+  /** No model can run on this account: the recipe's is on another provider and it has no saved fallback. */
+  readonly noModel?: boolean;
 }
 export type BudgetPick =
   | {
@@ -41,7 +48,11 @@ export function firstUsableAccount(
       skip("off");
       continue;
     }
-    const { reading, stopped } = lookup(entry.accountKey);
+    const { reading, stopped, noModel } = lookup(entry.accountKey);
+    if (noModel === true) {
+      skip("no_model");
+      continue;
+    }
     if (reading.kind !== "percent") {
       skip("unreadable");
       continue;
@@ -60,7 +71,7 @@ export function firstUsableAccount(
   const only = reasons.size === 1 ? [...reasons][0] : undefined;
   const reason: BudgetWait = skipped.every(({ reason: why }) => why === "off")
     ? "no_account_on"
-    : only === "unreadable" || only === "stopped"
+    : only === "unreadable" || only === "stopped" || only === "no_model"
       ? only
       : "no_account_under_limit";
   return { kind: "wait_for_owner", reason, skipped };

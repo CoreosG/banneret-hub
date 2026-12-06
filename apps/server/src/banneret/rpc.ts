@@ -22,6 +22,7 @@ import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
+import { autoBudgetRpcHandlers } from "./chat/AutoBudgets.ts";
 import { makeRecipeAccess, recipeRpcHandlers } from "./chat/RecipeRpc.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
@@ -78,6 +79,7 @@ export const handlers = Effect.fnUntraced(function* (
     ),
     ...(yield* laneBriefRpcHandlers(person, laneAccess)),
     ...(yield* recipeRpcHandlers(person, recipeAccess)),
+    ...(yield* autoBudgetRpcHandlers(person)),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(person)),

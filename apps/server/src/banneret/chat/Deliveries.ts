@@ -22,6 +22,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { forkParked } from "../../serverActivation.ts";
@@ -61,6 +62,7 @@ import { readAsks, readDeliveries } from "./lenient.ts";
 import { makeLaneBriefs } from "./LaneBriefs.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { wakeFromLane, type LaneWakeOutcome } from "./LaneWake.ts";
+import { makeAutoAccept } from "./AutoAccept.ts";
 import { makeRecipeRuns } from "./RecipeRuns.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -68,6 +70,12 @@ const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
 const decodeDeliveries = (body: unknown) => readDeliveries(body).pipe(Effect.map((r) => r.page));
 const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
 const decodeProgress = Schema.decodeUnknownEffect(ChatActiveProgress);
+const decodePeople = Schema.decodeUnknownOption(
+  Schema.Struct({
+    people: Schema.Array(Schema.Struct({ id: Schema.String, role: Schema.Struct({ id: Schema.String }) })),
+    nextCursor: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+);
 const decodeConversations = Schema.decodeUnknownEffect(ChatConversations);
 const decodeMembers = Schema.decodeUnknownEffect(ChatMembers);
 
@@ -376,7 +384,8 @@ const pages = Effect.fn("Chat.pages")(function* <A, E>(
 // Working/stale progress | no live session at start or during reconciliation | stopped.
 export const makeDeliveries = Effect.gen(function* () {
   const threads = yield* ThreadManagementService,
-    { forThread: resolve, workspaceRelay, projectRelay } = yield* makeThreadRelayResolvers,
+    { forThread: resolve, workspaceRelay, projectRelay, projectWorkspaceId } =
+      yield* makeThreadRelayResolvers,
     providers = yield* ProviderRegistry;
   const pause = yield* makePauseStore;
   const drainHeld = admission(pause.drain(threads, workspaceRelay)).pipe(
@@ -403,7 +412,38 @@ export const makeDeliveries = Effect.gen(function* () {
   const agentLane = (relayOrigin: string) => Effect.suspend(() => laneOffered(relayOrigin));
   let recipesFlag: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
   const recipesOffered = (relayOrigin: string) => Effect.suspend(() => recipesFlag(relayOrigin));
-  const recipeRuns = yield* makeRecipeRuns(projectRelay);
+  // The owner's machine decides a question that matched an auto rule (part K); see AutoAccept.ts.
+  const autoAccept = yield* makeAutoAccept({
+    projectRelay: (project) => projectRelay(project).pipe(Effect.orElseSucceed(() => undefined)),
+    projectWorkspaceId: (project) =>
+      projectWorkspaceId(project).pipe(Effect.orElseSucceed(() => undefined)),
+    localThread: Effect.fn("Chat.autoLocalThread")(function* (origin: string, handle: string) {
+      const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+      const thread = snapshot.threads.find(
+        (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
+      );
+      return thread && (yield* workspaceRelay(thread.id)) === origin
+        ? { projectId: thread.projectId, modelSelection: thread.modelSelection }
+        : undefined;
+    }, Effect.orElseSucceed(() => undefined)),
+    // The requester's role, read from the company's people list only when a role override exists.
+    roleOf: Effect.fn("Chat.autoRoleOf")(function* (relay: RelayEnrolment, personId: string) {
+      let cursor = "";
+      for (let page = 0; page < 10; page++) {
+        const reply = yield* relay
+          .signedGet("/relay/v1/team/people" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""))
+          .pipe(Effect.option);
+        const read = Option.flatMap(reply, (r) => decodePeople(r.body));
+        if (Option.isNone(read)) return undefined;
+        const found = read.value.people.find((p) => p.id === personId);
+        if (found) return found.role.id;
+        if (!read.value.nextCursor) return undefined;
+        cursor = read.value.nextCursor;
+      }
+      return undefined;
+    }),
+  });
+  const recipeRuns = yield* makeRecipeRuns(projectRelay, autoAccept.store.choiceOf);
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -687,12 +727,15 @@ export const makeDeliveries = Effect.gen(function* () {
     id: string,
     handle: string,
     ifUnset = false,
+    /** This machine accepts the question by rule while it chooses the agent (a budget allowed it). */
+    byRule = false,
   ) {
     yield* registerHandle(relay, handle);
     const set = yield* relay
       .signedChat("POST", "asks/" + encodeURIComponent(id) + "/target", {
         handle,
         ...(ifUnset && { ifUnset: true }),
+        ...(byRule && { byRule: true }),
       })
       .pipe(
         Effect.as(true),
@@ -736,7 +779,7 @@ export const makeDeliveries = Effect.gen(function* () {
       (ask) =>
         ask.to.kind === "routed" &&
         ask.to.handle === undefined &&
-        (ask.byRule === true || ask.from.owner.id === me.id),
+        (ask.byRule === true || ask.ruleMatch === true || ask.from.owner.id === me.id),
     );
     if (!waiting.length) return;
     const { facts, state } = yield* routingFacts(relay, taskKey);
@@ -745,8 +788,33 @@ export const makeDeliveries = Effect.gen(function* () {
     if (!state?.main || !(yield* target(relay, state.main))) return;
     for (const ask of waiting) {
       const route = yield* routeAsk(askNaming(ask), facts);
-      if (route)
-        yield* chooseAgent(relay, ask.id, handleId(route.thread), true).pipe(Effect.ignore);
+      if (!route) continue;
+      const handle = handleId(route.thread);
+      if (ask.ruleMatch !== true) {
+        yield* chooseAgent(relay, ask.id, handle, true).pipe(Effect.ignore);
+        continue;
+      }
+      // A rule matched and this machine decides: choose the agent, and accept by rule when a budget allows.
+      yield* autoAccept
+        .decide(
+          relay,
+          ask,
+          handle,
+          chooseAgent(relay, ask.id, handle, true, true).pipe(
+            Effect.map((r) => r.set),
+            Effect.orElseSucceed(() => false),
+          ),
+        )
+        .pipe(
+          Effect.flatMap((outcome) =>
+            // Not allowed, refused by the relay, or not this machine's: the agent stays chosen and the question
+            // waits for the owner's click.
+            outcome === "accepted"
+              ? Effect.void
+              : chooseAgent(relay, ask.id, handle, true).pipe(Effect.ignore),
+          ),
+          Effect.catchCause((cause) => Effect.logWarning("Could not decide a routed question", cause)),
+        );
     }
   });
   const selfCheck = Effect.fn(function* (
@@ -1013,6 +1081,54 @@ export const makeDeliveries = Effect.gen(function* () {
       yield* call("POST", path + "/consume", body);
     }
   });
+  const deciderChecked = new Map<string, { at: number; holds: boolean }>();
+  /**
+   * Whether this Hub decides an auto rule's questions: the one that holds the workspace's main orchestrator,
+   * the same rule as ask routing. Other Hubs never write `autoDecision` and never accept by rule. Kept for 30 s.
+   */
+  const decidesAuto = Effect.fn("Chat.decidesAuto")(function* (
+    relay: RelayEnrolment,
+    taskKey: TaskKey | undefined,
+  ) {
+    if (!taskKey) return false;
+    const now = yield* Clock.currentTimeMillis;
+    const kept = deciderChecked.get(relay.origin);
+    if (kept && now - kept.at < 30_000) return kept.holds;
+    const facts = yield* routingFacts(relay, taskKey).pipe(Effect.option);
+    const main = Option.isSome(facts) ? (facts.value.state?.main ?? undefined) : undefined;
+    const holds = main !== undefined && !!(yield* target(relay, main));
+    deciderChecked.set(relay.origin, { at: now, holds });
+    return holds;
+  });
+  const decisionChecked = new Map<string, number>();
+  /**
+   * The relay decides an auto rule's questions unless a budget lives here: a usage guard account that is on, a
+   * recipe's list or a daily cap. Then this machine does (`owner_machine`); with none left it is back to the
+   * relay. Checked at most once a minute for each relay.
+   */
+  const ensureAutoDecision = Effect.fn("Chat.ensureAutoDecision")(function* (relay: RelayEnrolment) {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - (decisionChecked.get(relay.origin) ?? 0) < 60_000) return;
+    decisionChecked.set(relay.origin, now);
+    const guard = (yield* (yield* UsageGuard).status).accounts.some((a) => a.enabled);
+    const wanted = guard || (yield* autoAccept.store.hasSource(relay.origin));
+    const current = (yield* answers.policy(relay)).autoDecision ?? "relay";
+    const next = wanted ? "owner_machine" : "relay";
+    if (current === next) return;
+    yield* relay.signedChat("PATCH", "me/settings", {
+      agentAskPolicyEdit: { kind: "autoDecision", value: next },
+    });
+  });
+  /** This machine's part of an auto rule's questions: say who decides, then accept what a budget allows. */
+  const autoPass = Effect.fn("Chat.autoPass")(
+    function* (relay: RelayEnrolment, taskKey: TaskKey | undefined) {
+      if (!(yield* featureEnabled("asks", relay.origin))) return;
+      if (!(yield* decidesAuto(relay, taskKey))) return;
+      yield* ensureAutoDecision(relay);
+      yield* autoAccept.pass(relay);
+    },
+    Effect.catchCause((cause) => Effect.logWarning("Could not decide questions by rule", cause)),
+  );
   const reconcile = Effect.fn("Chat.reconcile")(function* (
     relay: RelayEnrolment,
     taskKey?: TaskKey,
@@ -1037,6 +1153,7 @@ export const makeDeliveries = Effect.gen(function* () {
     }
     // Asks that name a person are routed only on a relay that takes them.
     if (taskKey) yield* routeWithoutClick(relay, taskKey);
+    yield* autoPass(relay, taskKey);
     yield* recipeRuns.reconcile(relay);
     yield* drain(relay);
   });
@@ -1135,7 +1252,10 @@ export const makeDeliveries = Effect.gen(function* () {
         .withPermits(1)(
           answers
             .reconcile(relay, true)
-            .pipe(Effect.andThen(taskKey ? routeWithoutClick(relay, taskKey) : Effect.void)),
+            .pipe(
+              Effect.andThen(taskKey ? routeWithoutClick(relay, taskKey) : Effect.void),
+              Effect.andThen(autoPass(relay, taskKey)),
+            ),
         )
         .pipe(Effect.catchCause((c) => Effect.logWarning("Could not read changed asks", c))),
     reconcile: (relay: RelayEnrolment, taskKey?: TaskKey) =>
