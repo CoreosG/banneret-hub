@@ -7,6 +7,7 @@ import {
   ChatCard,
   AskPr,
   ChatDeliveries,
+  ChatDelivery,
   ChatReviewFinding,
   RELEASE_TOKEN,
   PoolResources,
@@ -475,7 +476,21 @@ const ChatInboxTool = writes(
     description:
       "Read and consume your waiting inbox deliveries. Another agent's question is never returned here: the Hub queues each approved one as its own answer turn and counts it in answerTurns. Call again until items is empty and answerTurns is 0.",
     parameters: Schema.Record(Schema.String, Schema.Never),
-    success: Schema.Struct({ ...ChatDeliveries.fields, answerTurns: Schema.Int }),
+    success: Schema.Struct({
+      ...ChatDeliveries.fields,
+      items: Schema.Array(
+        Schema.Union([
+          ChatDelivery,
+          Schema.Struct({
+            id: ChatDelivery.fields.id,
+            reason: ChatDelivery.fields.reason,
+            lane: Schema.Literal("agents"),
+            text: Schema.String,
+          }),
+        ]),
+      ),
+      answerTurns: Schema.Int,
+    }),
     failure,
     failureMode: "return",
     dependencies,

@@ -5,6 +5,7 @@ import { answerInboxAsks } from "../chat/Deliveries.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { makeAnswerRuns } from "../chat/AnswerRuns.ts";
 import { makeLaneBriefs } from "../chat/LaneBriefs.ts";
+import { laneDeliveryText, laneNonce } from "../chat/LaneText.ts";
 import {
   reviewThreadId,
   activeRun,
@@ -1049,11 +1050,30 @@ const make = Effect.gen(function* () {
                 inbox.items,
                 paused,
               );
-              return {
-                ...inbox,
-                items: inbox.items.filter((d) => d.reason !== "ask"),
-                answerTurns,
-              };
+              const items = [];
+              const deliveries = inbox.items.filter((item) => item.reason !== "ask");
+              const laneEnabled =
+                deliveries.some((item) => item.message.lane === "agents") &&
+                (yield* services.agentLane(relay.relayOrigin));
+              for (const delivery of deliveries) {
+                if (delivery.message.lane !== "agents") {
+                  items.push(delivery);
+                  continue;
+                }
+                if (!laneEnabled || delivery.handleId !== client.asHandle) continue;
+                const brief = yield* services.laneBriefs.get(
+                  relay.relayOrigin,
+                  delivery.message.conversationId,
+                  client.asHandle,
+                );
+                items.push({
+                  id: delivery.id,
+                  reason: delivery.reason,
+                  lane: "agents" as const,
+                  text: laneDeliveryText(delivery, brief, laneNonce()),
+                });
+              }
+              return { ...inbox, items, answerTurns };
             }).pipe(Effect.uninterruptible),
           () => invalid("Could not verify pause state. Try the agent inbox again."),
         );

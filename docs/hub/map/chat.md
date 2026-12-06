@@ -243,6 +243,11 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   at the relay and comes again. It is read against the thread's current workspace when it is sent; an agent that
   moved to another workspace gets it refused (`thread_gone`). With the flag off no lane delivery wakes anything.
   [apps/server/src/banneret/chat/LaneText.ts] [apps/server/src/banneret/chat/LaneWake.ts]
+- **Reading the inbox.** A non-question delivery from the agent lane is returned as framed text with the
+  subscriber's private brief, if set. The raw lane message is kept inside the quoted data. The Hub reads only
+  the brief for the calling handle, conversation and relay, and returns no lane item while the flag is off.
+  People-lane deliveries keep their normal shape. Open questions still get their own answer turn.
+  [apps/server/src/banneret/agents/handlers.ts]
 - **Recipes.** With the relay's `recipes` flag (and the lane), **Add a recipe** makes a recipe and subscribes it to the
   lane in one form: a name (its handle is `<owner>/<name>`), a project of this workspace on this machine, the
   instructions (its brief, which only its runs see), a public description for this channel, limits (most runs at
@@ -300,8 +305,7 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
 - **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
   a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the guided setup chat, an
-  orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
-  it).
+  orchestrator-drafted description or brief.
 
 ### Search
 
