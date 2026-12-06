@@ -326,14 +326,16 @@ Each operation below is written so a note is in exactly one place, and so a rest
 states and their durable records live in [apps/server/src/banneret/memory/noteMoves.ts] and
 [apps/server/src/banneret/memory/retarget.ts].
 
-**Change** moves a queued proposal to another layer (`memory.retarget`, person only, with the note's `version`).
+**Change** moves a queued proposal to another layer (`memory.retarget`, with the note's `version`). Only a verified
+person's session at the **main orchestrator** may change, add, delete, undo or restore; a project orchestrator
+reads its notes and its dropped list and changes nothing, and its Dropped list shows no **Restore**.
 
-| State                                          | Where it is                                                                | Next                                |
-| ---------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------- |
-| Pending                                        | one store, one layer                                                       | Project ↔ Workspace: one update     |
-| Moving (across Personal and a workspace store) | `retargets` row and a hidden copy in the source; nothing yet in the target | the target copy is written          |
-| Written                                        | both stores hold it; the source copy stays hidden                          | the source copy and row are removed |
-| Done                                           | the target store only                                                      | —                                   |
+| State                                          | Where it is                                                                            | Next                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------- |
+| Pending                                        | one store, one layer                                                                   | Project ↔ Workspace: one update     |
+| Moving (across Personal and a workspace store) | `retargets` row (move id, destination) and a hidden copy in the source; none yet there | the target copy is written          |
+| Written                                        | both stores hold it; `moved_in` holds the move id there; the source copy stays hidden  | the source copy and row are removed |
+| Done                                           | the target store only                                                                  | —                                   |
 
 A restart (`recoverMoves`, run when an orchestrator reads memory) finishes a move at "Moving" or "Written". A
 stale `version` is refused with "That proposal changed since you saw it." and nothing moves.
@@ -341,11 +343,27 @@ stale `version` is refused with "That proposal changed since you saw it." and no
 - Change offers the layers the **sending chat** ticked, never more than the company allows, and never the layer
   it already saves into. A project move needs the project the proposal came from. The server checks the same
   rule when the move is asked for, so a layer that was not offered is refused with the reason.
+- **Destination.** The record names where the move was begun for: `personal`, or the workspace store the
+  person was in. A move is finished only there. Recovery reads a Personal record from any workspace and leaves
+  it alone unless that workspace is its destination; it never uses whichever workspace reads first. A write for
+  another destination is refused.
+- **Move id.** The target is written once per move id (kept in `moved_in`), never matched by the note key. A
+  repeat after a restart does nothing, so a note the person has since confirmed or deleted is not brought back.
+  A different note that already holds the key there is a conflict: Change refuses, and recovery cancels the
+  move so the proposal is visible at the source again.
+- **Mid-move.** A key with a move in progress refuses confirm, edit, dismiss, delete and a second Change
+  ("That proposal is being moved.").
+- **Project files.** A proposal that names a project file or path (`note_scope` has a file or globs) is not
+  offered Personal and is refused it: Personal has no project. Agent decision: paths and files are treated
+  alike, because both only mean something inside a project.
 - Change is person-only: a bot session is refused, like Confirm.
+- Stores made before `funnel.projectId` existed gain the column, empty, when they are opened (an additive
+  bootstrap step; there is no migration and no data is rewritten).
 
 **Add a note** (`memory.addNote`, the **+ New note** button) writes the note, confirmed and "added by you", in
-one transaction, or not at all. It refuses a secret, a layer the person's boxes do not allow and, for Project,
-a thread with no project.
+one transaction, or not at all. It refuses a secret. A Project note goes to the project of the thread asked
+from, and the page offers Project only where there is one. A Personal note is the person's own, so the company
+cannot stop it.
 
 **Delete with Undo** (`memory.deleteNote`, `memory.undoDelete`):
 

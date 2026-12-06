@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { scanMemory } from "./files.ts";
@@ -19,19 +20,37 @@ const chat: ChainStep = { role: "chat", threadId: "chat-1", title: "A chat" };
 function world() {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "moves-"));
   dirs.push(dir);
-  const state = { now: 1000 };
-  const files = { shared: NodePath.join(dir, "w.sqlite"), own: NodePath.join(dir, "p.sqlite") };
-  const shared = <T>(f: (s: NoteStore) => T) => withNotes(files.shared, "app", state.now, f);
+  // `ws` is the workspace the person is in; it has its own store file, Personal is one per machine.
+  const state = { now: 1000, ws: "w1" };
+  const file = (ws: string) => NodePath.join(dir, `${ws}.sqlite`);
+  const files = { own: NodePath.join(dir, "p.sqlite") };
+  const shared = <T>(f: (s: NoteStore) => T, ws = state.ws) =>
+    withNotes(file(ws), "app", state.now, f);
   const own = <T>(f: (s: NoteStore) => T) =>
     withNotes(files.own, "", state.now, f, undefined, true, scanMemory, undefined, true);
   const raw = {
     open: (f: (s: NoteStore) => unknown) => Effect.sync(() => shared(f)),
     openPersonal: (f: (s: NoteStore) => unknown) => Effect.sync(() => own(f)),
+    get storeId() {
+      return state.ws;
+    },
   };
   /** A queued proposal, as the funnel leaves one, saving into `scope`. */
-  const queue = (key: string, scope: Proposal["scope"]) => {
+  const queue = (
+    key: string,
+    scope: Proposal["scope"],
+    extra: Partial<Proposal> = {},
+    ws = state.ws,
+  ) => {
     const write = (s: NoteStore) => {
-      s.propose({ key, text: `Rule ${key} is distinct.`, kind: "feedback", scope, source: "chat" });
+      s.propose({
+        key,
+        text: `Rule ${key} is distinct.`,
+        kind: "feedback",
+        scope,
+        source: "chat",
+        ...extra,
+      });
       s.queueItem({
         key,
         chain: [chat],
@@ -42,11 +61,11 @@ function world() {
       });
     };
     if (scope === "personal") own(write);
-    else shared(write);
+    else shared(write, ws);
   };
   const version = (store: "shared" | "own", key: string) =>
     (store === "own" ? own : shared)((s) => s.list(true, true).find((n) => n.key === key)!.version);
-  return { state, shared, own, raw: raw as never, queue, version };
+  return { state, shared, own, raw: raw as never, queue, version, file };
 }
 
 it("writes a note the person made whole or not at all, confirmed and 'added by you'", () => {
@@ -172,7 +191,7 @@ it.effect("finishes a move a restart interrupted, at either step, leaving one co
     // Stopped after begin: the source copy is hidden and nothing is in the other store yet.
     w.queue("a", "workspace");
     const aVersion = w.version("shared", "a");
-    w.shared((s) => s.beginRetarget("a", aVersion, "personal"));
+    w.shared((s) => s.beginRetarget("a", aVersion, "personal", "personal"));
     expect(w.shared((s) => s.list(true, true))).toEqual([]);
     expect(w.own((s) => s.list(true, true))).toEqual([]);
     yield* recoverMoves(w.raw);
@@ -180,8 +199,8 @@ it.effect("finishes a move a restart interrupted, at either step, leaving one co
     // Stopped after the write: both stores hold it; the source copy is hidden and then removed.
     w.queue("b", "workspace");
     const bVersion = w.version("shared", "b");
-    const moved = w.shared((s) => s.beginRetarget("b", bVersion, "personal"));
-    w.own((s) => s.acceptMoved(moved));
+    const moved = w.shared((s) => s.beginRetarget("b", bVersion, "personal", "personal"));
+    w.own((s) => s.acceptMoved(moved, "personal"));
     expect(w.shared((s) => s.list(true, true))).toEqual([]);
     yield* recoverMoves(w.raw);
     yield* recoverMoves(w.raw);
@@ -190,3 +209,172 @@ it.effect("finishes a move a restart interrupted, at either step, leaving one co
     expect(w.shared((s) => s.list(false))).toEqual([]);
   }),
 );
+
+it.effect(
+  "finishes a move only in the workspace it was begun for, never the one that reads first",
+  () =>
+    Effect.gen(function* () {
+      const w = world();
+      // A Personal proposal is changed to Workspace while the person is in w1, then the app stops.
+      w.queue("p1", "personal");
+      const v = w.version("own", "p1");
+      const moved = w.own((s) => s.beginRetarget("p1", v, "workspace", "w1"));
+      expect(moved.destination).toBe("w1");
+      // Back up in another workspace: recovery leaves the record alone and writes nothing there.
+      w.state.ws = "w2";
+      yield* recoverMoves(w.raw);
+      expect(w.shared((s) => s.list(true, true))).toEqual([]);
+      expect(w.own((s) => s.pendingRetargets().map((m) => m.key))).toEqual(["p1"]);
+      // A write for another destination is refused outright.
+      expect(() => w.shared((s) => s.acceptMoved(moved, "w2"))).toThrow("another workspace");
+      // In the right workspace it finishes: one copy, in w1.
+      w.state.ws = "w1";
+      yield* recoverMoves(w.raw);
+      expect(w.own((s) => s.list(true, true))).toEqual([]);
+      expect(w.own((s) => s.pendingRetargets())).toEqual([]);
+      expect(w.shared((s) => s.list(true, true).map((n) => [n.key, n.scope]))).toEqual([
+        ["p1", "workspace"],
+      ]);
+      w.state.ws = "w2";
+      expect(w.shared((s) => s.list(true, true))).toEqual([]);
+    }),
+);
+
+it.effect("matches a moved proposal by its move id, never by the note key", () =>
+  Effect.gen(function* () {
+    const w = world();
+    // An unrelated note already holds the key in the other store: Change refuses and nothing moves.
+    w.queue("p1", "workspace");
+    const p1 = w.version("shared", "p1");
+    w.own((s) =>
+      s.addNote({ key: "p1", scope: "personal", text: "Something else entirely.", kind: "user" }),
+    );
+    const refused = yield* Effect.flip(
+      retarget(w.raw, { key: "p1", version: p1, scope: "personal" }),
+    );
+    expect(refused).toMatchObject({ message: expect.stringContaining("already has that key") });
+    expect(w.shared((s) => s.list(true, true).map((n) => n.key))).toEqual(["p1"]);
+    expect(w.own((s) => s.list(false).map((n) => n.text))).toEqual(["Something else entirely."]);
+    expect(w.shared((s) => s.pendingRetargets())).toEqual([]);
+    // The same collision found by recovery cancels the move, so the proposal is visible again.
+    w.queue("q1", "workspace");
+    const q1 = w.version("shared", "q1");
+    w.shared((s) => s.beginRetarget("q1", q1, "personal", "personal"));
+    w.own((s) => s.addNote({ key: "q1", scope: "personal", text: "Unrelated.", kind: "user" }));
+    expect(w.shared((s) => s.list(true, true).map((n) => n.key))).toEqual(["p1"]);
+    yield* recoverMoves(w.raw);
+    expect(w.shared((s) => s.pendingRetargets())).toEqual([]);
+    expect(w.shared((s) => s.list(true, true).map((n) => n.key))).toEqual(["p1", "q1"]);
+    expect(w.own((s) => s.list(false).find((n) => n.key === "q1")?.text)).toBe("Unrelated.");
+  }),
+);
+
+it("writes a move once: a repeat after a restart does not bring back a note since confirmed or deleted", () => {
+  const w = world();
+  w.queue("p1", "workspace");
+  const p1 = w.version("shared", "p1");
+  const moved = w.shared((s) => s.beginRetarget("p1", p1, "personal", "personal"));
+  expect(w.own((s) => s.acceptMoved(moved, "personal"))).toBe("done");
+  // The person confirms it in Personal and then deletes it, before the restart finishes the move.
+  const seen = w.own((s) => s.list(true, true)[0]!);
+  w.own((s) => s.review("p1", seen.version, { kind: "confirm" }));
+  const confirmed = w.own((s) => s.list(false)[0]!);
+  w.own((s) => s.review("p1", confirmed.version, { kind: "remove" }));
+  expect(w.own((s) => s.acceptMoved(moved, "personal"))).toBe("done");
+  expect(w.own((s) => s.list(true, true))).toEqual([]);
+});
+
+it("refuses to confirm, edit or delete a key that is mid-move, and to begin a second move", () => {
+  const w = world();
+  w.queue("p1", "workspace");
+  const v = w.version("shared", "p1");
+  w.shared((s) => s.beginRetarget("p1", v, "personal", "personal"));
+  const moving = "being moved";
+  expect(() => w.shared((s) => s.review("p1", v, { kind: "confirm" }))).toThrow(moving);
+  expect(() => w.shared((s) => s.review("p1", v, { kind: "edit", text: "New." }))).toThrow(moving);
+  expect(() => w.shared((s) => s.review("p1", v, { kind: "dismiss" }))).toThrow(moving);
+  expect(() => w.shared((s) => s.trashNote("p1", v, "u1"))).toThrow(moving);
+  expect(() => w.shared((s) => s.retargetHere("p1", v, "project"))).toThrow(moving);
+  expect(() => w.shared((s) => s.beginRetarget("p1", v, "personal", "personal"))).toThrow(moving);
+  // Nothing changed: the record is intact and the proposal is still pending.
+  expect(w.shared((s) => s.pendingRetargets().map((m) => m.key))).toEqual(["p1"]);
+});
+
+it("does not move a proposal about a project file or path to Personal", () => {
+  const w = world();
+  w.queue("g1", "workspace", { pathGlobs: ["src/**/*.ts"] });
+  w.queue("f1", "workspace", { file: "docs/guide.md" });
+  w.queue("plain", "workspace");
+  expect(w.shared((s) => [s.pointsAtProject("g1"), s.pointsAtProject("f1")])).toEqual([true, true]);
+  expect(w.shared((s) => s.pointsAtProject("plain"))).toBe(false);
+  for (const key of ["g1", "f1"]) {
+    const seen = w.version("shared", key);
+    expect(() => w.shared((s) => s.beginRetarget(key, seen, "personal", "personal"))).toThrow(
+      "project file or path",
+    );
+  }
+  expect(w.shared((s) => s.pendingRetargets())).toEqual([]);
+  // The same proposal can still move between Project and Workspace.
+  const g1 = w.version("shared", "g1");
+  w.shared((s) => s.retargetHere("g1", g1, "project"));
+});
+
+it("opens a store made before funnel.projectId existed and adds the column, empty", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "old-"));
+  dirs.push(dir);
+  const file = NodePath.join(dir, "old.sqlite");
+  // A store from before this change: the funnel table has no projectId, and holds a queued item.
+  withNotes(file, "app", 1000, (s) => {
+    s.propose({
+      key: "old",
+      text: "An old queued rule.",
+      kind: "feedback",
+      scope: "project",
+      source: "chat",
+    });
+    s.queueItem({ key: "old", chain: [chat], seen: 2, reason: "kept", kind: "candidate" });
+  });
+  const old = new NodeSqlite.DatabaseSync(file);
+  old.exec("alter table funnel drop column projectId");
+  expect(
+    old
+      .prepare("pragma table_info(funnel)")
+      .all()
+      .some((row) => row.name === "projectId"),
+  ).toBe(false);
+  old.close();
+  const columns = () =>
+    withNotes(file, "app", 1000, () => {
+      const db = new NodeSqlite.DatabaseSync(file);
+      const names = db
+        .prepare("pragma table_info(funnel)")
+        .all()
+        .map((row) => String(row.name));
+      db.close();
+      return names;
+    });
+  expect(columns()).toContain("projectId");
+  // The old row keeps its data and reads back, with no project; a new item can carry one.
+  const info = withNotes(file, "app", 1000, (s) => s.funnelInfo("old"));
+  expect([info?.seen, info?.reason, info?.projectId ?? null]).toEqual([2, "kept", null]);
+  withNotes(file, "app", 1000, (s) => {
+    s.propose({
+      key: "new",
+      text: "A new rule.",
+      kind: "feedback",
+      scope: "project",
+      source: "chat",
+    });
+    s.queueItem({
+      key: "new",
+      chain: [chat],
+      seen: 1,
+      reason: "r",
+      kind: "candidate",
+      projectId: "app",
+    });
+  });
+  expect(withNotes(file, "app", 1000, (s) => s.funnelInfo("new")?.projectId)).toBe("app");
+  // Opening again finds the column and changes nothing.
+  expect(columns().filter((name) => name === "projectId")).toHaveLength(1);
+});

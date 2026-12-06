@@ -72,6 +72,7 @@ export function MemoryTab(props: {
           place={view.place}
           revision={view.revision}
           refresh={view.refresh}
+          canRestore={props.main && view.writable}
         />
       </div>
       <SurfaceSection

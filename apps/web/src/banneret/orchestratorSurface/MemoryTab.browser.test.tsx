@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "../test/viewports";
@@ -53,7 +54,20 @@ const settled = [
   { ...base, key: "b", text: "Note B.", scope: "personal", trust: "confirmed", place: "p" },
 ];
 
-function serve(person: boolean) {
+const droppedItem = {
+  key: "idea",
+  text: "Maybe prefer tabs.",
+  kind: "feedback",
+  scope: "workspace",
+  place: "p",
+  chain: [{ role: "chat", threadId: "t1", title: "Fix the build" }],
+  seen: 1,
+  reason: "Not a rule.",
+  droppedAt: 1,
+  expiresAt: 5 * 86400000,
+};
+
+function serve(person: boolean, dropped: object[] = []) {
   respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
     _tag: "Success",
     value:
@@ -62,7 +76,7 @@ function serve(person: boolean) {
         : tag === "memory.list"
           ? [queued, ...settled]
           : tag === "memory.dropped"
-            ? []
+            ? dropped
             : null,
   }));
 }
@@ -110,6 +124,24 @@ it("gives a project orchestrator a pointer to the queue, and no review or Memory
   expect(screen.getByRole("region", { name: "To review" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "Open the Memory page" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: /^Confirm / }).query()).toBeNull();
+});
+
+it("lets only the main orchestrator restore a dropped item; a project orchestrator reads the list", async () => {
+  serve(true, [droppedItem]);
+  await using project = await render(
+    <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />,
+  );
+  await userEvent.click(project.getByText("Dropped by orchestrator (1)"));
+  await expect.element(project.getByText(/Maybe prefer tabs\./)).toBeVisible();
+  expect(project.getByRole("button", { name: "Restore idea" }).query()).toBeNull();
+  await using main = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await userEvent.click(main.getByText("Dropped by orchestrator (1)"));
+  await expect.element(main.getByRole("button", { name: "Restore idea" })).toBeVisible();
+  // A session that is not a verified person's cannot restore either, at the main orchestrator.
+  serve(false, [droppedItem]);
+  await using agent = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await userEvent.click(agent.getByText("Dropped by orchestrator (1)"));
+  expect(agent.getByRole("button", { name: "Restore idea" }).query()).toBeNull();
 });
 
 it("shows nothing from another place or after a failed read", async () => {

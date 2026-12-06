@@ -25,6 +25,8 @@ const refuse = (message: string) =>
 export const changeTargets = Effect.fn("BanneretMemory.changeTargets")(function* (
   note: {
     readonly scope: string;
+    /** Set when the proposal names a project file or path: Personal has no project to hold it. */
+    readonly pointsAtProject?: boolean | undefined;
     readonly funnel?:
       | {
           readonly chain: readonly { readonly threadId: string }[];
@@ -38,9 +40,19 @@ export const changeTargets = Effect.fn("BanneretMemory.changeTargets")(function*
   if (!origin) return [] as Layer[];
   const { boxes } = yield* threadMemoryBoxes(origin as ThreadId, environment);
   return (noteBoxes(boxes) as Layer[]).filter(
-    (layer) => layer !== note.scope && (layer !== "project" || !!note.funnel?.projectId),
+    (layer) =>
+      layer !== note.scope &&
+      (layer !== "project" || !!note.funnel?.projectId) &&
+      (layer !== "personal" || !note.pointsAtProject),
   );
 });
+
+/** What a move into the Personal store names as its destination: there is one per machine. */
+const personalDestination = "personal";
+const open =
+  (raw: Raw, store: "workspace" | "personal") =>
+  <T>(run: (s: NoteStore) => T) =>
+    store === "personal" ? raw.openPersonal(run, undefined, false) : raw.open(run);
 
 const sourceOf = Effect.fn("BanneretMemory.sourceOf")(function* (raw: Raw, key: string) {
   if (yield* raw.open((s) => s.isQueued(key))) return "workspace" as const;
@@ -55,35 +67,46 @@ export const retarget = Effect.fn("BanneretMemory.retarget")(function* (
 ) {
   const source = yield* sourceOf(raw, input.key);
   if (!source) return yield* refuse("That proposal is no longer waiting for review.");
-  const open =
-    (store: "workspace" | "personal") =>
-    <T>(run: (s: NoteStore) => T) =>
-      store === "personal" ? raw.openPersonal(run, undefined, false) : raw.open(run);
-  const from = open(source);
+  const from = open(raw, source);
   // Project <-> Workspace stays in this store, as one update.
   if (source === "workspace" && input.scope !== "personal")
     return yield* from((s) =>
       s.retargetHere(input.key, input.version, input.scope as "project" | "workspace"),
     );
-  const to = open(source === "workspace" ? "personal" : "workspace");
   if (source === "personal" && input.scope === "personal")
     return yield* refuse("It already saves into Personal.");
-  const moved = yield* from((s) => s.beginRetarget(input.key, input.version, input.scope));
-  yield* to((s) => s.acceptMoved(moved));
-  yield* from((s) => s.finishRetarget(input.key));
+  const to = open(raw, source === "workspace" ? "personal" : "workspace");
+  // The destination is fixed now and travels with the record: a move into a workspace store is only ever
+  // finished in the workspace it was begun for.
+  const destination = source === "workspace" ? personalDestination : raw.storeId;
+  // The key must be free there, so an unrelated note is never taken for this proposal.
+  if (yield* to((s) => s.hasAny(input.key)))
+    return yield* refuse("A different note already has that key there.");
+  const moved = yield* from((s) =>
+    s.beginRetarget(input.key, input.version, input.scope, destination),
+  );
+  const result = yield* to((s) => s.acceptMoved(moved, destination));
+  if (result === "conflict") {
+    yield* from((s) => s.cancelRetarget(moved.moveId));
+    return yield* refuse("A different note already has that key there.");
+  }
+  yield* from((s) => s.finishRetarget(moved.moveId));
 });
 
-/** Finishes any move a restart interrupted between begin and finish. */
+/**
+ * Finishes any move a restart interrupted between begin and finish. A record is finished only in the
+ * destination it was begun for: a Personal record names a workspace, and is left alone from any other.
+ */
 export const recoverMoves = Effect.fn("BanneretMemory.recoverMoves")(function* (raw: Raw) {
   for (const store of ["workspace", "personal"] as const) {
-    const from = <T>(run: (s: NoteStore) => T) =>
-      store === "personal" ? raw.openPersonal(run, undefined, false) : raw.open(run);
-    const to = <T>(run: (s: NoteStore) => T) =>
-      store === "personal" ? raw.open(run) : raw.openPersonal(run, undefined, false);
+    const from = open(raw, store);
+    const to = open(raw, store === "personal" ? "workspace" : "personal");
     for (const moved of yield* from((s) => s.pendingRetargets())) {
-      // A move into the same store (an update) never has a record; a record means the other store.
-      yield* to((s) => s.acceptMoved(moved));
-      yield* from((s) => s.finishRetarget(moved.key));
+      const here = store === "personal" ? raw.storeId : personalDestination;
+      if (moved.destination !== here) continue;
+      const result = yield* to((s) => s.acceptMoved(moved, here));
+      if (result === "conflict") yield* from((s) => s.cancelRetarget(moved.moveId));
+      else yield* from((s) => s.finishRetarget(moved.moveId));
     }
   }
 });

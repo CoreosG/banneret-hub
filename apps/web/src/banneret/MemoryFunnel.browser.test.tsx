@@ -182,6 +182,7 @@ it("lists dropped candidates collapsed with the reason and days left, and restor
       place="p"
       revision={0}
       refresh={refresh}
+      canRestore
     />,
   );
   const section = screen.getByText("Dropped by orchestrator (1)");
@@ -200,6 +201,24 @@ it("lists dropped candidates collapsed with the reason and days left, and restor
   expect(refresh).toHaveBeenCalled();
 });
 
+it("shows a project orchestrator what was dropped but offers no Restore", async () => {
+  using _clock = fixedClock();
+  rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [dropped] });
+  await using screen = await render(
+    <DroppedByOrchestrator
+      environmentId={"environment-1" as never}
+      threadId={"project-orchestrator" as never}
+      place="p"
+      revision={0}
+      refresh={vi.fn()}
+      canRestore={false}
+    />,
+  );
+  await userEvent.click(screen.getByText("Dropped by orchestrator (1)"));
+  await expect.element(screen.getByText(/Dropped: Not a rule\./)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Restore idea" }).query()).toBeNull();
+});
+
 it("shows no dropped list when nothing was dropped", async () => {
   rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [] });
   await using screen = await render(
@@ -209,6 +228,7 @@ it("shows no dropped list when nothing was dropped", async () => {
       place="p"
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   expect(screen.getByText(/Dropped by orchestrator/).query()).toBeNull();
@@ -224,6 +244,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
       place="p"
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
@@ -236,6 +257,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
       place={undefined}
       revision={0}
       refresh={vi.fn()}
+      canRestore
     />,
   );
   await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
@@ -250,6 +272,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
         place={place}
         revision={revision}
         refresh={vi.fn()}
+        canRestore
       />
     );
   }
@@ -283,6 +306,7 @@ forEachViewport("memory queue with origin chains and the dropped list", async ({
         place="p"
         revision={0}
         refresh={vi.fn()}
+        canRestore
       />
     </div>,
   );

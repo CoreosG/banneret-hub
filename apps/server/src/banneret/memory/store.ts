@@ -18,7 +18,14 @@ import {
 } from "./files.ts";
 
 import { proposalUndoTables, proposalUndo } from "./proposalUndo.ts";
-import { moveTables, putNote, takeNote, undoKeepMs, type NoteRows } from "./noteMoves.ts";
+import {
+  addColumn,
+  moveTables,
+  putNote,
+  takeNote,
+  undoKeepMs,
+  type NoteRows,
+} from "./noteMoves.ts";
 
 import { sameRule, correctives } from "./corrections.ts";
 
@@ -190,6 +197,8 @@ export function withNotes<T>(
       create trigger if not exists delete_note after delete on notes begin
         insert into search(search,rowid,key,text) values('delete',old.rowid,old.key,old.text);
         delete from uses where key=old.key; delete from review where key=old.key; end;`);
+    // Additive bootstrap: a store made before this column existed gains it, empty. No migration, no rewrite.
+    addColumn(db, "funnel", "projectId", "text");
     db.exec("begin immediate");
     removeApprovalTimes(db);
     const result = run(notes(db, project, now, scan, scope, personal));
@@ -963,10 +972,17 @@ function notes(
           `select ${layer} as scope from notes join funnel using(key) where notes.key=? and confirmedAt is null`,
         )
         .get(key);
-      return row ? { scope: String(row.scope), funnel: this.funnelInfo(key) } : undefined;
+      return row
+        ? {
+            scope: String(row.scope),
+            funnel: this.funnelInfo(key),
+            pointsAtProject: this.pointsAtProject(key),
+          }
+        : undefined;
     },
     /** A pending proposal that came through the funnel, at the version the person saw. */
     pendingFunnelNote(key: string, version: string) {
+      if (this.isMoving(key)) throw new Error("That proposal is being moved.");
       const row = db
         .prepare(
           `select notes.key,notes.projectId,${layer} as scope,funnel.projectId as hint
@@ -981,39 +997,79 @@ function notes(
         hint: row.hint === null ? null : String(row.hint),
       };
     },
-    /** Starts a move to the other store: records it, hides this copy and returns what to write there. */
-    beginRetarget(key: string, version: string, toScope: Proposal["scope"]) {
-      const held = this.pendingFunnelNote(key, version);
-      const snapshot = takeNote(db, key);
-      db.prepare("insert or replace into retargets(key,toScope,snapshot) values(?,?,?)").run(
-        key,
-        toScope,
-        JSON.stringify({ rows: snapshot, hint: held.hint ?? held.projectId }),
-      );
-      return { key, toScope, rows: snapshot, hint: held.hint ?? held.projectId };
+    /** Whether a Change on this key has begun and not finished or been cancelled. */
+    isMoving(key: string) {
+      return !!db.prepare("select 1 from retargets where key=?").get(key);
     },
-    /** Writes a moved proposal into this store as a pending proposal. Safe to repeat. */
-    acceptMoved(moved: {
-      key: string;
-      toScope: Proposal["scope"];
-      rows: NoteRows;
-      hint: string | null;
-    }) {
-      if (db.prepare("select 1 from notes where key=?").get(moved.key)) return;
+    /**
+     * Starts a move to the other store: records it under a new move id with the destination it was begun
+     * for, hides this copy and returns what to write there. Personal has no project, so a proposal that
+     * points at a project file or path is refused for it.
+     */
+    beginRetarget(key: string, version: string, toScope: Proposal["scope"], destination: string) {
+      const held = this.pendingFunnelNote(key, version);
+      if (toScope === "personal" && this.pointsAtProject(key))
+        throw new Error("A proposal about a project file or path cannot move to Personal.");
+      const rows = takeNote(db, key);
+      const hint = held.hint ?? held.projectId;
+      const moveId = NodeCrypto.randomUUID();
+      db.prepare(
+        "insert into retargets(moveId,key,toScope,destination,snapshot) values(?,?,?,?,?)",
+      ).run(moveId, key, toScope, destination, JSON.stringify({ rows, hint }));
+      return { moveId, key, toScope, destination, rows, hint };
+    },
+    /** Whether a note names a project file or path, which only a project or workspace note can use. */
+    pointsAtProject(key: string) {
+      return !!db
+        .prepare("select 1 from note_scope where key=? and (file is not null or globs is not null)")
+        .get(key);
+    },
+    /**
+     * Writes a moved proposal into this store as a pending proposal, once per move id: a repeat after a
+     * restart does nothing, so a note the person has since confirmed or deleted is not brought back. A
+     * different note that already has the key is a conflict and is never overwritten.
+     */
+    acceptMoved(
+      moved: {
+        moveId: string;
+        key: string;
+        toScope: Proposal["scope"];
+        destination: string;
+        rows: NoteRows;
+        hint: string | null;
+      },
+      here: string,
+    ): "done" | "conflict" {
+      if (moved.destination !== here) throw new Error("That move was begun for another workspace.");
+      if (db.prepare("select 1 from moved_in where moveId=?").get(moved.moveId)) return "done";
+      if (db.prepare("select 1 from notes where key=?").get(moved.key)) return "conflict";
       putNote(db, moved.rows);
       // The destination decides the layer: Personal has no project, the others take the hinted one.
       const projectId = moved.toScope === "project" ? moved.hint : null;
       db.prepare("update notes set projectId=? where key=?").run(projectId, moved.key);
       db.prepare("update funnel set projectId=? where key=?").run(moved.hint, moved.key);
       db.prepare("update review set version=? where key=?").run(NodeCrypto.randomUUID(), moved.key);
+      db.prepare("insert into moved_in(moveId,key) values(?,?)").run(moved.moveId, moved.key);
+      return "done";
     },
-    finishRetarget(key: string) {
-      db.prepare("delete from notes where key=?").run(key);
-      db.prepare("delete from retargets where key=?").run(key);
+    /** Whether a move's copy was written into this store. */
+    hasMovedIn(moveId: string) {
+      return !!db.prepare("select 1 from moved_in where moveId=?").get(moveId);
+    },
+    /** Ends a move whose copy is safe in the other store: removes this copy and the record. */
+    finishRetarget(moveId: string) {
+      const row = db.prepare("select key from retargets where moveId=?").get(moveId);
+      if (!row) return;
+      db.prepare("delete from notes where key=?").run(String(row.key));
+      db.prepare("delete from retargets where moveId=?").run(moveId);
+    },
+    /** Ends a move that cannot be written: the record goes and the proposal is visible here again. */
+    cancelRetarget(moveId: string) {
+      db.prepare("delete from retargets where moveId=?").run(moveId);
     },
     pendingRetargets() {
       return db
-        .prepare("select key,toScope,snapshot from retargets")
+        .prepare("select moveId,key,toScope,destination,snapshot from retargets")
         .all()
         .map((row) => {
           const { rows, hint } = JSON.parse(String(row.snapshot)) as {
@@ -1021,8 +1077,10 @@ function notes(
             hint: string | null;
           };
           return {
+            moveId: String(row.moveId),
             key: String(row.key),
             toScope: String(row.toScope) as Proposal["scope"],
+            destination: String(row.destination),
             rows,
             hint,
           };
@@ -1059,6 +1117,7 @@ function notes(
      * States: live, trashed, then purged or live again. The version it was seen at must still hold.
      */
     trashNote(key: string, version: string, undoId: string) {
+      if (this.isMoving(key)) throw new Error("That proposal is being moved.");
       const row = db
         .prepare(
           `select notes.key from notes left join review using(key) where notes.key=? and confirmedAt is not null and coalesce(review.version,'')=?`,
@@ -1303,6 +1362,7 @@ function notes(
       notes(db, reviewProject(key, main), now, scan).review(key, version, action);
     },
     review(key: string, version: string, action: MemoryReviewAction) {
+      if (this.isMoving(key)) throw new Error("That proposal is being moved.");
       if ("id" in action) throw new Error("Resolve through the chat card.");
       if ("text" in action) {
         if (action.text.length > 4096) throw new Error("Note is too long.");
@@ -1426,6 +1486,10 @@ function notes(
         proposed: Number(row?.proposed),
         disputed: Number(row?.disputed),
       };
+    },
+    /** Whether any note, seen or hidden, holds the key: a move never writes over one. */
+    hasAny(key: string) {
+      return !!db.prepare("select 1 from notes where key=?").get(key);
     },
     /** Whether the key is a note this view can see. */
     has(key: string) {

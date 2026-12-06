@@ -479,6 +479,7 @@ export function useMemoryStrip(
                   place={place}
                   revision={revision}
                   refresh={() => refresh((n) => n + 1)}
+                  canRestore
                 />
               )}
               {writable && <MemoryPreferences key={memoryThreadKey(ref)} {...ref} />}

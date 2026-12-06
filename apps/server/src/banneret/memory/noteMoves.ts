@@ -21,8 +21,26 @@ type NoteTable = (typeof noteTables)[number];
 export type NoteRows = Partial<Record<NoteTable, NodeSqlite.SQLInputValue[][]>>;
 
 export const moveTables = `
-  create table if not exists retargets(key text primary key, toScope text not null, snapshot text not null);
+  create table if not exists retargets(moveId text primary key, key text not null unique,
+    toScope text not null, destination text not null, snapshot text not null);
+  create table if not exists moved_in(moveId text primary key, key text not null);
   create table if not exists trashed_notes(undoId text primary key, key text not null, snapshot text not null, expiresAt integer not null);`;
+
+/** Adds a column a store made before it existed lacks: nullable, empty, no data rewritten. */
+export function addColumn(
+  db: NodeSqlite.DatabaseSync,
+  table: string,
+  column: string,
+  type: string,
+) {
+  if (
+    !db
+      .prepare(`pragma table_info(${table})`)
+      .all()
+      .some((row) => row.name === column)
+  )
+    db.exec(`alter table ${table} add column ${column} ${type}`);
+}
 
 /** How long a deleted note can be brought back. */
 export const undoKeepMs = 5000;

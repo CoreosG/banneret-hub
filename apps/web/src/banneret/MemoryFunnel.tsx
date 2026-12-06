@@ -160,7 +160,14 @@ export function DroppedByOrchestrator({
   place,
   revision,
   refresh,
-}: ScopedThreadRef & { place: string | undefined; revision: number; refresh: () => void }) {
+  canRestore,
+}: ScopedThreadRef & {
+  place: string | undefined;
+  revision: number;
+  refresh: () => void;
+  /** Only the main orchestrator, for a verified person, restores; a project orchestrator only reads. */
+  canRestore: boolean;
+}) {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const list = useChatRead(async () => {
@@ -194,27 +201,29 @@ export function DroppedByOrchestrator({
               Dropped: {item.reason || "No reason given."} · Kept{" "}
               {countLabel(daysLeft(item.expiresAt), "more day")}
             </p>
-            <div>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                aria-label={`Restore ${item.key}`}
-                onClick={async () => {
-                  setBusy(true);
-                  setError(false);
-                  const result = await runAtomCommand(appAtomRegistry, restoreDropped, {
-                    environmentId,
-                    input: { threadId, key: item.key },
-                  });
-                  setBusy(false);
-                  if (result._tag === "Success") refresh();
-                  else setError(true);
-                }}
-              >
-                Restore
-              </Button>
-            </div>
+            {canRestore && (
+              <div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  aria-label={`Restore ${item.key}`}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(false);
+                    const result = await runAtomCommand(appAtomRegistry, restoreDropped, {
+                      environmentId,
+                      input: { threadId, key: item.key },
+                    });
+                    setBusy(false);
+                    if (result._tag === "Success") refresh();
+                    else setError(true);
+                  }}
+                >
+                  Restore
+                </Button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

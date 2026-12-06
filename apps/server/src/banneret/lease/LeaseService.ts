@@ -49,6 +49,7 @@ import {
   type IssueComment,
   IssueOperationError,
   IssueUnavailableError,
+  OrchestratorMcpFailure,
   type LeaseComment,
   type OrchestratorSelection,
   TASK_LEASE_WS_METHODS,
@@ -1376,6 +1377,20 @@ const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadI
   return access;
 });
 
+/**
+ * Create, delete, Change and Restore are the main orchestrator's: a project orchestrator reads its notes
+ * and its dropped list and changes nothing, whatever the session. (Person-only is checked beside this.)
+ */
+const mainAccess = Effect.fn("BanneretMemory.mainAccess")(function* (threadId: ThreadId) {
+  const access = yield* reviewAccess(threadId);
+  if (!access.main)
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Only the main orchestrator creates, deletes, changes or restores memory.",
+    });
+  return access;
+});
+
 const checkTakeover = Effect.fn("LeaseService.checkTakeover")(function* (origin: string) {
   const policy = (yield* WorkflowDocuments).get(origin)?.leaseTakeover;
   if (!policy || !(yield* featureEnabled("leaseTakeover", origin))) return false;
@@ -1764,12 +1779,23 @@ export const rpcHandlers = {
     });
     const place = yield* placeOf(access, threadId);
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const projectBound = yield* access.open(
+      (s) =>
+        new Set(
+          shared
+            .filter((note) => note.funnel && s.pointsAtProject(note.key))
+            .map((note) => note.key),
+        ),
+    );
     return yield* Effect.forEach([...shared, ...own], (note) =>
       Effect.gen(function* () {
         // Change offers the layers the sending chat ticked, which the server also checks on a change.
         const changeTo =
-          access.orchestrator && note.trust === "proposed" && note.funnel
-            ? yield* changeTargets(note, environment).pipe(Effect.orElseSucceed(() => []))
+          access.main && access.orchestrator && note.trust === "proposed" && note.funnel
+            ? yield* changeTargets(
+                { ...note, pointsAtProject: projectBound.has(note.key) },
+                environment,
+              ).pipe(Effect.orElseSucceed(() => []))
             : undefined;
         return {
           ...note,
@@ -1815,7 +1841,7 @@ export const rpcHandlers = {
     version: string;
     scope: "project" | "workspace" | "personal";
   }) {
-    const access = yield* reviewAccess(threadId);
+    const access = yield* mainAccess(threadId);
     yield* recoverMoves(access);
     const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
     const note =
@@ -1845,7 +1871,7 @@ export const rpcHandlers = {
     kind: "rule" | "fact" | "preference";
     pathGlobs?: readonly string[] | undefined;
   }) {
-    const access = yield* reviewAccess(threadId);
+    const access = yield* mainAccess(threadId);
     // A rule or a preference is a standing instruction; a fact is context and never one.
     const stored = kind === "rule" ? "feedback" : kind === "preference" ? "user" : "reference";
     const note = {
@@ -1872,7 +1898,7 @@ export const rpcHandlers = {
     key: string;
     version: string;
   }) {
-    const access = yield* reviewAccess(threadId);
+    const access = yield* mainAccess(threadId);
     const holder = yield* holderOf(access, key);
     if (!holder) return yield* unavailable();
     const undoId = newNoteKey("undo");
@@ -1888,7 +1914,7 @@ export const rpcHandlers = {
     threadId: ThreadId;
     undoId: string;
   }) {
-    const access = yield* reviewAccess(threadId);
+    const access = yield* mainAccess(threadId);
     if (yield* access.open((s) => s.hasTrash(undoId)))
       return yield* access.open((s) => s.undoTrash(undoId));
     return yield* access.openPersonal((s) => s.undoTrash(undoId), undefined, false);
@@ -1901,7 +1927,7 @@ export const rpcHandlers = {
     threadId: ThreadId;
     key: string;
   }) {
-    const access = yield* reviewAccess(threadId);
+    const access = yield* mainAccess(threadId);
     const queue = yield* reviewedQueue(access, threadId);
     yield* recoverForwards(access);
     const candidate = yield* access.open((s) => s.droppedCandidate(key, queue));
