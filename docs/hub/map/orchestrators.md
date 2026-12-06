@@ -770,6 +770,14 @@ Besides "Moving a thread", what ships:
   and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Mobile has no persona screens.
+- Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
+  Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
+  directly, orchestrator modes (Reactive and Proactive, with a watcher that uses no model usage), and open items with
+  accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
+  each workspace's projects to a fallback by usage percent, an offer of a project orchestrator for heavy projects, with
+  project reports as tagged open items and a distinct project orchestrator icon, and asks that name a person, routed
+  by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 
 ## Decisions
 
