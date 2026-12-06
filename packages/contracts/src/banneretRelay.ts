@@ -3,6 +3,7 @@ export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
   | "server.banneretSettingsWatch"
   | "server.banneretUsageGuardWatch"
+  | "server.banneretFirstDeviceChanges"
   | "banneretRelay.feed"
   | "banneretWorkspaces.scratchOwners"
   | "leases.orchestratorChanges"
