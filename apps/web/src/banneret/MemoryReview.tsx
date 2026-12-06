@@ -110,7 +110,7 @@ export function MemoryReview({
           <pre className="whitespace-pre-wrap">{note.previousSkill}</pre>
         </details>
       )}
-      <p className="whitespace-pre-wrap">{note.text}</p>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
       <NoteRestrictions note={note} />
       {proposed && <FunnelLine note={note} />}
       {proposed && (
@@ -260,10 +260,14 @@ function ProposalCard({
   from,
   apply,
   onConfirm,
+  retarget,
   lockedSkills,
   writable,
 }: {
   notes: readonly MemoryReviewNote[];
+  retarget?:
+    | ((note: MemoryReviewNote, scope: "project" | "workspace" | "personal") => Promise<void>)
+    | undefined;
   from: (note: MemoryReviewNote) => string | undefined;
   apply: (note: MemoryReviewNote, action: MemoryReviewAction) => Promise<void>;
   onConfirm: (pending: readonly MemoryReviewNote[]) => Promise<void>;
@@ -307,14 +311,17 @@ function ProposalCard({
               <div className="min-w-0 flex-1 basis-44 break-words text-sm">
                 {selected !== note.key && (
                   <>
-                    <p className="whitespace-pre-wrap">{note.text}</p>
+                    <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
                     <p className="text-xs text-muted-foreground">
                       {note.kind} · {note.source}
                     </p>
                     {from(note) && !note.funnel && (
                       <p className="text-xs text-muted-foreground">From {from(note)}</p>
                     )}
-                    <FunnelLine note={note} />
+                    <FunnelLine
+                      note={note}
+                      change={writable && retarget ? (scope) => retarget(note, scope) : undefined}
+                    />
                     <NoteRestrictions note={note} />
                   </>
                 )}
@@ -433,7 +440,11 @@ export function MemoryNotes({
   expanded,
   writable,
   apply,
+  retarget,
 }: {
+  retarget?:
+    | ((note: MemoryReviewNote, scope: "project" | "workspace" | "personal") => Promise<void>)
+    | undefined;
   notes: readonly MemoryReviewNote[];
   lockedSkills?: readonly string[];
   expanded: boolean;
@@ -496,6 +507,7 @@ export function MemoryNotes({
             proposals.dismiss(note);
           }}
           writable={writable && !undoing}
+          retarget={retarget}
           onConfirm={proposals.confirm}
         />
       )}

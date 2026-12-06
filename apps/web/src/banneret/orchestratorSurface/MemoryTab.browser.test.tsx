@@ -1,0 +1,165 @@
+import { expect, it, vi } from "vite-plus/test";
+import "~/index.css";
+import { render } from "../../../test/render";
+import { expectInside, expectUnclipped, forEachViewport, windowRect } from "../test/viewports";
+import { MemoryTab } from "./MemoryTab";
+
+vi.mock(import("~/environments/primary/target"), async (original) => ({
+  ...(await original()),
+  readPrimaryEnvironmentTarget: () => null,
+}));
+
+const respond = vi.hoisted(() => vi.fn());
+vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
+  const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    ...original,
+    createEnvironmentRpcCommand: (
+      ...args: Parameters<typeof original.createEnvironmentRpcCommand>
+    ) =>
+      args[1].tag.startsWith("memory.")
+        ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
+        : original.createEnvironmentRpcCommand(...args),
+    runAtomCommand: respond,
+  };
+});
+
+const base = {
+  source: "chat",
+  why: "",
+  flaggedBy: "",
+  reason: "",
+  version: "1",
+  kind: "feedback",
+};
+const queued = {
+  ...base,
+  key: "small-prs",
+  text: "Keep pull requests small.",
+  scope: "workspace",
+  trust: "proposed",
+  place: "p",
+  funnel: {
+    kind: "candidate",
+    chain: [{ role: "chat", threadId: "t1", title: "Fix the build" }],
+    seen: 2,
+    reason: "Came up in two reviews.",
+    changeTo: ["project"],
+  },
+};
+const settled = [
+  { ...base, key: "a", text: "Note A.", scope: "project", trust: "confirmed", place: "p" },
+  { ...base, key: "b", text: "Note B.", scope: "personal", trust: "confirmed", place: "p" },
+];
+
+function serve(person: boolean) {
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary"
+        ? { main: true, total: 3, proposed: 1, disputed: 0, place: "p", person }
+        : tag === "memory.list"
+          ? [queued, ...settled]
+          : tag === "memory.dropped"
+            ? []
+            : null,
+  }));
+}
+const ref = { environmentId: "machine" as never, threadId: "main" as never };
+const noop = () => {};
+
+it("holds the review queue at the main orchestrator, with a quiet count and the layers' counts", async () => {
+  serve(true);
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  const queue = screen.getByRole("region", { name: "Memory proposals" });
+  await expect.element(queue.getByText("Keep pull requests small.")).toBeVisible();
+  await expect.element(queue.getByText(/came up 2×/)).toBeVisible();
+  await expect.element(queue.getByRole("button", { name: "Confirm small-prs" })).toBeVisible();
+  await expect.element(queue.getByText("Change")).toBeVisible();
+  // The count beside To review is a plain number, and the tab says nothing pings.
+  await expect.element(screen.getByText(/Memory never sends a notification/)).toBeVisible();
+  await expect.element(screen.getByText("Project 1 · Personal 1").first()).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Open the Memory page" })).toBeVisible();
+});
+
+it("shows the controls only when the server verified a person", async () => {
+  serve(false);
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByText("Keep pull requests small.")).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Confirm / }).query()).toBeNull();
+  expect(screen.getByText("Change").query()).toBeNull();
+});
+
+it("opens the Memory page from the main orchestrator's tab and comes back", async () => {
+  serve(true);
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await screen.getByRole("button", { name: "Open the Memory page" }).click();
+  await expect.element(screen.getByText("Memory page")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "New note" })).toBeVisible();
+  await screen.getByRole("button", { name: "Back" }).click();
+  await expect.element(screen.getByRole("region", { name: "Memory proposals" })).toBeVisible();
+});
+
+it("gives a project orchestrator a pointer to the queue, and no review or Memory page", async () => {
+  serve(true);
+  await using screen = await render(
+    <MemoryTab threadRef={ref} main={false} folded={[]} toggle={noop} />,
+  );
+  await expect.element(screen.getByText(/reviewed at the main orchestrator/)).toBeVisible();
+  expect(screen.getByRole("region", { name: "To review" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Open the Memory page" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /^Confirm / }).query()).toBeNull();
+});
+
+it("shows nothing from another place or after a failed read", async () => {
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => {
+    if (tag === "memory.list") return { _tag: "Failure" };
+    return {
+      _tag: "Success",
+      value:
+        tag === "memory.summary"
+          ? { main: true, total: 1, proposed: 1, disputed: 0, place: "p", person: true }
+          : null,
+    };
+  });
+  await using screen = await render(<MemoryTab threadRef={ref} main folded={[]} toggle={noop} />);
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Could not load memory.");
+  expect(screen.getByText("Keep pull requests small.").query()).toBeNull();
+});
+
+forEachViewport("Orchestrator surface Memory tab", async ({ screenshot }) => {
+  serve(true);
+  const long = "w".repeat(200);
+  respond.mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    value:
+      tag === "memory.summary"
+        ? { main: true, total: 3, proposed: 1, disputed: 0, place: "p", person: true }
+        : tag === "memory.list"
+          ? [
+              { ...queued, text: `${queued.text} ${long}` },
+              ...settled,
+              { ...settled[0], key: "c", text: long },
+            ]
+          : tag === "memory.dropped"
+            ? []
+            : null,
+  }));
+  await using screen = await render(
+    <div className="h-screen w-full overflow-hidden" data-testid="surface">
+      <MemoryTab threadRef={ref} main folded={[]} toggle={noop} />
+    </div>,
+  );
+  const frame = screen.getByTestId("surface").element();
+  await expect.element(screen.getByRole("region", { name: "Memory proposals" })).toBeVisible();
+  await screenshot();
+  expectInside(frame, windowRect(), "the Memory tab");
+  expect(frame.scrollWidth, "the Memory tab does not scroll sideways").toBeLessThanOrEqual(
+    frame.clientWidth + 1,
+  );
+  expectUnclipped(
+    screen.getByText("Keep pull requests small.", { exact: false }).first().element(),
+    "Proposal text",
+  );
+});
