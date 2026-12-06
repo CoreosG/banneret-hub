@@ -11,6 +11,7 @@ import { SettingsRow, SettingsSection } from "../components/settings/settingsLay
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useEnvironmentSessionId } from "../state/session";
 import { askDevices } from "./PairedDevices";
 
 const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -18,10 +19,32 @@ const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: BANNERET_RELAY_WS_METHODS.sandboxControl,
 });
 
-const sandboxControlLabel = {
+export const sandboxControlLabel = {
   inside: "Inside sandbox",
   outside: "From this machine",
 } as const;
+
+export function useSandboxControlPerson(environmentId: EnvironmentId | null, enabled: boolean) {
+  const sessionId = useEnvironmentSessionId(environmentId);
+  const [verified, setVerified] = useState<{ environmentId: EnvironmentId; sessionId: string }>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read verification for the active server session
+  useEffect(() => {
+    if (!enabled || environmentId === null || sessionId === null) return;
+    let live = true;
+    void askDevices(environmentId, { action: "list" }).then(
+      (result) => {
+        if (live) setVerified(result?.canConfirm ? { environmentId, sessionId } : undefined);
+      },
+      () => {
+        if (live) setVerified(undefined);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [enabled, environmentId, sessionId]);
+  return enabled && verified?.environmentId === environmentId && verified?.sessionId === sessionId;
+}
 
 export function useSandboxControlDefault(environmentId: EnvironmentId, enabled = true) {
   const [mode, setMode] = useState<PoolControlMode>();
@@ -84,23 +107,9 @@ export function SandboxControlSettings({
 }) {
   const writable = useAtomValue(command.permissionAtom(environmentId));
   const [mode, setMode] = useSandboxControlDefault(environmentId, writable);
-  const [verified, setVerified] = useState(false);
+  const verified = useSandboxControlPerson(environmentId, writable);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ask the server which sessions count as the person
-  useEffect(() => {
-    if (!writable) return;
-    let live = true;
-    void askDevices(environmentId, { action: "list" }).then(
-      (result) => {
-        if (live) setVerified(result?.canConfirm === true);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [environmentId, writable]);
 
   async function save(control: PoolControlMode) {
     setSaving(true);
@@ -124,14 +133,22 @@ export function SandboxControlSettings({
         title="Default sandbox control mode"
         description="Applies to new sandbox bookings from this machine."
         control={
-          <SandboxControlSelect
-            label="Default sandbox control mode"
-            mode={mode}
-            offered={poolControlModes}
-            disabled={!writable || !verified || !mode || saving}
-            onChange={(control) => void save(control)}
-          />
+          verified ? (
+            <SandboxControlSelect
+              label="Default sandbox control mode"
+              mode={mode}
+              offered={poolControlModes}
+              disabled={!mode || saving}
+              onChange={(control) => void save(control)}
+            />
+          ) : (
+            <span className="text-sm">{mode ? sandboxControlLabel[mode] : "Unavailable"}</span>
+          )
         }
+      />
+      <SettingsRow
+        title="Providers that support outside control"
+        control={<span className="text-sm">Claude</span>}
       />
       {problem && (
         <p role="alert" className="text-sm text-destructive">

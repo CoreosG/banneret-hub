@@ -7,7 +7,11 @@ import type {
 } from "@t3tools/contracts";
 import { Select, SelectTrigger, SelectItem, SelectPopup } from "../components/ui/select";
 import { Button } from "../components/ui/button";
-import { SandboxControlSelect, useSandboxControlDefault } from "./SandboxControlSettings";
+import {
+  SandboxControlSelect,
+  sandboxControlLabel,
+  useSandboxControlDefault,
+} from "./SandboxControlSettings";
 import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 
 const providerNames = { claudeAgent: "Claude", codex: "Codex", cursor: "Cursor" };
@@ -131,12 +135,14 @@ export function SandboxControls({
   target,
   enabled,
   taskId,
+  canChooseMode,
 }: {
   pool: PoolResources;
   hostId: string;
   target: RelayTarget;
   enabled: boolean;
   taskId?: string | undefined;
+  canChooseMode: boolean;
 }) {
   const policy = pool.sandboxes;
   const [selectedSize, setSize] = useState("");
@@ -152,7 +158,7 @@ export function SandboxControls({
   const [pickedControl, setPickedControl] = useState<PoolControlMode>();
   const [defaultControl] = useSandboxControlDefault(
     target.environmentId,
-    (offered?.length ?? 0) > 1,
+    offered !== undefined && (!canChooseMode || offered.length > 1),
   );
   const selectedControl = pickedControl ?? defaultControl;
   const control =
@@ -176,7 +182,7 @@ export function SandboxControls({
       size,
       image: digest,
       ...(taskId && { taskId }),
-      ...(control && { control }),
+      ...(canChooseMode && control && { control }),
     };
     const r = await enrolmentRpc.sandbox(target, action);
     if (r.ok) {
@@ -225,16 +231,22 @@ export function SandboxControls({
                 ))}
               </SelectPopup>
             </Select>
-            {offered && (
-              <SandboxControlSelect
-                label="Control mode"
-                {...(needsTemporaryAccount && { describedBy: seatReason })}
-                mode={control}
-                offered={offered}
-                disabled={!offered.length || pending}
-                onChange={setPickedControl}
-              />
-            )}
+            {offered &&
+              (canChooseMode ? (
+                <SandboxControlSelect
+                  label="Control mode"
+                  {...(needsTemporaryAccount && { describedBy: seatReason })}
+                  mode={control}
+                  offered={offered}
+                  disabled={!offered.length || pending}
+                  onChange={setPickedControl}
+                />
+              ) : (
+                <span className="text-sm">
+                  Control mode ·{" "}
+                  {defaultControl ? sandboxControlLabel[defaultControl] : "Unavailable"}
+                </span>
+              ))}
             <Button
               disabled={!enabled || !digest || pending || (offered !== undefined && !control)}
               onClick={() => void launch()}

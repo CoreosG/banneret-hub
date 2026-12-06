@@ -725,7 +725,7 @@ export const AgentToolkit = Toolkit.make(
       parameters: Schema.Struct({ hostId, size, image, taskId, control }),
       success: SandboxReceipt,
       description:
-        "Request a new sandbox for your person. Pass the board taskId for a Take. Show place in line. Wait for running before claiming or moving work.",
+        "Request a new sandbox for your person using their default control mode. Omit control. Pass the board taskId for a Take. Show place in line. Wait for running before claiming or moving work.",
     }),
   ),
   reads(

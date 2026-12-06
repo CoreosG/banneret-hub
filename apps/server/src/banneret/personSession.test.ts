@@ -463,23 +463,28 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
       row("agent", "one-time-token", "desktop"),
     ];
     const config = yield* ServerConfig.ServerConfig;
+    const person = (id: string) =>
+      as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
     const setting = (id: string) =>
-      personGatedHandlers(
-        as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
-      )[BANNERET_RELAY_WS_METHODS.sandboxControl];
+      personGatedHandlers(person(id))[BANNERET_RELAY_WS_METHODS.sandboxControl];
     const refusal = { code: "not_person" };
     expect(yield* setting("person")({ kind: "read" })).toBe("inside");
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(
       refusal,
     );
-    expect(yield* Effect.flip(bookingControl("outside", Effect.succeed(false)))).toMatchObject(
-      refusal,
-    );
-    expect(yield* setting("person")({ kind: "set", control: "outside" })).toBe("outside");
-    expect(yield* bookingControl(undefined, Effect.succeed(false))).toBe("outside");
-    expect(yield* Effect.flip(bookingControl("inside", Effect.succeed(false)))).toMatchObject(
-      refusal,
-    );
+    expect(yield* bookingControl(undefined, person("agent"))).toBe("inside");
+    expect(yield* bookingControl("outside", person("person"))).toBe("outside");
+    expect(yield* setting("person")({ kind: "read" })).toBe("inside");
+
+    for (const defaultMode of ["inside", "outside"] as const) {
+      expect(yield* setting("person")({ kind: "set", control: defaultMode })).toBe(defaultMode);
+      expect(yield* bookingControl(undefined, person("agent"))).toBe(defaultMode);
+      for (const explicit of ["inside", "outside"] as const) {
+        expect(yield* Effect.flip(bookingControl(explicit, person("agent")))).toMatchObject(
+          refusal,
+        );
+      }
+    }
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "inside" }))).toMatchObject(
       refusal,
     );

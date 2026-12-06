@@ -52,6 +52,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     runAtomCommand: respond,
   };
 });
+vi.mock("../state/session", async (load) => ({
+  ...(await load<typeof import("../state/session")>()),
+  useEnvironmentSessionId: () => "settings-session",
+}));
+
 const access = vi.hoisted(() => ({ connected: true }));
 vi.mock("../components/settings/useAccessEnvironment", () => ({
   useAccessEnvironment: () => ({
@@ -139,13 +144,16 @@ function machine(canConfirm: boolean) {
   return state;
 }
 
-it("shows the current sandbox mode on an unconfirmed device and disables changing it", async () => {
+forEachViewport("an unconfirmed device sees the default sandbox mode as text", async (at) => {
   machine(false);
   canRead.value = true;
   await using screen = await render(<SandboxControlSettings environmentId={environmentId} />);
   const chooser = screen.getByRole("combobox", { name: "Default sandbox control mode" });
-  await expect.element(chooser).toHaveTextContent("Inside sandbox");
-  await expect.element(chooser).toBeDisabled();
+  await expect.element(screen.getByText("Inside sandbox", { exact: true })).toBeVisible();
+  await expect.element(chooser).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Providers that support outside control")).toBeVisible();
+  await expect.element(screen.getByText("Claude", { exact: true })).toBeVisible();
+  await at.screenshot();
 });
 
 forEachViewport("a confirmed device can change the default sandbox mode", async (at) => {
