@@ -18,6 +18,7 @@ const RECIPE = "release-check";
 const BRIEF = "Report release checks in one short sentence.";
 const RESULT = "The release checks passed.";
 const decodeThread = Schema.decodeUnknownEffect(ChatThread);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 test(
   "A lane recipe waits in Needs you, holds a write, and posts one reply",
@@ -170,7 +171,7 @@ test(
               expect(message?.text).toContain(BRIEF);
               expect(message?.text.split("\n")).not.toContain(fakeHeading);
               expect(message?.text.split("\n")).toContain(
-                JSON.stringify({
+                encodeJson({
                   conversation: channel.id,
                   from: "person-asker",
                   fromOwner: false,
