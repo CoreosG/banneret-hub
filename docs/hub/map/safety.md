@@ -201,6 +201,14 @@ that applies wins:
   maintain scope and a person's session: sessions the CLI issues and MCP clients are refused). No agent tool
   sets it.
 - **Always allow** stays, for passing one tool while its row is on Ask.
+- **Which session is the person.** Every person-only action (this one, plugin approval decisions, memory and lease
+  confirmations, open item answers, cross-workspace revoke, scratch-owner repair, usage guard changes,
+  orchestrator mode and project orchestrator offers) takes one check, in `personSession.ts`. A session counts when
+  the server marked it a root (the desktop launch or the startup link) and it is not a `bot`, or when it came
+  from a pairing link or T3 Connect and a counted device confirmed it (`server.banneretPersonDevices`, kept in
+  `confirmed-devices.json`). A device type a client claims counts for nothing, and a CLI-issued session never
+  counts, whatever subject it was given. The dev token counts only when the server runs from source. An agent
+  that mints a link, pairs itself or approves its own Connect request stays unconfirmed.
 
 Storage: `banneret-settings.json` beside the workspaces file (personal defaults and per-thread values), written
 atomically; a missing or damaged file means no settings. Plugin tools are listed once an agent has listed them on

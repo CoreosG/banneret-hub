@@ -1,5 +1,10 @@
 export { makeScratchLaunch } from "./scratchCreation.ts";
-import { setupSyncMethod, type SetupSyncInput } from "@t3tools/contracts";
+import {
+  PERSON_DEVICE_WS_METHOD,
+  setupSyncMethod,
+  type PersonDeviceRequest,
+  type SetupSyncInput,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -11,7 +16,8 @@ import { UsageGuard } from "./usageGuard/Guard.ts";
 import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
-import { isPersonSession, isVerifiedPersonSession } from "./personSession.ts";
+import { personGatedHandlers } from "./personGates.ts";
+import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -33,6 +39,12 @@ export const handlers = Effect.fnUntraced(function* (
   session: EnvironmentAuth.AuthenticatedSession,
   serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) {
+  // Every person-only action asks the server-verified check, so an agent that paired itself cannot answer.
+  const personContext =
+    yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
+  const person = isVerifiedPersonSession(session, serverAuth).pipe(
+    Effect.provideContext(personContext),
+  );
   return {
     ...WorkspaceFiles.rpcHandlers,
     "banneretPorts.list": ({ workspaceId }: { readonly workspaceId?: string | null }) =>
@@ -43,23 +55,29 @@ export const handlers = Effect.fnUntraced(function* (
       ),
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
-    ...scratchOwnershipRpcHandlers(isPersonSession(session, serverAuth)),
+    ...scratchOwnershipRpcHandlers(person),
     ...BanneretFeatures.rpcHandlers,
-    ...UsageGuardService.rpcHandlers(isVerifiedPersonSession(session, serverAuth)),
-    ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
+    ...UsageGuardService.rpcHandlers(person),
+    ...ThreadSettings.rpcHandlers(person),
     ...BanneretEnrolment.rpcHandlers,
+    ...personGatedHandlers(person),
     ...BanneretRelayFeed.rpcHandlers,
-    ...BanneretRelayFeed.sessionRpcHandlers(isVerifiedPersonSession(session, serverAuth)),
+    ...BanneretRelayFeed.sessionRpcHandlers(person),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
-    ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
-    ...(yield* projectOrchestratorRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
-    ...(yield* needsResolveRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
+    ...(yield* openItemRpcHandlers(person)),
+    ...(yield* projectOrchestratorRpcHandlers(person)),
+    ...(yield* needsResolveRpcHandlers(person)),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
-    ...LeaseService.sessionHandlers(session, serverAuth),
-    ...(yield* crossWorkspaceRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
-    ...OrchestratorWatch.rpcHandlers(isPersonSession(session, serverAuth)),
+    ...LeaseService.sessionHandlers(session, serverAuth, person),
+    ...(yield* crossWorkspaceRpcHandlers(person)),
+    ...OrchestratorWatch.rpcHandlers(person),
+    [PERSON_DEVICE_WS_METHOD]: (input: PersonDeviceRequest) =>
+      personDevicesHandler(
+        session,
+        serverAuth,
+      )(input).pipe(Effect.provideContext(personContext), Effect.orDie),
   };
 });
 

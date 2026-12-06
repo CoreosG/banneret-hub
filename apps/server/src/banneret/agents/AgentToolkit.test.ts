@@ -938,7 +938,9 @@ describe("agent toolkit listing", () => {
             ),
           ),
         approvalCards: asPerson(
-          Stream.runHead(approvalHandlers(Effect.succeed("Desk"))["plugins.approvals"]({})),
+          Stream.runHead(
+            approvalHandlers(Effect.succeed("Desk"), Effect.succeed(true))["plugins.approvals"]({}),
+          ),
         ),
         setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("ent-company", state).pipe(Effect.provide(local)),
