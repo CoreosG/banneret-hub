@@ -5,7 +5,7 @@
 - **Approved:** Approved by the approver on 2026-12-01.
 - **Date:** 2026-12-01
 - **Supersedes:** none
-- **Superseded by:** none as a record; amended in part (the strip in point 2 and the rejection of a memory side panel), see Amendment
+- **Superseded by:** none as a record; amended in part (the strip in point 2 and the rejection of a notes panel beside the thread), see Amendment
 
 ## Context
 
@@ -31,8 +31,8 @@ person's rules.
 
 ## Rejected options and why
 
-- **A memory side panel or page:** competes with the orchestrator thread for the person's attention. _The side
-  panel part is superseded: see Amendment. A separate memory page stays rejected._
+- **A notes panel beside the thread, or a memory page:** competes with the orchestrator thread for the person's
+  attention. _The panel part is superseded: see Amendment. A separate memory page stays rejected._
 - **Notes only in orchestrator threads:** leaves other threads without the person's rules.
 
 ## Amendment
@@ -43,7 +43,7 @@ when the pull request that carries it merges.
 - The collapsible strip above the thread is replaced by a Memory tab in the orchestrator's right panel,
   opened from the "Open a surface" menu, the thread menu's Memory item and the Memory chip. See the "Orchestrator
   panel" section of [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md).
-- The earlier rejection of a memory side panel no longer holds. The panel is the right panel T3 already has, shared
+- The earlier rejection of a notes panel beside the thread no longer holds. The panel is the right panel T3 already has, shared
   with the other orchestrator surfaces, so memory no longer competes with the thread for space above it.
 - Points 1, 3 and 4 and the rejection of a separate memory page stand.
 - Until the panel is built, the strip described in [memory](../map/memory.md) is how memory is reviewed.

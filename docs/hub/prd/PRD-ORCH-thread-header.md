@@ -57,7 +57,7 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   threads do not get these entries.
 - **R2.** Work holds:
   - **Agents and chats:** the agents and chats this orchestrator started, each with a status: running, stuck,
-    waiting or done. Opening one goes to that thread.
+    waiting or finished. Opening one goes to that thread.
   - **Needs you:** the person's Needs you items. Each opens its source (R11).
   - **Open items:** items waiting on the person, with briefings (R17 to R21).
   - **Pull requests:** the pull requests of the orchestrator's work.
@@ -78,7 +78,7 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   orchestrators exist there.
 - **R8.** Company surfaces read company data from the relay. Personal surfaces read the person's own machines. A
   company control acts on company data only. It never changes a person's own devices or Personal settings. The
-  panel shows no human activity, such as when a colleague was last active ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
+  panel records and shows nothing about when colleagues are around ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
 - **R9.** Each surface keeps the permissions of the part it shows. A control the person may not use is absent or
   disabled with its reason.
 
