@@ -161,7 +161,6 @@ import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as BanneretRoutes from "./banneret/routes.ts";
-import { threadHandoffLayer } from "./banneret/handoffGuard.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "./vcs/VcsAutomaticFetchInterval.ts";
@@ -988,7 +987,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // and applying one moved here (t3_thread_import).
   Layer.provide(
     Layer.merge(
-      threadHandoffLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      BanneretRoutes.threadHandoffLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),

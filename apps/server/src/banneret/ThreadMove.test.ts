@@ -15,6 +15,8 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -31,11 +33,21 @@ import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts
 import type { ThreadWorkspaceDestination } from "@t3tools/contracts";
 import { ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { layer as promotionGuard } from "./scratchPromotionGuard.ts";
-import { departureLayer, guardHandoffImport, layer as handoffGuard } from "./handoffGuard.ts";
+import {
+  departureForwarding,
+  guardHandoffImport,
+  importLayer,
+  layer as handoffGuard,
+} from "./handoffGuard.ts";
 import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
-import { DepartureCheck } from "./departureCheck.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -1616,7 +1628,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     });
   const land = (
     projectRoot: string,
-    from: EnvironmentId,
+    from: EnvironmentId | null,
     listed: ReadonlyArray<string>,
     workspaceId: string | null = null,
   ) =>
@@ -1630,9 +1642,9 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     const w = world();
     return w.run(
       Effect.gen(function* () {
-        yield* land("/company/app", SENDER, [SENDER]);
+        yield* land("/company/app", SENDER, [SENDER], companyWorkspaceId);
         const stranger = yield* Effect.flip(
-          land("/company/app", EnvironmentId.make("stranger"), [SENDER]),
+          land("/company/app", EnvironmentId.make("stranger"), [SENDER], companyWorkspaceId),
         );
         expect(stranger.message).toContain("Company");
         expect(stranger.code).toBe("capability_denied");
@@ -1663,26 +1675,159 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 
-  it.effect("checks the lease again as the move leaves, and names the workspace it leaves", () => {
+  it.effect("refuses a Personal claim from a machine a company lists or cannot be named", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        // A company's own machine claiming Personal: refused, into Personal or into the company.
+        for (const root of ["/me/app", "/company/app"]) {
+          const claimed = yield* Effect.flip(land(root, SENDER, [SENDER]));
+          expect(claimed.code).toBe("capability_denied");
+        }
+        // A machine the receiver's link record does not name cannot be told apart.
+        expect((yield* Effect.flip(land("/me/app", null, []))).code).toBe("capability_denied");
+        // The company's claim from a machine its relay does not list.
+        const unlisted = yield* Effect.flip(
+          land("/company/app", null, [SENDER], companyWorkspaceId),
+        );
+        expect(unlisted.code).toBe("capability_denied");
+        yield* land("/me/app", EnvironmentId.make("stranger"), [SENDER]);
+      }),
+    );
+  });
+
+  it.effect("names the sending machine from the link here, not from the payload", () => {
+    const w = world();
+    const imported: Array<unknown> = [];
+    const importing = importLayer.pipe(
+      Layer.provide(
+        Layer.succeed(ThreadImportService, {
+          importThread: (input: unknown) => Effect.sync(() => imported.push(input)),
+        } as never),
+      ),
+    );
+    return w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const database = yield* Layer.build(Sqlite.layerMemory);
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+            issued_at, expires_at) VALUES ('link', 'mcp-client', '', 'bearer-access-token', 'T3 Code',
+            '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+            yield* bindPeerLinkEnvironment("link", {
+              peerLink: true,
+              redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${SENDER}`,
+            });
+          }).pipe(Effect.provideContext(database));
+          const importFrom = (claimed: EnvironmentId, workspaceId: string | null) =>
+            Effect.gen(function* () {
+              const service = yield* ThreadImportService;
+              return yield* service.importThread({
+                source: {
+                  environmentId: claimed,
+                  threadId: id("there"),
+                  handoffId: "h",
+                  workspaceId,
+                },
+                projectId: company,
+                linkOrigin: { sessionId: "link", label: "Link" },
+              } as never);
+            }).pipe(
+              Effect.provide(
+                Layer.mergeAll(importing, machines(SENDER), Layer.succeedContext(database)),
+              ),
+            );
+          // The link was paired as the sender; a payload naming another machine is refused.
+          const lying = yield* Effect.flip(importFrom(EnvironmentId.make("stranger"), null));
+          expect(lying.message).toContain("not the one this link was made with");
+          // The company's claim from the machine the link names lands.
+          yield* importFrom(SENDER, companyWorkspaceId);
+          expect(imported).toHaveLength(1);
+          // The same machine claiming Personal is refused: the company lists it.
+          const personalClaim = yield* Effect.flip(importFrom(SENDER, null));
+          expect(personalClaim).toMatchObject({ code: "capability_denied" });
+          expect(imported).toHaveLength(1);
+        }),
+      ),
+    );
+  });
+
+  /** The import as upstream sends it, through the departure check; resolves to what the receiver gets. */
+  const sent: Array<{ source: { threadId: string; workspaceId: string | null } }> = [];
+  const sendImport = (threadId: ThreadId) =>
+    Effect.flatMap(PeerForwarding, (forwarding) =>
+      forwarding.call({} as never, ProjectToolkit.tools.t3_thread_import, REMOTE, {
+        source: { environmentId: SENDER, threadId, handoffId: "h", workspaceId: null },
+      } as never),
+    ).pipe(
+      Effect.provide(
+        departureForwarding.pipe(
+          Layer.provide(
+            Layer.succeed(PeerForwarding, {
+              call: (_scope: unknown, _tool: unknown, _to: unknown, params: never) =>
+                Effect.sync(() => {
+                  sent.push(params);
+                  return {} as never;
+                }),
+            } as never),
+          ),
+        ),
+      ),
+    );
+
+  it.effect("refuses a task take once a move has passed its check, until the move ends", () => {
+    const w = world();
+    const thread = id("in-company");
+    const take = withThreadLeaseLock(
+      trackThreadTake(ref, thread, Effect.succeed({ outcome: "taken", status: {} as never })),
+    );
+    return w.run(
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        // The move is departing; a person's take and the move's check both wait on the lock.
+        w.patch("in-company", {
+          handoff: { state: "departing", handoffId: "h", environmentId: "box", label: "Box" },
+        } as never);
+        const holding = yield* Effect.forkChild(withThreadLeaseLock(Deferred.await(gate)));
+        yield* Effect.yieldNow;
+        const checking = yield* Effect.forkChild(sendImport(thread));
+        yield* Effect.yieldNow;
+        const taking = yield* Effect.forkChild(Effect.flip(take));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(gate, undefined);
+        yield* Fiber.join(holding);
+        yield* Fiber.join(checking);
+        const refusal = yield* Fiber.join(taking);
+        expect(refusal).toMatchObject({ detail: "This thread is moving to another machine" });
+        // The move failed: the thread is free to take a task again.
+        w.patch("in-company", {
+          handoff: { state: "failed", handoffId: "h", environmentId: "box", label: "Box" },
+        } as never);
+        expect((yield* take).outcome).toBe("taken");
+      }),
+    );
+  });
+
+  it.effect("checks the lease as the import is sent, and sends the workspace it leaves", () => {
     const w = world();
     return w.run(
       Effect.gen(function* () {
         yield* joinedRemote;
-        const check = yield* DepartureCheck.pipe(Effect.provide(departureLayer));
-        const thread = { id: id("in-company"), projectId: company };
-        expect(yield* check(thread, true)).toEqual({ workspaceId: companyWorkspaceId });
-        const personalThread = { id: id("in-personal"), projectId: personal };
-        expect(yield* check(personalThread, true)).toEqual({ workspaceId: null });
+        const thread = id("in-company");
+        sent.length = 0;
+        yield* sendImport(thread);
+        yield* sendImport(id("in-personal"));
+        expect(sent.map((input) => input.source.workspaceId)).toEqual([companyWorkspaceId, null]);
         yield* withThreadLeaseLock(
-          trackThreadTake(
-            ref,
-            thread.id,
-            Effect.succeed({ outcome: "taken", status: {} as never }),
-          ),
+          trackThreadTake(ref, thread, Effect.succeed({ outcome: "taken", status: {} as never })),
         );
-        expect((yield* Effect.flip(check(thread, true))).message).toBe("Release the task first");
-        // A move that already sent its import has left; it is no longer refused.
-        expect(yield* check(thread, false)).toEqual({ workspaceId: companyWorkspaceId });
+        const refused = yield* Effect.flip(sendImport(thread));
+        expect(refused).toMatchObject({
+          code: "capability_denied",
+          message: "Release the task first",
+        });
+        expect(sent).toHaveLength(2);
       }),
     );
   });

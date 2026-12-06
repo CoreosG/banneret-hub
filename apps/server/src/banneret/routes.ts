@@ -23,6 +23,9 @@ import { scratchOwnersRepairRoute } from "./scratchOwnersRoute.ts";
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 
+/** Upstream's handoff with the departure check beneath it, for the server's wiring. */
+export const threadHandoffLayer = HandoffGuard.threadHandoffLayer;
+
 export const files = Layer.mergeAll(
   WorkspaceFiles.layerUploadRoute,
   WorkspaceFiles.layerDownloadRoute,

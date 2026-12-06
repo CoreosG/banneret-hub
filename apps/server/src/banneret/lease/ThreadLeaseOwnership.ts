@@ -5,10 +5,12 @@ import {
   type TaskLeaseResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
 
 const Ledger = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(ThreadId)));
@@ -74,6 +76,18 @@ export const holdThreadLease = Effect.fn("ThreadLeaseOwnership.hold")(function* 
   ref: LeasedTask,
   threadId: ThreadId,
 ) {
+  // A move that passed its lease check has the thread's handoff in "departing" until it ends.
+  const threads = yield* Effect.serviceOption(ThreadManagementService);
+  if (Option.isSome(threads)) {
+    const shell = yield* threads.value
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (shell?.handoff?.state === "departing")
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "This thread is moving to another machine",
+      });
+  }
   const ledger = yield* read;
   const key = keyOf(ref);
   const owners = ledger[key] ?? [];

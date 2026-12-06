@@ -29,7 +29,6 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { DepartureCheck } from "../../banneret/departureCheck.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -118,7 +117,6 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
 const make = Effect.gen(function* () {
-  const departureCheck = yield* DepartureCheck;
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -375,7 +373,6 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const result = yield* Effect.gen(function* () {
-      const origin = yield* departureCheck(thread, !uncertain);
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -419,7 +416,7 @@ const make = Effect.gen(function* () {
             environmentId: hereId,
             threadId,
             handoffId: handoff.handoffId,
-            workspaceId: origin.workspaceId,
+            workspaceId: null,
           },
           projectId,
           title: thread.title,
@@ -458,6 +455,7 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
+      uncertain = reply.failure.code === "orchestration_error";
       if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
       uncertain = true;
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
