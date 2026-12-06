@@ -70,11 +70,6 @@ Banneret-only mode ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md))
 
 ## Memory scopes and memory models
 
-**Principle: built-in memory never replaces steering files.** Repository files (`AGENTS.md`, `CLAUDE.md`) and a
-project's own conventions, such as a folder with a steering file for each tracker task (what was tried,
-decisions, state), stay the shared, versioned source for the team. Memory is the personal, scoped and enforced
-layer on top of them.
-
 ### Requirements
 
 Memory boxes
@@ -189,22 +184,6 @@ The proposal funnel
   shows its own correction proposals. When this ships, review happens only at the main orchestrator, and an
   ordinary thread shows none. MEM-02 is amended in the pull request that ships it.
 
-Steering files
-
-- S33. Memory never moves steering-file content into notes, and never writes a tracked file.
-- S34. A project may declare its steering-file pattern, for example `tasks/<KEY>/STEERING.md`, so the reminder
-  watcher and agents know where to look. The pattern is a setting of the project on the person's machine, not a
-  tracked file.
-- S35. Rule reminders and contradiction checks may read a project's steering files, read-only, as sources
-  alongside the provider's own files. Excerpts are size-capped and follow the shared secret list. A note that
-  contradicts a steering file is flagged on the contradiction card (S10) with the file and lines. Neither an
-  agent nor memory picks a winner.
-- S36. A proposal that belongs in a steering file is not saved as a note. Its triage outcome (S25) is **Add to
-  <file>**: the item in **To review** shows the file and a draft of the text. The person applies it by making
-  the edit themselves or by asking for a pull request. A proposal belongs in a steering file when the team
-  shares it and keeps it in version control, such as task state or a project convention. A personal preference
-  or a rule scoped to the person stays a note.
-
 ### Acceptance criteria
 
 8. A person ticks Project only: the thread reads project notes, not the chat summary, not workspace notes, not
@@ -259,21 +238,12 @@ Steering files
     proposal a note.
 29. With no main orchestrator designated, a candidate waits in the thread's own Review popover, as proposals do
     today.
-30. After a full day of memory work in a project, `git status` of the project shows no change made by memory,
-    and no note holds text copied from a steering file.
-31. A project declares `tasks/<KEY>/STEERING.md`. A rule reminder in a thread working on task `ABC-1` can quote
-    `tasks/ABC-1/STEERING.md`, which memory only reads.
-32. A confirmed note contradicts a line in a steering file. The contradiction card names the file and the line,
-    and nothing changes until the person settles it.
-33. A subagent proposes "every PR on this project needs the migration checklist". The orchestrator marks it
-    **Add to AGENTS.md**. **To review** shows the file and a draft, and no note is created. A note such as "I
-    prefer short summaries" still becomes a proposed note.
 
 ### Mechanism vs default
 
 The four boxes, the layering rule, the memory option on agent-made threads and the model list with its fallback
 are mechanisms. The rule that Personal notes stay off every relay and company copy (S8) is a safety limit: it is
-always on. The proposal funnel and the steering-file rules are mechanisms; the steering-file pattern ships empty. Role defaults (S7) are shipped defaults, and so are the roundup (off) and the keep time for
+always on. The proposal funnel is a mechanism. Role defaults (S7) are shipped defaults, and so are the roundup (off) and the keep time for
 dropped candidates. Allowed boxes are the company's own configuration. The
 model list ships with one entry: the thread's own provider's small text model, with **Same provider only** on.
 This keeps today's behaviour and sends no chat text to another provider until the person changes it. The
@@ -297,13 +267,11 @@ Each recommendation is an agent decision.
 | How long do dropped candidates stay visible?                                              | Seven days, then they are removed. A person or company may change the time.                                 |
 | What if a thread has no orchestrator above it and no main orchestrator is designated?     | The candidate waits in that thread's own Review popover, as proposals do today.                             |
 | May the orchestrator change a candidate's target layer?                                   | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.         |
-| Where does a project declare its steering-file pattern?                                    | In the project's settings on the person's machine. A tracked file would break S33.                         |
-| When a note and a steering file disagree, does one win by default?                        | No. It is flagged only, as for provider files in MEM-01. The team's file is not overridden by a note.      |
 | Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
 
 ## Folds into
 
 [map/memory.md](../map/memory.md), [map/memory-copies-and-knowledge.md](../map/memory-copies-and-knowledge.md)
 (Personal notes stay out of relay and company copies), [map/skills-and-instructions.md](../map/skills-and-instructions.md)
-(skill candidates and steering files), [map/orchestrators.md](../map/orchestrators.md) (memory
+(skill candidates), [map/orchestrators.md](../map/orchestrators.md) (memory
 option on agent-made threads) and the glossary.

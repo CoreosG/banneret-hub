@@ -562,10 +562,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   orchestrator's review. The approved direction sends proposals from subagents and ordinary chats to their
   orchestrator as candidates, triaged there, with one **To review** queue at the main orchestrator and no
   interruptions. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
-- Planned, not built. Memory reads provider instruction files only. The approved direction lets a project declare
-  its steering files, read-only, as sources for reminders and contradiction checks, and suggests "Add to <file>"
-  for a proposal that belongs there. Memory never replaces steering files and never writes tracked files. See
-  [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. The most specific note wins when notes conflict (chat, then project, then workspace, then personal), and
   the conflict is flagged in every thread. Today the reminder watcher flags contradictions, only in orchestrator
   threads with it on.
