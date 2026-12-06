@@ -846,6 +846,15 @@ Besides "Moving a thread", what ships:
   sections are remembered per person on this device. In a company workspace that offers chat, the Work tab also lists the person's channels and direct messages, and one opens to read and reply in place, a thread too (channel settings stay on the Chats page); company chat shows only where the thread is in that company's workspace now; Company chat is also its own entry in the menu. Memory and Setup are empty frames, and agents and chats are the
   threads whose parent is the orchestrator, because a started-by link is not recorded for launched threads
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" R1 to R9, R11, R17 to R22.
+- Setup tab data, server side only (no screen yet): one call, `server.banneretOrchestratorSetup`, reads an orchestrator's
+  Machines, Access and Rules and skills, and a person's session only; any other session is refused and sees not even a
+  count. Machines are scoped to the workspace: a company shows the person's own machines enrolled there (this one with
+  its load and disk), Personal shows this machine and the person's linked machines. Access is Personal only: the peer
+  links this machine reaches and the grants others hold here, read through the Settings handlers. Rules and skills are
+  the skills the thread's agent sees, by layer with company locks, as its note boxes and disabled skills allow; a company
+  panel never carries a Personal skill, and notes are not listed. Removing an access entry takes only what the tab lists
+  and applies at once. Nothing is stored for it
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R4.
 - Planned, not built: the Memory strip moving into the Memory tab, the mode screen,
   the project orchestrator offer card and reports on the surface, a usage guard for each provider account that warns,
   stops new work or switches each workspace's projects to a fallback by usage percent, and asks that name a person, routed

@@ -18,6 +18,7 @@ export * from "./banneretChatPolicy.ts";
 export * from "./banneretPersonas.ts";
 export * from "./banneretPersonasHub.ts";
 export * from "./banneretPersonDevices.ts";
+export * from "./banneretOrchestratorSetup.ts";
 export * from "./banneretOrchestratorWatch.ts";
 export * from "./banneretProjectOrchestrator.ts";
 export * from "./banneretMemoryChip.ts";

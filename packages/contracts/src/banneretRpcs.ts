@@ -27,6 +27,7 @@ import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
 import { projectOrchestratorRpcs } from "./banneretProjectOrchestrator.ts";
 import { personDeviceRpc } from "./banneretPersonDevices.ts";
+import { orchestratorSetupRpc } from "./banneretOrchestratorSetup.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 import { memoryChipRpcs } from "./banneretMemoryChip.ts";
 
@@ -54,6 +55,7 @@ export const banneretRpcs = [
   ...crossWorkspaceRpcs,
   ...banneretLaneRpcs,
   personDeviceRpc,
+  orchestratorSetupRpc,
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,
   ...memoryChipRpcs,

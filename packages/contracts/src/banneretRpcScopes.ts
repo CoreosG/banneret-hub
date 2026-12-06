@@ -18,6 +18,7 @@ import { ORCHESTRATOR_WATCH_RPC_SCOPES } from "./banneretOrchestratorWatch.ts";
 import { PROJECT_ORCHESTRATOR_RPC_SCOPES } from "./banneretProjectOrchestrator.ts";
 import { PERSON_DEVICE_RPC_SCOPES } from "./banneretPersonDevices.ts";
 import { MEMORY_CHIP_RPC_SCOPES } from "./banneretMemoryChip.ts";
+import { ORCHESTRATOR_SETUP_RPC_SCOPES } from "./banneretOrchestratorSetup.ts";
 import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 import { BANNERET_LANE_WS_METHODS } from "./banneretLane.ts";
 
@@ -36,6 +37,7 @@ export const banneretRpcScopes = {
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: AuthEnvironmentMaintainScope,
   ...BANNERET_RELAY_RPC_SCOPES,
   ...PERSON_DEVICE_RPC_SCOPES,
+  ...ORCHESTRATOR_SETUP_RPC_SCOPES,
   ...ORCHESTRATOR_WATCH_RPC_SCOPES,
   ...PROJECT_ORCHESTRATOR_RPC_SCOPES,
   ...MEMORY_CHIP_RPC_SCOPES,
