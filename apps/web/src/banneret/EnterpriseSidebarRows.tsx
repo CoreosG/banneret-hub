@@ -33,7 +33,7 @@ import {
   useSidebar,
 } from "../components/ui/sidebar";
 import { restoredSearch } from "./filterMemory";
-import { needsCountLabel, offersSection } from "./relayFeed.logic";
+import { needsCountLabel, offersSection, withHeldCalls } from "./relayFeed.logic";
 import { offersPoolManagement, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { personaAbilities } from "./personas/personas.logic";
 
@@ -167,7 +167,7 @@ function CompanyRows() {
     loaded: feed.needs?.length ?? null,
     more: feed.needsNextCursor !== null,
   });
-  const count = (relayCount === null || relayCount === "0") && held > 0 ? String(held) : relayCount;
+  const count = withHeldCalls(relayCount, held);
   return (
     // It gives up height only through the pinned chats, which scroll (chat.css). On a window too
     // short for the pins' two rows the group itself scrolls, and its fade says so.

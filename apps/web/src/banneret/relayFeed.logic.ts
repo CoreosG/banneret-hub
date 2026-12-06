@@ -149,6 +149,14 @@ export function needsCountLabel(input: {
   return input.more ? `${input.loaded}+` : String(input.loaded);
 }
 
+/** The Needs you count with this machine's held calls added: "12+" stays open-ended, over 99 reads "99+". */
+export function withHeldCalls(label: string | null, held: number): string | null {
+  if (held <= 0) return label;
+  const open = label?.endsWith("+") ?? false;
+  const total = Number.parseInt(label ?? "0", 10) + held;
+  return total > 99 ? "99+" : `${total}${open ? "+" : ""}`;
+}
+
 export type DeepLinkTarget =
   | { readonly kind: "thread"; readonly environmentId: string; readonly threadId: string }
   | { readonly kind: "link"; readonly url: string }

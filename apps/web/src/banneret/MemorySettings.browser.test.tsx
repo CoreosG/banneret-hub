@@ -94,8 +94,13 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
         : null,
   }));
   await using screen = await render(<MemoryImportSetting environmentId={local} />);
+  const copies = screen.getByRole("heading", { name: "Memory copies" });
+  // Shown before an orchestrator is chosen, and once (not twice) after.
+  await expect.element(copies).toBeVisible();
   const open = screen.getByRole("button", { name: "Manage memory and workflow reviews" });
   await open.click();
+  await expect.element(copies).toBeVisible();
+  expect(copies.elements()).toHaveLength(1);
   const picker = screen.getByRole("combobox", { name: "Memory for chat" });
   await expect.element(picker).toHaveTextContent("Untitled orchestrator");
   await act(() =>
@@ -108,6 +113,7 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
   await expect
     .element(screen.getByText("Designate an orchestrator chat to manage notes."))
     .toBeVisible();
+  await expect.element(copies).toBeVisible();
 });
 
 for (const theme of ["light", "dark"]) {

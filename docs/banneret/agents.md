@@ -552,8 +552,8 @@ your company allows Git copies. Review conflicting edits in the card before sync
 your choice. Clear the saved URL to stop future copies. Existing Git history stays in
 the repository.
 
-If your company relay offers it, **Memory copies** in the same place also lists **Company
-relay**. Choose **Set up relay copy** and save the recovery phrase it shows: Hub encrypts
+**Memory copies** in the same place also lists **Company relay**; it can be set up when your
+company relay offers it. Choose **Set up relay copy** and save the recovery phrase it shows: Hub encrypts
 your personal notes on this machine before they reach the relay, and never keeps the phrase.
 Without the phrase and an unlocked machine, the copy cannot be restored. On another
 machine, choose **Restore copy**, enter the phrase and check the preview before restoring.

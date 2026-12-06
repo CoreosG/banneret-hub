@@ -85,7 +85,7 @@ it("hides and restores the Personal orchestrator from its Settings switch", asyn
       </main>
     </SidebarProvider>,
   );
-  const row = screen.getByRole("button", { name: "Main orchestrator" });
+  const row = screen.getByRole("button", { name: "Orchestrator", exact: true });
   const control = screen.getByRole("switch", { name: "Orchestrators" });
   await expect.element(row).toBeVisible();
   await control.click();

@@ -10,6 +10,7 @@ import {
   taskRefLabel,
   stuckSubject,
   workingStateLabel,
+  withHeldCalls,
 } from "./relayFeed.logic";
 
 describe("relay feed words", () => {
@@ -47,6 +48,17 @@ describe("relay feed words", () => {
     expect(needsCountLabel({ needsCount: null, loaded: 50, more: true })).toBe("50+");
     expect(needsCountLabel({ needsCount: null, loaded: 2, more: false })).toBe("2");
     expect(needsCountLabel({ needsCount: null, loaded: null, more: false })).toBeNull();
+  });
+
+  it("adds held calls to the company count, whatever the company count is", () => {
+    expect(withHeldCalls("3", 2)).toBe("5");
+    expect(withHeldCalls("0", 2)).toBe("2");
+    expect(withHeldCalls(null, 2)).toBe("2");
+    expect(withHeldCalls("50+", 2)).toBe("52+");
+    expect(withHeldCalls("98", 2)).toBe("99+");
+    expect(withHeldCalls("99+", 1)).toBe("99+");
+    expect(withHeldCalls("3", 0)).toBe("3");
+    expect(withHeldCalls(null, 0)).toBeNull();
   });
 
   it("opens a known thread, else the link out, else names the machine", () => {

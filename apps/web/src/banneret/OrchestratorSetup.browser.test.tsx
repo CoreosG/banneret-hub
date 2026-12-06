@@ -42,6 +42,7 @@ import { orchestratorUpdates, PERSONAL_ORIGIN, useOrchestrators } from "./orches
 import { chatRpc } from "./chat/client";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
 import { useRelayFeedStore } from "./relayFeedStore";
+import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
@@ -658,7 +659,9 @@ it.each(["archive", "delete", "remount"] as const)(
       );
       await using screen = await render(row());
       if (event !== "remount")
-        await expect.element(page.getByRole("button", { name: "My main" })).toBeVisible();
+        await expect
+          .element(page.getByRole("button", { name: "Orchestrator", exact: false }))
+          .toBeVisible();
       if (event === "archive" || event === "delete") {
         server.state.slot = { ...empty, choice: "deferred" };
         vi.mocked(useQuietThreadShell).mockReturnValue(
@@ -709,10 +712,13 @@ forEachViewport("the main orchestrator row says what a click does", async (at) =
       </SidebarFrame>
     </SidebarProvider>,
   );
-  await expect.element(page.getByRole("button", { name: "Main orchestrator" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Orchestrator", exact: true }))
+    .toBeVisible();
   const quiet = page.getByRole("button", { name: "Set up orchestrator" }).elements();
   expect(quiet).toHaveLength(2);
-  for (const row of [page.getByRole("button", { name: "Main orchestrator" }).element(), ...quiet]) {
+  const main = page.getByRole("button", { name: "Orchestrator", exact: true }).element();
+  for (const row of [main, ...quiet]) {
     expectInside(row, windowRect(), "a row");
     expectClickable(row, "a row");
   }
@@ -820,3 +826,159 @@ it("[layout] the setup card at a narrow width keeps its buttons and does not scr
     await page.viewport(1280, 720);
   }
 });
+
+type Shell = NonNullable<ReturnType<typeof useQuietThreadShell>>;
+const mainShell = (extra: Partial<Shell> = {}) =>
+  ({ id: ThreadId.make("my-main"), environmentId: env, title: "Planning desk", ...extra }) as Shell;
+
+/** The thread list under the row, read through the same filter the sidebar uses. */
+function Listed({ threads }: { threads: ReadonlyArray<Shell> }) {
+  return (
+    <ul aria-label="Threads">
+      {useWithoutShownOrchestrators(threads).map((thread) => (
+        <li key={thread.id}>{thread.title}</li>
+      ))}
+    </ul>
+  );
+}
+
+function sidebarWithMain(shell: Shell | null, withRow = true, framed = false) {
+  const other = { ...mainShell(), id: ThreadId.make("other"), title: "Loose ideas" } as Shell;
+  const group = (
+    <SidebarGroup>
+      <SidebarMenu aria-label="Personal">
+        {withRow && <MainOrchestratorRow target={personal.target} />}
+      </SidebarMenu>
+      <Listed threads={[...(shell ? [shell] : []), other]} />
+    </SidebarGroup>
+  );
+  return (
+    <SidebarProvider>
+      {framed ? (
+        <SidebarFrame side="left" collapsible="offcanvas">
+          {group}
+        </SidebarFrame>
+      ) : (
+        group
+      )}
+    </SidebarProvider>
+  );
+}
+
+function designateMain(shell: Shell | null) {
+  const main = ThreadId.make("my-main");
+  useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: { ...empty, main } } });
+  vi.mocked(useQuietThreadShell).mockReturnValue(shell);
+  return main;
+}
+
+it("reads Orchestrator, keeps the thread title in its tooltip and shows its status", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.slot = { ...empty, main: designateMain(mainShell()) };
+  try {
+    await using screen = await render(sidebarWithMain(mainShell()));
+    const row = page.getByRole("button", { name: /^Orchestrator/ });
+    await expect.element(row).toBeVisible();
+    expect(row.element().textContent).not.toContain("Planning desk");
+    await expect.element(screen.getByTestId("orchestrator-status")).toHaveTextContent("Waiting");
+    await row.hover();
+    await expect.element(page.getByText("Planning desk", { exact: true })).toBeVisible();
+
+    vi.mocked(useQuietThreadShell).mockReturnValue(
+      mainShell({ runtime: { status: "running" } as never }),
+    );
+    await screen.rerender(sidebarWithMain(mainShell()));
+    await expect.element(screen.getByTestId("orchestrator-status")).toHaveTextContent("Working");
+
+    vi.mocked(useQuietThreadShell).mockReturnValue(mainShell({ hasPendingApprovals: true }));
+    await screen.rerender(sidebarWithMain(mainShell()));
+    await expect.element(screen.getByTestId("orchestrator-status")).toHaveTextContent("Needs you");
+  } finally {
+    vi.mocked(useQuietThreadShell).mockRestore();
+  }
+});
+
+it("sets the row apart with its own icon and a divider below it", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.slot = { ...empty, main: designateMain(mainShell()) };
+  try {
+    await using _screen = await render(sidebarWithMain(mainShell()));
+    const row = page.getByRole("button", { name: /^Orchestrator/ });
+    await expect.element(row).toBeVisible();
+    const icon = row.element().querySelector("svg");
+    expect(icon?.getAttribute("class")).toContain("lucide-workflow");
+    expect(icon?.getAttribute("class")).not.toContain("lucide-users");
+    const item = row.element().closest("[data-banneret-orchestrator-row]")!;
+    const divider = item.firstElementChild!;
+    expect(getComputedStyle(divider).borderBottomWidth).toBe("1px");
+    expect(getComputedStyle(divider.firstElementChild!).backgroundColor).not.toBe(
+      "rgba(0, 0, 0, 0)",
+    );
+  } finally {
+    vi.mocked(useQuietThreadShell).mockRestore();
+  }
+});
+
+it("lists the main orchestrator only in its row, and in the list again once the row goes", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  server.state.slot = { ...empty, main: designateMain(mainShell()) };
+  try {
+    await using screen = await render(sidebarWithMain(mainShell()));
+    const list = page.getByRole("list", { name: "Threads" });
+    await expect.element(list.getByText("Loose ideas")).toBeVisible();
+    await expect.element(list.getByText("Planning desk")).not.toBeInTheDocument();
+    // No row shows it (the feature off, another workspace): the list shows it again.
+    await screen.rerender(sidebarWithMain(mainShell(), false));
+    await expect.element(list.getByText("Planning desk")).toBeVisible();
+    // An archived designation is not shown by the row, so it is not hidden either.
+    vi.mocked(useQuietThreadShell).mockReturnValue(
+      mainShell({ archivedAt: "2026-12-01" as never }),
+    );
+    await screen.rerender(sidebarWithMain(mainShell()));
+    await expect.element(list.getByText("Planning desk")).toBeVisible();
+  } finally {
+    vi.mocked(useQuietThreadShell).mockRestore();
+  }
+});
+
+for (const theme of ["light", "dark"] as const) {
+  forEachViewport(
+    `the orchestrator row above the thread list in ${theme} mode`,
+    async (at) => {
+      using _storage = keepBrowserStorage();
+      using _clean = cleanUp();
+      using resources = new DisposableStack();
+      const root = document.documentElement;
+      const before = root.className;
+      resources.defer(() => {
+        root.className = before;
+      });
+      root.classList.toggle("dark", theme === "dark");
+      root.classList.toggle("light", theme === "light");
+      const server = machine();
+      const shell = mainShell({ runtime: { status: "running" } as never });
+      server.state.slot = { ...empty, main: designateMain(shell) };
+      try {
+        await using _screen = await render(
+          <div className="h-dvh bg-background text-foreground">
+            {sidebarWithMain(shell, true, true)}
+          </div>,
+        );
+        const row = page.getByRole("button", { name: /^Orchestrator/ });
+        await expect.element(row).toBeVisible();
+        expectInside(row.element(), windowRect(), "the orchestrator row");
+        expectClickable(row.element(), "the orchestrator row");
+        await at.screenshot();
+      } finally {
+        vi.mocked(useQuietThreadShell).mockRestore();
+      }
+    },
+    [{ id: "1920x1080", width: 1920, height: 1080, deviceScaleFactor: 1 }],
+  );
+}

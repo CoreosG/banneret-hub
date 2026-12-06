@@ -343,8 +343,10 @@ shows none [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-110] [apps/web/s
 saved designation on mount, on reconnect, and when its workspace receives an invalidation on the
 `leases.orchestratorChanges` WebSocket subscription. A server save signals the workspace after the file is
 renamed. While a window is catching up, saves to its workspace coalesce into one pending invalidation.
-The row shows the designated thread's title while the main is active.
-An empty slot shows **Main orchestrator** before the first answer and **Set up orchestrator** after deferring,
+While the main is active the row reads **Orchestrator**, with the thread's title in its tooltip and its status
+(Working, Waiting or Needs you) at the end, and the sidebar's thread list leaves that thread out while the row
+shows it [apps/web/src/banneret/sidebarOrchestrators.ts]. The command palette still finds it.
+An empty slot shows **Orchestrator** before the first answer and **Set up orchestrator** after deferring,
 declining, or clearing a main. If a window sees that the main was settled, archived or deleted, it refreshes
 the designation without waiting for a click. Clicking the row reads the designation and opens the thread or
 the setup card. The row is hidden for people whose admission is `outside`.

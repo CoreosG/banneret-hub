@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { CommandPaletteActionItem } from "../components/CommandPalette.logic";
 import {
@@ -8,6 +8,18 @@ import {
   numberProjectRows,
   type PickerMachine,
 } from "./newThreadPickerGrouping";
+
+const queries = vi.hoisted(() => [] as Array<{ label: string; tag: string; staleTimeMs?: number }>);
+vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
+  const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
+  return {
+    ...original,
+    createEnvironmentRpcQueryAtomFamily: ((runtime, options) => {
+      queries.push(options);
+      return original.createEnvironmentRpcQueryAtomFamily(runtime, options);
+    }) as typeof original.createEnvironmentRpcQueryAtomFamily,
+  };
+});
 
 const machine = (
   environmentId: string,
@@ -80,6 +92,16 @@ describe("groupByMachine", () => {
     expect(last.items[0]).toMatchObject({ title: "Not heard from for 2 hours", disabled: true });
   });
 
+  it("says a link-only machine is not answering instead of promising its projects", () => {
+    const linked = machine("far", "Far box", { silentSince: 0, via: "Workstation" });
+    expect(notHeardFromRow(linked, 60_000).description).toBe(
+      "Linked through Workstation; not answering.",
+    );
+    expect(notHeardFromRow(SILENT, 60_000).description).toBe(
+      "Its projects show here again when it reconnects.",
+    );
+  });
+
   it("numbers project rows across groups and skips No project rows", () => {
     const groups = group([THIS, SERVER, ALPHA], flat.slice(0, -1))!;
     const shortcuts = groups.flatMap((g) =>
@@ -121,5 +143,13 @@ describe("notHeardFromText", () => {
     expect(notHeardFromText(0, 60_000)).toBe("Not heard from for 1 minute");
     expect(notHeardFromText(0, 7_200_000)).toBe("Not heard from for 2 hours");
     expect(notHeardFromText(0, 3 * 86_400_000)).toBe("Not heard from for 3 days");
+  });
+});
+
+describe("link health probe", () => {
+  it("reuses one probe of the linked machines for 30 seconds across palette opens", async () => {
+    await import("./pickerLinkHealth");
+    const probe = queries.find((query) => query.label === "banneret:new-thread-picker:link-health");
+    expect(probe).toMatchObject({ tag: "peerLinks.list", staleTimeMs: 30_000 });
   });
 });
