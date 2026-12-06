@@ -1,0 +1,51 @@
+// Banneret Hub: what a switch would move, as a pure function of facts the ports read. The target
+// is chosen by the caller (the first usable fallback); this only sorts projects and chats.
+import type { ModelSelection, UsageSwitchOptions, UsageSwitchPreview } from "@t3tools/contracts";
+
+export interface PlanProject {
+  readonly id: string;
+  readonly title: string;
+  /** What new chats in the project start on: its own default, else the machine's. */
+  readonly effective: ModelSelection | null;
+}
+export interface PlanThread {
+  readonly id: string;
+  readonly title: string;
+  readonly modelSelection: ModelSelection;
+  readonly running: boolean;
+  readonly orchestrator: boolean;
+}
+
+export function planSwitch(input: {
+  readonly target: ModelSelection | null;
+  readonly accountInstances: ReadonlySet<string>;
+  readonly options: UsageSwitchOptions;
+  readonly projects: ReadonlyArray<PlanProject>;
+  readonly threads: ReadonlyArray<PlanThread>;
+}): UsageSwitchPreview {
+  const { accountInstances, options } = input;
+  const onAccount = (selection: ModelSelection | null) =>
+    selection !== null && accountInstances.has(selection.instanceId);
+  const chats: Array<UsageSwitchPreview["chats"][number]> = [];
+  const staying: Array<UsageSwitchPreview["staying"][number]> = [];
+  for (const thread of input.threads) {
+    if (!onAccount(thread.modelSelection)) continue;
+    const base = { threadId: thread.id, title: thread.title };
+    // The orchestrator has its own option; every other chat follows the running-chats option.
+    const moves = thread.orchestrator ? options.orchestrator : options.runningChats;
+    if (moves) chats.push({ ...base, when: thread.running ? "after_turn" : "now" });
+    else staying.push({ ...base, reason: thread.orchestrator ? "orchestrator" : "chats_off" });
+  }
+  return {
+    target: input.target,
+    projects: input.projects
+      .filter((project) => onAccount(project.effective))
+      .map(({ id, title }) => ({ projectId: id, title })),
+    chats,
+    staying,
+  };
+}
+
+/** Whether a preview has nothing to move. */
+export const isEmptyPlan = (preview: UsageSwitchPreview) =>
+  preview.projects.length === 0 && preview.chats.length === 0;

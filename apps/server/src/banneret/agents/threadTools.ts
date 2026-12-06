@@ -8,6 +8,7 @@ import {
   ThreadId,
   ThreadMovePlan,
   ThreadMoveResult,
+  UsageSwitchPreview,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -71,6 +72,23 @@ export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   dependencies,
 });
 
+export const UsageSwitchTool = Tool.make("banneret_usage_switch", {
+  description:
+    "Move your workspace's projects (and, by its settings, chats and the orchestrator) off a provider account that is running out of usage, onto the first usable fallback in this workspace's list. `preview` says what would move; it changes nothing. `switch` approves the waiting switch (asked for when the account reached its Switch threshold). `undo` puts back exactly what the switch moved. Name `accountKey` when more than one account could switch. A switch the person declined stays declined for that usage window. Acts on your own workspace only, and needs Read and write tool access.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["preview", "switch", "undo"]),
+    accountKey: Schema.optional(Schema.NonEmptyString),
+  }),
+  success: Schema.Struct({
+    accountKey: Schema.String,
+    status: Schema.Literals(["none", "awaiting", "applied", "declined", "unavailable", "undone"]),
+    preview: Schema.optional(UsageSwitchPreview),
+  }),
+  failure,
+  failureMode: "return",
+  dependencies,
+});
+
 export const isOrchestratorRead = (name: string, args: unknown) =>
   name === OrchestratorTool.name &&
   typeof args === "object" &&
@@ -84,6 +102,7 @@ const readActions: Record<string, readonly unknown[]> = {
   [OrchestratorTool.name]: ["get"],
   [OpenItemTool.name]: ["list", "get"],
   [ProjectOrchestratorTool.name]: ["list"],
+  [UsageSwitchTool.name]: ["preview"],
 };
 export const isReadAction = (name: string, args: unknown) =>
   typeof args === "object" &&
@@ -103,4 +122,5 @@ export const threadToolNames: ReadonlyArray<string> = [
   OrchestratorTool.name,
   OpenItemTool.name,
   ProjectOrchestratorTool.name,
+  UsageSwitchTool.name,
 ];

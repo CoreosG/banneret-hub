@@ -100,6 +100,7 @@ const toolFeatureRules: ReadonlyArray<readonly [RegExp, readonly BanneretFeature
   [/^banneret_chat_search$/, ["teamChat", "companySearch"]],
   [/^banneret_chat_/, ["teamChat"]],
   [/^banneret_thread_move$/, ["threadTransfer"]],
+  [/^banneret_usage_switch$/, ["orchestrators"]],
 ];
 
 export const toolFeatures = (name: string): readonly BanneretFeature[] =>

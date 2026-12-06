@@ -77,7 +77,8 @@ import { handoffNote } from "../chat/handoffNote.ts";
 import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
-import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
+import { moveHandler, orchestratorHandler, reason, usageSwitchHandler } from "./threadHandlers.ts";
 import { openItemHandler } from "./openItemHandler.ts";
 import { projectOrchestratorHandler } from "../ProjectOrchestratorLive.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
@@ -215,6 +216,7 @@ const make = Effect.gen(function* () {
     yield* Effect.context<
       Exclude<Effect.Services<ReturnType<typeof projectOrchestratorHandler>>, SqlClient.SqlClient>
     >();
+  const usageGuard = yield* UsageGuard;
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (Option.isSome(turnEnd))
     yield* turnEnd.value.register((caller, args) =>
@@ -529,6 +531,16 @@ const make = Effect.gen(function* () {
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
             Effect.provideContext(projectOfferContext),
           ),
+    ),
+    banneret_usage_switch: McpToolAccess.writesThreads(
+      () => [],
+      (input) =>
+        callerThreadId.pipe(
+          Effect.flatMap((caller) => usageSwitchHandler(caller, input)),
+          Effect.mapError(reason),
+          Effect.provideContext(threadContext),
+          Effect.provideService(UsageGuard, usageGuard),
+        ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(({ action = "pause" }) =>
       Effect.gen(function* () {

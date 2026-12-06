@@ -4,6 +4,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 
 export const UsagePercent = Schema.Number.check(
   Schema.isInt(),
@@ -56,6 +57,66 @@ export const UsageReading = Schema.Union([
 ]);
 export type UsageReading = typeof UsageReading.Type;
 
+/** The four switch choices each workspace makes. All start off. */
+export const UsageSwitchOptions = Schema.Struct({
+  /** Also switch running chats after their current turn (and idle chats now). */
+  runningChats: Schema.Boolean,
+  /** Include the orchestrator's own thread. */
+  orchestrator: Schema.Boolean,
+  /** Switch back when the usage window resets. */
+  switchBack: Schema.Boolean,
+  /** Apply the switch without the approval card. */
+  withoutAsking: Schema.Boolean,
+});
+export type UsageSwitchOptions = typeof UsageSwitchOptions.Type;
+export const noUsageSwitchOptions: UsageSwitchOptions = {
+  runningChats: false,
+  orchestrator: false,
+  switchBack: false,
+  withoutAsking: false,
+};
+
+/** One workspace's ordered fallback list and options. An empty list starts from the saved fallback model. */
+export const UsageGuardWorkspaceSettings = Schema.Struct({
+  workspaceId: Schema.String,
+  fallbacks: Schema.Array(ModelSelection),
+  options: UsageSwitchOptions,
+});
+export type UsageGuardWorkspaceSettings = typeof UsageGuardWorkspaceSettings.Type;
+
+/** What a switch would move: the projects, and the chats with when each moves. */
+export const UsageSwitchPreview = Schema.Struct({
+  /** The first usable fallback, or null when none in the list can take the work. */
+  target: Schema.NullOr(ModelSelection),
+  projects: Schema.Array(Schema.Struct({ projectId: Schema.String, title: Schema.String })),
+  chats: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.String,
+      title: Schema.String,
+      when: Schema.Literals(["now", "after_turn"]),
+    }),
+  ),
+  /** Chats on the account that this switch leaves alone, and why. */
+  staying: Schema.Array(
+    Schema.Struct({
+      threadId: Schema.String,
+      title: Schema.String,
+      reason: Schema.Literals(["orchestrator", "chats_off"]),
+    }),
+  ),
+});
+export type UsageSwitchPreview = typeof UsageSwitchPreview.Type;
+
+export const UsageSwitchView = Schema.Struct({
+  status: Schema.Literals(["awaiting", "applied", "declined", "unavailable"]),
+  preview: Schema.optionalKey(UsageSwitchPreview),
+  /** What an applied switch moved. Undo restores exactly these. */
+  moved: Schema.optionalKey(
+    Schema.Struct({ projects: Schema.Number, chats: Schema.Number, pendingChats: Schema.Number }),
+  ),
+});
+export type UsageSwitchView = typeof UsageSwitchView.Type;
+
 export const UsageGuardWorkspaceView = Schema.Struct({
   workspaceId: Schema.String,
   name: Schema.String,
@@ -64,6 +125,7 @@ export const UsageGuardWorkspaceView = Schema.Struct({
   effective: UsageThresholds,
   /** Which effective thresholds the company set or lowered. */
   companySet: Schema.Array(UsageThresholdKind),
+  switch: Schema.optionalKey(UsageSwitchView),
 });
 export type UsageGuardWorkspaceView = typeof UsageGuardWorkspaceView.Type;
 
@@ -92,6 +154,8 @@ export type UsageGuardEvent = typeof UsageGuardEvent.Type;
 
 export const UsageGuardStatus = Schema.Struct({
   accounts: Schema.Array(UsageGuardAccountView),
+  /** Each workspace's fallback list and options. */
+  workspaces: Schema.Array(UsageGuardWorkspaceSettings),
   /** The newest events, oldest first. A client shows each id once. */
   events: Schema.Array(UsageGuardEvent),
 });
@@ -110,8 +174,23 @@ export const UsageGuardResumeInput = Schema.Struct({
 });
 export type UsageGuardResumeInput = typeof UsageGuardResumeInput.Type;
 
+export const UsageSwitchActionInput = Schema.Struct({
+  accountKey: Schema.String,
+  workspaceId: Schema.String,
+  action: Schema.Literals(["approve", "decline", "undo"]),
+});
+export type UsageSwitchActionInput = typeof UsageSwitchActionInput.Type;
+
 export class UsageGuardError extends Schema.TaggedError<UsageGuardError>()("UsageGuardError", {
-  code: Schema.Literals(["read_only", "unknown_account", "unknown_workspace", "invalid"]),
+  code: Schema.Literals([
+    "read_only",
+    "unknown_account",
+    "unknown_workspace",
+    "invalid",
+    "no_switch",
+    "declined",
+    "no_fallback",
+  ]),
   message: Schema.String,
 }) {}
 
@@ -126,6 +205,16 @@ export const usageGuardRpcs = [
   }),
   Rpc.make("server.banneretUsageGuardSet", {
     payload: UsageGuardSetInput,
+    success: Schema.Void,
+    error: failure,
+  }),
+  Rpc.make("server.banneretUsageGuardWorkspaceSet", {
+    payload: UsageGuardWorkspaceSettings,
+    success: Schema.Void,
+    error: failure,
+  }),
+  Rpc.make("server.banneretUsageGuardSwitch", {
+    payload: UsageSwitchActionInput,
     success: Schema.Void,
     error: failure,
   }),

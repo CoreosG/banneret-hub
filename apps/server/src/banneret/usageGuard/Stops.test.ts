@@ -3,18 +3,13 @@ import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { chatDeliveryKey, makePauseStore } from "../PauseStore.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { UsageGuard, type UsageGuardService } from "./Guard.ts";
 
 const guardHolding = (held: string): UsageGuardService => ({
-  status: Effect.succeed({ accounts: [], events: [] }),
-  watch: Stream.empty,
-  set: () => Effect.void,
-  resume: () => Effect.void,
-  evaluate: Effect.void,
+  ...UsageGuard.defaultValue(),
   blocked: (_project, instanceId) =>
     Effect.succeed(instanceId === held ? "Claude is stopped by the usage guard." : undefined),
   holds: (_project, selection) =>

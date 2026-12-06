@@ -1,0 +1,128 @@
+// Banneret Hub: the switch's ports on the real services. A project's own default model is changed
+// through ProjectService; a chat is moved with T3's provider switch (the `provider.switch` command).
+import {
+  CommandId,
+  isProviderAvailable,
+  type ModelSelection,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+
+import { ProjectService } from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { loadScopes } from "../OrchestratorScope.ts";
+import { readDesignations } from "../OrchestratorState.ts";
+import type { PortProject, SwitchPorts } from "./switching.ts";
+
+export const makeLivePorts = Effect.gen(function* () {
+  const projects = yield* ProjectService;
+  const providers = yield* ProviderRegistry;
+  const settings = yield* ServerSettingsService;
+  const threads = yield* ThreadManagementService;
+  const context =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof loadScopes> | typeof readDesignations>
+    >();
+
+  const scopeOf = (workspaceId: string) =>
+    loadScopes().pipe(
+      Effect.map((scopes) => scopes.find((scope) => scope.key === workspaceId)),
+      Effect.provideContext(context),
+    );
+
+  const projectsOf = Effect.fn("UsageGuard.ports.projects")(
+    function* (workspaceId: string) {
+      const scope = yield* scopeOf(workspaceId);
+      if (!scope) return [] as ReadonlyArray<PortProject>;
+      const config = yield* settings.getSettings.pipe(Effect.orDie);
+      const shells = yield* projects.listShells();
+      return shells
+        .filter((shell) => !shell.archivedAt && scope.contains(shell))
+        .map((shell): PortProject => ({
+          id: shell.id,
+          title: shell.title,
+          effective: resolveProjectSettings(config, shell.id, shell).settings.defaultModelSelection,
+          own: config.projectSettingsOverrides[shell.id]?.defaultModelSelection ?? null,
+        }));
+    },
+    Effect.orElseSucceed(() => [] as ReadonlyArray<PortProject>),
+  );
+
+  const threadsOf = Effect.fn("UsageGuard.ports.threads")(
+    function* (workspaceId: string) {
+      const scope = yield* scopeOf(workspaceId);
+      if (!scope) return [];
+      const inWorkspace = new Set((yield* projectsOf(workspaceId)).map((project) => project.id));
+      const state = (yield* readDesignations.pipe(Effect.provideContext(context)))[scope.key];
+      const orchestrators = new Set<string>(
+        [state?.main, ...Object.values(state?.projects ?? {})].filter(
+          (id): id is ThreadId => id !== null && id !== undefined,
+        ),
+      );
+      const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+      return snapshot.threads
+        .filter((thread) => inWorkspace.has(thread.projectId) || orchestrators.has(thread.id))
+        .map((thread) => ({
+          id: String(thread.id),
+          title: thread.title,
+          modelSelection: thread.modelSelection,
+          running: thread.activeRunId !== null && thread.activeRunId !== undefined,
+          orchestrator: orchestrators.has(thread.id),
+        }));
+    },
+    Effect.orElseSucceed(() => []),
+  );
+
+  return {
+    projects: projectsOf,
+    threads: threadsOf,
+    setProjectDefault: (projectId, value, key) =>
+      projects
+        .update({
+          commandId: CommandId.make(`${key}:project:${projectId}`),
+          projectId: projectId as ProjectId,
+          defaultModelSelection: value,
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
+    switchThread: (threadId, value, key) =>
+      threads
+        .dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${key}:thread:${threadId}`),
+          threadId: threadId as ThreadId,
+          modelSelection: value,
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause(() => Effect.succeed(false)),
+        ),
+    usable: Effect.fn("UsageGuard.ports.usable")(function* (value: ModelSelection) {
+      const provider = (yield* providers.getProviders).find(
+        (entry) => entry.instanceId === value.instanceId,
+      );
+      return (
+        provider !== undefined &&
+        provider.enabled &&
+        provider.installed &&
+        provider.auth.status !== "unauthenticated" &&
+        isProviderAvailable(provider) &&
+        exhaustedUsageWindow(provider, yield* Clock.currentTimeMillis, value.model) === undefined
+      );
+    }),
+    defaultFallbacks: settings.getSettings.pipe(
+      Effect.map((config) =>
+        config.fallbackModelSelection ? [config.fallbackModelSelection] : [],
+      ),
+      Effect.orElseSucceed(() => []),
+    ),
+  } satisfies SwitchPorts;
+});
