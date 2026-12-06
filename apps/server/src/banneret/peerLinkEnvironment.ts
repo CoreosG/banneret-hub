@@ -1,6 +1,8 @@
-// Banneret Hub: the environment each peer link session named when it was paired (the linking side
-// puts it in the redirect URI its client id signs). A label for finding a link, never authority:
-// grants name the link session a person here approved.
+// Banneret Hub: the link sessions that came from a pairing handshake, each with the environment the
+// peer claimed in it (the linking side puts it in the redirect URI its client id signs). Nothing
+// proves the peer owns that environment, so it is a label for finding a link, never authority:
+// grants name the link session a person here approved. A session no handshake recorded, whatever
+// its name, is neither listed nor granted.
 import { AuthMcpTokenError, EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,33 +23,35 @@ export const linkEnvironmentOf = (redirectUri: string) => {
 };
 
 const ready = (sql: SqlClient.SqlClient) =>
-  sql`CREATE TABLE IF NOT EXISTS banneret_peer_link_environments (
+  sql`CREATE TABLE IF NOT EXISTS banneret_peer_link_sessions (
     session_id TEXT PRIMARY KEY NOT NULL,
-    environment_id TEXT NOT NULL
+    environment_id TEXT,
+    paired_at TEXT NOT NULL
   )`;
 
 /**
- * Records the environment a new peer link session names. A failed write fails the pairing, so
- * every link paired here can be found by its environment. A server without a database (some test
- * wiring) skips it: the label is never authority, and such a link is still granted by `--link`.
+ * Records a new peer link session as one a pairing handshake issued, with the environment its
+ * redirect claims, if any. A failed write fails the pairing, so every link paired here can be
+ * listed and granted. A server without a database (some test wiring) skips it.
  */
 export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironment")(function* (
   sessionId: string,
   pending: { readonly peerLink: boolean; readonly redirectUri: string },
 ) {
-  const environmentId = pending.peerLink ? linkEnvironmentOf(pending.redirectUri) : undefined;
-  if (environmentId === undefined) return;
+  if (!pending.peerLink) return;
+  const environmentId = linkEnvironmentOf(pending.redirectUri) ?? null;
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
   if (Option.isNone(sql)) {
-    return yield* Effect.logWarning("No database to record a peer link's environment in.");
+    return yield* Effect.logWarning("No database to record a peer link in.");
   }
+  const pairedAt = DateTime.formatIso(yield* DateTime.now);
   yield* ready(sql.value).pipe(
     Effect.andThen(
-      sql.value`INSERT OR REPLACE INTO banneret_peer_link_environments
-        (session_id, environment_id) VALUES (${sessionId}, ${environmentId})`,
+      sql.value`INSERT OR REPLACE INTO banneret_peer_link_sessions
+        (session_id, environment_id, paired_at) VALUES (${sessionId}, ${environmentId}, ${pairedAt})`,
     ),
     Effect.catch((cause) =>
-      Effect.logError("Could not record a peer link's environment.", { cause }).pipe(
+      Effect.logError("Could not record a peer link.", { cause }).pipe(
         Effect.andThen(
           Effect.fail(
             new AuthMcpTokenError({
@@ -61,12 +65,6 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
   );
 });
 
-/**
- * The client names a linking environment has signed in with: today's, and the one earlier
- * Banneret releases used. A session paired before environments were recorded is found by these.
- */
-const LEGACY_LINK_LABELS = ["T3 Code · %", "Banneret Hub · %"] as const;
-
 /** This machine's own link to another environment: it calls that one, so no grant goes on it. */
 export interface OutgoingLink {
   readonly environmentId: EnvironmentId;
@@ -77,26 +75,29 @@ export interface OutgoingLink {
 export interface LinkSession {
   readonly linkId: string;
   readonly label: string | null;
-  /** The environment it said it comes from when it was paired; null for older links. */
+  /** The environment the peer claimed when it paired, which nothing verifies; null when it claimed none. */
   readonly environmentId: EnvironmentId | null;
+  /** When the pairing handshake issued it. */
+  readonly pairedAt: string;
 }
 
 interface LinkRow {
   readonly session_id: string;
   readonly client_label: string | null;
   readonly environment_id: string | null;
+  readonly paired_at: string;
 }
 
 const toLinkSession = (row: LinkRow): LinkSession => ({
   linkId: row.session_id,
   label: row.client_label,
   environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
+  pairedAt: row.paired_at,
 });
 
 /**
- * Link sessions on this machine: the environments that link here. A live session paired before
- * environments were recorded has no row of its own, so it is listed by its client label, which
- * only names it.
+ * Link sessions on this machine: those a pairing handshake issued, which is what the record says.
+ * A session's name never makes it one.
  */
 export const linkSessions = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -106,12 +107,11 @@ export const linkSessions = Effect.gen(function* () {
   }) {
     yield* ready(sql);
     const now = DateTime.formatIso(yield* DateTime.now);
-    const rows = yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id
+    const rows =
+      yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id, e.paired_at
          FROM auth_sessions s
-         LEFT JOIN banneret_peer_link_environments e ON e.session_id = s.session_id
+         JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
          WHERE s.revoked_at IS NULL AND s.expires_at > ${now}
-           AND (e.session_id IS NOT NULL OR s.client_label LIKE ${LEGACY_LINK_LABELS[0]}
-             OR s.client_label LIKE ${LEGACY_LINK_LABELS[1]})
            ${only.environmentId === undefined ? sql`` : sql`AND e.environment_id = ${only.environmentId}`}
            ${only.linkId === undefined ? sql`` : sql`AND s.session_id = ${only.linkId}`}
          ORDER BY s.issued_at DESC`;
@@ -136,9 +136,10 @@ export const linkSessions = Effect.gen(function* () {
     labels: Effect.fn("Banneret.linkSessionLabels")(function* (linkIds: ReadonlyArray<string>) {
       yield* ready(sql);
       if (linkIds.length === 0) return new Map<string, LinkSession>();
-      const rows = yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id
+      const rows =
+        yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id, e.paired_at
            FROM auth_sessions s
-           LEFT JOIN banneret_peer_link_environments e ON e.session_id = s.session_id
+           JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
            WHERE ${sql.in("s.session_id", linkIds)}`;
       return new Map(rows.map((row) => [row.session_id, toLinkSession(row)]));
     }),

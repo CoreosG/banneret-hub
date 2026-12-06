@@ -15,7 +15,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { bindPeerLinkEnvironment, linkEnvironmentOf } from "./peerLinkEnvironment.ts";
+import { bindPeerLinkEnvironment, linkEnvironmentOf, linkSessions } from "./peerLinkEnvironment.ts";
 
 const Bound = Schema.Struct({ environment: Schema.NullOr(Schema.String) });
 
@@ -38,7 +38,7 @@ const boundHandlers = McpToolAccess.toLayer(BoundToolkit, {
         Effect.flatMap(Effect.fromOption),
       );
       const rows = yield* sql<{ readonly environment_id: string }>`SELECT environment_id
-        FROM banneret_peer_link_environments WHERE session_id = ${scope.client?.sessionId ?? ""}`;
+        FROM banneret_peer_link_sessions WHERE session_id = ${scope.client?.sessionId ?? ""}`;
       return { environment: rows[0]?.environment_id ?? null };
     }).pipe(Effect.orDie),
   ),
@@ -98,7 +98,7 @@ it.effect("records the environment on a re-pair too, one session per pairing", (
       yield* pair;
       const sql = Context.get(database, SqlClient.SqlClient);
       const rows = yield* sql<{ readonly environment_id: string }>`
-        SELECT environment_id FROM banneret_peer_link_environments`;
+        SELECT environment_id FROM banneret_peer_link_sessions`;
       // Each pairing is its own session on the linked side, and each names the environment that signed in.
       expect(rows.map((row) => row.environment_id)).toEqual([
         laptop.environmentId,
@@ -119,7 +119,7 @@ it.effect("records the environment on a re-pair too, one session per pairing", (
 it.effect("fails the pairing when the link's environment cannot be recorded", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE banneret_peer_link_environments (other TEXT)`;
+    yield* sql`CREATE TABLE banneret_peer_link_sessions (other TEXT)`;
     const failed = yield* Effect.flip(
       bindPeerLinkEnvironment("session", {
         peerLink: true,
@@ -127,6 +127,38 @@ it.effect("fails the pairing when the link's environment cannot be recorded", ()
       }),
     );
     expect(failed.error).toBe("invalid_grant");
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("records a pairing that claims no environment as a link, and nothing else", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const id of ["paired", "claimed", "ordinary", "named"])
+      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        issued_at, expires_at) VALUES (${id}, 'mcp-client', '', 'bearer-access-token',
+        ${id === "named" ? "T3 Code · Named" : id}, '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+    yield* bindPeerLinkEnvironment("paired", {
+      peerLink: true,
+      redirectUri: "http://127.0.0.1/t3code-peer-link",
+    });
+    yield* bindPeerLinkEnvironment("claimed", {
+      peerLink: true,
+      redirectUri: "http://127.0.0.1/t3code-peer-link?environment=laptop",
+    });
+    yield* bindPeerLinkEnvironment("ordinary", {
+      peerLink: false,
+      redirectUri: "http://127.0.0.1/t3code-peer-link?environment=laptop",
+    });
+    const sessions = yield* linkSessions;
+    const listed = yield* sessions.all;
+    // A handshake with no claim is a link without an environment; a client that is no link, or only
+    // carries a link's name, is not one.
+    expect(listed.map(({ linkId, environmentId }) => [linkId, environmentId]).toSorted()).toEqual([
+      ["claimed", "laptop"],
+      ["paired", null],
+    ]);
+    expect(listed.every(({ pairedAt }) => /^\d{4}-\d\d-\d\dT/.test(pairedAt))).toBe(true);
+    expect(yield* sessions.live("named")).toBeUndefined();
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 

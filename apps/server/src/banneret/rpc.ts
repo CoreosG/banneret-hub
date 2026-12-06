@@ -55,7 +55,7 @@ export const handlers = Effect.fnUntraced(function* (
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),
-    ...(yield* crossWorkspaceRpcHandlers(isPersonSession(session, serverAuth))),
+    ...(yield* crossWorkspaceRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
     ...OrchestratorWatch.rpcHandlers(isPersonSession(session, serverAuth)),
   };
 });
