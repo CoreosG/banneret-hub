@@ -96,15 +96,19 @@ export const inWorkspace = Effect.fn("BanneretMemory.roundup.inWorkspace")(funct
 });
 
 export const readRoundup = Effect.fn("BanneretMemory.roundup.read")(function* (input: {
-  readonly threadId: ThreadId;
+  readonly threadId?: ThreadId | undefined;
   readonly opening: boolean;
 }) {
   const stored = yield* read;
+  // Settings asks without a chat: only the mode, and nothing is due.
+  if (input.threadId === undefined)
+    return { mode: stored.mode, due: false, count: 0, items: [] } satisfies MemoryRoundupView;
+  const threadId = input.threadId;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   // To review is the main orchestrator's queue; no other chat has a roundup.
-  const access = yield* memoryAccess(input.threadId, environment);
+  const access = yield* memoryAccess(threadId, environment);
   const waiting = access.main
-    ? yield* leaseHandlers["memory.list"]({ threadId: input.threadId, pendingOnly: true })
+    ? yield* leaseHandlers["memory.list"]({ threadId, pendingOnly: true })
     : [];
   const proposals = yield* inWorkspace(
     waiting.filter((note) => note.trust === "proposed"),

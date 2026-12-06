@@ -1,0 +1,141 @@
+// Banneret Hub: the words and numbers behind the memory chip, the memory models list and the roundup
+// (docs/hub/prd/PRD-MEM-memory-parity.md, S14-S19, S27, S34). Tokens and percentages only, never money.
+import type {
+  MemoryBudgetLimits,
+  MemoryBudgetView,
+  MemoryModelEntry,
+  MemoryModelInput,
+  MemoryModelsView,
+  MemoryRoundupMode,
+} from "@t3tools/contracts";
+
+/** 7800 reads "7.8k", 850 reads "850". */
+export function tokensLabel(tokens: number) {
+  if (tokens < 1000) return String(tokens);
+  const thousands = Math.round(tokens / 100) / 10;
+  return `${Number.isInteger(thousands) ? thousands.toFixed(0) : thousands.toFixed(1)}k`;
+}
+
+/** A share to whole numbers when it is large, one decimal when it is small ("0.4%"). */
+export function percentLabel(percent: number) {
+  return `${percent >= 1 ? Math.round(percent) : Math.round(percent * 10) / 10}%`;
+}
+
+/** The chip's text: "Memory: 7.8k tokens/turn (4%)". Without a window only the tokens show. */
+export function budgetLabel(budget: MemoryBudgetView) {
+  const tokens = `Memory: ${tokensLabel(budget.tokens)} tokens/turn`;
+  return budget.percent === null ? tokens : `${tokens} (${percentLabel(budget.percent)})`;
+}
+
+/** The short form for a narrow composer. */
+export function compactBudgetLabel(budget: MemoryBudgetView) {
+  return budget.percent === null
+    ? `Memory ${tokensLabel(budget.tokens)}`
+    : `Memory ${percentLabel(budget.percent)}`;
+}
+
+/** Where the bar fills to and where its two marks sit, as shares of the bar. The bar ends at the index-only limit. */
+export function barShape(budget: MemoryBudgetView, limits: MemoryBudgetLimits) {
+  const scale = limits.indexOnlyPercent;
+  const fill = budget.percent === null ? 0 : Math.min(budget.percent / scale, 1) * 100;
+  return { fill, warnAt: (limits.warnPercent / scale) * 100 };
+}
+
+/** What the state means for the person, in one sentence. */
+export function budgetNote(state: MemoryBudgetView["state"], limits: MemoryBudgetLimits) {
+  const { warnPercent, indexOnlyPercent } = limits;
+  if (state === "indexOnly")
+    return `Over ${indexOnlyPercent}%. Only note titles are sent now, not the chat summary or path notes.`;
+  if (state === "warn")
+    return `Over the ${warnPercent}% warning. Past ${indexOnlyPercent}%, only note titles are sent.`;
+  return `Fine. Memory warns at ${warnPercent}%. Past ${indexOnlyPercent}%, only note titles are sent.`;
+}
+
+export const BUDGET_PARTS: ReadonlyArray<{
+  readonly key: keyof MemoryBudgetView["parts"];
+  readonly label: string;
+  readonly hint: string;
+}> = [
+  { key: "rules", label: "Rules", hint: "Standing rules for this chat" },
+  { key: "index", label: "Note titles", hint: "The index of notes it can open" },
+  { key: "summary", label: "Chat summary", hint: "A running summary of this chat" },
+  { key: "paths", label: "Path notes", hint: "Notes for the files being touched" },
+];
+
+/** The parts memory is sending now, largest first, with the ones that send nothing last. */
+export function budgetParts(budget: MemoryBudgetView) {
+  return BUDGET_PARTS.map((part) => ({ ...part, tokens: budget.parts[part.key] })).toSorted(
+    (a, b) => b.tokens - a.tokens,
+  );
+}
+
+/** A server refusal in plain words. */
+export function problemText(reason: string | undefined, detail: string | undefined) {
+  if (reason === "unavailable") return "Only a person can change this, from their own device.";
+  if (reason === "invalid" && detail) return detail;
+  return "Could not save. Try again.";
+}
+
+export const moveDown = <T>(list: ReadonlyArray<T>, index: number) =>
+  index < 0 || index >= list.length - 1
+    ? list
+    : list.map((entry, at) =>
+        at === index ? list[index + 1]! : at === index + 1 ? list[index]! : entry,
+      );
+
+/** The list as the server takes it: only what the person chose. */
+export const inputs = (entries: ReadonlyArray<MemoryModelInput>): MemoryModelInput[] =>
+  entries.map(({ instanceId, model, local }) => ({ instanceId, model, local }));
+
+const STATUS_WORD: Record<MemoryModelEntry["status"], string> = {
+  active: "Answering now",
+  standby: "Next in line",
+  unavailable: "Unavailable",
+  skipped: "Skipped",
+};
+export const statusWord = (status: MemoryModelEntry["status"]) => STATUS_WORD[status];
+
+/** What memory work the list does, in the words the person knows. */
+export const MEMORY_WORK = [
+  "Chat summaries",
+  "Rule reminders",
+  "Contradiction checks",
+  "Sorting and merging proposals",
+  "Stale-note checks",
+  "Learning from idle chats",
+  "Memory warnings",
+] as const;
+
+export function fallbackLine(
+  last: NonNullable<MemoryModelsView["lastFallback"]>,
+  nameOf: (id: string) => string,
+) {
+  return last.to === null
+    ? `${nameOf(last.from)}: ${last.reason}. No entry could take over.`
+    : `${nameOf(last.from)}: ${last.reason}. ${nameOf(last.to)} took over.`;
+}
+
+export const ROUNDUP_CHOICES: ReadonlyArray<{
+  readonly value: MemoryRoundupMode;
+  readonly label: string;
+}> = [
+  { value: "off", label: "Off" },
+  { value: "daily", label: "Once a day" },
+  { value: "onOpen", label: "When I open the main chat" },
+];
+
+export const roundupModeText = (mode: MemoryRoundupMode) =>
+  ROUNDUP_CHOICES.find((choice) => choice.value === mode)!.label;
+
+const BOX_LABELS: Record<string, string> = {
+  chat: "This chat",
+  thread: "This chat",
+  project: "Project",
+  workspace: "Workspace",
+  personal: "Personal",
+};
+/** A note's box in the words of the chip's four boxes. */
+export const boxLabel = (box: string) => BOX_LABELS[box.toLowerCase()] ?? box;
+
+export const waitingLine = (count: number) =>
+  `${count} ${count === 1 ? "note waits" : "notes wait"} in To review`;
