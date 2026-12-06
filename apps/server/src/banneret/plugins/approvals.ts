@@ -136,6 +136,8 @@ export function holdWrite(registration: Registration): Registration["handle"] {
     return options.handle;
   // A move runs without a card. Its own rules check the workspace, and a self-move waits for the turn.
   if (tool.name === "banneret_thread_move") return moveOutsideAnswers(options.handle);
+  // An open item only leaves a note for the person on this machine; its own rules check the caller.
+  if (tool.name === "banneret_open_item") return options.handle;
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
   if (normallyHeld) registerBuiltinTool(tool.name, classify(tool) === "sensitive");
   return (args) => {

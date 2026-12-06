@@ -78,6 +78,7 @@ import { invalid, providerName, threadChat } from "../chat/AgentChat.ts";
 import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
+import { openItemHandler } from "./openItemHandler.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 
 const DEFAULT_BOARD_LIMIT = 50;
@@ -204,6 +205,10 @@ const make = Effect.gen(function* () {
         | ReturnType<typeof releaseTask>
         | ReturnType<typeof withdrawTask>
       >
+    >();
+  const openItemContext =
+    yield* Effect.context<
+      Exclude<Effect.Services<ReturnType<typeof openItemHandler>>, SqlClient.SqlClient>
     >();
   const turnEnd = yield* Effect.serviceOption(TurnEndMoves);
   if (Option.isSome(turnEnd))
@@ -489,6 +494,21 @@ const make = Effect.gen(function* () {
           Effect.mapError(reason),
           Effect.provideContext(threadContext),
         ),
+    ),
+    banneret_open_item: McpToolAccess.actsAsCaller((input) =>
+      Option.isNone(pauseDatabase)
+        ? Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "feature_unavailable",
+              message: "Open items are unavailable.",
+            }),
+          )
+        : callerThreadId.pipe(
+            Effect.flatMap((caller) => openItemHandler(caller, input)),
+            Effect.mapError(reason),
+            Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
+            Effect.provideContext(openItemContext),
+          ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(({ action = "pause" }) =>
       Effect.gen(function* () {

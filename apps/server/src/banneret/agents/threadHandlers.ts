@@ -41,7 +41,9 @@ const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (id: Thr
 });
 
 /** A linked or shared thread acts for someone else's session, not for this machine's person. */
-const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (caller: ThreadId) {
+export const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (
+  caller: ThreadId,
+) {
   if (yield* someoneElses(caller))
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
@@ -54,7 +56,7 @@ const assertOwnCaller = Effect.fn("BanneretAgents.assertOwnCaller")(function* (c
  * thread, the workspace it is main orchestrator of, else Personal. A project that belongs to no
  * workspace (a named Solo one) gives none.
  */
-const ownScope = Effect.fn("BanneretAgents.ownScope")(function* (caller: ThreadId) {
+export const ownScope = Effect.fn("BanneretAgents.ownScope")(function* (caller: ThreadId) {
   const thread = yield* (yield* ThreadManagementService).getThreadShell(caller);
   if (!thread) return undefined;
   const scopes = yield* loadScopes();
