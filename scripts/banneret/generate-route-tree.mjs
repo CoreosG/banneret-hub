@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Banneret Hub: regenerates apps/web/src/routeTree.gen.ts without a Vite build, using the same
-// generator the `tanstackRouter` plugin in apps/web/vite.config.ts runs. The sync job uses it to
-// resolve conflicts in the generated file and to keep it matching the routes after a merge.
-//   node scripts/banneret/generate-route-tree.mjs
-// Needs the web app's dependencies installed (`vp install --filter=@t3tools/web`).
+// Banneret Hub: regenerates apps/web/src/routeTree.gen.ts with the `tanstackRouter` generator,
+// without a Vite build, so a sync resolves that file by regenerating it.
+// Needs the web app's dependencies (`vp install --filter=@t3tools/web`).
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
