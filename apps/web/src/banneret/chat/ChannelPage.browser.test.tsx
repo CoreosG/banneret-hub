@@ -60,7 +60,13 @@ declare module "vite-plus/test/browser" {
       (op: "outsideStart"): Promise<typeof import("@t3tools/contracts").RelayMe.Type>;
       (
         op: "start" | `${ChatScenario | "roles" | "wake" | "h1"}:start`,
-      ): Promise<{ id: string; root: string; people: BanneretTeamPerson[] }>;
+      ): Promise<{
+        id: string;
+        root: string;
+        people: BanneretTeamPerson[];
+        /** The machine the scenario's agents are registered on (the lane scenario names it). */
+        machineId?: string;
+      }>;
       (
         op:
           | "call"
@@ -140,10 +146,12 @@ async function setupChannel(
   scenario: ChatScenario,
   size: { readonly width: number; readonly height: number } | null = { width: 1440, height: 900 },
 ) {
-  const started = await commands.companyChat(`${scenario}:start`);
-  const { id: platformId, root: message, people } = started;
-  // The machine Ada's agents are registered on: the lane scenario's start names it.
-  const machineId = "machineId" in started ? String(started.machineId) : undefined;
+  const {
+    id: platformId,
+    root: message,
+    people,
+    machineId,
+  } = await commands.companyChat(`${scenario}:start`);
   resources.defer(() => commands.companyChat(`${scenario}:stop`));
   // The sidebar shows only pinned chats, so these cases pin the channel they open from it.
   const pinned = await commands.companyChat(`${scenario}:call`, { kind: "pin", id: platformId });
