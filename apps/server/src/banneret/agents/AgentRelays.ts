@@ -181,7 +181,17 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
       projectId,
     } satisfies AgentRelay;
   });
-  return { forThread, workspaceRelay, workspaceScope };
+  /** The relay of the company this project belongs to; undefined for a solo, scratch or unknown project. */
+  const projectRelay = Effect.fn("BanneretAgentRelays.projectRelay")(function* (
+    projectId: ProjectId,
+  ) {
+    const project = yield* projects.getShell(projectId);
+    if (Option.isNone(project)) return undefined;
+    const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
+    const owner = ownerOf(ownersByKey(workspaces), project.value, environmentId);
+    return owner?.kind === "enterprise" ? owner.relay?.origin : undefined;
+  }, Effect.mapError(readFailed));
+  return { forThread, workspaceRelay, workspaceScope, projectRelay };
 });
 
 export const layer = Layer.effect(

@@ -20,6 +20,7 @@ import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
+import { makeRecipeAccess, recipeRpcHandlers } from "./chat/RecipeRpc.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -48,6 +49,7 @@ export const handlers = Effect.fnUntraced(function* (
     Effect.provideContext(personContext),
   );
   const laneAccess = yield* makeLaneAccess;
+  const recipeAccess = yield* makeRecipeAccess;
   return {
     ...WorkspaceFiles.rpcHandlers,
     "banneretPorts.list": ({ workspaceId }: { readonly workspaceId?: string | null }) =>
@@ -71,6 +73,7 @@ export const handlers = Effect.fnUntraced(function* (
       BanneretRelayFeed.sessionRpcHandlers(person)[BANNERET_RELAY_FEED_WS_METHODS.chat],
     ),
     ...(yield* laneBriefRpcHandlers(person, laneAccess)),
+    ...(yield* recipeRpcHandlers(person, recipeAccess)),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(person)),
