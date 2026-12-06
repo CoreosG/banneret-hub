@@ -63,6 +63,8 @@ interface Turn {
   readonly linkedSender?: boolean;
   /** The sender finished: its last turn is not active any more. */
   readonly idle?: boolean;
+  /** A guest's message, sent on by the host, is in this turn; the share may have ended since. */
+  readonly guestMessage?: boolean;
 }
 
 const project = (id: ProjectId, root: string) =>
@@ -108,6 +110,9 @@ function world(
         ...(shared.has(id) && { thread: { guestShare: { id: "share" } } }),
         runs: turns.has(id)
           ? [{ id: RunId.make("run-" + id), userMessageId: MessageId.make(messageIdOf(id)) }]
+          : [],
+        messages: turns.get(id)?.guestMessage
+          ? [{ id: MessageId.make("steered"), context: { version: 1, records: [], guest: {} } }]
           : [],
       })) as never,
     getMessagesById: ((id: ThreadId) => {
@@ -467,6 +472,8 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       expect(yield* started("system")).toBe(false);
       // A guest's message, sent on by the host.
       expect(yield* started("guest")).toBe(false);
+      // The share ended mid-turn: the guest's message still makes the turn someone else's.
+      expect(yield* started("guestEnded")).toBe(false);
       expect(yield* started("loop")).toBe(false);
       expect(yield* started("far")).toBe(false);
     }),
@@ -484,6 +491,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       "review-abc": { turn: {} },
       system: { turn: { createdBy: "system" } },
       guest: { turn: {}, guestShared: true },
+      guestEnded: { turn: { guestMessage: true } },
       loop: { turn: { createdBy: "agent", senderThreadId: "loop" } },
       far: { turn: { createdBy: "agent", senderThreadId: "f1" } },
       f1: { turn: { createdBy: "agent", senderThreadId: "f2" } },
