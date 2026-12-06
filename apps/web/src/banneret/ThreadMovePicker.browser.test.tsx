@@ -37,13 +37,26 @@ const { env, ref, menuOf, handoff } = vi.hoisted(() => {
     // The thread menu, set once the test file's imports have loaded.
     menuOf: {} as { build?: typeof import("./threadMenu").withBanneretItems },
     // Upstream's "Continue on another machine…": whether this client may start it, and the dialog it opens.
-    handoff: { canMove: true, open: vi.fn() },
+    handoff: {
+      canMove: true,
+      open: vi.fn(),
+      // The linked machines the handoff dialog would offer, and whether the picker asked for them.
+      options: [] as { environmentId: string; reason: string | null }[],
+      asked: [] as boolean[],
+    },
   };
 });
 vi.mock(import("../state/threadHandoff"), async (original) => ({
   ...(await original()),
   readCanMoveThreads: () => handoff.canMove,
   openThreadHandoffDialog: handoff.open,
+}));
+vi.mock(import("../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: ((atom: unknown) => {
+    handoff.asked.push(atom !== null);
+    return { data: atom === null ? null : { options: handoff.options } };
+  }) as never,
 }));
 vi.mock(import("../threadRoutes"), async (original) => ({
   ...(await original()),
@@ -108,6 +121,8 @@ function setup() {
   projects = baseProjects;
   delete thread.handoff;
   handoff.canMove = false;
+  handoff.options = [];
+  handoff.asked.length = 0;
   handoff.open.mockReset();
   planFor = () => ({ mode: "move", endedRoles: [] });
   moves.length = 0;
@@ -165,6 +180,7 @@ const option = (name: string, group?: string) =>
     name,
     exact: true,
   });
+const continueRow = () => page.getByRole("option", { name: "Continue on another machine…" });
 const toast = (index = 0) => vi.mocked(toastManager.add).mock.calls[index]?.[0];
 
 it("opens from the thread menu, lists this machine's places and leaves the archived out", async () => {
@@ -376,12 +392,15 @@ it("names the parent folder only on projects whose names collide", async () => {
 
 forEachViewport("the move picker shows every place without scrolling", async (at) => {
   using _world = setup();
+  handoff.canMove = true;
+  handoff.options = [linked()];
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
   await expect.element(option("Docs", "Company workspace")).toBeVisible();
   for (const [label, element] of [
     ["Search", search().element()],
     ["Last place", option("Docs", "Company workspace").element()],
+    ["Continue on another machine…", continueRow().element()],
     ["Footer", dialog().getByText("Navigate").element()],
   ] as const) {
     expectInside(element, windowRect(), label);
@@ -397,11 +416,12 @@ forEachViewport("the move picker shows every place without scrolling", async (at
   await at.screenshot();
 });
 
-const continueRow = () => page.getByRole("option", { name: "Continue on another machine…" });
+const linked = (reason: string | null = null) => ({ environmentId: "laptop", reason });
 
 it("offers Continue on another machine… and opens upstream's dialog for the thread", async () => {
   using _world = setup();
   handoff.canMove = true;
+  handoff.options = [linked()];
   await using _screen = await render(<ThreadMovePicker />);
   await openMovePicker(ref);
   await expect.element(page.getByRole("group", { name: "Another machine" })).toBeVisible();
@@ -422,10 +442,69 @@ it("leaves Continue on another machine… out where the thread menu leaves it ou
   await openMovePicker(ref);
   await expect.element(option("Billing", "Company workspace")).toBeVisible();
   await expect.element(continueRow()).not.toBeInTheDocument();
+  // Where the row cannot show, the picker does not ask which machines could take the thread.
+  expect(handoff.asked.every((asked) => !asked)).toBe(true);
   closeMovePicker();
   handoff.canMove = true;
+  handoff.options = [linked()];
   Object.assign(thread, { handoff: { state: "departing" } });
   await openMovePicker(ref);
   await expect.element(option("Billing", "Company workspace")).toBeVisible();
   await expect.element(continueRow()).not.toBeInTheDocument();
+});
+
+it("shows Continue on another machine… only while a linked machine can take the thread", async () => {
+  using _world = setup();
+  handoff.canMove = true;
+  await using _screen = await render(<ThreadMovePicker />);
+  // Nothing is linked.
+  await openMovePicker(ref);
+  await expect.element(option("Billing", "Company workspace")).toBeVisible();
+  await expect.element(continueRow()).not.toBeInTheDocument();
+  closeMovePicker();
+  // Linked, but no linked machine can take this thread now: the dialog would only say why not.
+  handoff.options = [linked("No matching project there")];
+  await openMovePicker(ref);
+  await expect.element(option("Billing", "Company workspace")).toBeVisible();
+  await expect.element(continueRow()).not.toBeInTheDocument();
+  closeMovePicker();
+  // One that needs a project chosen counts, as in the dialog.
+  handoff.options = [
+    linked("No matching project there"),
+    { environmentId: "desk", reason: "Pick a project", projectSelectionRequired: true } as never,
+  ];
+  await openMovePicker(ref);
+  await expect.element(continueRow()).toBeVisible();
+});
+
+it("puts Continue on another machine… last: End reaches it, Enter opens the dialog", async () => {
+  using _world = setup();
+  handoff.canMove = true;
+  handoff.options = [linked()];
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  await expect.element(option("No project", "Personal")).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{End}");
+  await expect.element(continueRow()).toHaveAttribute("data-highlighted");
+  await expect.element(dialog().getByText("Continue", { exact: true })).toBeVisible();
+  // Up steps back to the last place; Down returns to the row.
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(option("Docs", "Company workspace")).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(dialog()).not.toBeInTheDocument();
+  expect(handoff.open).toHaveBeenCalledWith(ref);
+  expect(moves).toEqual([]);
+});
+
+it("finds Continue on another machine… by search and moves nothing on Enter", async () => {
+  using _world = setup();
+  handoff.canMove = true;
+  handoff.options = [linked()];
+  await using _screen = await render(<ThreadMovePicker />);
+  await openMovePicker(ref);
+  await search().fill("machine");
+  await expect.element(continueRow()).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Enter}");
+  expect(handoff.open).toHaveBeenCalledWith(ref);
+  expect(moves).toEqual([]);
 });
