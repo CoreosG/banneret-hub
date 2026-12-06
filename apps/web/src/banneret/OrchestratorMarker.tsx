@@ -4,6 +4,7 @@ import { useQuietThreadShell } from "../state/entities";
 import { selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { useFeature } from "./featuresStore";
 import { relayKey, useEnrolmentView } from "./enrolmentStore";
+import { OrchestratorIcon } from "./orchestratorSurface/OrchestratorIcon";
 
 export const isInactiveDesignation = (shell: ReturnType<typeof useQuietThreadShell>) =>
   Boolean(
@@ -45,7 +46,17 @@ export function OrchestratorMarker({ thread }: { thread: ScopedThreadRef }) {
     thread.environmentId,
     enabled ? origin : undefined,
   );
+  const projectId = useOrchestrators((state) =>
+    key
+      ? (Object.entries(state.byRelay[key]?.projects ?? {}).find(
+          ([, id]) => id === thread.threadId,
+        )?.[0] ?? null)
+      : null,
+  );
   return key && enabled && !inactive ? (
-    <small className="ml-1 text-muted-foreground">Project orchestrator</small>
+    <small className="ml-1 inline-flex items-center gap-1 text-muted-foreground">
+      <OrchestratorIcon project={{ id: projectId }} />
+      Project orchestrator
+    </small>
   ) : null;
 }
