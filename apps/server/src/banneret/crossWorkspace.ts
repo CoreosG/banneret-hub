@@ -1,15 +1,16 @@
 // Banneret Hub: who may reach threads in every workspace here: a signed local CLI session, and a
 // thread a person granted with `thread cross-workspace`. Grants are database rows, so no file an
-// agent can place grants anything. A `--from` grant names a linked environment's thread
-// (crossWorkspacePeers.ts).
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+// agent can place grants anything. A linked thread's grant names the link session a person here
+// approved and the thread calling through it (crossWorkspacePeers.ts).
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 
-export interface PeerGrant {
-  readonly environmentId: EnvironmentId;
+export interface LinkGrant {
+  /** The link session here the thread calls through. */
+  readonly linkId: string;
   readonly threadId: ThreadId;
   /** The title the thread last sent with a call here; null until it calls. */
   readonly title: string | null;
@@ -22,11 +23,11 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_grants (
       thread_id TEXT PRIMARY KEY NOT NULL
     )`,
-    sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_peer_grants (
-      environment_id TEXT NOT NULL,
+    sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_link_grants (
+      link_id TEXT NOT NULL,
       thread_id TEXT NOT NULL,
       title TEXT,
-      PRIMARY KEY (environment_id, thread_id)
+      PRIMARY KEY (link_id, thread_id)
     )`,
   );
   return {
@@ -36,15 +37,15 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     }>`SELECT thread_id FROM banneret_cross_workspace_grants ORDER BY thread_id`.pipe(
       Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
     ),
-    listPeers: sql<{
-      readonly environment_id: string;
+    listLinks: sql<{
+      readonly link_id: string;
       readonly thread_id: string;
       readonly title: string | null;
-    }>`SELECT environment_id, thread_id, title FROM banneret_cross_workspace_peer_grants
-       ORDER BY environment_id, thread_id`.pipe(
+    }>`SELECT link_id, thread_id, title FROM banneret_cross_workspace_link_grants
+       ORDER BY link_id, thread_id`.pipe(
       Effect.map((rows) =>
-        rows.map((row): PeerGrant => ({
-          environmentId: EnvironmentId.make(row.environment_id),
+        rows.map((row): LinkGrant => ({
+          linkId: row.link_id,
           threadId: ThreadId.make(row.thread_id),
           title: row.title,
         })),
@@ -54,26 +55,25 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
       sql`SELECT 1 FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`.pipe(
         Effect.map((rows) => rows.length > 0),
       ),
-    hasPeer: (environmentId: EnvironmentId, threadId: ThreadId) =>
-      sql`SELECT 1 FROM banneret_cross_workspace_peer_grants
-          WHERE environment_id = ${environmentId} AND thread_id = ${threadId}`.pipe(
+    hasLink: (linkId: string, threadId: ThreadId) =>
+      sql`SELECT 1 FROM banneret_cross_workspace_link_grants
+          WHERE link_id = ${linkId} AND thread_id = ${threadId}`.pipe(
         Effect.map((rows) => rows.length > 0),
       ),
-    grant: (threadId: ThreadId, from?: EnvironmentId) =>
-      from === undefined
+    grant: (threadId: ThreadId, linkId?: string) =>
+      linkId === undefined
         ? sql`INSERT OR IGNORE INTO banneret_cross_workspace_grants (thread_id) VALUES (${threadId})`
-        : sql`INSERT OR IGNORE INTO banneret_cross_workspace_peer_grants (environment_id, thread_id)
-              VALUES (${from}, ${threadId})`,
-    revoke: (threadId: ThreadId, from?: EnvironmentId) =>
-      from === undefined
+        : sql`INSERT OR IGNORE INTO banneret_cross_workspace_link_grants (link_id, thread_id)
+              VALUES (${linkId}, ${threadId})`,
+    revoke: (threadId: ThreadId, linkId?: string) =>
+      linkId === undefined
         ? sql`DELETE FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`
-        : sql`DELETE FROM banneret_cross_workspace_peer_grants
-              WHERE environment_id = ${from} AND thread_id = ${threadId}`,
+        : sql`DELETE FROM banneret_cross_workspace_link_grants
+              WHERE link_id = ${linkId} AND thread_id = ${threadId}`,
     /** Keeps the title a granted thread last called with, so Settings can name it. */
-    notePeerTitle: (environmentId: EnvironmentId, threadId: ThreadId, title: string) =>
-      sql`UPDATE banneret_cross_workspace_peer_grants SET title = ${title}
-          WHERE environment_id = ${environmentId} AND thread_id = ${threadId}
-            AND title IS NOT ${title}`,
+    noteLinkTitle: (linkId: string, threadId: ThreadId, title: string) =>
+      sql`UPDATE banneret_cross_workspace_link_grants SET title = ${title}
+          WHERE link_id = ${linkId} AND thread_id = ${threadId} AND title IS NOT ${title}`,
   };
 });
 

@@ -15,7 +15,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { linkEnvironmentOf, peerLinkEnvironments } from "./peerLinkEnvironment.ts";
+import { bindPeerLinkEnvironment, linkEnvironmentOf } from "./peerLinkEnvironment.ts";
 
 const Bound = Schema.Struct({ environment: Schema.NullOr(Schema.String) });
 
@@ -37,11 +37,9 @@ const boundHandlers = McpToolAccess.toLayer(BoundToolkit, {
       const sql = yield* Effect.serviceOption(SqlClient.SqlClient).pipe(
         Effect.flatMap(Effect.fromOption),
       );
-      const environments = yield* peerLinkEnvironments.pipe(
-        Effect.provideService(SqlClient.SqlClient, sql),
-      );
-      const environment = yield* environments.of(scope.client?.sessionId ?? "");
-      return { environment: environment ?? null };
+      const rows = yield* sql<{ readonly environment_id: string }>`SELECT environment_id
+        FROM banneret_peer_link_environments WHERE session_id = ${scope.client?.sessionId ?? ""}`;
+      return { environment: rows[0]?.environment_id ?? null };
     }).pipe(Effect.orDie),
   ),
 });
@@ -77,6 +75,20 @@ it.effect("binds a link's session on the linked side to the environment that lin
       expect(answer).toEqual({ environment: laptop.environmentId });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("fails the pairing when the link's environment cannot be recorded", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE banneret_peer_link_environments (other TEXT)`;
+    const failed = yield* Effect.flip(
+      bindPeerLinkEnvironment("session", {
+        peerLink: true,
+        redirectUri: "http://127.0.0.1/t3code-peer-link?environment=laptop",
+      }),
+    );
+    expect(failed.error).toBe("invalid_grant");
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
 it("reads the environment only from a link's own redirect", () => {

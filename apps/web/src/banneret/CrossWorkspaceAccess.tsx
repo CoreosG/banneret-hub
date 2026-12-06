@@ -1,5 +1,5 @@
-// Banneret Hub: Settings → Environments lists the threads on linked environments that this machine
-// lets reach its threads by id in every workspace, each with Revoke. Only the CLI grants.
+// Banneret Hub: Settings → Environments lists the threads, calling through a peer link, that this
+// machine lets reach its threads by id in every workspace, each with Revoke. Only the CLI grants.
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -70,12 +70,12 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
   if (!canRead) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
-    const key = `${grant.environmentId}/${grant.threadId}`;
+    const key = `${grant.linkId}/${grant.threadId}`;
     setRevoking(key);
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.revoke, {
       environmentId,
-      input: { environmentId: grant.environmentId, threadId: grant.threadId },
+      input: { linkId: grant.linkId, threadId: grant.threadId },
     });
     setRevoking(null);
     if (reply._tag !== "Success") {
@@ -86,7 +86,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
       previous.kind === "ready"
         ? {
             kind: "ready",
-            grants: previous.grants.filter((row) => `${row.environmentId}/${row.threadId}` !== key),
+            grants: previous.grants.filter((row) => `${row.linkId}/${row.threadId}` !== key),
           }
         : previous,
     );
@@ -105,7 +105,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
         />
       ) : (
         loaded.grants.map((grant) => {
-          const key = `${grant.environmentId}/${grant.threadId}`;
+          const key = `${grant.linkId}/${grant.threadId}`;
           return (
             <div key={key} className={ITEM_ROW_CLASSNAME}>
               <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -114,7 +114,12 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
                     {grant.title ?? grant.threadId}
                   </h3>
                   <p className="truncate text-xs text-muted-foreground">
-                    {[grant.environmentLabel ?? grant.environmentId, grant.title && grant.threadId]
+                    {[
+                      grant.linkLabel ?? "Ended link",
+                      grant.environmentLabel ?? grant.environmentId,
+                      `link ${grant.linkId}`,
+                      grant.title && grant.threadId,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>

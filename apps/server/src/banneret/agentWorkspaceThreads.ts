@@ -19,7 +19,7 @@ import {
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
-import { makePeerReach, type PeerReachOp } from "./crossWorkspacePeers.ts";
+import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { makeThreadWorkspace, makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
@@ -110,10 +110,20 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
     const link = linkOf(caller);
-    if (visible === undefined || link === undefined) return visible ?? null;
-    const workspace = threadWorkspace(projects, caller.environmentId, visible).pipe(
+    if (link === undefined) return visible ?? null;
+    const workspace = threadWorkspace(projects, caller.environmentId, visible ?? target).pipe(
       Effect.orElseSucceed(() => null),
     );
+    if (visible === undefined) {
+      // Below Full access a link reaches only its own link's threads; no grant widens that.
+      if (target.deletedAt === null) {
+        yield* Effect.logInfo(
+          "Denied cross-workspace access",
+          peerReachFields(link, target, op, yield* workspace),
+        );
+      }
+      return null;
+    }
     return (yield* peerReach(link, visible, op, workspace)) ? visible : null;
   });
 
@@ -217,7 +227,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           ),
         ),
       getThreadRecords: (id, fields, options) =>
-        checked(id, service.getThreadRecords(id, fields, options)),
+        checked(id, service.getThreadRecords(id, fields, options)).pipe(
+          Effect.flatMap(reachableTransfers),
+        ),
       getThreadProjection: (id) => checked(id, service.getThreadProjection(id)),
       getTimelinePage: (id, options) => checked(id, service.getTimelinePage(id, options)),
       getThreadHistoryPage: (id, ...args) => checked(id, service.getThreadHistoryPage(id, ...args)),
@@ -239,6 +251,27 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         Stream.unwrap(checked(input.threadId, Effect.succeed(service.searchThreadStream(input)))),
     }) satisfies typeof service;
 
+  /** Records keep only the context transfers whose both threads the caller may reach. */
+  const reachableTransfers = Effect.fn("Banneret.reachableTransfers")(function* <A>(records: A) {
+    if (typeof records !== "object" || records === null || !("contextTransfers" in records))
+      return records;
+    const transfers = records.contextTransfers as ReadonlyArray<{
+      readonly sourceThreadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+    }>;
+    if (!Array.isArray(transfers) || (yield* scope) === undefined) return records;
+    const kept = yield* Effect.filter(transfers, (transfer) =>
+      Effect.map(
+        Effect.all([
+          requireThread(transfer.sourceThreadId),
+          requireThread(transfer.targetThreadId),
+        ]),
+        ([source, target]) => source && target,
+      ),
+    );
+    return { ...records, contextTransfers: kept } as A;
+  });
+
   const notFoundInProject =
     (input: { readonly projectId: ProjectId; readonly threadId: ThreadId }) => () =>
       new ThreadManagementThreadNotFoundError(input);
@@ -256,7 +289,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         input.threadId,
         threads.getProjectThreadRecords(input, fields, options),
         notFoundInProject(input),
-      ),
+      ).pipe(Effect.flatMap(reachableTransfers)),
     getThreadTranscript: (id) => checked(id, threads.getThreadTranscript(id)),
     getTurnItem: (input) => checked(input.threadId, threads.getTurnItem(input)),
     sendToThread: (input) =>

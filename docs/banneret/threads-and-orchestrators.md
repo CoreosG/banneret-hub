@@ -56,13 +56,20 @@ ends the role.
 
 An agent works in its own workspace. To let one thread reach threads in every workspace on a machine, run this on
 that machine: `t3 thread cross-workspace grant <thread>`. For a thread on a linked environment, add the environment:
-`t3 thread cross-workspace grant --from <environment id> <thread>`. `revoke` takes the same arguments, and
-`t3 thread cross-workspace list` shows every grant. No agent tool grants access.
+`t3 thread cross-workspace grant --from <environment id> <thread>`. The grant belongs to that environment's link
+to this machine. If it has several links here, the command lists them: pick one with `--link <link id>`. `revoke`
+takes the same arguments, and `t3 thread cross-workspace list` shows every grant and the live links. No agent tool
+grants access.
 
-**Settings → Environments → Cross-workspace access** lists the linked environments' threads that hold a grant here,
-with **Revoke**. The list names a thread once it has called this machine.
+**Settings → Environments → Cross-workspace access** lists the linked threads that hold a grant here, with the link
+they call through, and **Revoke**. The list names a thread once it has called this machine.
 
 A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
-To let it read, message, wait on, interrupt or change another thread here by ID, grant it with `--from`; without a
-grant the thread reads as not found. The server logs each such call as `Granted cross-workspace access`
-or `Denied cross-workspace access`.
+To let it read, message, wait on, interrupt or change another thread here by ID, grant it; without a grant the
+thread reads as not found. The server logs each such call as `Granted cross-workspace access` or `Denied
+cross-workspace access`.
+
+Grants for linked threads made before this release do not carry over, and linking an environment again starts a new
+link that needs its own grant. Grant again with `t3 thread cross-workspace grant --from <environment id> <thread>`;
+a link made before this release is not found by `--from`, so use `--link <link id>` from
+`t3 thread cross-workspace list`.

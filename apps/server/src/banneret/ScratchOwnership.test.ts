@@ -29,6 +29,7 @@ import {
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
+import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -244,7 +245,7 @@ it.effect(
     }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("lets a full-access peer read, send to and wait on existing No project threads", () =>
+it.effect("lets a full-access peer reach existing No project threads only with a grant", () =>
   Effect.gen(function* () {
     yield* put({ workspaces: [company] });
     yield* recordScratchOwner(companyThread, company.id);
@@ -277,7 +278,18 @@ it.effect("lets a full-access peer read, send to and wait on existing No project
       Context.get(mocks, OrchestratorV2),
       { listShells: () => Effect.succeed([]) },
     );
-    for (const access of ["approval-required", "full-access"] as const) {
+    const grants = yield* crossWorkspaceGrants;
+    yield* grants.ready;
+    const sender = ThreadId.make("remote-orchestrator");
+    const cases = [
+      { access: "approval-required", granted: false },
+      { access: "full-access", granted: false },
+      { access: "full-access", granted: true },
+      // Below Full access a grant widens nothing.
+      { access: "approval-required", granted: true },
+    ] as const;
+    for (const { access, granted } of cases) {
+      if (granted) yield* grants.grant(sender, "peer");
       yield* Effect.gen(function* () {
         expect(yield* threads.listProjectThreads({ includeSubagents: false })).toEqual([]);
         expect(yield* threads.getThreadShell(unresolved.id)).toBeNull();
@@ -293,7 +305,7 @@ it.effect("lets a full-access peer read, send to and wait on existing No project
             createdBy: "agent",
             creationSource: "mcp",
           });
-          if (access === "full-access") {
+          if (access === "full-access" && granted) {
             expect((yield* send).delivery).toBe("queued");
             expect(yield* threads.getThreadShell(shell.id)).toEqual(shell);
             expect((yield* threads.waitForThread({ ...target, timeoutMs: 1 })).threadId).toBe(
@@ -311,7 +323,17 @@ it.effect("lets a full-access peer read, send to and wait on existing No project
           issuedAt: 0,
           requestNamespace: "client:peer",
           thread: undefined,
-          client: { sessionId: "peer", label: "Peer", linked: true, access },
+          client: {
+            sessionId: "peer",
+            label: "Peer",
+            linked: true,
+            access,
+            senderThread: {
+              environmentId: EnvironmentId.make("laptop"),
+              threadId: sender,
+              title: "Plan",
+            },
+          },
         }),
       );
     }

@@ -373,10 +373,16 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
 
 const laptop = EnvironmentId.make("laptop");
 const remoteOrchestrator = ThreadId.make("remote-orchestrator");
-const peerFrom = (environment: EnvironmentId, access: "full-access" | "approval-required") =>
+/** A call through link session `link` for the laptop's orchestrator thread. */
+const peerFrom = (
+  environment: EnvironmentId,
+  access: "full-access" | "approval-required",
+  link = "peer",
+) =>
   caller({
     client: {
       ...peer(access).client!,
+      sessionId: link,
       senderThread: { environmentId: environment, threadId: remoteOrchestrator, title: "Plan" },
     },
   });
@@ -404,11 +410,22 @@ const audited = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, lines };
   });
 
-/** Binds the test peer's link session to `environment`, as its token exchange would. */
-const bindPeer = (environment: EnvironmentId) =>
-  bindPeerLinkEnvironment("peer", {
-    peerLink: true,
-    redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+/** A live link session here, as pairing leaves it: its session row and the environment it named. */
+const seedLink = (linkId: string, label: string, environment?: EnvironmentId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS auth_sessions (
+      session_id TEXT PRIMARY KEY, client_label TEXT, issued_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL, revoked_at TEXT
+    )`;
+    yield* sql`INSERT INTO auth_sessions (session_id, client_label, issued_at, expires_at)
+      VALUES (${linkId}, ${label}, '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+    if (environment !== undefined) {
+      yield* bindPeerLinkEnvironment(linkId, {
+        peerLink: true,
+        redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+      });
+    }
   });
 
 /** Each ID-named operation on `threadId`: "ok", or the error it failed with. */
@@ -467,7 +484,7 @@ const notFound = {
   command: "OrchestratorProjectionError",
 };
 
-it.effect("reaches another workspace's thread from a Full access link only with a grant", () =>
+it.effect("reaches another workspace's thread from a Full access link only with its grant", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
     const ops = yield* peerOps;
@@ -476,77 +493,115 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     const denied = ["read", "send", "wait", "interrupt", "command"].map(
       (op) => `Denied cross-workspace access ${op} company company`,
     );
-    yield* bindPeer(laptop);
     expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
-    // A grant names the environment as well as the thread, and a local grant is no peer grant.
-    yield* grants.grant(remoteOrchestrator, EnvironmentId.make("desktop"));
+    // A grant names the link and the thread; a local grant is no link grant.
     yield* grants.grant(remoteOrchestrator);
+    yield* grants.grant(remoteOrchestrator, "another-link");
     expect((yield* ops(full, companyThread)).send).toBe("ThreadManagementThreadNotFoundError");
-    yield* grants.grant(remoteOrchestrator, laptop);
+    yield* grants.grant(remoteOrchestrator, "peer");
     const granted = yield* audited(ops(full, companyThread));
     expect(granted.result).toEqual(reached);
     expect(granted.lines).toEqual(denied.map((line) => line.replace("Denied", "Granted")));
-    expect((yield* grants.listPeers).find((row) => row.environmentId === laptop)?.title).toBe(
-      "Plan",
-    );
+    expect((yield* grants.listLinks).find((row) => row.linkId === "peer")?.title).toBe("Plan");
     // A call made for no thread of the linking side matches no grant.
-    const noSender = peer("full-access");
-    expect(yield* ops(noSender, companyThread)).toEqual(notFound);
+    expect(yield* ops(peer("full-access"), companyThread)).toEqual(notFound);
     // Discovery is unchanged: a grant reaches threads by ID, it does not list them.
     expect(yield* ops(full, peerThread)).toEqual(reached);
-    // Below Full access a grant widens nothing.
-    expect(yield* ops(peerFrom(laptop, "approval-required"), companyThread)).toEqual(notFound);
-    yield* grants.revoke(remoteOrchestrator, laptop);
+    yield* grants.revoke(remoteOrchestrator, "peer");
     expect(yield* ops(full, companyThread)).toEqual(notFound);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("refuses a linked request whose sender names another environment than its link", () =>
+it.effect("never lets another link that names the same environment use a link's grant", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
     const ops = yield* peerOps;
     const grants = yield* crossWorkspaceGrants;
-    const desktop = EnvironmentId.make("desktop");
-    yield* bindPeer(laptop);
-    yield* grants.grant(remoteOrchestrator, desktop);
-    // The header claims the desktop's granted thread; the link was made from the laptop.
-    const spoofed = peerFrom(desktop, "full-access");
-    expect(yield* ops(spoofed, companyThread)).toEqual(notFound);
-    // Even the link's own threads refuse it, so the claim never reaches a message's sender.
-    expect(yield* ops(spoofed, peerThread)).toEqual(notFound);
-    expect(yield* ops(peerFrom(laptop, "full-access"), peerThread)).toEqual(reached);
+    yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    yield* seedLink("impostor", "T3 Code · Other", laptop);
+    yield* grants.grant(remoteOrchestrator, "peer");
+    expect(yield* ops(peerFrom(laptop, "full-access"), companyThread)).toEqual(reached);
+    // Same environment and thread in its header, but a link no person granted.
+    expect(yield* ops(peerFrom(laptop, "full-access", "impostor"), companyThread)).toEqual(
+      notFound,
+    );
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("binds a link paired before binding to the first environment it names", () =>
+it.effect("denies when the grants cannot be read, and says so", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
     const ops = yield* peerOps;
-    const grants = yield* crossWorkspaceGrants;
-    yield* grants.grant(remoteOrchestrator, laptop);
-    const bindLines: Array<string> = [];
-    // No binding was recorded at pairing; the first request binds it and its grant works.
-    const first = yield* ops(peerFrom(laptop, "full-access"), companyThread).pipe(
-      Effect.provide(
-        Logger.layer(
-          [
-            Logger.make(({ message }) => {
-              const [text] = message as [string];
-              if (text.startsWith("Bound link")) bindLines.push(text);
-            }),
-          ],
-          { mergeWithExisting: false },
-        ),
+    const sql = yield* SqlClient.SqlClient;
+    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    yield* sql`DROP TABLE banneret_cross_workspace_link_grants`;
+    yield* sql`CREATE TABLE banneret_cross_workspace_link_grants (other TEXT)`;
+    const { result, lines } = yield* audited(ops(peerFrom(laptop, "full-access"), companyThread));
+    expect(result).toEqual(notFound);
+    expect(lines[0]).toBe(
+      "Denied cross-workspace access: the grants could not be read read company company",
+    );
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("logs a below-Full link's denials, which no grant widens", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const ops = yield* peerOps;
+    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    const limited = yield* audited(ops(peerFrom(laptop, "approval-required"), companyThread));
+    expect(limited).toEqual({
+      result: notFound,
+      lines: ["read", "send", "wait", "interrupt", "command"].map(
+        (op) => `Denied cross-workspace access ${op} company company`,
+      ),
+    });
+    expect(yield* ops(peerFrom(laptop, "approval-required"), peerThread)).toEqual(reached);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("shows a context transfer only when the caller reaches both of its threads", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const transfer = (id: string, sourceThreadId: ThreadId, targetThreadId: ThreadId) => ({
+      id,
+      sourceThreadId,
+      targetThreadId,
+      status: "completed",
+    });
+    const mocks = yield* Layer.build(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+          getProjectThreadRecords: () =>
+            Effect.succeed({
+              contextTransfers: [
+                transfer("into-company", peerThread, companyThread),
+                transfer("within-link", peerThread, peerThread),
+              ],
+            } as never),
+        }),
+        Layer.mock(OrchestratorV2)({}),
       ),
     );
-    expect(first).toEqual(reached);
-    expect(bindLines).toEqual([`Bound link to environment ${laptop}`]);
-    // From then on another environment's header reaches nothing, even with its own grant.
-    const desktop = EnvironmentId.make("desktop");
-    yield* grants.grant(remoteOrchestrator, desktop);
-    expect(yield* ops(peerFrom(desktop, "full-access"), companyThread)).toEqual(notFound);
-    expect(yield* ops(peerFrom(desktop, "full-access"), peerThread)).toEqual(notFound);
-    expect(yield* ops(peerFrom(laptop, "full-access"), companyThread)).toEqual(reached);
+    const [threads] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      Context.get(mocks, OrchestratorV2),
+      { listShells: () => Effect.succeed([]) },
+    );
+    const transfers = (scope: McpInvocationScope) =>
+      threads
+        .getProjectThreadRecords({ threadId: peerThread, projectId: scratch }, ["contextTransfers"])
+        .pipe(
+          Effect.map((records) =>
+            (
+              records as unknown as { contextTransfers: ReadonlyArray<{ id: string }> }
+            ).contextTransfers.map((row) => row.id),
+          ),
+          Effect.provideService(McpInvocationContext, scope),
+        );
+    expect(yield* transfers(peerFrom(laptop, "full-access"))).toEqual(["within-link"]);
+    expect(yield* transfers(cli)).toEqual(["into-company", "within-link"]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -554,7 +609,7 @@ it.effect("leaves local callers' reach to the local rules", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
     const ops = yield* peerOps;
-    yield* bindPeer(laptop);
+    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
     expect(yield* ops(cli, companyThread)).toEqual(reached);
     expect(yield* ops(orchestratorCaller, companyThread)).toEqual(notFound);
     expect(yield* ops(orchestratorCaller, personalThread)).toEqual(reached);
@@ -565,24 +620,32 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
   Effect.gen(function* () {
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
-    yield* grants.grant(remoteOrchestrator, laptop);
+    yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    yield* grants.grant(remoteOrchestrator, "peer");
     yield* grants.grant(orchestrator);
     // A session the CLI issued, which an agent with a shell could hold, never revokes.
     const agentSession = yield* crossWorkspaceRpcHandlers(Effect.succeed(false));
     const refused = yield* Effect.flip(
       agentSession[CROSS_WORKSPACE_WS_METHODS.revoke]({
-        environmentId: laptop,
+        linkId: "peer",
         threadId: remoteOrchestrator,
       }),
     );
     expect(refused.message).toMatch(/Only a person/);
-    expect((yield* grants.listPeers).length).toBe(1);
+    expect((yield* grants.listLinks).length).toBe(1);
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
     expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([
-      { environmentId: laptop, environmentLabel: null, threadId: remoteOrchestrator, title: null },
+      {
+        linkId: "peer",
+        linkLabel: "T3 Code · Laptop",
+        environmentId: laptop,
+        environmentLabel: null,
+        threadId: remoteOrchestrator,
+        title: null,
+      },
     ]);
     yield* handlers[CROSS_WORKSPACE_WS_METHODS.revoke]({
-      environmentId: laptop,
+      linkId: "peer",
       threadId: remoteOrchestrator,
     });
     expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([]);
@@ -932,18 +995,58 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
     yield* run("list");
     expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
     expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
-    // A linked environment's thread is granted by environment and thread, beside local grants.
+    // A linked thread is granted through a link session here, which `--from` finds by the
+    // environment it named when it was paired.
+    const files = yield* fs.readDirectory(home, { recursive: true });
+    const database = files.find((file) => file.endsWith("statev2.sqlite"));
+    expect(database).toBeDefined();
+    const seeded = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const link = (id: string, label: string, environment: string) =>
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+            issued_at, expires_at) VALUES (${id}, 'mcp-client', '', 'bearer-access-token', ${label},
+            '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+          yield* bindPeerLinkEnvironment(id, {
+            peerLink: true,
+            redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+          });
+        });
+      yield* link("link-laptop", "T3 Code · Laptop", "laptop");
+      yield* link("link-desk-1", "T3 Code · Desk", "desk");
+      yield* link("link-desk-2", "T3 Code · Desk again", "desk");
+    });
+    yield* seeded.pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+      Effect.scoped,
+    );
     yield* run("grant", "--from", "laptop", "remote-orchestrator");
     const listed = (yield* TestConsole.logLines).length;
     yield* run("list");
-    expect((yield* TestConsole.logLines).slice(listed)).toEqual([
+    const lines = (yield* TestConsole.logLines).slice(listed);
+    expect(lines.slice(0, others.length + 1)).toEqual([
       ...others,
-      "remote-orchestrator from laptop",
+      "remote-orchestrator  link link-laptop  T3 Code · Laptop  laptop",
     ]);
+    // Two live links named the same environment: the person picks one.
+    const ambiguous = yield* Effect.flip(run("grant", "--from", "desk", "remote-orchestrator"));
+    expect(ambiguous.message).toContain("Several links here came from desk");
+    expect(ambiguous.message).toContain("link-desk-2");
+    yield* run("grant", "--from", "desk", "--link", "link-desk-2", "remote-orchestrator");
+    const mismatched = yield* Effect.flip(
+      run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
+    );
+    expect(mismatched.message).toContain("did not come from laptop");
+    const missing = yield* Effect.flip(run("grant", "--from", "nowhere", "remote-orchestrator"));
+    expect(missing.message).toContain("No live link here came from nowhere");
     yield* run("revoke", "--from", "laptop", "remote-orchestrator");
+    yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
     const revoked = (yield* TestConsole.logLines).length;
     yield* run("list");
-    expect((yield* TestConsole.logLines).slice(revoked)).toEqual(others);
+    const after = (yield* TestConsole.logLines).slice(revoked);
+    expect(after.slice(0, others.length)).toEqual(others);
+    expect(after.join("\n")).not.toContain("remote-orchestrator");
+    expect(after.join("\n")).toContain("link-desk-1  T3 Code · Desk  desk");
     expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe("CrossWorkspaceError");
   }).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
