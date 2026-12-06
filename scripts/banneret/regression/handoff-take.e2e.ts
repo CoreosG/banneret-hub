@@ -1,7 +1,6 @@
 import {
   ChatHandoffs,
   Handoff,
-  type ChannelAction,
   EnvironmentId,
   ThreadId,
   type TakeChoice,
@@ -112,7 +111,7 @@ test(
             { kind: "start_here", place: { kind: "folder", path: newFolder } },
           ];
 
-          const chat = (action: ChannelAction) =>
+          const chat = (action: Parameters<(typeof person)["banneretRelay.chat"]>[0]["action"]) =>
             person["banneretRelay.chat"]({ relayOrigin: relay.url, action }).pipe(
               Effect.flatMap((result) =>
                 result.ok
