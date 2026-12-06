@@ -36,6 +36,7 @@ import { reviewCheckout, reviewSource } from "./ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
 import { reviewThreadId, answerMessageId } from "./AnswerTurn.ts";
 import { handleId, invalid } from "./AgentChat.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readAsks, readDeliveries } from "./lenient.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -100,6 +101,12 @@ const deliveryFeature = (delivery: ChatDelivery) =>
     : ["ask", "ask_result", "answer"].includes(delivery.reason)
       ? "asks"
       : "teamChat";
+
+/** Why the usage guard holds new turns on this thread's provider and model, if it does. */
+const heldByGuard = Effect.fn("Chat.heldByGuard")(function* (t: OrchestrationV2ThreadShell) {
+  const { instanceId, model } = t.modelSelection;
+  return yield* (yield* UsageGuard).blocked(t.projectId, instanceId, model);
+});
 
 const mayStartReview = Effect.fn("Chat.mayStartReview")(function* (ask: ChatAsk) {
   if (ask.kind !== "review" || !ask.pr) return true;
@@ -169,6 +176,8 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
     readonly manual?: true;
   },
 ) {
+  // A held turn is not started and its delivery is not consumed, so it comes again later.
+  if ((yield* heldByGuard(t)) !== undefined) return false;
   if (
     ask.to.kind !== "agent" ||
     !(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin))
@@ -258,7 +267,7 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
       continue;
     if (!(yield* mayStartReview(ask))) continue;
     const turn = yield* (
-      paused
+      paused || (yield* heldByGuard(t)) !== undefined
         ? noAnswer(relay, ask, d.handleId, "paused")
         : startAnswerTurn(services, relay, t, ask, { ...d, text: deliveryText(d) })
     ).pipe(
@@ -404,6 +413,8 @@ export const makeDeliveries = Effect.gen(function* () {
         );
       const threadId = reviewThreadId(relay.origin, key);
       const caps = yield* answers.policy(relay);
+      if ((yield* heldByGuard(t)) !== undefined)
+        return yield* invalid("The usage guard holds new work on this provider.");
       yield* prepareReview(threads, t, threadId, action.pr, "Self-check");
       if (!(yield* featureEnabled("reviewRequests", relay.origin)))
         return yield* invalid("Review requests are off in this workspace.");
@@ -515,7 +526,11 @@ export const makeDeliveries = Effect.gen(function* () {
           const destination = yield* workspaceRelay(t.id).pipe(
             Effect.orElseSucceed(() => undefined),
           );
-          if (destination !== relay.origin || !(yield* featureEnabled(feature, relay.origin)))
+          if (
+            destination !== relay.origin ||
+            !(yield* featureEnabled(feature, relay.origin)) ||
+            (yield* heldByGuard(t)) !== undefined
+          )
             return yield* hold;
           if (!(yield* threads.hasReceipt(commandId)))
             yield* threads.sendToThread({

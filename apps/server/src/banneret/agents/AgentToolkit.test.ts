@@ -140,6 +140,7 @@ import * as WorkflowDocument from "../relay/WorkflowDocument.ts";
 import { type Forwarder, withFake } from "../relay/relayHarness.testkit.ts";
 import { makePauseStore } from "../PauseStore.ts";
 import { answerInboxAsks, makeDeliveries } from "../chat/Deliveries.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readDeliveries } from "../chat/lenient.ts";
 import { designationLock, saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -4979,6 +4980,64 @@ describe("agent lease tools against the fake relay", () => {
             expect(inbox).toMatchObject({ items: [], answerTurns: 0 });
             expect(JSON.stringify(inbox)).not.toContain("Which private upload?");
             expect(sent).toEqual([]);
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  const guardHolds = {
+    ...UsageGuard.defaultValue(),
+    blocked: () => Effect.succeed("This account is stopped by the usage guard."),
+  };
+
+  it.live("starts no turn for an inbox question while the usage guard holds the provider", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            const { device, ask } = yield* askIntoInbox(fake, relay);
+            const { threads, sent } = yield* answerThreads;
+            const inbox = yield* call("banneret_chat_inbox", {}).pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.provideService(UsageGuard, guardHolds),
+            );
+            expect(inbox).toMatchObject({ items: [], answerTurns: 0 });
+            expect(sent).toEqual([]);
+            expect(yield* askStates(device)).toMatchObject({ [ask]: "unanswered:paused" });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
+  );
+
+  it.live("keeps a woken question waiting while the usage guard holds the provider", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const root = yield* call("banneret_chat_post", {
+              conversation: "c_general",
+              key: "root",
+              text: "Release checks",
+            });
+            const ask = yield* askSelf(String(root.messageId), "Which upload?", "held-wake");
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { threads, sent } = yield* answerThreads;
+            const hub = Effect.provideService(ThreadManagementService.ThreadManagementService, {
+              ...threads,
+              dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+            });
+            const deliveries = yield* makeDeliveries.pipe(hub);
+            yield* deliveries.reconcile(device).pipe(Effect.provideService(UsageGuard, guardHolds));
+            expect(sent).toEqual([]);
+            expect(yield* askStates(device)).toMatchObject({ [ask]: "open" });
+            // Once the guard lets the provider through, the same delivery starts its turn.
+            yield* deliveries.reconcile(device);
+            expect(sent).toHaveLength(1);
           }),
         ),
       { chat: { agentAsks: { enabled: true } } },

@@ -33,6 +33,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import { UsageGuard } from "../banneret/usageGuard/Guard.ts";
 import {
   isProjectPath,
   launchOnContinue,
@@ -178,6 +179,8 @@ const make = Effect.gen(function* () {
             reason: `Thread ${input.thread} no longer exists, so it cannot be continued.`,
           });
         }
+        const heldOn = yield* (yield* UsageGuard).holds(shell.projectId, shell.modelSelection);
+        if (heldOn !== undefined) return yield* new WorkflowAgentError({ reason: heldOn });
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,
@@ -223,6 +226,8 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      const heldBy = yield* (yield* UsageGuard).holds(input.project, modelSelection);
+      if (heldBy !== undefined) return yield* new WorkflowAgentError({ reason: heldBy });
       const launched = yield* launches
         .launch({
           commandId,

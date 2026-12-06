@@ -70,6 +70,7 @@ import {
 // | approved, configured         | answers stop verifying, then Join again            | requested, last policy held until set up |
 // | approved replacing a pin     | Leave → forget                                     | none, hold dropped               |
 import * as PauseWorkspace from "../PauseWorkspace.ts";
+import * as UsageGuardService from "../usageGuard/Service.ts";
 import * as NodeCrypto from "node:crypto";
 import { readTailscaleLogin } from "./tailscaleLogin.ts";
 import * as NodeOS from "node:os";
@@ -2696,6 +2697,7 @@ export const layerWith = (options: Partial<EnrolmentOptions>) =>
 
 export const layer = layerWith({}).pipe(
   Layer.provide(Facts.layer),
+  Layer.provideMerge(UsageGuardService.layer),
   Layer.provideMerge(PauseWorkspace.layer),
 );
 
