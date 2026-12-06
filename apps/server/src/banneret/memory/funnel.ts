@@ -1,12 +1,11 @@
 // Banneret Hub: the proposal funnel (docs/hub/map/memory.md#the-proposal-funnel). A chat's proposal is
-// a candidate at its orchestrator, which drops, merges, rewrites or forwards it to the one review queue;
-// only the person confirms. A repeated correction goes straight to the queue, so none can be dropped.
-// Candidates and the queue stay in notes stores on this machine. Seam: `sameRule` finds repeats (S15).
+// a candidate at its orchestrator, which drops, merges, rewrites or forwards it; only the person confirms.
+// A repeated correction goes straight to the queue. Repeats are found by a memory model, else `sameRule`.
 import {
   type EnvironmentId,
   noteBoxes,
   OrchestratorMcpFailure,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - names a key for a note.
 import * as NodeCrypto from "node:crypto";
@@ -99,6 +98,24 @@ const originOf = (chain: readonly ChainStep[]) => ({
   title: chain[0]!.title,
 });
 
+type RepeatJudge = (
+  thread: ThreadId,
+  text: string,
+  existing: ReadonlyArray<string>,
+) => Effect.Effect<ReadonlyMap<string, boolean> | undefined>;
+let repeatJudge: RepeatJudge | undefined;
+/** Installed by the memory watcher; the funnel itself needs no provider. */
+export const installRepeatJudge = (judge: RepeatJudge) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      repeatJudge = judge;
+    }),
+    () =>
+      Effect.sync(() => {
+        if (repeatJudge === judge) repeatJudge = undefined;
+      }),
+  );
+
 /** Writes a proposal into the store of its layer and puts it in the review queue. */
 export const materialize = <A>(
   raw: Raw,
@@ -157,6 +174,17 @@ export const propose = Effect.fn("BanneretMemory.funnelPropose")(function* (
     });
     return { status: "queued" as const, key: body.key };
   }
+  // A memory model finds the repeats when one can answer; otherwise the word-overlap check does (S15).
+  const verdicts = repeatJudge
+    ? yield* raw
+        .open((store) => store.comparableTexts(route.holderKey))
+        .pipe(
+          Effect.flatMap((existing) =>
+            repeatJudge!(ThreadId.make(route.step.threadId), body.text, existing),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        )
+    : undefined;
   const raised = yield* raw.open((store) =>
     store.raiseCandidate({
       holder: route.holderKey,
@@ -164,6 +192,7 @@ export const propose = Effect.fn("BanneretMemory.funnelPropose")(function* (
       chain: [route.step],
       projectId: route.projectId,
       turn,
+      verdicts,
     }),
   );
   return { status: "sent" as const, key: raised.key, to: route.holderTitle };

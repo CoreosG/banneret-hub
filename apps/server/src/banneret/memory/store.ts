@@ -600,8 +600,11 @@ function notes(
       projectId: string | undefined;
       /** The turn that raised it, kept for the note's timeline entry. */
       turn?: string | undefined;
+      /** A memory model's verdict on existing wording (S15); where it answered it replaces `sameRule`. */
+      verdicts?: ReadonlyMap<string, boolean> | undefined;
     }) {
       const { holder, proposal, chain } = input;
+      const sameAs = (text: string) => input.verdicts?.get(text) ?? sameRule(text, proposal.text);
       for (const value of [proposal.key, proposal.text, proposal.source, proposal.why ?? ""])
         scan(value);
       // Wording is the same only for the same destination: the same kind, layer and, for a project note,
@@ -616,7 +619,7 @@ function notes(
         (proposal.scope !== "project" || (row.projectId ?? undefined) === input.projectId);
       // The same rule raised again is one item that has been seen twice, not two items.
       const same = this.heldCandidates(holder).find(
-        (c) => sameDestination({ ...c, projectId: c.projectId }) && sameRule(c.text, proposal.text),
+        (c) => sameDestination({ ...c, projectId: c.projectId }) && sameAs(c.text),
       );
       if (same) {
         db.prepare("update candidates set seen=seen+1, chain=?, version=version+1 where key=?").run(
@@ -635,7 +638,7 @@ function notes(
               kind: String(n.kind),
               scope: String(n.scope),
               projectId: n.projectId as string | null,
-            }) && sameRule(String(n.text), proposal.text),
+            }) && sameAs(String(n.text)),
         );
       if (known) {
         if (db.prepare("select 1 from funnel where key=?").get(String(known.key)))
@@ -660,6 +663,16 @@ function notes(
         now,
       );
       return { key: proposal.key, seen: 1 };
+    },
+    /** The wording a new proposal is compared with: what the holder holds and every note. */
+    comparableTexts(holder: string) {
+      return [
+        ...this.heldCandidates(holder).map((c) => c.text),
+        ...db
+          .prepare("select text from notes")
+          .all()
+          .map((n) => String(n.text)),
+      ];
     },
     heldCandidates(holder: string): Candidate[] {
       return db
@@ -1253,6 +1266,15 @@ function notes(
             ? [{ key: String(key), text: String(text) }]
             : [],
         );
+    },
+    /** Bytes of the path-scoped notes already delivered to the thread: what they add to its turns. */
+    pathDeliveredBytes(thread: string) {
+      return db
+        .prepare(
+          `select text from notes join note_path_delivery d on d.key=notes.key where d.thread=?`,
+        )
+        .all(thread)
+        .reduce((sum, row) => sum + Buffer.byteLength(String(row.text).slice(0, 512)), 0);
     },
     markPathRule(thread: string, key: string) {
       return (

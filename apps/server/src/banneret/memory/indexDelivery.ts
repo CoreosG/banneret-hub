@@ -6,6 +6,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import type { setupChatMemory } from "./chatSummary.ts";
 import { readsNotes, relayMessageId } from "./agentAccess.ts";
 import { layeredIndex } from "./layers.ts";
+import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { inlineIndexDrivers, type PromptHook } from "./promptHook.ts";
 
@@ -72,6 +73,8 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
         Effect.map(({ value }) => value),
         Effect.catchCause(() => Effect.succeed([])),
       );
+      // Past the budget's index-only limit only the index is sent, so the chat summary waits (S34).
+      if (yield* pastIndexOnlyLimit(thread)) return result;
       return [...result, ...(yield* chat.deliver(thread, run, epoch.chat))];
     },
     Effect.catchCause(() => Effect.succeed([])),
