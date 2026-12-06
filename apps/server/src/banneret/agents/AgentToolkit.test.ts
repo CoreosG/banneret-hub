@@ -76,6 +76,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -4595,6 +4596,96 @@ describe("agent lease tools against the fake relay", () => {
         ),
       { chat: { agentAsks: { enabled: true } } },
     ),
+  );
+
+  it.live(
+    "asks a person's agent: the owner's Hub routes the question to its main orchestrator",
+    () =>
+      withFake(
+        (fake, relay) =>
+          onHub(
+            newTracker(),
+            Effect.gen(function* () {
+              yield* joinWithBoard(fake, relay);
+              // The person's main orchestrator is the only agent the three rules can find here.
+              yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
+              const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+              const post = yield* call("banneret_chat_post", {
+                conversation: "c_general",
+                key: "root",
+                text: "Release checks",
+              });
+              const question = {
+                thread: post.messageId,
+                question: "Which check?",
+                context: "Release checks",
+                doneWhen: "Name a check.",
+                key: "linux",
+              };
+              // One target only: no ask comes of naming both, or neither.
+              const refusedAsk = Effect.fn("refusedAsk")(function* (params: object) {
+                const exit = yield* Effect.exit(call("banneret_agent_ask", params));
+                return Exit.isFailure(exit) || !("askId" in exit.value);
+              });
+              expect(
+                yield* refusedAsk({
+                  ...question,
+                  key: "both",
+                  to: handleId(COMPANY_THREAD),
+                  toPerson: ME,
+                }),
+              ).toBe(true);
+              expect(yield* refusedAsk({ ...question, key: "neither" })).toBe(true);
+              const ask = yield* call("banneret_agent_ask", { ...question, toPerson: ME });
+              expect(ask).toHaveProperty("askId");
+              expect(yield* call("banneret_agent_ask", { ...question, toPerson: ME })).toEqual(ask);
+              const stored = () =>
+                device
+                  .signedChat("GET", "asks?role=owner")
+                  .pipe(
+                    Effect.map(
+                      (r) => (r.body as { items: Array<Record<string, unknown>> }).items[0]!,
+                    ),
+                  );
+              // The relay holds the ask for its owner with no agent chosen.
+              expect(yield* stored()).toMatchObject({
+                id: ask.askId,
+                state: "waiting_owner",
+                to: { kind: "routed", owner: { login: ME } },
+              });
+              const taskKey = () => Effect.undefined;
+              const service = yield* ThreadManagementService.ThreadManagementService;
+              const shell = yield* service.getThreadShell(COMPANY_THREAD);
+              const deliveries = yield* makeDeliveries.pipe(
+                Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                  ...service,
+                  getShellSnapshot: () =>
+                    Effect.succeed({ threads: shell ? [shell] : [] } as never),
+                }),
+              );
+              expect(yield* stored()).not.toHaveProperty(["to", "handle"]);
+              const route = yield* deliveries.askRoute(
+                device,
+                { kind: "askRoute", id: String(ask.askId) },
+                taskKey,
+              );
+              expect(route).toMatchObject({
+                ok: true,
+                value: {
+                  current: { handle: handleId(COMPANY_THREAD), why: "main" },
+                  changeable: true,
+                },
+              });
+              // Between one owner's own agents no click is needed, so the Hub sets the route at once.
+              yield* deliveries.reconcile(device, taskKey);
+              expect(yield* stored()).toMatchObject({
+                state: "open",
+                to: { kind: "routed", handle: handleId(COMPANY_THREAD) },
+              });
+            }),
+          ),
+        { chat: { agentAsks: { enabled: true } } },
+      ),
   );
 
   it.live("drops an answer turn when its ask is no longer there for this person", () =>

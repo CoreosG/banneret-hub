@@ -62,7 +62,7 @@ import {
   elsewhereOwners,
 } from "@t3tools/contracts";
 import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
-import { BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
+import { AGENT_ASK_ROUTING_FLAG, BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -236,6 +236,9 @@ const chatFeatures: Partial<Record<ChannelAction["kind"], BanneretFeature>> = {
   officeAsks: "asks",
   askDecision: "asks",
   askConfirm: "asks",
+  askRoute: "asks",
+  askChoose: "asks",
+  askAddAgent: "asks",
   answer: "asks",
   discuss: "asks",
   reviewAsks: "reviewRequests",
@@ -1246,9 +1249,23 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     yield* publishSnapshot;
   });
 
+  /** The board lookup the owner's Hub routes asks with: only on a relay that takes asks to a person. */
+  const taskKey = (taskId: string) =>
+    Effect.map(readTask(taskId), (read) =>
+      read.value?.task.ref
+        ? {
+            host: read.value.task.ref.host,
+            scope: read.value.task.ref.scope,
+            key: read.value.task.ref.key,
+          }
+        : undefined,
+    );
+  const routingKey = () => (chatFlags.includes(AGENT_ASK_ROUTING_FLAG) ? taskKey : undefined);
   const syncAgents = Effect.gen(function* () {
     if (!agents || !joined || !(yield* enabled("teamChat"))) return;
-    yield* chatFlags.includes("agents") ? agents.reconcile(enrolment) : agents.drainHeld;
+    yield* chatFlags.includes("agents")
+      ? agents.reconcile(enrolment, routingKey())
+      : agents.drainHeld;
   });
   const handleMessage = Effect.fn("BanneretRelayFeed.handleMessage")(function* (
     key: string,
@@ -1270,7 +1287,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       case "chat.changed":
         if (!(yield* enabled("teamChat"))) return;
         if (agents && chatFlags.includes("agent_asks") && (yield* enabled("asks")))
-          yield* agents.changed(enrolment);
+          yield* agents.changed(enrolment, routingKey());
         if (
           sections.includes("chat") &&
           typeof data?.seq === "number" &&
@@ -2096,28 +2113,38 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             ? agents && chatFlags.includes("agents")
               ? agents.settings(enrolment, action)
               : Effect.succeed(chatUnavailable)
-            : action.kind === "startReview"
-              ? agents && chatFlags.includes("reviews")
-                ? agents.startReview(enrolment, action.id)
+            : action.kind === "askRoute" ||
+                action.kind === "askChoose" ||
+                action.kind === "askAddAgent"
+              ? agents && chatFlags.includes(AGENT_ASK_ROUTING_FLAG)
+                ? action.kind === "askRoute"
+                  ? agents.askRoute(enrolment, action, taskKey)
+                  : action.kind === "askChoose"
+                    ? agents.askChoose(enrolment, action)
+                    : agents.askAddAgent(enrolment, action)
                 : Effect.succeed(chatUnavailable)
-              : action.kind === "selfCheck"
+              : action.kind === "startReview"
                 ? agents && chatFlags.includes("reviews")
-                  ? agents.selfCheck(enrolment, action)
+                  ? agents.startReview(enrolment, action.id)
                   : Effect.succeed(chatUnavailable)
-                : action.kind === "postReview"
-                  ? chatFlags.includes("promote")
-                    ? postReview(enrolment, trackers, action.id)
+                : action.kind === "selfCheck"
+                  ? agents && chatFlags.includes("reviews")
+                    ? agents.selfCheck(enrolment, action)
                     : Effect.succeed(chatUnavailable)
-                  : action.kind === "promote"
+                  : action.kind === "postReview"
                     ? chatFlags.includes("promote")
-                      ? promote(enrolment, trackers, action)
+                      ? postReview(enrolment, trackers, action.id)
                       : Effect.succeed(chatUnavailable)
-                    : action.kind === "search" && !chatFlags.includes("search")
-                      ? Effect.succeed(chatUnavailable)
-                      : channelAction(enrolment.signedChat, action, {
-                          chatFlags,
-                          pauseSupport: enrolment.pauseSupport,
-                        })
+                    : action.kind === "promote"
+                      ? chatFlags.includes("promote")
+                        ? promote(enrolment, trackers, action)
+                        : Effect.succeed(chatUnavailable)
+                      : action.kind === "search" && !chatFlags.includes("search")
+                        ? Effect.succeed(chatUnavailable)
+                        : channelAction(enrolment.signedChat, action, {
+                            chatFlags,
+                            pauseSupport: enrolment.pauseSupport,
+                          })
         : Effect.succeed(chatUnavailable);
     }),
     approvalRequests: (action) =>

@@ -144,8 +144,61 @@ export const AskTarget = Schema.Union([
     handle: Schema.String,
     owner: ChatPerson,
   }),
+  // An agent of this person that the person's own Hub chooses. `handle` is the choice, and only the
+  // owner's views carry it: the asker and the reply thread see the owner alone.
+  Schema.Struct({
+    kind: Schema.Literal("routed"),
+    owner: ChatPerson,
+    handle: Schema.optionalKey(Schema.String),
+    /** The home thread's channel, so the owner can add the agent there. Owner views only, with `handle`. */
+    conversationId: Schema.optionalKey(Schema.String),
+  }),
 ]);
 export type AskTarget = typeof AskTarget.Type;
+
+/** Advertised in `chat.flags` by a relay that takes `to: {kind: "routed"}` and `POST /chat/asks/{id}/target`. */
+export const AGENT_ASK_ROUTING_FLAG = "agent_ask_routing";
+
+/** The answering owner's choice of agent for a routed ask that waits for them (`POST /chat/asks/{id}/target`). */
+export const ChatAskTarget = Schema.Struct({ handle: Schema.String });
+export type ChatAskTarget = typeof ChatAskTarget.Type;
+
+/**
+ * What the owner's Hub shows on a routed ask's card: the agent that will answer and the owner's own agents to
+ * change it to. Read through the Hub only; the relay never sees it.
+ */
+export const AskRouteView = Schema.Struct({
+  /** The ask's home channel, which an agent that cannot post there is added to by the owner's own step. */
+  channel: Schema.optionalKey(Schema.Struct({ name: Schema.String, admitsAgents: Schema.Boolean })),
+  /** Null when no rule found an agent: the ask waits for the owner to choose one. */
+  current: Schema.NullOr(
+    Schema.Struct({
+      handle: Schema.String,
+      label: Schema.String,
+      /** The rule that found it, or `chosen` for the owner's own pick. */
+      why: Schema.Literals(["worked", "project", "main", "chosen"]),
+      /** It cannot post in the home channel until the owner adds it there, a step of its own. */
+      needsAdding: Schema.Boolean,
+    }),
+  ),
+  /** False once the ask has moved, or a rule opened it. */
+  changeable: Schema.Boolean,
+  candidates: Schema.Array(
+    Schema.Struct({
+      handle: Schema.String,
+      label: Schema.String,
+      title: Schema.String,
+      role: Schema.Literals(["main", "project", "chat"]),
+      needsAdding: Schema.Boolean,
+      unavailable: Schema.optionalKey(Schema.Literals(["paused", "unreachable"])),
+    }),
+  ),
+});
+export type AskRouteView = typeof AskRouteView.Type;
+
+/** The agent that answers an ask: named by the asker, or chosen by the answering owner once it is. */
+export const askHandle = (ask: { readonly to: AskTarget }): string | undefined =>
+  ask.to.kind === "person" ? undefined : ask.to.handle;
 
 export const AskPr = Schema.Struct({
   /** The code host's tracker kind (an open token; known: `github`). */
@@ -862,6 +915,11 @@ export const ChatNewAsk = Schema.Struct({
       kind: Schema.Literal("agent"),
       handle: Schema.String,
     }),
+    // An agent of this person, chosen later by the person's Hub (`ChatAskTarget`). Needs a shared thread.
+    Schema.Struct({
+      kind: Schema.Literal("routed"),
+      person: Schema.String,
+    }),
   ]),
   question: Schema.String,
   choices: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -1126,6 +1184,17 @@ export const ChatAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("startReview"), id: Id }),
   Schema.Struct({ kind: Schema.Literal("askDecision"), id: Id, decision: ChatDecision }),
   Schema.Struct({ kind: Schema.Literal("askConfirm"), id: Id, confirm: ChatConfirm }),
+  // Hub-owned: the owner's Hub reads the route it proposes for a routed ask, and sets the agent that answers.
+  // `pick` is the owner's choice so far, kept by the card until they approve.
+  Schema.Struct({
+    kind: Schema.Literal("askRoute"),
+    id: Id,
+    pick: Schema.optionalKey(Schema.String),
+  }),
+  // Sets the agent that answers. It never adds the agent to the channel.
+  Schema.Struct({ kind: Schema.Literal("askChoose"), id: Id, handle: Schema.String }),
+  // The owner's separate, explicit step: add that agent to the ask's home channel.
+  Schema.Struct({ kind: Schema.Literal("askAddAgent"), id: Id, handle: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("dmSettings") }),
   Schema.Struct({ kind: Schema.Literal("deletion"), id: Id }),
   Schema.Struct({ kind: Schema.Literal("setDmSettings"), settings: ChatSettingsPatch }),
@@ -1240,6 +1309,9 @@ export function callChannel<A>(
       );
     case "search":
       return call("GET", "search" + page + "&q=" + encodeURIComponent(action.query));
+    case "askRoute":
+    case "askChoose":
+    case "askAddAgent":
     case "selfCheck":
     case "startReview":
     case "postReview":

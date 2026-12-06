@@ -9,6 +9,8 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import {
   allBoardCards,
+  AskRouteView,
+  askHandle,
   type BanneretBoardCard,
   ChatSettings,
   type ChatAsk,
@@ -30,6 +32,98 @@ import {
 import { decodeAsksPage } from "./lenient";
 
 const settings = Schema.decodeUnknownSync(ChatSettings);
+const decodeRoute = Schema.decodeUnknownSync(AskRouteView);
+
+/** How the owner's Hub finds the agent, in the words the approver set. Nothing else describes it. */
+export const ROUTE_RULE =
+  "the agent that worked on the task or PR this ask names, if it still exists → its orchestrator → your main orchestrator";
+
+/** The owner's side of a question that names them: who answers, and the owner's own agents to change to. */
+export function AskRoute({
+  route,
+  onChoose,
+  onAdd,
+  busy,
+}: {
+  route: AskRouteView;
+  onChoose: (handle: string) => void;
+  /** Adds the agent to the ask's channel: a step of the owner's own, never part of approving. */
+  onAdd: (handle: string) => void;
+  busy: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const { current, changeable, candidates } = route;
+  return (
+    <div className="grid gap-1 text-sm">
+      <p>
+        {current ? (
+          <>
+            Will be answered by: <strong>{current.label}</strong>
+          </>
+        ) : (
+          "No agent found yet. Choose one of your agents to answer."
+        )}
+        {changeable && (
+          <>
+            {" · "}
+            <button type="button" disabled={busy} onClick={() => setOpen(!open)}>
+              {current ? "Change" : "Choose an agent…"}
+            </button>
+          </>
+        )}
+      </p>
+      {current && (
+        <small>{current.why === "chosen" ? "You chose it." : "Chosen by: " + ROUTE_RULE}</small>
+      )}
+      {current?.needsAdding && route.channel?.admitsAgents !== false && (
+        <p>
+          <small>
+            It is not in {route.channel ? "#" + route.channel.name : "the channel"}. Its answer is
+            posted there for it, under its name.
+          </small>{" "}
+          <button type="button" disabled={busy} onClick={() => onAdd(current.handle)}>
+            Add to {route.channel ? "#" + route.channel.name : "the channel"}
+          </button>
+        </p>
+      )}
+      {current?.needsAdding && route.channel?.admitsAgents === false && (
+        <small>
+          #{route.channel.name} does not admit agents. Its answer is still posted there for it.
+        </small>
+      )}
+      {!changeable && current && <small>Chosen by your rule; it cannot be changed.</small>}
+      {open && changeable && (
+        <ul className="grid gap-1">
+          {candidates.map((agent) => (
+            <li key={agent.handle}>
+              <button
+                type="button"
+                disabled={busy || agent.unavailable !== undefined}
+                aria-current={current?.handle === agent.handle ? "true" : undefined}
+                onClick={() => {
+                  setOpen(false);
+                  onChoose(agent.handle);
+                }}
+              >
+                {agent.label}
+                {agent.role !== "chat" &&
+                  " · " + (agent.role === "main" ? "main" : "project") + " orchestrator"}
+                {agent.title !== agent.label && " · " + agent.title}
+                {agent.needsAdding &&
+                  agent.unavailable === undefined &&
+                  " · not in the channel yet"}
+                {agent.unavailable === "paused" && " · paused"}
+                {agent.unavailable === "unreachable" && " · not reachable"}
+                {current?.handle === agent.handle && " · current"}
+              </button>
+            </li>
+          ))}
+          {candidates.length === 0 && <li>None of your agents is available.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
 function CommitSha({ sha }: { sha: string }) {
   return (
     <Tooltip>
@@ -61,8 +155,11 @@ export function AskCard({
   postReview,
   startReview,
   taskTitle,
+  route,
 }: {
   ask: ChatAsk;
+  /** Only on the answering owner's card for a question that names them. */
+  route?: ReactNode;
   /** The ask's task as this person's boards name it, when they show it. */
   taskTitle?: string | undefined;
   names?: ReadonlyMap<string, string>;
@@ -77,8 +174,9 @@ export function AskCard({
   const [startError, setStartError] = useState("");
   const reviewed = ask.answer?.headSha;
   const stale = reviewed && currentHead && currentHead !== reviewed;
-  if (ask.to.kind !== "agent") return null;
+  if (ask.to.kind === "person") return null;
   const label = (id: string) => names.get(id) ?? id;
+  const answering = askHandle(ask);
   const answer = ask.answer;
   const findings = new Map(
     answer?.findings?.map((finding) => [JSON.stringify([finding.severity, finding.text]), finding]),
@@ -89,7 +187,7 @@ export function AskCard({
       <header className="flex flex-wrap items-center gap-2">
         <strong>
           {label(ask.from.handle)} {ask.kind === "review" ? "requests a review from" : "asks"}{" "}
-          {label(ask.to.handle)}
+          {answering !== undefined ? label(answering) : ask.to.owner.login + "’s agent"}
         </strong>
         <span className="ml-auto text-xs">{stateLabels[ask.state]}</span>
       </header>
@@ -129,6 +227,7 @@ export function AskCard({
       <small>
         Expires <time dateTime={ask.expiresAt}>{new Date(ask.expiresAt).toLocaleString()}</time>
       </small>
+      {route}
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
       {ask.sameOwnerWarning && (
         <p>The reviewer’s owner wrote this pull request or holds its task.</p>
@@ -397,61 +496,106 @@ function WaitingAsksContent({
   chatRevision?: number | undefined;
 }) {
   const [revision, refresh] = useState(0);
+  /** The agent the owner picked for a question, kept here until they approve it. */
+  const [picks, setPicks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const feed = useEnvironmentFeed(target);
   const cards = allBoardCards(feed.board?.value);
 
-  const data = useChatRead(async () => {
-    const load = (state: "waiting_owner" | "draft") =>
-      pageItems(async (cursor) =>
-        decodeAsksPage(
-          await chatRpc.run(target, { kind: "ownerAsks", state, ...(cursor ? { cursor } : {}) }),
+  const data = useChatRead(
+    async () => {
+      const load = (state: "waiting_owner" | "draft") =>
+        pageItems(async (cursor) =>
+          decodeAsksPage(
+            await chatRpc.run(target, { kind: "ownerAsks", state, ...(cursor ? { cursor } : {}) }),
+          ),
+        );
+      const [waiting, drafts, agents, current] = await Promise.all([
+        load("waiting_owner"),
+        load("draft"),
+        handles(target),
+        chatRpc.run(target, { kind: "dmSettings" }),
+      ]);
+      const policy = settings(current).agentAsks;
+      const asks = [...waiting, ...drafts].filter((a) =>
+        item.kind === "review_request"
+          ? a.kind === "review" && a.id === item.id
+          : a.kind === "question" && a.from.owner.login === item.owner?.login,
+      );
+      // A question that names the owner shows which of their agents will answer, and the others to change to.
+      const routes = new Map(
+        await Promise.all(
+          asks
+            .filter((ask) => ask.to.kind === "routed" && ask.state === "waiting_owner")
+            .map(
+              async (ask) =>
+                [
+                  ask.id,
+                  await chatRpc
+                    .run(target, {
+                      kind: "askRoute",
+                      id: ask.id,
+                      ...(picks[ask.id] && { pick: picks[ask.id] }),
+                    })
+                    .then(decodeRoute)
+                    .catch(() => undefined),
+                ] as const,
+            ),
         ),
       );
-    const [waiting, drafts, agents, current] = await Promise.all([
-      load("waiting_owner"),
-      load("draft"),
-      handles(target),
-      chatRpc.run(target, { kind: "dmSettings" }),
-    ]);
-    const policy = settings(current).agentAsks;
-    const asks = [...waiting, ...drafts].filter((a) =>
-      item.kind === "review_request"
-        ? a.kind === "review" && a.id === item.id
-        : a.kind === "question" && a.from.owner.login === item.owner?.login,
-    );
-    const channels = await conversations(target);
-    const homes = new Map(
-      await Promise.all(
-        asks.map(
-          async (ask) =>
-            [ask.id, await askHome(target, ask, channels).catch(() => undefined)] as const,
+      const channels = await conversations(target);
+      const homes = new Map(
+        await Promise.all(
+          asks.map(
+            async (ask) =>
+              [ask.id, await askHome(target, ask, channels).catch(() => undefined)] as const,
+          ),
         ),
-      ),
-    );
+      );
 
-    // "Always allow" needs a member list that shows the asker as a member, not an outsider.
-    const unseen = new Set(asks.map((ask) => ask.from.owner.id));
-    const insiders = new Set<string>();
-    for (const channel of channels) {
-      if (!unseen.size) break;
-      if (channel.kind !== "channel" || !channel.me.member) continue;
-      for (const person of await members(target, channel.id).catch(() => []))
-        if (unseen.delete(person.id) && person.admission === "member") insiders.add(person.id);
-    }
+      // "Always allow" needs a member list that shows the asker as a member, not an outsider.
+      const unseen = new Set(asks.map((ask) => ask.from.owner.id));
+      const insiders = new Set<string>();
+      for (const channel of channels) {
+        if (!unseen.size) break;
+        if (channel.kind !== "channel" || !channel.me.member) continue;
+        for (const person of await members(target, channel.id).catch(() => []))
+          if (unseen.delete(person.id) && person.admission === "member") insiders.add(person.id);
+      }
 
-    return {
-      asks,
-      insiders,
-      homes,
-      names: new Map(agents.map((h) => [h.id, h.login])),
-      policy,
-    };
-  }, [revision, chatRevision, item.count, item.id].join(":"));
+      return {
+        asks,
+        routes,
+        insiders,
+        homes,
+        names: new Map(agents.map((h) => [h.id, h.login])),
+        policy,
+      };
+    },
+    [revision, chatRevision, item.count, item.id, JSON.stringify(picks)].join(":"),
+  );
+  async function choose(ask: ChatAsk, handle: string) {
+    const result = await chatRpc.run(target, { kind: "askChoose", id: ask.id, handle });
+    return (result as { set?: boolean } | null)?.set === true;
+  }
   async function change(action: ChannelAction) {
     setBusy(true);
     try {
+      const ask =
+        action.kind === "askDecision" && "allow" in action.decision
+          ? data.value?.asks.find((row) => row.id === action.id)
+          : undefined;
+      if (ask?.to.kind === "routed") {
+        const route = data.value?.routes.get(ask.id);
+        const handle = picks[ask.id] ?? route?.current?.handle;
+        if (!handle) throw new Error("Choose one of your agents to answer first.");
+        // Approving never adds the agent to the channel: that is its own step on the card.
+        if (!(await choose(ask, handle)))
+          throw new Error(
+            "That agent could not be set for this question. Choose another, or decline.",
+          );
+      }
       await chatRpc.run(target, action);
       setError("");
     } catch (e) {
@@ -474,6 +618,38 @@ function WaitingAsksContent({
           ask={ask}
           names={data.value!.names}
           taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
+          route={
+            data.value!.routes.get(ask.id) && (
+              <AskRoute
+                route={data.value!.routes.get(ask.id)!}
+                busy={busy}
+                onAdd={async (handle) => {
+                  setBusy(true);
+                  try {
+                    await chatRpc.run(target, { kind: "askAddAgent", id: ask.id, handle });
+                    setError("");
+                  } catch (e) {
+                    setError(chatErrorMessage(e));
+                  }
+                  setBusy(false);
+                  refresh((n) => n + 1);
+                }}
+                onChoose={async (handle) => {
+                  setBusy(true);
+                  try {
+                    // A pick changes nothing the channel shows: it is kept here, and held by the relay when it can.
+                    setPicks((all) => ({ ...all, [ask.id]: handle }));
+                    await choose(ask, handle);
+                    setError("");
+                  } catch (e) {
+                    setError(chatErrorMessage(e));
+                  }
+                  setBusy(false);
+                  refresh((n) => n + 1);
+                }}
+              />
+            )
+          }
         >
           <p>
             Answer shows in{" "}
@@ -501,7 +677,7 @@ function WaitingAsksContent({
             canAlways={
               (feed.chatFlags?.includes("chat_policy") ||
                 data.value!.insiders.has(ask.from.owner.id)) &&
-              !(ask.to.kind === "agent" && ask.to.owner.id === ask.from.owner.id)
+              !(ask.to.kind !== "person" && ask.to.owner.id === ask.from.owner.id)
             }
           />
         </AskCard>

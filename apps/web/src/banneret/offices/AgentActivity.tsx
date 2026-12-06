@@ -1,7 +1,7 @@
 import { pauseKey, usePause } from "../Pause";
 import { personForLogin } from "./sprites";
 import { toneProps } from "../ui/tokens";
-import { ChatHandles, ChatHandoffs, type ChatAsk } from "@t3tools/contracts";
+import { askHandle, ChatHandles, ChatHandoffs, type ChatAsk } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { createContext, useContext, type ReactNode } from "react";
 import { chatRpc, pageItems, useChatRead } from "../chat/client";
@@ -103,13 +103,14 @@ function ActiveOffice({
       ]),
     );
     for (const ask of questions) {
+      const answering = askHandle(ask);
       if (
-        ask.to.kind !== "agent" ||
+        answering === undefined ||
         !flags.includes(ask.kind === "review" ? "reviews" : "agent_asks")
       )
         continue;
       const from = byId.get(ask.from.handle),
-        to = byId.get(ask.to.handle);
+        to = byId.get(answering);
       if (!from || !to) continue;
       from.notes.push({ text: "asking " + to.name, ask });
       if (ask.state === "open") to.notes.push({ text: "answering " + from.name, ask });

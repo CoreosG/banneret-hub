@@ -7,7 +7,7 @@ import { taskRpc } from "../taskStore";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { expectUnclipped, forEachViewport } from "../test/viewports";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
-import { AskCard, WaitingAsks } from "./AgentAskCards";
+import { AskCard, AskRoute, ROUTE_RULE, WaitingAsks } from "./AgentAskCards";
 import { chatRpc } from "./client";
 import { HandoffCards, OfferButton } from "./HandoffCards";
 import { relayKey } from "../enrolmentStore";
@@ -579,4 +579,79 @@ it("starts a new offer key when the offer form is cancelled", async () => {
   // One call each: the tooltip on the refusal never submits the form.
   expect(keys).toHaveLength(2);
   expect(keys[1]).not.toBe(keys[0]);
+});
+
+it("shows who will answer a question that names the owner, and lists only the owner's agents to change to", async () => {
+  const chosen = vi.fn();
+  const added = vi.fn();
+  await using view = await render(
+    <AskRoute
+      busy={false}
+      onChoose={chosen}
+      onAdd={added}
+      route={{
+        channel: { name: "backend", admitsAgents: true },
+        current: { handle: "h_main", label: "person-a/main", why: "main", needsAdding: true },
+        changeable: true,
+        candidates: [
+          {
+            handle: "h_main",
+            label: "person-a/main",
+            title: "Main",
+            role: "main",
+            needsAdding: true,
+          },
+          {
+            handle: "h_chat",
+            label: "person-a/api",
+            title: "api work",
+            role: "chat",
+            needsAdding: false,
+          },
+          {
+            handle: "h_paused",
+            label: "person-a/old",
+            title: "old",
+            role: "chat",
+            needsAdding: false,
+            unavailable: "paused",
+          },
+        ],
+      }}
+    />,
+  );
+  await expect.element(view.getByText("person-a/main")).toBeVisible();
+  await expect.element(view.getByText(ROUTE_RULE, { exact: false })).toBeVisible();
+  await expect
+    .element(
+      view.getByText("It is not in #backend. Its answer is posted there for it, under its name."),
+    )
+    .toBeVisible();
+  await view.getByRole("button", { name: "Add to #backend" }).click();
+  expect(added).toHaveBeenCalledWith("h_main");
+  await view.getByRole("button", { name: "Change" }).click();
+  await expect.element(view.getByRole("button", { name: /person-a\/old/ })).toBeDisabled();
+  await view.getByRole("button", { name: /person-a\/api/ }).click();
+  expect(chosen).toHaveBeenCalledWith("h_chat");
+});
+
+it("shows no agent on a question that names a person until the agent answers", async () => {
+  const asker = { id: "p_a", login: "person-a" };
+  const owner = { id: "p_b", login: "person-b" };
+  const routed: ChatAsk = {
+    id: "a_routed",
+    to: { kind: "routed", owner },
+    choices: [],
+    state: "waiting_owner",
+    kind: "question",
+    question: "Which file holds the retry code?",
+    depth: 1,
+    receipts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-02T00:00:00Z",
+    onBehalfOf: asker,
+    from: { handle: "h_from", owner: asker },
+  };
+  await using card = await render(<AskCard ask={routed} />);
+  await expect.element(card.getByText("h_from asks person-b’s agent")).toBeVisible();
 });
