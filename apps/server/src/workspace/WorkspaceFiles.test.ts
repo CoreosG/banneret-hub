@@ -36,8 +36,12 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 let transfersOn = true;
 let companyTransfersOn = true;
 let companyRoot: string | undefined;
+let companyKind: "solo" | "enterprise" = "solo";
+// Each registration is newer, so it replaces the previous copy of the workspace.
+let registrations = 0;
 const env = EnvironmentId.make("file-tests");
 const disabledWorkspace = "company-checkout";
+const enterpriseWorkspace = "company-enterprise";
 const layerServices = Layer.empty.pipe(
   Layer.provideMerge(
     Layer.succeed(Features, {
@@ -46,7 +50,9 @@ const layerServices = Layer.empty.pipe(
         Effect.sync(
           () =>
             feature !== "workspaceFileTransfer" ||
-            (workspaceId === disabledWorkspace ? companyTransfersOn : transfersOn),
+            (workspaceId === disabledWorkspace || workspaceId === enterpriseWorkspace
+              ? companyTransfersOn
+              : transfersOn),
         ),
     }),
   ),
@@ -109,11 +115,14 @@ const layerRpcRoute = HttpRouter.add(
     yield* Workspaces.put({
       workspaces: [
         {
-          id: disabledWorkspace,
+          id: companyKind === "enterprise" ? enterpriseWorkspace : disabledWorkspace,
           name: "Company checkout",
-          kind: "solo",
+          kind: companyKind,
+          ...(companyKind === "enterprise" && {
+            relay: { origin: "https://relay.test", displayName: "Company" },
+          }),
           projectKeys: [`path:${env}:${companyRoot}`],
-          updatedAt: "2026-01-01T00:00:00Z",
+          updatedAt: `2026-01-01T00:00:${String(registrations++).padStart(2, "0")}Z`,
         },
       ],
     });
@@ -272,6 +281,55 @@ it("rejects signing and redeeming uploads to a disabled workspace while Personal
     companyTransfersOn = true;
     companyRoot = undefined;
   }
+});
+
+describe("a company's file transfer lock", () => {
+  const signIn = async () => {
+    companyKind = "enterprise";
+    companyRoot = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(cwd, "enterprise-")));
+    NodeFS.writeFileSync(NodePath.join(companyRoot, "report.txt"), "company work");
+    const registered = await app.handler(
+      new Request(base + "/test-workspaces", { method: "POST" }),
+    );
+    expect(registered.status).toBe(204);
+    return { relativePath: "report.txt", cwd: companyRoot };
+  };
+  const reset = () => {
+    companyTransfersOn = true;
+    companyKind = "solo";
+    companyRoot = undefined;
+    Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+  };
+
+  it("does not reach the person's own machine, even in a company project", async () => {
+    try {
+      const input = await signIn();
+      companyTransfersOn = false;
+      const signed = await rpc("workspaceFiles.createDownloadUrl", input);
+      expect(signed.ok).toBe(true);
+      const downloaded = await app.handler(new Request(base + signed.result!.relativeUrl));
+      expect(await downloaded.text()).toBe("company work");
+    } finally {
+      reset();
+    }
+  });
+
+  it("refuses at signing and at use on a machine the company provides", async () => {
+    try {
+      const input = await signIn();
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      const signed = await rpc("workspaceFiles.createDownloadUrl", input);
+      expect(signed.ok).toBe(true);
+      companyTransfersOn = false;
+      expect(await rpc("workspaceFiles.createDownloadUrl", input)).toEqual({
+        ok: false,
+        failure: "feature_unavailable",
+      });
+      expect((await app.handler(new Request(base + signed.result!.relativeUrl))).status).toBe(403);
+    } finally {
+      reset();
+    }
+  });
 });
 
 it("refuses recursive operations through a parent with transfers enabled", async () => {

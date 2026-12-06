@@ -147,6 +147,18 @@ export class WorktreeJanitor extends Context.Reference<JanitorShape>(
   },
 ) {}
 
+/** When the thread last did something. PR metadata refreshes do not reset the inactivity clock. */
+const lastActivityAt = (thread: OrchestrationV2ThreadShell): number =>
+  Math.max(
+    ...[
+      thread.createdAt,
+      thread.latestUserMessageAt,
+      thread.latestRunRequestedAt,
+      thread.latestRunStartedAt,
+      thread.latestRunCompletedAt,
+    ].flatMap((value) => (value == null ? [] : [DateTime.toEpochMillis(value)])),
+  );
+
 export const logRemovals = (report: StorageCleanupReport) =>
   Effect.forEach(
     report.entries.filter((entry) => entry.kind === "worktree" && entry.outcome === "removed"),
@@ -274,7 +286,7 @@ export const make = Effect.gen(function* () {
     for (const [key, threads] of groups) {
       const owner =
         threads.find((thread) => thread.lineage.relationshipToParent !== "subagent") ?? threads[0]!;
-      const since = Math.max(...threads.map(StorageCleanup.storageCleanupActivityAt));
+      const since = Math.max(...threads.map(lastActivityAt));
       if (!idle(owner.projectId, since)) continue;
       if (
         !threads.every((thread) => StorageCleanup.storageCleanupThreadIdle(thread, now, settings))

@@ -29,13 +29,14 @@ const rules = {
   ],
   "apps/web/src/components/settings/SettingsPanels.tsx": [
     [
-      'gt("How we handle your data, including the anonymous usage data T3 Code collects.")',
+      "gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`",
       '"How Banneret Hub handles your data."',
     ],
+    ["gt`How we handle your data. ${{ telemetryOff }}`", '"How Banneret Hub handles your data."'],
   ],
   "apps/web/src/components/settings/MobileAppSettingsRow.tsx": [
     [
-      'gt("Connect to your server from your phone or tablet.")',
+      "gt`Connect to your server from your phone or tablet.`",
       '"Pair directly with your server. T3 Connect shares account and tunnel details with its relay. Mobile push shares device tokens. Both require an opt-in build."',
     ],
   ],

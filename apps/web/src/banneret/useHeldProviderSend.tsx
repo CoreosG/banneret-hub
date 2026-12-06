@@ -642,8 +642,8 @@ export function useHeldProviderSend(
       toastManager.add({
         type: "info",
         title: preparing
-          ? gt("Preparing voice input")
-          : gt("Sending is unavailable right now. Finish the current action, then send."),
+          ? gt`Preparing voice input`
+          : gt`Sending is unavailable right now. Finish the current action, then send.`,
       });
       return true;
     },
@@ -653,4 +653,4 @@ export function useHeldProviderSend(
   };
 }
 
-export { promptSync } from "./composerSubmitPrompt";
+export { usePromptSync } from "./composerSubmitPrompt";

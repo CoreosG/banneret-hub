@@ -35,6 +35,9 @@ export function useSelection(
     toggle,
     selectable,
     label: selectable ? updateButtonLabel(count) : confirmLabel,
+    /** The given title, else a count of the ticked machines once some are unticked. */
+    title: (given: string | undefined) =>
+      given ?? (selectable && count !== rows.length ? `${updateButtonLabel(count)}?` : undefined),
     confirmButton: (disabled: boolean) => ({
       disabled: disabled || (selectable && count === 0),
       onClick: () => onConfirm(skipped),

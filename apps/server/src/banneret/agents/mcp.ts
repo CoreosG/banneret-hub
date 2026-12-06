@@ -119,18 +119,19 @@ const toolkitLevels = Layer.unwrap(
           yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
         );
         if (!caller?.thread) return false;
-        const scope = yield* relays.workspaceScope(caller.thread.threadId).pipe(Effect.exit);
-        if (scope._tag === "Failure") {
+        const checked = yield* toolFeatureAvailable(caller.thread.threadId, target).pipe(
+          Effect.provideService(Features, features),
+          Effect.provideService(AgentRelays.BanneretAgentRelays, relays),
+          Effect.exit,
+        );
+        if (checked._tag === "Failure") {
           if (method === "tools/call" || method === "resources/read")
             return yield* new McpSchema.InvalidParams({
               message: "Cannot check workspace features.",
             });
           return false;
         }
-        const { origin, workspaceId } = scope.value;
-        const available = yield* toolsFeatureEnabled(target, origin, workspaceId).pipe(
-          Effect.provideService(Features, features),
-        );
+        const available = checked.value;
         if (!available && method === "tools/call")
           return yield* new McpSchema.InvalidParams({ message: unavailableMessage });
         return available;
@@ -148,6 +149,18 @@ const toolkitLevels = Layer.unwrap(
     return offeredOnly.combine(visibility).combine(readAccess).combine(featureAccess).layer;
   }),
 );
+/** Whether the thread's workspace has the features a tool needs. Fails when its scope is unreadable. */
+export const toolFeatureAvailable = Effect.fn("BanneretAgentMcp.toolFeatureAvailable")(function* (
+  threadId: ThreadId,
+  target: string,
+) {
+  if (toolFeatures(target).length === 0) return true;
+  const { origin, workspaceId } = yield* (yield* AgentRelays.BanneretAgentRelays).workspaceScope(
+    threadId,
+  );
+  return yield* toolsFeatureEnabled(target, origin, workspaceId);
+});
+
 /** Whether the Hub offers a thread this tool: capability owners, workspace features and memory serving. */
 export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   caller: Pick<McpInvocationContext.McpInvocationScope, "environmentId">,
@@ -292,7 +305,10 @@ const joinResource = Layer.effectDiscard(
         );
       return { handle: own.handle, ...found } satisfies JoinAgent;
     });
-    const memoryContext = yield* Effect.context<Effect.Services<ReturnType<typeof memoryAccess>>>();
+    const memoryContext =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof memoryAccess> | ReturnType<typeof skillCatalog>>
+      >();
     const skillResource = Effect.fn("BanneretSkills.resource")(function* (name: string) {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       if (!scope.thread)

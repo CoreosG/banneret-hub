@@ -93,6 +93,7 @@ export function useTeamDock(args: { target: RelayTarget; people: readonly Person
     terminalLabelsById: EMPTY_MAP,
     onActivate: () => undefined,
     onCloseSurface: close,
+    onCloseSelectedSurfaces: close,
     onCloseOtherSurfaces: () => undefined,
     onCloseSurfacesToRight: () => undefined,
     onCloseAllSurfaces: close,

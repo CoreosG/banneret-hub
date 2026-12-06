@@ -60,11 +60,8 @@ const shRules = [
   ["https://t3.codes/download", `https://github.com/${REPO}/releases`, 1],
   [`"t3 \${version}`, `"banneret \${version}`, 3],
   ["another t3 is already at", "another banneret is already at", 1],
-  [
-    "Another t3 at %s runs first, so run %s%s/t3%s",
-    "Another banneret at %s runs first, so run %s%s/banneret%s",
-    1,
-  ],
+  // The quoted path after it is "${bin_dir}/t3", renamed with the others above.
+  ["Another t3 at %s runs first", "Another banneret at %s runs first", 1],
   ["Run %st3%s", "Run %sbanneret%s", 1],
   ["%st3 up%s", "%sbanneret up%s", 1],
   ["run %st3%s", "run %sbanneret%s", 2],

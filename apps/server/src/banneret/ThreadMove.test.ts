@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
@@ -28,8 +28,12 @@ import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import { ScratchThreadPromotion } from "../project/ScratchThreadPromotion.ts";
+import type { ThreadWorkspaceDestination } from "@t3tools/contracts";
+import { ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { layer as promotionGuard } from "./scratchPromotionGuard.ts";
+import { guardHandoffImport, layer as handoffGuard } from "./handoffGuard.ts";
+import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
+import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -105,7 +109,14 @@ function world(options: Options = {}) {
   const tasksMoved: Array<{ threadIds: ReadonlyArray<string>; projectId: string }> = [];
   /** Scheduled tasks bound to a thread, and the project each points at. */
   const tasks: Array<{ threadId: string; projectId: string }> = [];
-  const control = { failTasks: false, folders: 0, homes: 0, failReadback: false, promoted: false };
+  const control = {
+    failTasks: false,
+    folders: 0,
+    homes: 0,
+    failReadback: false,
+    promoted: false,
+    moved: false,
+  };
   const projects = [
     shellOf(company, "/company/app"),
     shellOf(other, "/company/other"),
@@ -175,7 +186,12 @@ function world(options: Options = {}) {
           return Option.some(`/scratch/2026-01-01-${threadId.replace(/[^a-z0-9]/g, "")}`);
         }),
     }),
-    Layer.mock(ScratchThreadPromotion)({
+    Layer.mock(ThreadWorkspaceService)({
+      moveWorkspace: () =>
+        Effect.sync(() => {
+          control.moved = true;
+          return { projectId: other, cwd: "/company/other" };
+        }),
       promote: () =>
         Effect.sync(() => {
           control.promoted = true;
@@ -208,6 +224,13 @@ function world(options: Options = {}) {
     }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: (threadId) => Effect.succeed(threads.get(threadId) ?? null),
+      getShellSnapshot: (options?: { readonly projectId?: ProjectId }) =>
+        Effect.succeed({
+          threads: [...threads.values()].filter(
+            (thread) => options?.projectId === undefined || thread.projectId === options.projectId,
+          ),
+          archivedThreads: [],
+        } as never),
       readShellSnapshot: () =>
         Effect.succeed(
           Effect.succeed({
@@ -1320,7 +1343,7 @@ it.effect("scratch promotion cannot move a named workspace's thread into Persona
     Effect.gen(function* () {
       yield* Workspaces.put({ workspaces: [studio] });
       yield* recordScratchOwner(id("in-scratch"), studio.id);
-      const promotion = Effect.flatMap(ScratchThreadPromotion, (service) =>
+      const promotion = Effect.flatMap(ThreadWorkspaceService, (service) =>
         service.promote({ threadId: id("in-scratch") }),
       ).pipe(Effect.provide(promotionGuard));
       expect(yield* Effect.flip(promotion)).toHaveProperty(
@@ -1328,6 +1351,29 @@ it.effect("scratch promotion cannot move a named workspace's thread into Persona
         "This session cannot move threads between those workspaces.",
       );
       expect(w.control.promoted).toBe(false);
+    }),
+  );
+});
+
+it.effect("upstream's Move to project keeps a company thread in its workspace", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      yield* Workspaces.put({ workspaces: [studio] });
+      const moveTo = (projectId: ProjectId) =>
+        Effect.flatMap(ThreadWorkspaceService, (service) =>
+          service.moveWorkspace({
+            threadId: id("in-company"),
+            target: { type: "project", projectId },
+          }),
+        ).pipe(Effect.provide(promotionGuard));
+      expect(yield* Effect.flip(moveTo(personal))).toHaveProperty(
+        "message",
+        "This session cannot move threads between those workspaces.",
+      );
+      expect(w.control.moved).toBe(false);
+      yield* moveTo(other);
+      expect(w.control.moved).toBe(true);
     }),
   );
 });
@@ -1374,3 +1420,202 @@ it.live(
     );
   },
 );
+
+describe("upstream's Move to project, under the Hub's thread-move rules", () => {
+  const moveVia = (target: ThreadWorkspaceDestination, thread = "in-company") =>
+    Effect.flatMap(ThreadWorkspaceService, (service) =>
+      service.moveWorkspace({ threadId: id(thread), target }),
+    ).pipe(Effect.provide(promotionGuard));
+
+  it.effect("keeps a company thread the company's when it moves to No project", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        yield* moveVia({ type: "scratch" });
+        expect(w.control.moved).toBe(true);
+        expect((yield* readScratchOwners)[id("in-company")]).toBe(companyWorkspaceId);
+      }),
+    );
+  });
+
+  it.effect("sends a company thread to a folder only through Move to workspace", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        expect(
+          (yield* Effect.flip(moveVia({ type: "directory", path: "/home/me/app" }))).message,
+        ).toContain("Move to workspace");
+        expect(w.control.moved).toBe(false);
+      }),
+    );
+  });
+
+  it.effect("refuses a folder repair while another thread in the project holds a lease", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        yield* withThreadLeaseLock(
+          trackThreadTake(
+            ref,
+            id("busy"),
+            Effect.succeed({ outcome: "taken", status: {} as never }),
+          ),
+        );
+        expect(
+          (yield* Effect.flip(moveVia({ type: "project-directory", path: "/company/app2" })))
+            .message,
+        ).toBe("Release the task first");
+        expect(w.control.moved).toBe(false);
+        yield* trackThreadRelease(
+          ref,
+          Effect.succeed({ outcome: "released", status: {} as never }),
+        );
+        yield* moveVia({ type: "project-directory", path: "/company/app2" });
+        expect(w.control.moved).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("a thread handed to another machine keeps its workspace and its task", () => {
+  const REMOTE = EnvironmentId.make("remote");
+  const SENDER = EnvironmentId.make("sender");
+  const remoteProject = ProjectId.make("remote-app");
+  const optionFor = (workspaceRoot: string) =>
+    ({
+      environmentId: REMOTE,
+      label: "Remote",
+      projectId: null,
+      reason: null,
+      projectChoices: [{ id: remoteProject, title: "Remote app", workspaceRoot }],
+    }) as const;
+  /** Upstream's handoff, which only records what it was asked to start. */
+  const upstream = (workspaceRoot: string) => {
+    const started: Array<string> = [];
+    const service = {
+      options: () => Effect.succeed([optionFor(workspaceRoot)]),
+      start: (input: { readonly threadId: string }) =>
+        Effect.sync(() => {
+          started.push(input.threadId);
+          return {} as never;
+        }),
+    } as never;
+    return { started, service };
+  };
+  const start = (workspaceRoot: string, input: { projectId?: ProjectId | undefined } = {}) => {
+    const inner = upstream(workspaceRoot);
+    const run = Effect.flatMap(ThreadHandoff, (handoff) =>
+      handoff.start({ threadId: id("in-company"), environmentId: REMOTE, ...input }),
+    ).pipe(
+      Effect.provide(handoffGuard.pipe(Layer.provide(Layer.succeed(ThreadHandoff, inner.service)))),
+    );
+    return { run, started: inner.started };
+  };
+  const joinedRemote = Workspaces.put({
+    workspaces: [
+      {
+        id: companyWorkspaceId,
+        name: "Company",
+        kind: "enterprise",
+        updatedAt: "2026-11-21T00:00:00Z",
+        projectKeys: [
+          "path:local:/company/app",
+          "path:local:/company/other",
+          `path:${REMOTE}:/company/remote`,
+        ],
+        relay: { origin: relayOrigin, displayName: "Company" },
+      },
+    ],
+  });
+
+  it.effect("refuses to start while the thread holds a task lease", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const threadId = id("in-company");
+        yield* withThreadLeaseLock(
+          trackThreadTake(ref, threadId, Effect.succeed({ outcome: "taken", status: {} as never })),
+        );
+        const attempt = start("/company/remote", { projectId: remoteProject });
+        expect((yield* Effect.flip(attempt.run)).message).toBe("Release the task first");
+        expect(attempt.started).toEqual([]);
+        yield* trackThreadRelease(
+          ref,
+          Effect.succeed({ outcome: "released", status: {} as never }),
+        );
+        yield* start("/company/remote", { projectId: remoteProject }).run;
+      }),
+    );
+  });
+
+  it.effect("starts into a project its workspace owns, not into another workspace's", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const mine = start("/company/remote", { projectId: remoteProject });
+        yield* mine.run;
+        expect(mine.started).toEqual(["in-company"]);
+        const elsewhere = start("/me/remote", { projectId: remoteProject });
+        expect((yield* Effect.flip(elsewhere.run)).message).toBe(
+          "That project belongs to another workspace.",
+        );
+        expect(elsewhere.started).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("refuses a project outside the thread's repository for a company thread", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const other = start("/company/remote", { projectId: ProjectId.make("unrelated") });
+        expect((yield* Effect.flip(other.run)).message).toContain("stays in its workspace");
+        expect(other.started).toEqual([]);
+      }),
+    );
+  });
+
+  const machines = (...environments: ReadonlyArray<string>) =>
+    Layer.succeed(BanneretEnrolment.BanneretEnrolment, {
+      ...BanneretEnrolment.BanneretEnrolment.defaultValue(),
+      relay: () =>
+        Effect.succeed({
+          signedGet: () =>
+            Effect.succeed({
+              status: 200,
+              body: { items: environments.map((environmentId) => ({ environmentId })) },
+            }),
+        } as never),
+    });
+  const land = (projectRoot: string, from: EnvironmentId, listed: ReadonlyArray<string>) =>
+    guardHandoffImport(
+      { id: company, workspaceRoot: projectRoot, repositoryIdentity: null },
+      { environmentId: from },
+      { environmentId: EnvironmentId.make("local") },
+    ).pipe(Effect.provide(machines(...listed)));
+
+  it.effect("takes a company project's thread only from a machine its relay lists", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* land("/company/app", SENDER, [SENDER]);
+        const stranger = yield* Effect.flip(
+          land("/company/app", EnvironmentId.make("stranger"), [SENDER]),
+        );
+        expect(stranger.message).toContain("Company");
+        expect(stranger.code).toBe("capability_denied");
+      }),
+    );
+  });
+
+  it.effect("takes a Personal project's thread from any linked machine", () => {
+    const w = world();
+    return w.run(land("/me/app", EnvironmentId.make("stranger"), []));
+  });
+});

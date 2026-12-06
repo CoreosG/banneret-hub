@@ -56,9 +56,9 @@ import {
   PROJECT_ID,
   type FakeThread,
   threadWithHistory,
-  threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { threadWithQuestion } from "./test/threadWithQuestion";
 import { act, render } from "../../test/render";
 import { setMemoryPanel } from "./chat/memoryPanel";
 import { relayKey } from "./enrolmentStore";

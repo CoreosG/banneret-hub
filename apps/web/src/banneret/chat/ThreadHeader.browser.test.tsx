@@ -85,6 +85,8 @@ vi.mock(import("~/state/entities"), async (original) => ({
           title: "Release checklist",
           runtime: null,
           latestRun: null,
+          lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+          handoff: null,
         } as ReturnType<typeof import("~/state/entities").readThreadShell>),
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
@@ -196,6 +198,7 @@ function DetailsToggle({
       rightPanelOpen={false}
       animationsActive={false}
       maximized={false}
+      maximizeShortcutLabel={null}
       onToggleMaximized={() => {}}
     >
       <PanelLayoutControls

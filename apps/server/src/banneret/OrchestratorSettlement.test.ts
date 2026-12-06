@@ -25,6 +25,9 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadSettlementService from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as PendingSettleScripts from "../orchestration-v2/PendingSettleScripts.ts";
+import { noPendingSettleScripts } from "./worktrees/janitor.testkit.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -71,6 +74,10 @@ const sweep = (held: ReadonlyArray<string>) =>
         hasActiveSubprocess: () => Effect.succeed(false),
       }),
       Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+      Layer.succeed(PendingSettleScripts.PendingSettleScripts, noPendingSettleScripts),
+      Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+        resolve: () => Effect.succeed(null),
+      }),
       Layer.mock(GitManager.GitManager)({}),
       Layer.mock(PullRequestService.PullRequestService)({
         subscribeMerges: Effect.succeed(Stream.empty),

@@ -64,7 +64,7 @@ it("calls a group with one terminal One terminal", async () => {
 
 it("translates One terminal with the web catalog", async () => {
   using _storage = keepBrowserStorage();
-  initializeI18n(() => {});
+  initializeI18n();
   const translations = await getTranslationsSnapshot("fr");
   await using screen = await render(
     <GTProvider locale="fr" translations={translations}>

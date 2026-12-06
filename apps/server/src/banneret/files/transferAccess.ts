@@ -6,6 +6,7 @@ import { WorkspaceFilesError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { featureEnabled } from "../Features.ts";
+import { configuredPoolHostId } from "../relay/Enrolment.ts";
 import { DirectoryProjects } from "./DirectoryProjects.ts";
 
 export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(function* (
@@ -31,9 +32,14 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
         failure: "feature_unavailable",
         message: "Cannot resolve a single workspace for this path.",
       });
+    // A company's lock covers only machines it provides (pool hosts). On the person's own machine a
+    // company project follows the person's own switch, as Personal and Solo do.
+    const ownMachine = owner?.kind === "enterprise" && configuredPoolHostId() === undefined;
     if (
       (workspaceId !== undefined && (owner?.id ?? null) !== workspaceId) ||
-      !(yield* featureEnabled("workspaceFileTransfer", owner?.relay?.origin, owner?.id))
+      !(yield* ownMachine
+        ? featureEnabled("workspaceFileTransfer")
+        : featureEnabled("workspaceFileTransfer", owner?.relay?.origin, owner?.id))
     )
       return yield* new WorkspaceFilesError({
         failure: "feature_unavailable",

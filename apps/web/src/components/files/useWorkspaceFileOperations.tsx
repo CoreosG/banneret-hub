@@ -1,4 +1,4 @@
-import { useActiveWorkspaceId, useFeature } from "../../banneret/featuresStore";
+import { useOwnTransferSwitch } from "../../banneret/transferSwitch";
 // Banneret Hub: VS Code-style file operations for the workspace file tree. Drop files from the OS
 // onto a folder to upload, drag rows to move, rename inline, delete, new folder, download.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -71,7 +71,7 @@ export function useFileOps({
   const reload = async (directories: readonly string[]) => {
     await Promise.all([...new Set(directories)].map((directory) => load(directory, true)));
   };
-  const available = useFeature(environmentId, useActiveWorkspaceId(), "workspaceFileTransfer");
+  const available = useOwnTransferSwitch(environmentId);
   const canWrite =
     useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !hostFolder && available;
   const canRead =
@@ -294,11 +294,12 @@ export function useFileOps({
             { id: "banneret:rename" as const, label: "Rename…" },
           ]
         : []),
-      ...(canRead
+      // Files use upstream's Download item; a folder downloads as a .zip.
+      ...(canRead && isDirectory
         ? [
             {
               id: "banneret:download" as const,
-              label: isDirectory ? "Download as .zip" : "Download",
+              label: "Download as .zip",
               separatorBefore: !canWrite,
             },
           ]

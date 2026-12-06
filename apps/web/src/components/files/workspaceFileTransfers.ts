@@ -1,4 +1,5 @@
-import { readFeature, readActiveWorkspaceId } from "../../banneret/featuresStore";
+import { readActiveWorkspaceId } from "../../banneret/featuresStore";
+import { readOwnTransferSwitch } from "../../banneret/transferSwitch";
 // Banneret Hub: uploads into and downloads from a workspace over signed HTTP URLs, so transfers
 // stream on every connection (local, LAN, Tailscale) instead of riding the WebSocket.
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -45,7 +46,7 @@ export async function runWorkspaceFilesCommand<K extends keyof WorkspaceFilesCom
 ) {
   const command = workspaceFilesEnvironment[name];
   const workspaceId = readActiveWorkspaceId();
-  if (!readFeature(environmentId, workspaceId, "workspaceFileTransfer"))
+  if (!readOwnTransferSwitch(environmentId))
     throw new Error("Workspace file transfer is off in this workspace.");
   const result = await runAtomCommand(appAtomRegistry, command as never, {
     environmentId,
