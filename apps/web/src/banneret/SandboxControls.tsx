@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type {
   PoolControlMode,
   PoolResources,
@@ -147,6 +147,7 @@ export function SandboxControls({
   const host = pool.hosts.find((entry) => entry.hostId === hostId);
   const controlPolicy = host?.policy?.control;
   const needsTemporaryAccount = host?.needsTemporaryAccount === true;
+  const seatReason = useId();
   const offered = controlPolicy?.filter((mode) => !needsTemporaryAccount || mode === "outside");
   const [pickedControl, setPickedControl] = useState<PoolControlMode>();
   const [defaultControl] = useSandboxControlDefault(
@@ -227,6 +228,7 @@ export function SandboxControls({
             {offered && (
               <SandboxControlSelect
                 label="Control mode"
+                {...(needsTemporaryAccount && { describedBy: seatReason })}
                 mode={control}
                 offered={offered}
                 disabled={!offered.length || pending}
@@ -241,7 +243,7 @@ export function SandboxControls({
             </Button>
           </div>
           {needsTemporaryAccount && (
-            <p className="text-sm text-muted-foreground">
+            <p id={seatReason} className="text-sm text-muted-foreground">
               You have no seat on this machine, so the agent runs from your machine.
             </p>
           )}

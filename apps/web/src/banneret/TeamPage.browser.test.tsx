@@ -2113,6 +2113,11 @@ forEachViewport("Pool offers outside control when a temporary account is require
   await expect.element(page.getByText(/Runs under a temporary account/)).toBeVisible();
   const choice = page.getByRole("combobox", { name: "Control mode" });
   await expect.element(choice).toHaveTextContent("From this machine");
+  await expect
+    .element(choice)
+    .toHaveAccessibleDescription(
+      "You have no seat on this machine, so the agent runs from your machine.",
+    );
   await userEvent.click(choice);
   await expect
     .element(page.getByRole("option", { name: "Inside sandbox" }))

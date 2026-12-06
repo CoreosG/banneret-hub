@@ -44,6 +44,7 @@ export function useSandboxControlDefault(environmentId: EnvironmentId, enabled =
 
 export function SandboxControlSelect(props: {
   readonly label: string;
+  readonly describedBy?: string;
   readonly mode: PoolControlMode | undefined;
   readonly offered: readonly PoolControlMode[];
   readonly disabled?: boolean;
@@ -57,7 +58,12 @@ export function SandboxControlSelect(props: {
         if (value === "inside" || value === "outside") props.onChange(value);
       }}
     >
-      <SelectTrigger size="sm" className="w-auto max-w-full" aria-label={props.label}>
+      <SelectTrigger
+        size="sm"
+        className="w-auto max-w-full"
+        aria-label={props.label}
+        aria-describedby={props.describedBy}
+      >
         {props.mode ? sandboxControlLabel[props.mode] : "Unavailable"}
       </SelectTrigger>
       <SelectPopup>

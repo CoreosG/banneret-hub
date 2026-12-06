@@ -2,10 +2,12 @@ import "../index.css";
 
 import {
   AuthSessionId,
+  BANNERET_RELAY_WS_METHODS,
   EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
   type PersonDeviceRequest,
   type PersonDeviceStates,
+  type PoolControlMode,
 } from "@t3tools/contracts";
 import {
   createMemoryHistory,
@@ -21,6 +23,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { ToastProvider, toastManager } from "../components/ui/toast";
 import { PairedDevices, PairedDevicesSection } from "./PairedDevices";
+import { SandboxControlSettings } from "./SandboxControlSettings";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
 import { UNCONFIRMED_NOTICE_KEY, UnconfirmedDevicesNotice } from "./UnconfirmedDevicesNotice";
@@ -42,7 +45,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     createEnvironmentRpcCommand: (
       ...args: Parameters<typeof original.createEnvironmentRpcCommand>
     ) =>
-      args[1].tag === "server.banneretPersonDevices"
+      args[1].tag === PERSON_DEVICE_WS_METHOD ||
+      args[1].tag === BANNERET_RELAY_WS_METHODS.sandboxControl
         ? { tag: args[1].tag, permissionAtom: () => Atom.make(canRead.value) }
         : original.createEnvironmentRpcCommand(...args),
     runAtomCommand: respond,
@@ -104,8 +108,13 @@ function machine(canConfirm: boolean) {
       device("tablet", "Studio iPad", "Tablet · iOS · Safari"),
     ],
   };
+  let control: PoolControlMode = "inside";
   respond.mockReset();
   respond.mockImplementation(async (_registry, command, { input }) => {
+    if (command.tag === BANNERET_RELAY_WS_METHODS.sandboxControl) {
+      if (input.kind === "set") control = input.control;
+      return { _tag: "Success", value: control };
+    }
     if (command.tag === PERSON_DEVICE_WS_METHOD) {
       const request = input as PersonDeviceRequest;
       if (request.action === "confirm") {
@@ -129,6 +138,34 @@ function machine(canConfirm: boolean) {
   });
   return state;
 }
+
+it("shows the current sandbox mode on an unconfirmed device and disables changing it", async () => {
+  machine(false);
+  canRead.value = true;
+  await using screen = await render(<SandboxControlSettings environmentId={environmentId} />);
+  const chooser = screen.getByRole("combobox", { name: "Default sandbox control mode" });
+  await expect.element(chooser).toHaveTextContent("Inside sandbox");
+  await expect.element(chooser).toBeDisabled();
+});
+
+forEachViewport("a confirmed device can change the default sandbox mode", async (at) => {
+  machine(true);
+  canRead.value = true;
+  await using screen = await render(<SandboxControlSettings environmentId={environmentId} />);
+  const chooser = screen.getByRole("combobox", { name: "Default sandbox control mode" });
+  await expect.element(chooser).toHaveTextContent("Inside sandbox");
+  await expect.element(chooser).toBeEnabled();
+  await chooser.click();
+  await screen.getByRole("option", { name: "From this machine" }).click();
+  await expect.element(chooser).toHaveTextContent("From this machine");
+  expect(respond).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: BANNERET_RELAY_WS_METHODS.sandboxControl }),
+    { environmentId, input: { kind: "set", control: "outside" } },
+  );
+  expectNoPageScroll();
+  await at.screenshot();
+});
 
 forEachViewport("a device that does not count yet offers Confirm and Revoke", async (at) => {
   machine(true);
