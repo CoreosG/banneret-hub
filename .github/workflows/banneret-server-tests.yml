@@ -132,6 +132,10 @@ jobs:
         working-directory: apps/server
         run: vp test run src/banneret/ src/provider/AgentContextBudget.test.ts
 
+      - name: Handoff refusal releases the source thread
+        working-directory: apps/server
+        run: vp test run src/peer/handoff/ThreadHandoff.test.ts -t "a receiver refusal releases the source thread"
+
       - name: Stock mobile compatibility
         run: bash scripts/banneret/mobile/check.sh
 
