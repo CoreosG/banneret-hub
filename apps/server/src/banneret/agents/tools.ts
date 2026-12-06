@@ -24,6 +24,7 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorTool, ThreadMoveTool } from "./threadTools.ts";
 import { OpenItemTool } from "./openItemTool.ts";
+import { ProjectOrchestratorTool } from "./projectOrchestratorTool.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -713,6 +714,7 @@ export const AgentToolkit = Toolkit.make(
   writes(ThreadMoveTool),
   writes(OrchestratorTool),
   writes(OpenItemTool),
+  writes(ProjectOrchestratorTool),
   BoardTool,
   NeedsTool,
   TaskTool,

@@ -23,6 +23,7 @@ import { usageGuardRpcs } from "./banneretUsageGuard.ts";
 import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
 import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
+import { projectOrchestratorRpcs } from "./banneretProjectOrchestrator.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 
 export const banneretRpcs = [
@@ -47,4 +48,5 @@ export const banneretRpcs = [
   ...banneretOpenItemRpcs,
   ...crossWorkspaceRpcs,
   OrchestratorWatchRpc,
+  ...projectOrchestratorRpcs,
 ] as const;

@@ -79,6 +79,7 @@ import { makeProgressWriter } from "../chat/ProgressWriter.ts";
 import { AgentToolkit } from "./tools.ts";
 import { moveHandler, orchestratorHandler, reason } from "./threadHandlers.ts";
 import { openItemHandler } from "./openItemHandler.ts";
+import { projectOrchestratorHandler } from "../ProjectOrchestratorLive.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 
 const DEFAULT_BOARD_LIMIT = 50;
@@ -200,6 +201,7 @@ const make = Effect.gen(function* () {
       Effect.Services<
         | ReturnType<typeof moveHandler>
         | ReturnType<typeof orchestratorHandler>
+        | ReturnType<typeof projectOrchestratorHandler>
         | ReturnType<typeof checkTask>
         | ReturnType<typeof takeTask>
         | ReturnType<typeof releaseTask>
@@ -509,6 +511,12 @@ const make = Effect.gen(function* () {
             Effect.provideService(SqlClient.SqlClient, pauseDatabase.value),
             Effect.provideContext(openItemContext),
           ),
+    banneret_project_orchestrator: McpToolAccess.actsAsCaller((input) =>
+      callerThreadId.pipe(
+        Effect.flatMap((caller) => projectOrchestratorHandler(caller, input)),
+        Effect.mapError(reason),
+        Effect.provideContext(threadContext),
+      ),
     ),
     banneret_pause: McpToolAccess.actsAsCaller(({ action = "pause" }) =>
       Effect.gen(function* () {

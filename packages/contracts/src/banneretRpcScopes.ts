@@ -15,6 +15,7 @@ import { BANNERET_RELAY_RPC_SCOPES } from "./banneretRelay.ts";
 
 import { setupSyncMethod } from "./banneretSetupSync.ts";
 import { ORCHESTRATOR_WATCH_RPC_SCOPES } from "./banneretOrchestratorWatch.ts";
+import { PROJECT_ORCHESTRATOR_RPC_SCOPES } from "./banneretProjectOrchestrator.ts";
 import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 
 export const banneretRpcScopes = {
@@ -32,6 +33,7 @@ export const banneretRpcScopes = {
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: AuthEnvironmentMaintainScope,
   ...BANNERET_RELAY_RPC_SCOPES,
   ...ORCHESTRATOR_WATCH_RPC_SCOPES,
+  ...PROJECT_ORCHESTRATOR_RPC_SCOPES,
   "server.banneretFeaturesWatch": AuthOrchestrationReadScope,
   "server.banneretFeaturesSet": AuthSettingsWriteScope,
   "server.banneretSettingsWatch": AuthOrchestrationReadScope,

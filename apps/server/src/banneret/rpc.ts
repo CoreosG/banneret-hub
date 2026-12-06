@@ -25,6 +25,7 @@ import { DirectoryProjects } from "./files/DirectoryProjects.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 import * as OrchestratorWatch from "./OrchestratorWatch.ts";
+import { projectOrchestratorRpcHandlers } from "./ProjectOrchestratorLive.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
 export const handlers = Effect.fnUntraced(function* (
@@ -50,6 +51,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
+    ...(yield* projectOrchestratorRpcHandlers(isPersonSession(session, serverAuth))),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),

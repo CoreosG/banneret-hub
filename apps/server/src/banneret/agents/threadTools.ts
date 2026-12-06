@@ -18,6 +18,8 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { OpenItemTool } from "./openItemTool.ts";
 
+import { ProjectOrchestratorTool } from "./projectOrchestratorTool.ts";
+
 const failure = OrchestratorMcpFailure;
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -81,6 +83,7 @@ const readActions: Record<string, readonly unknown[]> = {
   [ThreadMoveTool.name]: ["plan"],
   [OrchestratorTool.name]: ["get"],
   [OpenItemTool.name]: ["list", "get"],
+  [ProjectOrchestratorTool.name]: ["list"],
 };
 export const isReadAction = (name: string, args: unknown) =>
   typeof args === "object" &&
@@ -99,4 +102,5 @@ export const threadToolNames: ReadonlyArray<string> = [
   ThreadMoveTool.name,
   OrchestratorTool.name,
   OpenItemTool.name,
+  ProjectOrchestratorTool.name,
 ];

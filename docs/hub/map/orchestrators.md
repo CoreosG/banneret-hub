@@ -818,12 +818,21 @@ Besides "Moving a thread", what ships:
   A mention from another owner never starts a wake. A thread that loses its role loses its settings. Personal reads
   no check yet; company checks come from the relay feed
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R12 to R16.
+- Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
+  `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
+  2 agents over 2 days, or 2 chats with watched pull requests) and refuses a light project, one that has an
+  orchestrator, one the person said Never to, a second open offer, and a project declined with Not now until it
+  grows heavier. Only the person's session answers (Use an existing chat, Create one, Not now, Never; the project's
+  thread menu turns offers back on), and that click is the only designation; an agent's `set` of a project slot is
+  refused. The main's list gives each project orchestrator's status, running agents and last report, and suggests
+  Demote or Keep after 14 days with no agents and no report. Reports are open items tagged with the project; until
+  the open items store exists the last report is unknown
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
 - Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
   Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
   directly, the mode screen, and open items with
   accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
-  each workspace's projects to a fallback by usage percent, an offer of a project orchestrator for heavy projects, with
-  project reports as tagged open items and a distinct project orchestrator icon, and asks that name a person, routed
+  each workspace's projects to a fallback by usage percent, a distinct project orchestrator icon, and asks that name a person, routed
   by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 

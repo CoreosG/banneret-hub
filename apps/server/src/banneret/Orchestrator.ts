@@ -179,7 +179,7 @@ export const lifecycle = Layer.effectDiscard(
   }),
 );
 
-const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
+export const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   projectId: ProjectId,
   title: string,
   commandId: CommandId,
@@ -219,7 +219,7 @@ const launchThread = Effect.fn("BanneretOrchestrator.launchThread")(function* (
   return thread;
 });
 /** Removes a thread made a moment ago whose setup failed; a failure here is only logged. */
-const discardThread = Effect.fn("BanneretOrchestrator.discardThread")(function* (
+export const discardThread = Effect.fn("BanneretOrchestrator.discardThread")(function* (
   threadId: ThreadId,
 ) {
   yield* (yield* ThreadManagementService)
