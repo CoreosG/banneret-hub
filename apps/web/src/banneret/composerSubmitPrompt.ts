@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { EditorView } from "@tiptap/pm/view";
 import type { ComposerPromptEditorHandle } from "~/components/ComposerPromptEditorTiptap";
+import { useStableCallback } from "~/hooks/useStableCallback";
 
 type Snapshot = ReturnType<ComposerPromptEditorHandle["readSnapshot"]>;
 
@@ -43,12 +44,15 @@ function syncComposerPromptForSubmit(
   }
 }
 
-export function promptSync(
+export function usePromptSync(
   editor: Readonly<{ current: ComposerPromptEditorHandle | null }>,
   prompt: Parameters<typeof syncComposerPromptForSubmit>[1],
   onChange: Parameters<typeof syncComposerPromptForSubmit>[2],
 ) {
-  const sync = () => syncComposerPromptForSubmit(editor.current, prompt, onChange);
+  // Reads the refs only when a submit or command runs, never during render.
+  const sync = useStableCallback(() =>
+    syncComposerPromptForSubmit(editor.current, prompt, onChange),
+  );
   return {
     beforeSubmit(options?: { readonly afterDictation?: boolean }) {
       if (!options?.afterDictation) sync();

@@ -2400,7 +2400,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       options?: { readonly afterDictation?: boolean },
     ) => void
   >(() => {});
-  const syncPrompt = loadingSend.promptSync(composerEditorRef, promptRef, onPromptChange);
+  const syncPrompt = loadingSend.usePromptSync(composerEditorRef, promptRef, onPromptChange);
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
