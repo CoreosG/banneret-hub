@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
-import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
+import { agentAccess, agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
 import { forwardCandidate, newNoteKey, recoverForwards, roleKey } from "../memory/funnel.ts";
 import { chatMemory } from "../memory/chatMemory.ts";
@@ -1857,7 +1857,12 @@ export const rpcHandlers = {
   }: {
     threadId: ThreadId;
   }) {
-    const access = yield* reviewAccess(threadId);
+    // A chat that no longer has memory on (This chat unticked, guest-shared, archived, deleted) shows
+    // nothing, even if a summary is still on disk from before.
+    const access = yield* reviewAccess(threadId).pipe(Effect.orElseSucceed(() => undefined));
+    if (!access) return null;
+    const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    if (!(yield* agentMemoryBoxes(threadId, environment)).boxes.includes("chat")) return null;
     const place = yield* placeOf(access, threadId);
     const row = chatMemory(yield* chatMemoryDir).read(threadId);
     return row?.text ? { place, text: row.text } : null;
