@@ -63,7 +63,8 @@ takes the same arguments, and `t3 thread cross-workspace list` shows every grant
 grants access.
 
 **Settings → Environments → Cross-workspace access** lists the linked threads that hold a grant here, with the link
-they call through, and **Revoke**. The list names a thread once it has called this machine.
+they call through, and **Revoke**. On mobile the same list is on the environment's settings screen. The list names a
+thread once it has called this machine.
 
 A thread on a linked environment reaches only the threads its own link started here, whatever the link's access.
 To let it read, message, wait on, interrupt or change another thread here by ID, grant it; without a grant the

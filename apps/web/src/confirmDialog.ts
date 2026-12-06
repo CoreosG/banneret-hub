@@ -62,12 +62,6 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
   };
 }
 
-function cancelConfirmation(pending: PendingConfirmation): void {
-  if (activeConfirmation === pending) return respondToConfirmDialog(false);
-  queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
-  pending.resolve(false);
-}
-
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
@@ -84,7 +78,10 @@ export function requestConfirmDialog(
       initialFocus: options?.initialFocus,
       resolve,
     } satisfies PendingConfirmation;
-    trackConfirmationAbort(signal, pending, () => cancelConfirmation(pending));
+    trackConfirmationAbort(signal, pending, () => {
+      queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
+      return activeConfirmation === pending ? respondToConfirmDialog(false) : resolve(false);
+    });
     if (activeConfirmation || state.status === "closing") {
       queuedConfirmations.push(pending);
       return;
