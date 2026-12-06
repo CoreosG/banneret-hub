@@ -655,3 +655,220 @@ it("shows no agent on a question that names a person until the agent answers", a
   await using card = await render(<AskCard ask={routed} />);
   await expect.element(card.getByText("h_from asks person-b’s agent")).toBeVisible();
 });
+
+it("opens a picker of the owner's agents that says where each is and that picking adds no one", async () => {
+  await using view = await render(
+    <AskRoute
+      busy={false}
+      onChoose={vi.fn()}
+      onAdd={vi.fn()}
+      route={{
+        channel: { name: "backend", admitsAgents: true },
+        current: { handle: "h_main", label: "person-a/main", why: "main", needsAdding: true },
+        changeable: true,
+        candidates: [
+          {
+            handle: "h_main",
+            label: "person-a/main",
+            title: "Main",
+            role: "main",
+            needsAdding: true,
+          },
+          {
+            handle: "h_chat",
+            label: "person-a/api",
+            title: "api work",
+            role: "chat",
+            needsAdding: false,
+          },
+          {
+            handle: "h_old",
+            label: "person-a/old",
+            title: "old",
+            role: "chat",
+            needsAdding: false,
+            unavailable: "paused",
+          },
+        ],
+      }}
+    />,
+  );
+  await view.getByRole("button", { name: "Change" }).click();
+  await expect.element(view.getByText("Who answers this ask · your agents only")).toBeVisible();
+  await expect.element(view.getByText(/Picking it does not add it/)).toBeVisible();
+  await expect.element(view.getByText("Paused. A paused agent can't answer.")).toBeVisible();
+  await expect
+    .element(view.getByText(/Looked up from records, never matched on content\./))
+    .toBeVisible();
+  // The current agent is marked, and a paused one cannot be picked.
+  await expect.element(view.getByText("Current")).toBeVisible();
+  await expect.element(view.getByRole("button", { name: /person-a\/old/ })).toBeDisabled();
+});
+
+it("shows a rule's choice as fixed, and no agent found as a call to choose one", async () => {
+  {
+    await using fixed = await render(
+      <AskRoute
+        busy={false}
+        onChoose={vi.fn()}
+        onAdd={vi.fn()}
+        route={{
+          current: { handle: "h_p", label: "person-a/api", why: "project", needsAdding: false },
+          changeable: false,
+          candidates: [],
+        }}
+      />,
+    );
+    await expect.element(fixed.getByText(/It can't be changed now/)).toBeVisible();
+    expect(fixed.getByRole("button", { name: "Change" }).elements()).toHaveLength(0);
+  }
+  await using none = await render(
+    <AskRoute
+      busy={false}
+      onChoose={vi.fn()}
+      onAdd={vi.fn()}
+      route={{ current: null, changeable: true, candidates: [] }}
+    />,
+  );
+  await expect.element(none.getByText("No agent found yet")).toBeVisible();
+  await expect.element(none.getByRole("button", { name: "Choose an agent…" })).toBeVisible();
+  await expect.element(none.getByText(/Choose an agent before you approve/)).toBeVisible();
+});
+
+it("shows the asker the person while the ask waits, and only the answering handle once it is answered", async () => {
+  const asker = { id: "p_a", login: "person-a" };
+  const owner = { id: "p_b", login: "person-b" };
+  const base: ChatAsk = {
+    id: "a_routed",
+    to: { kind: "routed", owner },
+    choices: [],
+    state: "waiting_owner",
+    kind: "question",
+    question: "Which file holds the retry code?",
+    depth: 1,
+    receipts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-02T00:00:00Z",
+    onBehalfOf: asker,
+    from: { handle: "h_from", owner: asker },
+  };
+  {
+    await using waiting = await render(<AskCard ask={base} />);
+    await expect.element(waiting.getByText("person-b", { exact: true })).toBeVisible();
+    await expect
+      .element(
+        waiting.getByText(/person-b decides whether to answer and which of their agents does\./),
+      )
+      .toBeVisible();
+  }
+  await using answered = await render(
+    <AskCard
+      ask={{
+        ...base,
+        state: "answered",
+        to: { kind: "routed", owner, handle: "h_ans" },
+        answer: { by: "h_ans", text: "upload.ts" },
+      }}
+      names={new Map([["h_ans", "agent-2@person-b"]])}
+    />,
+  );
+  await expect.element(answered.getByText("agent-2@person-b")).toBeVisible();
+  expect(answered.container.textContent).not.toMatch(/decides whether to answer/);
+});
+
+forEachViewport("The owner's ask route and agent picker", async (at) => {
+  using _storage = keepBrowserStorage();
+  await using view = await render(
+    <div style={{ width: "min(46rem, 100vw)", padding: "1rem" }}>
+      <AskRoute
+        busy={false}
+        onChoose={vi.fn()}
+        onAdd={vi.fn()}
+        route={{
+          channel: { name: "backend", admitsAgents: true },
+          current: { handle: "h_main", label: "person-a/main", why: "main", needsAdding: true },
+          changeable: true,
+          candidates: [
+            {
+              handle: "h_main",
+              label: "person-a/main",
+              title: "Main",
+              role: "main",
+              needsAdding: true,
+            },
+            {
+              handle: "h_p",
+              label: "person-a/api-service",
+              title: "api",
+              role: "project",
+              needsAdding: false,
+            },
+            {
+              handle: "h_chat",
+              label: "person-a/api",
+              title: "Webhook retry work",
+              role: "chat",
+              needsAdding: false,
+            },
+            {
+              handle: "h_old",
+              label: "person-a/old",
+              title: "old",
+              role: "chat",
+              needsAdding: false,
+              unavailable: "paused",
+            },
+          ],
+        }}
+      />
+    </div>,
+  );
+  await view.getByRole("button", { name: "Change" }).click();
+  const picker = view.getByRole("group", { name: "Who answers this ask" }).element();
+  expectUnclipped(picker, "the agent picker");
+  expectUnclipped(
+    view.getByRole("button", { name: /Add to #backend/ }).element(),
+    "Add to #backend",
+  );
+  for (const row of picker.querySelectorAll("button")) expectUnclipped(row, "a picker row", "x");
+  await at.screenshot();
+});
+
+it("never adds an agent to the channel by picking one: adding is its own button", async () => {
+  const chosen = vi.fn();
+  const added = vi.fn();
+  await using view = await render(
+    <AskRoute
+      busy={false}
+      onChoose={chosen}
+      onAdd={added}
+      route={{
+        channel: { name: "backend", admitsAgents: true },
+        current: { handle: "h_main", label: "person-a/main", why: "main", needsAdding: true },
+        changeable: true,
+        candidates: [
+          {
+            handle: "h_main",
+            label: "person-a/main",
+            title: "Main",
+            role: "main",
+            needsAdding: true,
+          },
+          {
+            handle: "h_out",
+            label: "person-a/out",
+            title: "outside",
+            role: "chat",
+            needsAdding: true,
+          },
+        ],
+      }}
+    />,
+  );
+  await view.getByRole("button", { name: "Change" }).click();
+  await view.getByRole("button", { name: /person-a\/out/ }).click();
+  expect(chosen).toHaveBeenCalledWith("h_out");
+  expect(added).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Add to #backend" }).click();
+  expect(added).toHaveBeenCalledTimes(1);
+});

@@ -68,6 +68,7 @@ const ago = (ms: number) => new Date(minuteStart() - ms).toISOString();
 
 const project = {
   id: ProjectId.make("example-app"),
+  title: "example-app",
   workspaceRoot: "/workspace/example-app",
   environmentId: LOCAL,
   repositoryIdentity: {
@@ -273,6 +274,8 @@ function setup(options: { issues?: boolean; localRepo?: boolean; server?: Linked
     release: vi.spyOn(leaseRpc, "release"),
     finish: vi.spyOn(leaseRpc, "finish"),
     withdraw: vi.spyOn(leaseRpc, "withdraw"),
+    // Nothing was chosen before: the dialog opens on Send to my orchestrator.
+    takeChoice: vi.spyOn(leaseRpc, "takeChoice").mockResolvedValue({ ok: true, value: null }),
   };
   const emit = (event: BanneretFeedState) =>
     act(() => {
@@ -369,12 +372,13 @@ describe("Take", () => {
     );
     await expect.element(screen.getByText("Unit tests pass")).toBeVisible();
     await userEvent.click(button("Accept"));
-    await page.getByLabelText("Where it continues").selectOptions("new");
-    await userEvent.click(button("Accept and take on desk"));
+    // The note shows above the three choices.
+    await expect.element(page.getByRole("region", { name: "Hand-off note" })).toBeVisible();
+    await userEvent.click(button("Accept and send"));
     expect(calls).toHaveBeenCalledWith(RELAY, {
       kind: "acceptHandoff",
       id: "h1",
-      choice: { kind: "send_to_orchestrator", newThread: true },
+      choice: { kind: "send_to_orchestrator" },
     });
     expect(rpc.take).not.toHaveBeenCalled();
   });
@@ -424,7 +428,7 @@ describe("Take", () => {
 
     await userEvent.click(button("Take on desk"));
     await userEvent.click(
-      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
+      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
     );
     expect(rpc.check).toHaveBeenCalledWith(RELAY, expect.objectContaining({ key: "2" }));
     // The claim names the machine it was taken on.
@@ -469,7 +473,7 @@ describe("Take", () => {
     await emit(feed([card()]));
     await userEvent.click(button("Take on desk"));
     await userEvent.click(
-      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
+      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
     );
     await expect.element(page.getByText("member-b took it first.")).toBeVisible();
     expect(document.querySelector('[data-testid="lease-buttons"] button')).toBeNull();
@@ -500,7 +504,7 @@ describe("Take", () => {
     await emit(feed([card()]));
     await userEvent.click(button("Take on desk"));
     await userEvent.click(
-      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
+      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
     );
 
     await expect
@@ -541,7 +545,7 @@ describe("Take", () => {
     await emit(feed([card()]));
     await userEvent.click(button("Take on desk"));
     await userEvent.click(
-      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
+      page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
     );
     await expect
       .element(page.getByRole("alert"))
@@ -562,7 +566,7 @@ describe("Take", () => {
       await emit(feed([card()]));
       await userEvent.click(button("Take on desk"));
       await userEvent.click(
-        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on desk" }),
+        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
       );
       await expect.element(page.getByRole("alert")).toBeVisible();
     }
@@ -591,6 +595,113 @@ describe("Take", () => {
       .element(page.getByTestId("task-link-out"))
       .toHaveTextContent("No local project for example-appOpen on GitHub");
     expect(away.rpc.check).not.toHaveBeenCalled();
+  });
+});
+
+describe("Take choices", () => {
+  const openDialog = async () => {
+    const { emit, rpc } = setup();
+    rpc.check.mockResolvedValue(ok(leaseStatus()));
+    return { emit, rpc };
+  };
+
+  it("opens on the choice used last and says so", async () => {
+    const { emit, rpc } = await openDialog();
+    rpc.takeChoice.mockResolvedValue(ok({ kind: "claim_only" }));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    const claim = page.getByRole("radio", { name: /Just claim it/ });
+    await expect.element(claim).toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByText("Last used")).toBeVisible();
+    await expect
+      .element(page.getByRole("radio", { name: /Send to my orchestrator/ }))
+      .toHaveAttribute("aria-checked", "false");
+    await userEvent.click(button("Claim"));
+    expect(rpc.take).toHaveBeenCalledWith(RELAY, expect.anything(), "desk", {
+      taskId: "t_2",
+      choice: { kind: "claim_only" },
+    });
+  });
+
+  it("starts working in a project of the machine, and names where", async () => {
+    const { emit, rpc } = await openDialog();
+    rpc.take.mockResolvedValue(
+      ok({
+        outcome: "taken" as const,
+        status: heldByMe,
+        destination: {
+          kind: "started" as const,
+          threadId: ThreadId.make("chat-1"),
+          title: "Chat",
+          projectId: project.id,
+          projectTitle: "example-app",
+        },
+      }),
+    );
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    await userEvent.click(page.getByRole("radio", { name: /Start working here/ }));
+    // Needs a place first.
+    await expect.element(button("Start")).toBeDisabled();
+    await page.getByLabelText("Where").selectOptions(project.id);
+    await expect.element(page.getByText("A new chat in example-app")).toBeVisible();
+    await expect.element(page.getByText("The first turn starts now")).toBeVisible();
+    await userEvent.click(button("Start"));
+    expect(rpc.take).toHaveBeenCalledWith(RELAY, expect.anything(), "desk", {
+      taskId: "t_2",
+      choice: {
+        kind: "start_here",
+        place: { kind: "project", projectId: project.id },
+        machine: LOCAL,
+      },
+    });
+    await expect.element(page.getByText(/^Started in example-app/)).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Open the chat" })).toBeVisible();
+  });
+
+  it("makes a new folder from a valid name only", async () => {
+    const { emit, rpc } = await openDialog();
+    rpc.take.mockResolvedValue(result("taken", heldByMe));
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    await userEvent.click(page.getByRole("radio", { name: /Start working here/ }));
+    await page.getByLabelText("Where").selectOptions("__new__");
+    await expect.element(button("Start")).toBeDisabled();
+    await userEvent.fill(page.getByLabelText("Folder name"), "a/b");
+    await expect.element(button("Start")).toBeDisabled();
+    await userEvent.fill(page.getByLabelText("Folder name"), "web notes");
+    await userEvent.click(button("Start"));
+    expect(rpc.take).toHaveBeenCalledWith(RELAY, expect.anything(), "desk", {
+      taskId: "t_2",
+      choice: {
+        kind: "start_here",
+        place: { kind: "new_folder", name: "web notes" },
+        machine: LOCAL,
+      },
+    });
+  });
+
+  it("says what each choice left behind, including why nothing was sent", async () => {
+    const { emit, rpc } = await openDialog();
+    rpc.take.mockResolvedValueOnce(
+      ok({
+        outcome: "taken" as const,
+        status: heldByMe,
+        handoffFailure: "no_orchestrator" as const,
+      }),
+    );
+    await using _task = await openTask(card());
+    await emit(feed([card()]));
+    await userEvent.click(button("Take on desk"));
+    await userEvent.click(button("Send"));
+    await expect
+      .element(
+        page.getByText(/You have no orchestrator in this workspace yet\. Nothing was sent\./),
+      )
+      .toBeVisible();
   });
 });
 
@@ -1024,8 +1135,8 @@ describe("Machines", () => {
     await emit(feed([card()]));
     await userEvent.click(button("Take…"));
     await userEvent.click(page.getByRole("radio", { name: "dev-server" }));
-    await userEvent.click(page.getByRole("checkbox", { name: "Just claim it" }));
-    await userEvent.click(button("Take on dev-server"));
+    await userEvent.click(page.getByRole("radio", { name: /Just claim it/ }));
+    await userEvent.click(button("Claim"));
     expect(rpc.take).toHaveBeenCalledWith(
       ON_SERVER,
       expect.objectContaining({ key: "2" }),
@@ -1103,7 +1214,7 @@ describe("Machines", () => {
     await expect.element(page.getByRole("radio", { name: "desk" })).toBeChecked();
     expect(rpc.take).not.toHaveBeenCalled();
     await userEvent.click(page.getByRole("radio", { name: "dev-server" }));
-    await userEvent.click(button("Take on dev-server"));
+    await userEvent.click(button("Send"));
     expect(rpc.take).toHaveBeenCalledWith(
       ON_SERVER,
       expect.objectContaining({ scope: "example-org/example-app" }),
@@ -1112,9 +1223,9 @@ describe("Machines", () => {
     );
     await expect
       .element(page.getByTestId("lease-notice"))
-      .toHaveTextContent("Taken. Sent to Project planning. Open");
+      .toHaveTextContent("Taken. Sent to Project planning. Open the chat");
     await expect
-      .element(page.getByRole("link", { name: "Open", exact: true }))
+      .element(page.getByRole("link", { name: "Open the chat", exact: true }))
       .toHaveAttribute("href", "/dev-server-env/routing");
     // This task remembers the selected machine.
     expect(Object.values(useLeaseMachineStore.getState().choices)).toContain(SERVER);
@@ -1229,8 +1340,8 @@ describe("A company's own tracker", () => {
       .toHaveTextContent("Nobody holds it, says Example Jira");
     await userEvent.click(button("Take on desk"));
     const dialog = page.getByTestId("lease-confirm-dialog");
-    await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
-    await dialog.getByRole("button", { name: "Take on desk" }).click();
+    await dialog.getByRole("radio", { name: /Just claim it/ }).click();
+    await dialog.getByRole("button", { name: "Claim" }).click();
     expect(rpc.take).toHaveBeenCalledWith(
       RELAY,
       expect.objectContaining({ taskId: "t_2" }),
@@ -1284,7 +1395,7 @@ describe("A company's own tracker", () => {
     await userEvent.click(button("Take…"));
     const dialog = page.getByTestId("lease-confirm-dialog");
     await dialog.getByRole("radio", { name: "dev-server" }).click();
-    await dialog.getByRole("button", { name: "Take on dev-server" }).click();
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
     expect(rpc.check).toHaveBeenCalledWith(
       { ...RELAY, environmentId: SERVER },
       expect.objectContaining({ taskId: "t_2" }),
@@ -1309,7 +1420,7 @@ describe("A company's own tracker", () => {
     await userEvent.click(button("Take on desk"));
     await page
       .getByTestId("lease-confirm-dialog")
-      .getByRole("button", { name: "Take on desk" })
+      .getByRole("button", { name: "Send", exact: true })
       .click();
     await expect
       .element(page.getByRole("alert"))

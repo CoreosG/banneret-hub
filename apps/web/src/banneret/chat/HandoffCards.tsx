@@ -123,6 +123,7 @@ function Accept({ target, task, h }: { target: RelayTarget; task: TaskIdentity; 
             machines: route.machines,
             chosen: route.chosen,
             handoffId: h.id,
+            handoff: { note: h.note, branch: h.branch },
           });
       }}
     >

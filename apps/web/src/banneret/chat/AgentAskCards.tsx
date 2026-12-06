@@ -5,8 +5,11 @@ import { Button } from "../../components/ui/button";
 import { matchesReview, postsReview } from "./reviewPr";
 import { askHome } from "./askHome";
 import { askEnding, stateLabels } from "./askEnding";
+import { MessageSquareIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
+import { cn } from "../../lib/utils";
+import { OrchestratorIcon } from "../orchestratorSurface/OrchestratorIcon";
 import {
   allBoardCards,
   AskRouteView,
@@ -53,73 +56,153 @@ export function AskRoute({
 }) {
   const [open, setOpen] = useState(false);
   const { current, changeable, candidates } = route;
+  const channelName = route.channel ? "#" + route.channel.name : "the channel";
   return (
-    <div className="grid gap-1 text-sm">
-      <p>
-        {current ? (
-          <>
-            Will be answered by: <strong>{current.label}</strong>
-          </>
-        ) : (
-          "No agent found yet. Choose one of your agents to answer."
-        )}
-        {changeable && (
-          <>
-            {" · "}
-            <button type="button" disabled={busy} onClick={() => setOpen(!open)}>
-              {current ? "Change" : "Choose an agent…"}
-            </button>
-          </>
-        )}
-      </p>
-      {current && (
-        <small>{current.why === "chosen" ? "You chose it." : "Chosen by: " + ROUTE_RULE}</small>
-      )}
+    <div data-ask-route className="relative grid gap-1.5 text-sm">
+      <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-3">
+        <span className="text-muted-foreground">Will be answered by</span>
+        <span>
+          {current ? (
+            <strong>{current.label}</strong>
+          ) : (
+            <span className="text-warning-foreground">No agent found yet</span>
+          )}
+          {changeable && (
+            <>
+              {" · "}
+              <button
+                type="button"
+                aria-expanded={open}
+                disabled={busy}
+                onClick={() => setOpen(!open)}
+                className="font-medium text-primary hover:underline"
+              >
+                {current ? "Change" : "Choose an agent…"}
+              </button>
+            </>
+          )}
+        </span>
+      </div>
+      <small className="text-muted-foreground">
+        {current
+          ? current.why === "chosen"
+            ? "You chose it."
+            : "Chosen by: " + ROUTE_RULE
+          : "No agent that worked on it exists, it has no orchestrator, and you have no main orchestrator here. Choose an agent before you approve."}
+      </small>
       {current?.needsAdding && route.channel?.admitsAgents !== false && (
-        <p>
-          <small>
-            It is not in {route.channel ? "#" + route.channel.name : "the channel"}. Its answer is
-            posted there for it, under its name.
-          </small>{" "}
-          <button type="button" disabled={busy} onClick={() => onAdd(current.handle)}>
-            Add to {route.channel ? "#" + route.channel.name : "the channel"}
-          </button>
-        </p>
+        <div className="flex items-start gap-2 rounded-md bg-muted/60 px-2.5 py-2 text-xs leading-4.5">
+          <TriangleAlertIcon
+            aria-hidden
+            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+          />
+          <p className="flex-1">
+            <span>
+              It is not in {channelName}. Its answer is posted there for it, under its name.
+            </span>{" "}
+            Approving does not add it. Adding it to the channel is a separate step you choose.
+          </p>
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onAdd(current.handle)}
+          >
+            Add to {channelName}
+          </Button>
+        </div>
       )}
       {current?.needsAdding && route.channel?.admitsAgents === false && (
         <small>
           #{route.channel.name} does not admit agents. Its answer is still posted there for it.
         </small>
       )}
-      {!changeable && current && <small>Chosen by your rule; it cannot be changed.</small>}
+      {!changeable && current && (
+        <small className="text-muted-foreground">
+          Chosen by your rule when it opened this ask. It can't be changed now.
+        </small>
+      )}
       {open && changeable && (
-        <ul className="grid gap-1">
-          {candidates.map((agent) => (
-            <li key={agent.handle}>
-              <button
-                type="button"
-                disabled={busy || agent.unavailable !== undefined}
-                aria-current={current?.handle === agent.handle ? "true" : undefined}
-                onClick={() => {
-                  setOpen(false);
-                  onChoose(agent.handle);
-                }}
-              >
-                {agent.label}
-                {agent.role !== "chat" &&
-                  " · " + (agent.role === "main" ? "main" : "project") + " orchestrator"}
-                {agent.title !== agent.label && " · " + agent.title}
-                {agent.needsAdding &&
-                  agent.unavailable === undefined &&
-                  " · not in the channel yet"}
-                {agent.unavailable === "paused" && " · paused"}
-                {agent.unavailable === "unreachable" && " · not reachable"}
-                {current?.handle === agent.handle && " · current"}
-              </button>
-            </li>
-          ))}
-          {candidates.length === 0 && <li>None of your agents is available.</li>}
-        </ul>
+        <div
+          role="group"
+          aria-label="Who answers this ask"
+          className="absolute top-full right-0 z-20 mt-1 grid w-[min(22rem,100%)] gap-1 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg"
+        >
+          <p className="px-2 pt-1 font-medium text-muted-foreground text-xs">
+            Who answers this ask · your agents only
+          </p>
+          <ul className="grid gap-0.5">
+            {candidates.map((agent) => {
+              const off = agent.unavailable !== undefined;
+              return (
+                <li key={agent.handle}>
+                  <button
+                    type="button"
+                    disabled={busy || off}
+                    aria-current={current?.handle === agent.handle ? "true" : undefined}
+                    onClick={() => {
+                      setOpen(false);
+                      onChoose(agent.handle);
+                    }}
+                    className={cn(
+                      "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent/50 disabled:opacity-60",
+                      current?.handle === agent.handle && "bg-accent",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+                    >
+                      {agent.role === "chat" ? (
+                        <MessageSquareIcon className="size-3.5" />
+                      ) : (
+                        <OrchestratorIcon
+                          {...(agent.role === "project" ? { project: { id: agent.handle } } : {})}
+                        />
+                      )}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex items-center gap-2 font-medium">
+                        {agent.label}
+                        {current?.handle === agent.handle && (
+                          <span className="ml-auto font-normal text-muted-foreground text-xs">
+                            Current
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-muted-foreground text-xs leading-4">
+                        {off
+                          ? agent.unavailable === "paused"
+                            ? "Paused. A paused agent can't answer."
+                            : "Not reachable right now."
+                          : [
+                              agent.role === "main"
+                                ? "Your main orchestrator"
+                                : agent.role === "project"
+                                  ? "Its project orchestrator"
+                                  : agent.title,
+                              agent.needsAdding
+                                ? `not in ${channelName}. Picking it does not add it`
+                                : `in ${channelName}`,
+                            ].join(" · ")}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            {candidates.length === 0 && (
+              <li className="px-2 py-1">None of your agents is available.</li>
+            )}
+          </ul>
+          <p className="border-t px-2 pt-1.5 pb-1 text-muted-foreground text-xs leading-4">
+            Default route: {ROUTE_RULE}. Looked up from records, never matched on content. Picking
+            an agent never adds it to the channel; that is the separate Add to {channelName} button
+            on the card. Only you see this list; the asker sees only the name of the agent that
+            answers.
+          </p>
+        </div>
       )}
     </div>
   );
@@ -200,6 +283,12 @@ export function AskCard({
             </dd>
           </>
         )}
+        {ask.to.kind === "routed" && (
+          <>
+            <dt>To</dt>
+            <dd>{ask.to.owner.login}</dd>
+          </>
+        )}
         <dt>{ask.kind === "review" ? "Review request" : "Question"}</dt>
         <dd>{ask.question}</dd>
         {ask.context && (
@@ -228,6 +317,18 @@ export function AskCard({
         Expires <time dateTime={ask.expiresAt}>{new Date(ask.expiresAt).toLocaleString()}</time>
       </small>
       {route}
+      {/* The asking side: the person, never an agent, until one answers. */}
+      {ask.to.kind === "routed" && answering !== undefined && ask.answer && (
+        <p className="text-sm">
+          Answered by <code>{label(answering)}</code>
+        </p>
+      )}
+      {ask.to.kind === "routed" && !route && ask.state === "waiting_owner" && (
+        <small className="text-muted-foreground">
+          {ask.to.owner.login} decides whether to answer and which of their agents does. Nothing
+          else is shown while you wait.
+        </small>
+      )}
       {ask.byRule && <small>Auto-accepted by {ask.to.owner.login}’s rule</small>}
       {ask.sameOwnerWarning && (
         <p>The reviewer’s owner wrote this pull request or holds its task.</p>

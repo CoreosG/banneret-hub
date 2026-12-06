@@ -837,6 +837,7 @@ describe("Enterprise board", () => {
       return {
         check: vi.spyOn(leaseRpc, "check"),
         take: vi.spyOn(leaseRpc, "take"),
+        takeChoice: vi.spyOn(leaseRpc, "takeChoice").mockResolvedValue({ ok: true, value: null }),
       };
     }
 
@@ -890,7 +891,7 @@ describe("Enterprise board", () => {
         dialog.getByRole("button", { name: "Continue on Machine A", exact: true }),
       );
       await userEvent.click(
-        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on Machine A" }),
+        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
       );
       expect(rpc.take).toHaveBeenCalledWith(
         RELAY,
@@ -916,7 +917,7 @@ describe("Enterprise board", () => {
       await userEvent.click(page.getByRole("button", { name: "Actions for Rate limits" }));
       await userEvent.click(page.getByRole("menuitem", { name: "Take on Machine A" }));
       await userEvent.click(
-        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Take on Machine A" }),
+        page.getByTestId("lease-confirm-dialog").getByRole("button", { name: "Send", exact: true }),
       );
       await vi.waitFor(() =>
         expect(cardOf("1").querySelector("[data-local-lease]")?.textContent).toBe(
@@ -1092,6 +1093,7 @@ function sourceChecks(stack: DisposableStack) {
   openLeaseConfirm(null);
   openReleaseDialog(null);
   stack.use(vi.spyOn(leaseRpc, "check")).mockResolvedValue({ ok: true, value: sourceStatus });
+  stack.use(vi.spyOn(leaseRpc, "takeChoice")).mockResolvedValue({ ok: true, value: null });
   vi.mocked(useServerConfigs).mockReturnValue(
     new Map([
       [LOCAL, { environment: { capabilities: { issues: false } } }],
@@ -1126,8 +1128,8 @@ describe("Plugin-owned task on the Board", () => {
       .not.toBeInTheDocument();
     await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
     const dialog = page.getByTestId("lease-confirm-dialog");
-    if (justClaim) await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
-    await dialog.getByRole("button", { name: "Take on Machine A" }).click();
+    if (justClaim) await dialog.getByRole("radio", { name: /Just claim it/ }).click();
+    await dialog.getByRole("button", { name: justClaim ? "Claim" : "Send" }).click();
     expect(take).toHaveBeenCalledWith(
       RELAY,
       expect.objectContaining({ taskId: "1" }),
@@ -1431,11 +1433,34 @@ forEachViewport("Take a plugin-owned task from a board card", async (at) => {
   await sourceActions().click();
   await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
   const dialog = page.getByTestId("lease-confirm-dialog");
-  expectClickable(dialog.getByRole("button", { name: "Take on Machine A" }).element(), "Take");
+  expectClickable(dialog.getByRole("button", { name: "Send", exact: true }).element(), "Send");
+  expectUnclipped(dialog.getByRole("radio", { name: /Just claim it/ }).element(), "Just claim it");
   expectUnclipped(
-    dialog.getByRole("checkbox", { name: "Just claim it" }).element(),
-    "Just claim it",
+    dialog.getByRole("radio", { name: /Start working here/ }).element(),
+    "Start working here",
   );
+  await at.screenshot();
+});
+
+forEachViewport("Start working here in the Take dialog", async (at) => {
+  using stack = new DisposableStack();
+  const { emit, screen } = await openBoard(stack, "/board", null);
+  await using _screen = screen;
+  sourceChecks(stack);
+  await emit(sourceBoard());
+  await sourceActions().click();
+  await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
+  const dialog = page.getByTestId("lease-confirm-dialog");
+  await dialog.getByRole("radio", { name: /Start working here/ }).click();
+  await dialog.getByLabelText("Where").selectOptions("__new__");
+  await expect.element(dialog.getByLabelText("Folder name")).toBeVisible();
+  expectUnclipped(dialog.getByLabelText("Where").element(), "Where");
+  expectUnclipped(dialog.getByLabelText("Folder name").element(), "Folder name", "x");
+  // The dialog scrolls down, so what is below the fold is only held to its width.
+  expectUnclipped(dialog.getByText("What opens").element(), "What opens", "x");
+  await userEvent.fill(dialog.getByLabelText("Folder name"), "web notes");
+  expectClickable(dialog.getByRole("button", { name: "Start" }).element(), "Start");
+  expectClickable(dialog.getByRole("button", { name: "Cancel" }).element(), "Cancel");
   await at.screenshot();
 });
 
@@ -1540,8 +1565,8 @@ describe("Tracker project board", () => {
     await sourceActions().click();
     await page.getByRole("menuitem", { name: "Take on Machine A" }).click();
     const dialog = page.getByTestId("lease-confirm-dialog");
-    await dialog.getByRole("checkbox", { name: "Just claim it" }).click();
-    await dialog.getByRole("button", { name: "Take on Machine A" }).click();
+    await dialog.getByRole("radio", { name: /Just claim it/ }).click();
+    await dialog.getByRole("button", { name: "Claim" }).click();
     expect(take).toHaveBeenCalledWith(
       RELAY,
       expect.objectContaining({ tracker: "external", taskId: "1" }),

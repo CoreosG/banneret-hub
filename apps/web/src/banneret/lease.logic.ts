@@ -14,6 +14,7 @@ import {
   type TaskLeaseStatus,
 } from "@t3tools/contracts";
 
+import { takeLine } from "./takeChoice.logic";
 import { humanizeWord } from "./ui/status";
 
 /** The relay's `release.reasons`, as the feed carries it; absent means the shipped list. */
@@ -155,7 +156,8 @@ export function outcomeMessage(result: TaskLeaseResult): string | null {
   if (result.detail !== undefined) return result.detail;
   switch (result.outcome) {
     case "taken":
-      return "Taken by you.";
+      // What the take did with the task, when the person chose: sent, started, claimed, or why nothing was.
+      return takeLine(result)?.text ?? "Taken by you.";
     case "takeover_pending":
       return "Takeover notice posted.";
     case "released":
@@ -177,7 +179,7 @@ export const outcomeTone = (result: TaskLeaseResult): "ok" | "warn" | "error" =>
   result.outcome === "takeover_pending" ||
   result.outcome === "released" ||
   result.outcome === "withdrawn"
-    ? result.detail === undefined
+    ? result.detail === undefined && takeLine(result)?.tone !== "warn"
       ? "ok"
       : "warn"
     : result.outcome === "lost"

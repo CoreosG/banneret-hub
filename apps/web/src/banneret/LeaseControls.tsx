@@ -10,7 +10,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { OfferButton } from "./chat/HandoffCards";
 import { Ending } from "./chat/AgentAskCards";
 import { handoffProblem } from "./chat/askEnding";
-import { chatRpc } from "./chat/client";
+import { chatRpc, useChatRead } from "./chat/client";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -61,6 +61,8 @@ import {
   type LeaseOperation,
 } from "./leaseStore";
 import { sandboxHandoff } from "./orchestratorStore";
+import { TakeChoiceFields } from "./TakeChoiceFields";
+import { draftFrom, TAKE_WORDS, toChoice, type TakeDraft } from "./takeChoice.logic";
 import { toneProps } from "./ui/tokens";
 
 const RUNNING_WORDS: Readonly<Record<LeaseOperation, string>> = {
@@ -460,12 +462,18 @@ function LeaseConfirmDialog() {
   const navigate = useNavigate();
   const entry = useLeaseEntry(target.relay, target.taskId);
   const [machine, setMachine] = useState<LeaseMachine>(target.chosen);
-  const [newThread, setNewThread] = useState(false);
   const workspaceId =
     useEnrolmentView(machine.environmentId, target.relay.relayOrigin)?.workspaceId ?? null;
   const orchestrators = useFeature(machine.environmentId, workspaceId, "orchestrators");
 
-  const [justClaim, setJustClaim] = useState(false);
+  // The choice the dialog opens on is the last one used in this workspace on this device, which the server keeps.
+  const last = useChatRead(async () => {
+    const answer = await leaseRpc.takeChoice(target.relay);
+    return answer.ok ? answer.value : null;
+  }, relayKey(target.relay));
+  const [picked, setPicked] = useState<TakeDraft | null>(null);
+  const choice = picked ?? draftFrom(last.value ?? null, orchestrators);
+  const justClaim = choice.kind === "claim_only";
   const feed = useEnvironmentFeed(target.relay);
   const sandboxRequired = !!feed.pool && ["take", "takeover"].includes(target.operation);
   const sharedMachines = useRelayFeature(
@@ -489,21 +497,20 @@ function LeaseConfirmDialog() {
   const takeoverOff = target.operation === "takeover" && !takeoverEnabled;
   const words = CONFIRM_WORDS[target.operation];
   const draft = target.project?.selection.draftRepository;
+  const showChoices =
+    !sandboxRequired && !draft && (target.operation === "take" || !!target.handoffId);
   const triggerId = target.triggerId;
   const [problem, setProblem] = useState<ReturnType<typeof handoffProblem> | null>(null);
   const confirm = async () => {
     if (takeoverOff || sandboxRequired) return;
     if (target.handoffId) {
-      if (!orchestrators) return;
+      const sent = toChoice(choice, machine.environmentId);
+      if (sent === null || (sent.kind === "send_to_orchestrator" && !orchestrators)) return;
       setSending(true);
       try {
         await chatRpc.run(
           { ...target.relay, environmentId: machine.environmentId },
-          {
-            kind: "acceptHandoff",
-            id: target.handoffId,
-            choice: { kind: "send_to_orchestrator", ...(newThread && { newThread: true }) },
-          },
+          { kind: "acceptHandoff", id: target.handoffId, choice: sent },
         );
         chooseLeaseMachine(target.relay.relayOrigin, machine.ref, machine.environmentId);
         openLeaseConfirm(null);
@@ -522,11 +529,8 @@ function LeaseConfirmDialog() {
       machine,
       target.operation,
       undefined,
-      !draft && orchestrators && target.operation === "take"
-        ? {
-            taskId: target.taskId,
-            choice: justClaim ? { kind: "claim_only" } : { kind: "send_to_orchestrator" },
-          }
+      !draft && target.operation === "take" && toChoice(choice, machine.environmentId)
+        ? { taskId: target.taskId, choice: toChoice(choice, machine.environmentId)! }
         : undefined,
       target.operation === "take" || target.operation === "finish"
         ? target.project?.selection
@@ -590,33 +594,36 @@ function LeaseConfirmDialog() {
             />
           )}
 
-          {!sandboxRequired && orchestrators && target.handoffId && (
-            <label>
-              Where it continues{" "}
-              <select
-                aria-label="Where it continues"
-                value={newThread ? "new" : "orchestrator"}
-                onChange={(e) => setNewThread(e.target.value === "new")}
-              >
-                <option value="orchestrator">Project orchestrator</option>
-                <option value="new">A new thread</option>
-              </select>
-            </label>
+          {target.handoff && (
+            <section
+              aria-label="Hand-off note"
+              className="grid gap-1 rounded-md bg-muted/60 px-3 py-2 text-xs"
+            >
+              <p className="font-semibold">Hand-off note</p>
+              <p>
+                <strong>Goal</strong> {target.handoff.note.goal}
+              </p>
+              <p>
+                <strong>Done</strong> {target.handoff.note.done}
+              </p>
+              <p>
+                <strong>Next</strong> {target.handoff.note.next}
+              </p>
+            </section>
           )}
-          {!sandboxRequired &&
-            !draft &&
-            orchestrators &&
-            target.operation === "take" &&
-            !target.handoffId && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={justClaim}
-                  onChange={(event) => setJustClaim(event.target.checked)}
-                />{" "}
-                Just claim it
-              </label>
-            )}
+          {showChoices && (
+            <TakeChoiceFields
+              draft={choice}
+              onChange={setPicked}
+              last={last.value?.kind ?? null}
+              sendOffered={orchestrators}
+              environmentId={machine.environmentId}
+              machineLabel={machine.label}
+              workspaceName={null}
+              branch={target.handoff?.branch ?? null}
+              disabled={sending}
+            />
+          )}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" onClick={() => openLeaseConfirm(null)}>
@@ -649,14 +656,19 @@ function LeaseConfirmDialog() {
           {!sandboxRequired && (
             <Button
               disabled={
-                takeoverOff || sending || !!destination || (!!target.handoffId && !orchestrators)
+                takeoverOff ||
+                sending ||
+                !!destination ||
+                (showChoices && toChoice(choice, machine.environmentId) === null)
               }
               onClick={confirm}
             >
               {draft
                 ? "Create issue and take"
-                : target.handoffId
-                  ? "Accept and take on " + machine.label
+                : showChoices
+                  ? target.handoffId
+                    ? `Accept and ${TAKE_WORDS[choice.kind].button.toLowerCase()}`
+                    : TAKE_WORDS[choice.kind].button
                   : target.operation === "takeover"
                     ? words.action
                     : `${words.action} on ${machine.label}`}
@@ -869,7 +881,7 @@ export function LeaseNoticeLine(props: {
           {line.text}{" "}
           {line.key === "notice" && entry.notice?.destination && (
             <Link to="/$environmentId/$threadId" params={entry.notice.destination}>
-              Open
+              Open the chat
             </Link>
           )}
         </p>
