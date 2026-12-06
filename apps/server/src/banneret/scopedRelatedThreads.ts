@@ -1,6 +1,6 @@
 // Banneret Hub: a thread the caller may see still names others, its parent, its subagents, the
-// threads that sent it messages and the thread its copied items came from. Ids the caller may not discover (agentWorkspaceThreads.ts) are
-// left out.
+// threads that sent it messages and the thread its copied items came from. Ids the caller may not
+// discover (agentWorkspaceThreads.ts) are left out.
 import type { OrchestratorMcpThreadBackgroundTask, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
