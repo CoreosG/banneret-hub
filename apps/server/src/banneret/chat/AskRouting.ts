@@ -14,7 +14,7 @@ export interface NamedPullRequest {
   readonly number: number;
 }
 
-/** What the ask itself names: its board task, its pull request, and pull request links in its context. */
+/** What the ask itself names in its fields: its board task and its pull request. */
 export interface AskNaming {
   readonly taskRef: string | undefined;
   readonly pullRequests: ReadonlyArray<NamedPullRequest>;
@@ -54,21 +54,26 @@ export const routeAsk = Effect.fn("Chat.routeAsk")(function* (named: AskNaming, 
   return undefined;
 });
 
-const LINK =
-  /https?:\/\/([^/\s]+)\/([^\s?#]+?)\/(?:-\/)?(?:pull|pulls|merge_requests)\/(\d+)(?![\d])/gi;
+/**
+ * What the ask names in its own fields: the board task and the pull request. The relay checked both against what the
+ * asker, the asker's owner and the answering owner may see before it kept the ask. Links in the text are only
+ * shown: they are never read, since a link would name work nobody checked.
+ */
+export const askNaming = (ask: Pick<ChatAsk, "taskRef" | "pr">): AskNaming => ({
+  taskRef: ask.taskRef,
+  pullRequests: ask.pr ? [{ host: ask.pr.host, repo: ask.pr.repo, number: ask.pr.number }] : [],
+});
 
-/** The ask's own naming of its work. Links are read as written; nothing is matched by meaning. */
-export const askNaming = (ask: Pick<ChatAsk, "taskRef" | "pr" | "context">): AskNaming => {
-  const found: NamedPullRequest[] = [];
-  const add = (host: string, repo: string, number: number) => {
-    if (!found.some((p) => samePullRequest(p, { host, repo, number })))
-      found.push({ host, repo, number });
-  };
-  if (ask.pr) add(ask.pr.host, ask.pr.repo, ask.pr.number);
-  for (const match of (ask.context ?? "").matchAll(LINK))
-    add(match[1]!, match[2]!, Number(match[3]));
-  return { taskRef: ask.taskRef, pullRequests: found };
-};
+/**
+ * Whether the owner may still change the agent on the card. A rule fixes the route, unless it found none: with no
+ * route the owner's own pick is all there is.
+ */
+export const askRouteChangeable = (
+  ask: Pick<ChatAsk, "state" | "byRule" | "to">,
+  hasRoute: boolean,
+) =>
+  ask.state === "waiting_owner" &&
+  (!ask.byRule || (ask.to.kind === "routed" && ask.to.handle === undefined && !hasRoute));
 
 export const samePullRequest = (a: NamedPullRequest, b: NamedPullRequest) =>
   a.number === b.number &&

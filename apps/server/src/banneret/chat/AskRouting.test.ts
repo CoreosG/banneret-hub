@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { askNaming, routeAsk, type AskNaming, type RouteFacts } from "./AskRouting.ts";
+import {
+  askNaming,
+  askRouteChangeable,
+  routeAsk,
+  type AskNaming,
+  type RouteFacts,
+} from "./AskRouting.ts";
 
 const none: AskNaming = { taskRef: undefined, pullRequests: [] };
 
@@ -113,27 +119,50 @@ describe("routing an ask that names a person", () => {
 });
 
 describe("what an ask names", () => {
-  it("reads the task, the pull request and pull request links in the context as written", () => {
+  it("reads only the task and pull request fields, never links in the text", () => {
     expect(
       askNaming({
         taskRef: "t_1",
         pr: { tracker: "github", host: "github.com", repo: "org/app", number: 4, headSha: "a" },
+        // A link in free text is shown, never read: nobody checked the work it names.
         context:
-          "See https://github.com/Org/App/pull/4 and https://gitlab.example.com/group/sub/app/-/merge_requests/9.",
-      }),
+          "See https://github.com/org/other/pull/9 and https://gitlab.example.com/g/app/-/merge_requests/2.",
+      } as Parameters<typeof askNaming>[0]),
     ).toEqual({
       taskRef: "t_1",
-      pullRequests: [
-        { host: "github.com", repo: "org/app", number: 4 },
-        { host: "gitlab.example.com", repo: "group/sub/app", number: 9 },
-      ],
+      pullRequests: [{ host: "github.com", repo: "org/app", number: 4 }],
     });
   });
 
-  it("names nothing for a plain question", () => {
-    expect(askNaming({ context: "Which file holds the retry code?" })).toEqual({
-      taskRef: undefined,
-      pullRequests: [],
-    });
+  it("names nothing for a plain question, whatever its text links to", () => {
+    expect(
+      askNaming({ context: "Look at https://github.com/org/app/pull/4" } as Parameters<
+        typeof askNaming
+      >[0]),
+    ).toEqual({ taskRef: undefined, pullRequests: [] });
+  });
+});
+
+describe("changing the agent on the card", () => {
+  const owner = { id: "p_b", login: "person-b" };
+  const waiting = (extra: { byRule?: boolean; handle?: string } = {}) => ({
+    state: "waiting_owner" as const,
+    ...(extra.byRule !== undefined && { byRule: extra.byRule }),
+    to: { kind: "routed" as const, owner, ...(extra.handle && { handle: extra.handle }) },
+  });
+
+  it("lets the owner change a route they were not given by a rule", () => {
+    expect(askRouteChangeable(waiting(), true)).toBe(true);
+    expect(askRouteChangeable(waiting({ handle: "h_1" }), true)).toBe(true);
+  });
+
+  it("fixes a rule's route, but gives the owner the picker when the rule found none", () => {
+    expect(askRouteChangeable(waiting({ byRule: true }), true)).toBe(false);
+    expect(askRouteChangeable(waiting({ byRule: true, handle: "h_1" }), false)).toBe(false);
+    expect(askRouteChangeable(waiting({ byRule: true }), false)).toBe(true);
+  });
+
+  it("changes nothing once the ask has moved", () => {
+    expect(askRouteChangeable({ ...waiting(), state: "open" }, true)).toBe(false);
   });
 });

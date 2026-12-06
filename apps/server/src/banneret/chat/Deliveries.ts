@@ -48,6 +48,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { threadsHolding } from "../lease/ThreadLeaseOwnership.ts";
 import {
   askNaming,
+  askRouteChangeable,
   handleLabel,
   routeAsk,
   samePullRequest,
@@ -587,7 +588,7 @@ export const makeDeliveries = Effect.gen(function* () {
         channel: { name: channel.name, admitsAgents: channel.agents !== "off" },
       }),
       current,
-      changeable: ask.state === "waiting_owner" && !ask.byRule,
+      changeable: askRouteChangeable(ask, current !== null),
       candidates: candidates.slice(0, 100),
     };
     return view;
@@ -624,10 +625,14 @@ export const makeDeliveries = Effect.gen(function* () {
     relay: RelayEnrolment,
     id: string,
     handle: string,
+    ifUnset = false,
   ) {
     yield* registerHandle(relay, handle);
     const set = yield* relay
-      .signedChat("POST", "asks/" + encodeURIComponent(id) + "/target", { handle })
+      .signedChat("POST", "asks/" + encodeURIComponent(id) + "/target", {
+        handle,
+        ...(ifUnset && { ifUnset: true }),
+      })
       .pipe(
         Effect.as(true),
         Effect.catchIf(
@@ -673,10 +678,14 @@ export const makeDeliveries = Effect.gen(function* () {
         (ask.byRule === true || ask.from.owner.id === me.id),
     );
     if (!waiting.length) return;
-    const { facts } = yield* routingFacts(relay, taskKey);
+    const { facts, state } = yield* routingFacts(relay, taskKey);
+    // Only the Hub that holds the workspace's main orchestrator routes on its own. The relay also keeps the first
+    // route it is given (`ifUnset`), so two Hubs cannot route one ask twice.
+    if (!state?.main || !(yield* target(relay, state.main))) return;
     for (const ask of waiting) {
       const route = yield* routeAsk(askNaming(ask), facts);
-      if (route) yield* chooseAgent(relay, ask.id, handleId(route.thread)).pipe(Effect.ignore);
+      if (route)
+        yield* chooseAgent(relay, ask.id, handleId(route.thread), true).pipe(Effect.ignore);
     }
   });
   const selfCheck = Effect.fn(function* (

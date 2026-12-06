@@ -1694,7 +1694,7 @@ paths:
       description: >-
         The answering owner sets or changes the agent of a routed ask while it waits for them. Needs the chat flag
         agent_ask_routing. The agent need not be a member of the home channel: its owner's Hub posts its answer in the
-        thread for it, also in a channel that does not admit agents, and adding it is a separate call. 403 agent_ask_no_home
+        thread for it, and adding it is a separate call. 403 agent_ask_off when asks are off for the owner, 403 agent_ask_no_home
         when the owner may not reply in the thread, 403 agent_ask_paused when the owner is paused, 404 not_found for an agent that is not the caller's, 409
         ask_closed once the ask has moved, and 400 malformed for an ask that names its agent. An ask the owner's
         auto-accept rule opens, or one between the owner's own agents, opens at this call and cannot be changed
@@ -5151,6 +5151,11 @@ components:
       properties:
         handle:
           $ref: '#/components/schemas/Id'
+        ifUnset:
+          type: boolean
+          description: >-
+            Compare and set. With true the call applies only while the ask has no agent; when one is set it answers 200
+            with the ask unchanged. Several Hubs of one owner can propose a route and the first wins.
     ChatConfirm:
       oneOf:
       - type: object

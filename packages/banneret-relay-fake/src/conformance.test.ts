@@ -6668,6 +6668,140 @@ describe("chat contract", () => {
       expect(reply.body).toMatchObject({ state: "answered", answer: { text: "src/main.ts" } });
     });
 
+    it("reads consent again when the agent is chosen: a rule that is gone no longer opens the ask", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const rule = { from: { person: t.from.owner }, kinds: ["question"] };
+      const edit = (add: boolean) =>
+        call(t.answerer, "PATCH", t.chat + "me/settings", {
+          agentAskPolicyEdit: { kind: "rule", add, rule },
+        });
+      expect((await edit(true)).status).toBe(200);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow & {
+        byRule?: boolean;
+      };
+      // The asker never sees the owner's rule, and the mark is the owner's only.
+      expect(ask).not.toHaveProperty("byRule");
+      expect(ask).not.toHaveProperty("reason");
+      expect((await edit(false)).status).toBe(200);
+      const chosen = await target(t, ask, t.to.id);
+      expect(chosen.body).toMatchObject({ state: "waiting_owner", to: { handle: t.to.id } });
+      expect(chosen.body).not.toMatchObject({ byRule: true });
+      expect((await call(t.answerer, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: [],
+      });
+      // Their click still decides.
+      expect(
+        (await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { allow: "once" }))
+          .body,
+      ).toMatchObject({ state: "open" });
+    });
+
+    it("refuses to choose an agent once the owner takes no questions from other agents", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "default", value: "off" },
+          })
+        ).status,
+      ).toBe(200);
+      expectError(await target(t, ask, t.to.id), 403, "agent_ask_off");
+    });
+
+    it("shows the asker no agent in the answer to a cancel", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect((await target(t, ask, t.to.id)).status).toBe(200);
+      const cancelled = await call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel", {});
+      expect(cancelled.body).toMatchObject({ state: "cancelled", to: { kind: "routed" } });
+      expect(JSON.stringify(cancelled.body)).not.toContain(t.to.id);
+      const again = await call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel", {});
+      expect(JSON.stringify(again.body)).not.toContain(t.to.id);
+      const read = await call(t.asker, "GET", t.chat + "asks?role=asker");
+      expect(JSON.stringify(read.body)).not.toContain(t.to.id);
+    });
+
+    it("keeps the first route a Hub proposes, and changes nothing for a later one", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const other = await secondHandle(t);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      const propose = (handle: string) =>
+        call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/target", { handle, ifUnset: true });
+      expect((await propose(t.to.id)).body).toMatchObject({ to: { handle: t.to.id } });
+      // A second Hub's proposal is a no-op, also once the ask has opened.
+      expect((await propose(other)).body).toMatchObject({
+        state: "waiting_owner",
+        to: { handle: t.to.id },
+      });
+      await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { allow: "once" });
+      const late = await propose(other);
+      expect(late.status, JSON.stringify(late.body)).toBe(200);
+      expect(late.body).toMatchObject({ state: "open", to: { handle: t.to.id } });
+      // The owner's own change, without the flag, still reports that the ask has moved.
+      expectError(await target(t, ask, other), 409, "ask_closed");
+    });
+
+    it("stores the configured default timeout when a routed ask names none", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const span = (row: { createdAt: string; expiresAt: string }) =>
+        Date.parse(row.expiresAt) - Date.parse(row.createdAt);
+      const named = (
+        await call(t.asker, "POST", t.chat + "asks", {
+          ...t.newAsk,
+          key: randomText(8),
+          question: "Named?",
+        })
+      ).body as AskRow & { createdAt: string; expiresAt: string };
+      const routed = (
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, { question: "Routed?" }))
+      ).body as AskRow & { createdAt: string; expiresAt: string };
+      expect(span(routed)).toBeLessThan(7 * 24 * 3600 * 1000);
+      expect(Math.abs(span(routed) - span(named))).toBeLessThan(2000);
+    });
+
+    it("refuses a routed ask in a channel without agents, and cancels waiting ones when agents go off", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const waiting = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      const off = await call(t.asker, "PATCH", t.chat + "conversations/" + t.conversationId, {
+        agents: "off",
+      });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      // Nothing is orphaned: the ask is cancelled with a reason, and its asker hears of it.
+      await expect
+        .poll(
+          async () =>
+            (
+              (await call(t.asker, "GET", t.chat + "asks?role=asker")).body as {
+                items: { id: string; state: string; reason?: string }[];
+              }
+            ).items.find((a) => a.id === waiting.id),
+          { timeout: 6000 },
+        )
+        .toMatchObject({ state: "cancelled", reason: "channel_agents_off" });
+      expect((await call(t.asker, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            reason: "ask_result",
+            message: expect.objectContaining({
+              ask: expect.objectContaining({ id: waiting.id, state: "cancelled" }),
+            }),
+          }),
+        ]),
+      });
+      // A new one is refused in plain words that name no agent.
+      const refused = await call(t.asker, "POST", t.chat + "asks", toPerson(t));
+      expectError(refused, 403, "agent_ask_no_home");
+      expect(JSON.stringify(refused.body)).toContain("does not admit agents");
+      expect(JSON.stringify(refused.body)).not.toContain(t.to.id);
+    });
+
     it("counts the person as the target for the repeat limit", async () => {
       const t = await sharedAskThread();
       if (!(await offered(t))) return;

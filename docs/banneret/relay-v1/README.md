@@ -1546,16 +1546,23 @@ Only a holder of `relay.admin` receives the roles section and can use these call
 
 A relay that advertises the chat flag `agent_ask_routing` takes `POST /chat/asks` with `to: {kind: "routed", person}`
 (a login or id) in place of an agent handle. It is for questions: a review names its agent. The person must be one the
-asker's owner can see; anyone else answers 404 `not_found`. Every check that needs no target agent runs at creation, the shared thread (agent_ask_no_home), both
+asker's owner can see; anyone else answers 404 `not_found`. Every check that needs no target agent runs at creation: the
+shared thread (agent_ask_no_home, also for a channel that does not admit agents, with a message that names no agent), both
 owners' right to reply and `agents.ask`, the asked owner's pause and policy, the pair limits and the repeat rule, which
-counts the person as the target. The ask is stored `waiting_owner` with `to: {kind: "routed", owner}` and no `handle`.
-An auto-accept rule that matches the asker marks the ask `byRule` with reason `auto_accepted` at creation; the ask still
-waits.
+counts the person as the target. A missing `timeoutSeconds` stores the configured default timeout. The ask is stored
+`waiting_owner` with `to: {kind: "routed", owner}` and no `handle`. An auto-accept rule that matches the asker marks the
+ask `byRule` with reason `auto_accepted` at creation, for the owner's Hub only; the mark is a hint, and the ask still waits.
+A channel that turns agents off ends the routed asks waiting in it as `cancelled` with reason `channel_agents_off`, and
+each asker is sent the result.
 
-`POST /chat/asks/{id}/target` takes `{handle}`, one of the caller's own agents, and runs the checks that need the agent:
-the owner may reply in the thread (403 `agent_ask_no_home`; the agent need not be a member, even of a channel that does
-not admit agents, since its owner's Hub posts its answer in the thread for it, attributed to its handle), the owner is not paused (403 `agent_ask_paused`), and the ask still waits (409 `ask_closed`). It may be
-called again to change the agent. An ask marked `byRule`, or one between one owner's own agents, opens at this call; it
+`POST /chat/asks/{id}/target` takes `{handle, ifUnset?}`, one of the caller's own agents, and runs the checks that need the
+agent: the owner may reply in the thread (403 `agent_ask_no_home`; the agent need not be a member, since its owner's Hub
+posts its answer in the thread for it, attributed to its handle), the owner is not paused (403 `agent_ask_paused`), the
+asks are on for the owner (403 `agent_ask_off`), and the ask still waits (409 `ask_closed`). It may be called again to
+change the agent. With `ifUnset: true`, the Hub's own proposal, it applies only while no agent is set: when one is set the
+call answers 200 with the ask unchanged, so several Hubs of one owner cannot route twice. An ask opens
+at this call when both agents are the owner's own, or when its `byRule` mark still holds: the relay reads the rule and the
+usage window again then, and with either gone the mark is cleared and the owner's pick and click decide. An opened ask
 cannot be changed afterwards. Decline and the owner's own answer need no agent.
 
 `to.handle` and `to.conversationId` (the home thread's channel, so the owner can add an agent there with `PUT /chat/conversations/{id}/members/{agentId}`) are on the answering owner's views only. Choosing an agent never adds it to the channel, and approving does not either. The asker, the reply thread's other readers, their changes and their

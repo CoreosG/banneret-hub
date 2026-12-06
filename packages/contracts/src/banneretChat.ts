@@ -160,7 +160,11 @@ export type AskTarget = typeof AskTarget.Type;
 export const AGENT_ASK_ROUTING_FLAG = "agent_ask_routing";
 
 /** The answering owner's choice of agent for a routed ask that waits for them (`POST /chat/asks/{id}/target`). */
-export const ChatAskTarget = Schema.Struct({ handle: Schema.String });
+export const ChatAskTarget = Schema.Struct({
+  handle: Schema.String,
+  /** A route a Hub proposes on its own: it applies only while no agent is set, and then the first wins. */
+  ifUnset: Schema.optionalKey(Schema.Boolean),
+});
 export type ChatAskTarget = typeof ChatAskTarget.Type;
 
 /**

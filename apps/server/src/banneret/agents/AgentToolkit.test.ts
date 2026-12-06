@@ -4607,8 +4607,6 @@ describe("agent lease tools against the fake relay", () => {
             newTracker(),
             Effect.gen(function* () {
               yield* joinWithBoard(fake, relay);
-              // The person's main orchestrator is the only agent the three rules can find here.
-              yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
               const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
               const post = yield* call("banneret_chat_post", {
                 conversation: "c_general",
@@ -4664,6 +4662,12 @@ describe("agent lease tools against the fake relay", () => {
                 }),
               );
               expect(yield* stored()).not.toHaveProperty(["to", "handle"]);
+              // This Hub holds no main orchestrator, so it routes nothing on its own.
+              yield* deliveries.reconcile(device, taskKey);
+              expect(yield* stored()).toMatchObject({ state: "waiting_owner" });
+              expect(yield* stored()).not.toHaveProperty(["to", "handle"]);
+              // The person's main orchestrator is the only agent the three rules can find here.
+              yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
               const route = yield* deliveries.askRoute(
                 device,
                 { kind: "askRoute", id: String(ask.askId) },

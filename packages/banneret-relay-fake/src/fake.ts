@@ -3391,7 +3391,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (ask.to.kind !== "routed" || ask.to.owner.id === personId) return ask;
     const { handle: _handle, conversationId: _home, ...to } = ask.to;
     // A rule's mark waits with the owner's Hub too, until the ask opens.
-    if (ask.state === "waiting_owner" && ask.byRule) {
+    if (ask.state === "waiting_owner" && (ask.byRule || ask.reason === "auto_accepted")) {
       const { byRule: _rule, reason: _reason, ...rest } = ask;
       return { ...rest, to };
     }
@@ -4315,6 +4315,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (!m.ask || !activeAsk(m.ask)) continue;
       const a = m.ask,
         c = channels.get(m.conversationId)!;
+      // A channel that turned agents off ends the questions waiting in it, and the askers are told.
+      if (a.to.kind === "routed" && c.agents === "off") {
+        changeAsk(m, { state: "cancelled", reason: "channel_agents_off" });
+        continue;
+      }
       if (
         !handles.has(a.from.handle) ||
         !(visible(c, a.from.owner.id) || (c.dmKey && c.members.has(a.from.handle))) ||
@@ -5628,7 +5633,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (resource === "handoffs") requireFeatures("handoffs");
       if (resource === "search") requireFeatures("companySearch");
       if (resource === "pins" || action === "pin") requireFeatures("pinnedChats");
-      const send = (schema: SchemaName, value: unknown) => sendJson(response, 200, schema, value);
+      // Every ask this person is sent passes through the view of their own: a routed ask's agent is the answering owner's.
+      const send = (schema: SchemaName, value: unknown) =>
+        sendJson(
+          response,
+          200,
+          schema,
+          schema === "ChatAsk" ? askView(value as ChatAsk, person.id) : value,
+        );
       if (route === "/chat/secret-patterns" && method === "GET") {
         if (!secretScan?.publishPatterns)
           throw new RelayError("not_found", "Chat pattern discovery is disabled.");
@@ -5857,18 +5869,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               throw new RelayError("forbidden", "Only the asker can cancel.");
             return send(
               "ChatAsk",
-              changeAsk(
-                m,
-                { state: "cancelled", ...(!reader && { decidedBy }) },
-                reader && handleRef(reader.view),
+              askView(
+                changeAsk(
+                  m,
+                  { state: "cancelled", ...(!reader && { decidedBy }) },
+                  reader && handleRef(reader.view),
+                ),
+                person.id,
               ),
             );
           }
           if (action === "target") {
             if (!agentAskRouting || a.to.kind !== "routed")
               throw new RelayError("malformed", "This question names its agent.");
-            if (a.state !== "waiting_owner") throw closed();
             const choice = parseJson(body, "ChatAskTarget", true) as ChatAskTarget;
+            // A route a Hub proposes on its own: the first one wins and any later one changes nothing.
+            if (choice.ifUnset && a.to.handle !== undefined) return send("ChatAsk", a);
+            if (a.state !== "waiting_owner") throw closed();
             const picked = handles.get(choice.handle);
             if (!picked || picked.view.owner.id !== person.id)
               throw new RelayError("not_found", "Choose one of your own agents.");
@@ -5891,7 +5908,21 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             const policy = policyFor(person.id);
             const sameOwner = a.from.owner.id === person.id;
             const own = sameOwner && (a.onBehalfOf.id === person.id || !outside(a.onBehalfOf.id));
-            const marked = a.byRule === true;
+            // Consent is read again now, not trusted from creation: the rule may have gone, and asks may be off.
+            const asker = people.get(a.from.owner.id);
+            if (!sameOwner && (!agentAsksEnabled || policy.default === "off"))
+              throw new RelayError(
+                "agent_ask_off",
+                "This owner does not take questions from other agents.",
+                {
+                  account: account(person),
+                  owner: personRef(person),
+                },
+              );
+            const marked =
+              a.byRule === true &&
+              !!asker &&
+              autoRuleMatches(asker, a.onBehalfOf.id, a.from.handle, a.kind, person.id);
             const byRule =
               marked && usageAllows(policy, picked.view.machine.id, picked.view.provider);
             const next = changeAsk(
@@ -5903,8 +5934,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       state: "open" as const,
                       mode: "answer" as const,
                     }
-                  : // The rule's usage window is closed for this agent: the owner's click decides.
-                    marked
+                  : // The rule is gone or its usage window is closed: the owner's pick and click decide.
+                    a.byRule
                     ? { byRule: false }
                     : {}),
               },
@@ -6669,7 +6700,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         )
           throw new RelayError(
             target || routed ? "agent_ask_no_home" : "forbidden",
-            "This agent cannot post here.",
+            routed && c?.agents === "off"
+              ? "This channel does not admit agents. Ask in a channel that does."
+              : "This agent cannot post here.",
             { account: account(person), asHandle: h.id, owner: personRef(person) },
           );
         const rootId = root?.kind === "progress" ? root.threadRootId : root?.id;
@@ -6934,7 +6967,9 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             createdAt: iso(Date.now()),
             expiresAt: iso(
               Date.now() +
-                (ask.timeoutSeconds ?? (target ? askLimits.defaultTimeoutSeconds : 604800)) * 1000,
+                (ask.timeoutSeconds ??
+                  (target || routed ? askLimits.defaultTimeoutSeconds : 604800)) *
+                  1000,
             ),
             state: routed || (target && !ownAsk && !auto) ? "waiting_owner" : "open",
             ...(auto
@@ -8207,7 +8242,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         for (const updated of edits)
           chatChange(c, { kind: "message.edited", seq: ++chatSeq, message: updated });
         return explicitAnswer
-          ? send("ChatAsk", messages.get(question!.id)!.ask)
+          ? send("ChatAsk", askView(messages.get(question!.id)!.ask!, person.id))
           : send("ChatMessage", redact(m, person.id));
       }
       if (
