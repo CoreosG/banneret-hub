@@ -18,6 +18,7 @@ import {
   EventNdjsonLogDirectoryError,
   type PendingRecord,
 } from "../../provider/EventNdjsonLogger.ts";
+import { redactLaneBriefFields } from "../chat/LaneText.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
   mutateLogFile,
@@ -398,7 +399,11 @@ export const prepareEvent = (
           resolveThreadSegment: () => writer.segment,
           isBlocked: writer.isBlocked,
         }
-      : { serializeEvent, resolveThreadSegment, isBlocked: () => false };
+      : {
+          serializeEvent: (value: unknown) => serializeEvent(redactLaneBriefFields(value)),
+          resolveThreadSegment,
+          isBlocked: () => false,
+        };
   };
 };
 
