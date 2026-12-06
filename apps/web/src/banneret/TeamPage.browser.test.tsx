@@ -2074,6 +2074,53 @@ it("names each person on the office map in a window too small for labels", async
   await expect.element(page.getByTestId("person-panel")).toBeVisible();
 });
 
+forEachViewport("Pool offers outside control when a temporary account is required", async (at) => {
+  using stack = new DisposableStack();
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.spyOn(enrolmentRpc, "pool").mockResolvedValue({
+    ok: true,
+    value: {
+      ...poolExample,
+      bookings: [{ id: "outside-booking", hostId: "dev" }],
+      me: { workspaces: [] },
+      hosts: poolExample.hosts.map((host) => ({
+        ...host,
+        needsTemporaryAccount: true,
+        workspaces: "off",
+        policy: host.policy && { ...host.policy, control: ["inside", "outside"] },
+      })),
+    },
+  });
+  vi.spyOn(enrolmentRpc, "sandbox").mockResolvedValue({
+    ok: true,
+    value: {
+      id: "outside-booking",
+      state: "running",
+      control: "outside",
+      temporaryAccount: true,
+      taskId: null,
+      place: null,
+      waitSeconds: null,
+      machineId: "sandbox",
+      endsAt: null,
+      reason: null,
+    },
+  });
+  const { emit, screen } = await openTeam(stack, "/pool", null);
+  await using _screen = screen;
+  await emit(state(["pool"], null));
+  await expect.element(page.getByText("No sign-ins in this sandbox")).toBeVisible();
+  await expect.element(page.getByText(/Runs under a temporary account/)).toBeVisible();
+  const choice = page.getByRole("combobox", { name: "Control mode" });
+  await expect.element(choice).toHaveTextContent("From this machine");
+  await userEvent.click(choice);
+  await expect
+    .element(page.getByRole("option", { name: "Inside sandbox" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await at.screenshot();
+});
+
 forEachViewport("a team room whose board posts to a private channel says so", async (at) => {
   using stack = new DisposableStack();
   const { emit, screen } = await openTeam(stack, "/team", null);

@@ -121,6 +121,9 @@ function Booking({
       {data?.control === "outside" && (
         <div className="space-y-1 text-sm text-muted-foreground">
           <p>No sign-ins in this sandbox</p>
+          {data.temporaryAccount && (
+            <p>Runs under a temporary account, removed when the booking ends</p>
+          )}
           {data.state === "running" && <p>Your machine runs the agent. Keep it connected.</p>}
         </div>
       )}
@@ -237,8 +240,9 @@ export function SandboxControls({
   const [error, setError] = useState("");
   const host = pool.hosts.find((entry) => entry.hostId === hostId);
   const controlPolicy = host?.policy?.control;
+  const needsTemporaryAccount = host?.needsTemporaryAccount === true;
   const offered = (controlPolicy ?? (personalLabel ? (["inside"] as const) : undefined))?.filter(
-    (mode) => mode === "outside" || (!signInsUnavailable && !checkingSignIns),
+    (mode) => mode === "outside" || (!needsTemporaryAccount && !signInsUnavailable && !checkingSignIns),
   );
   const [pickedControl, setPickedControl] = useState<PoolControlMode>();
   const [defaultControl] = useSandboxControlDefault(
@@ -347,6 +351,11 @@ export function SandboxControls({
               {offered?.includes("outside")
                 ? "Choose From this machine to use your sign-ins here."
                 : "From this machine is unavailable on this host."}
+            </p>
+          )}
+          {needsTemporaryAccount && (
+            <p className="text-sm text-muted-foreground">
+              You have no seat on this machine, so the agent runs from your machine.
             </p>
           )}
         </div>

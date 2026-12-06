@@ -64,29 +64,24 @@ const resize = (width: number, height: number) =>
 /** Resizes the test window, and restores the previous size and scale on dispose. */
 async function showViewport(viewport: LayoutViewport): Promise<AsyncDisposable> {
   const before = { width: window.innerWidth, height: window.innerHeight };
-  const scaled = viewport.deviceScaleFactor !== 1;
   const restore = async () => {
-    if (scaled) {
-      await within(
-        devtools().send("Emulation.clearDeviceMetricsOverride"),
-        "clearing the device scale",
-      );
-    }
+    await within(
+      devtools().send("Emulation.clearDeviceMetricsOverride"),
+      "clearing the device scale",
+    );
     await resize(before.width, before.height);
   };
   try {
     await resize(viewport.width, viewport.height);
-    if (scaled) {
-      await within(
-        devtools().send("Emulation.setDeviceMetricsOverride", {
-          width: viewport.width,
-          height: viewport.height,
-          deviceScaleFactor: viewport.deviceScaleFactor,
-          mobile: false,
-        }),
-        "setting the device scale",
-      );
-    }
+    await within(
+      devtools().send("Emulation.setDeviceMetricsOverride", {
+        width: viewport.width,
+        height: viewport.height,
+        deviceScaleFactor: viewport.deviceScaleFactor,
+        mobile: false,
+      }),
+      "setting the device scale",
+    );
     // A matrix that silently kept the old size would pass everything, so check what the page sees.
     await vi.waitFor(() =>
       expect([window.innerWidth, window.innerHeight, window.devicePixelRatio]).toEqual([

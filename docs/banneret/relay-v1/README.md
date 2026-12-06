@@ -2795,6 +2795,13 @@ The relay rejects any `missingSignIns` report for an outside booking. Outside to
 traffic goes directly to one private TLS endpoint on the pool host. The enrolled machine
 key from the signed booking signs a fresh challenge bound to the booking, its requesting
 machine and the target endpoint. The direct connection adds no relay endpoint or tool records.
+With the sandbox control flag, a host with an active listener reports `outsideEndpoint`
+as an HTTPS origin and the SHA-256 hash of its leaf certificate in `certificateSha256`.
+The relay returns that pair in host policy when outside is offered. A host marks a running
+outside booking's temporary account with `temporaryAccount: true`, which stays in the
+owner's receipt. In the owner’s Pool view, a host can return `needsTemporaryAccount: true`
+when the owner has no ready seat, the count of eligible local mappings is zero and
+no-seat bookings are enabled. The relay publishes no mapping identities.
 
 | State | Event and next state | Storage and restart |
 | --- | --- | --- |
