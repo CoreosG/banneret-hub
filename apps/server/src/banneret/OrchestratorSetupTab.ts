@@ -1,6 +1,6 @@
 // Banneret Hub: the Setup tab's Machines, Access and Rules and skills sections (PRD-ORCH-thread-header R4). Nothing
-// here is a store: machines, peer links, grants and skills are read from what the Hub already has. Reads are scoped
-// to the orchestrator's workspace; removing access is the person's, as the server verifies it.
+// here is a store. Reading and removing are the person's, as the server verifies it, and each is scoped to the
+// orchestrator's workspace: a company shows the person's machines enrolled there, Personal shows their own.
 import {
   CROSS_WORKSPACE_WS_METHODS,
   ORCHESTRATOR_SETUP_METHOD,
@@ -45,8 +45,9 @@ export interface SetupSources {
     scope: string,
     threadId: ThreadId,
   ) => Effect.Effect<{ readonly relayOrigin: string | undefined } | undefined>;
-  /** This machine and the person's linked machines. */
+  /** Personal: this machine and the person's linked machines. */
   readonly ownMachines: Effect.Effect<ReadonlyArray<SetupMachine>>;
+  /** A company: the person's own machines enrolled with that relay, never a colleague's. */
   readonly companyMachines: (relayOrigin: string) => Effect.Effect<ReadonlyArray<SetupMachine>>;
   readonly links: Effect.Effect<ReadonlyArray<LinkRow>>;
   readonly grants: Effect.Effect<ReadonlyArray<BanneretPeerGrant>>;
@@ -55,13 +56,12 @@ export interface SetupSources {
     linkId: string,
     threadId: ThreadId,
   ) => Effect.Effect<void, OrchestratorSetupError>;
+  /** The skills the thread's agent sees: its note boxes and disabled skills apply. */
   readonly skills: (
     threadId: ThreadId,
   ) => Effect.Effect<
     ReadonlyArray<{ name: string; description: string; layer: string; locked: boolean }>
   >;
-  /** The person's confirmed standing rules. */
-  readonly standingRules: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
 }
 
 const refuse = (code: OrchestratorSetupError["code"], message: string) =>
@@ -113,7 +113,13 @@ export const makeSetupTab = (sources: SetupSources) => {
     ];
   });
 
-  const read = Effect.fn("BanneretSetupTab.read")(function* (scope: string, threadId: ThreadId) {
+  const read = Effect.fn("BanneretSetupTab.read")(function* (
+    scope: string,
+    threadId: ThreadId,
+    person: Effect.Effect<boolean>,
+  ) {
+    if (!(yield* person))
+      return yield* refuse("not_person", "Only a confirmed device of the person can read this.");
     const held = yield* sources.holds(scope, threadId);
     if (held === undefined)
       return yield* refuse(
@@ -121,30 +127,27 @@ export const makeSetupTab = (sources: SetupSources) => {
         "That thread is not an orchestrator in this workspace.",
       );
     const now = yield* Clock.currentTimeMillis;
-    const company =
-      held.relayOrigin === undefined ? [] : yield* sources.companyMachines(held.relayOrigin);
-    const rules = yield* sources.skills(threadId);
-    const standing = yield* sources.standingRules(threadId);
+    const personal = scope === PERSONAL_KEY;
+    const skills = yield* sources.skills(threadId);
     return {
-      machines: [...company, ...(yield* sources.ownMachines)],
+      // A company shows the person's machines enrolled there and no linked peers; Personal shows their own.
+      machines: personal
+        ? yield* sources.ownMachines
+        : held.relayOrigin === undefined
+          ? []
+          : yield* sources.companyMachines(held.relayOrigin),
       // Peer links and their grants belong to the person's own machine, so a company's panel shows none.
-      access: scope === PERSONAL_KEY ? yield* accessRows(now) : [],
-      rules: [
-        ...standing.map((text): SetupRule => ({
-          title: text,
-          description: "From your settings",
-          source: "Personal",
-          skill: false,
-          locked: false,
-        })),
-        ...rules.map((skill): SetupRule => ({
+      access: personal ? yield* accessRows(now) : [],
+      // Skills only: a note has no title to show, and a company panel never carries Personal text.
+      rules: skills
+        .filter((skill) => personal || skill.layer !== "personal")
+        .map((skill): SetupRule => ({
           title: skill.name,
           description: skill.description,
           source: sourceOfLayer(skill.layer),
           skill: true,
           locked: skill.locked,
         })),
-      ],
     } satisfies SetupTab;
   });
 
@@ -155,17 +158,12 @@ export const makeSetupTab = (sources: SetupSources) => {
     ref: SetupAccessRef,
     person: Effect.Effect<boolean>,
   ) {
-    if (!(yield* person))
-      return yield* refuse(
-        "not_person",
-        "Only a confirmed device of the person can remove access.",
-      );
-    const before = yield* read(scope, threadId);
+    const before = yield* read(scope, threadId, person);
     if (!before.access.some((row) => sameRef(row.ref, ref)))
       return yield* refuse("not_found", "That access is not listed here.");
     if (ref.type === "link") yield* sources.unlink(ref.environmentId);
     else yield* sources.revokeGrant(ref.linkId, ref.threadId);
-    return yield* read(scope, threadId);
+    return yield* read(scope, threadId, person);
   });
 
   return { read, removeAccess };
@@ -174,13 +172,32 @@ export const makeSetupTab = (sources: SetupSources) => {
 const percent = (used: number, limit: number | null) =>
   limit === null || limit <= 0 ? null : Math.min(100, Math.round((used / limit) * 100));
 
+type CrossHandlers = Effect.Success<ReturnType<typeof crossWorkspaceRpcHandlers>>;
+
+/** Grants and their removal through the Settings handlers, so a session that is no person's sees and removes none. */
+export const grantSources = (cross: CrossHandlers) => ({
+  grants: cross[CROSS_WORKSPACE_WS_METHODS.list]().pipe(
+    Effect.map((list) => (list.person ? list.grants : [])),
+    Effect.orElseSucceed((): ReadonlyArray<BanneretPeerGrant> => []),
+  ),
+  revokeGrant: (linkId: string, threadId: ThreadId) =>
+    cross[CROSS_WORKSPACE_WS_METHODS.act]({ kind: "revoke", linkId, threadId }).pipe(
+      Effect.asVoid,
+      Effect.mapError(() => refuse("unavailable", "Could not remove that grant.")),
+    ),
+});
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** The tab wired to this machine's services. */
-const makeLiveSources = Effect.gen(function* () {
+const makeLiveSources = Effect.fn("BanneretSetupTab.liveSources")(function* (
+  person: Effect.Effect<boolean>,
+) {
   const config = yield* ServerConfig;
   const environment = yield* ServerEnvironment;
   const enrolment = yield* BanneretEnrolment;
   const peerLinks = yield* Effect.serviceOption(PeerLinks);
-  const cross = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+  const cross = grantSources(yield* crossWorkspaceRpcHandlers(person));
   const catalogContext = yield* Effect.context<Effect.Services<ReturnType<typeof skillCatalog>>>();
   const scopes =
     yield* Effect.context<
@@ -190,6 +207,33 @@ const makeLiveSources = Effect.gen(function* () {
   const linkList = Option.isNone(peerLinks)
     ? Effect.succeed([])
     : peerLinks.value.list.pipe(Effect.orElseSucceed(() => []));
+
+  /** What this machine reports of itself, or nothing when it cannot be read. */
+  const here = Effect.tryPromise({
+    try: () => ownResources(undefined, config.cwd),
+    catch: () => undefined,
+  }).pipe(
+    Effect.option,
+    Effect.map(
+      Option.match({
+        onNone: () => ({ loadPercent: null, diskPercent: null, warning: null }),
+        onSome: (resources) => {
+          const own = resources.own;
+          const disk = own.disk;
+          const busy = own.memory?.warn === true || own.cpu?.warn === true;
+          return {
+            loadPercent: percent(own.memory?.used ?? 0, own.memory?.limit ?? null),
+            diskPercent: disk === null ? null : percent(disk.used, disk.limit),
+            warning: disk?.warn
+              ? "Disk is almost full: new agents may fail to save work."
+              : busy
+                ? "Heavy load: new agents will wait."
+                : null,
+          };
+        },
+      }),
+    ),
+  );
 
   const sources: SetupSources = {
     holds: Effect.fn("BanneretSetupTab.holds")(
@@ -206,41 +250,6 @@ const makeLiveSources = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     ),
     ownMachines: Effect.gen(function* () {
-      const reading = yield* Effect.tryPromise({
-        try: () => ownResources(undefined, config.cwd),
-        catch: () => undefined,
-      }).pipe(Effect.option);
-      const here: SetupMachine = Option.match(reading, {
-        onNone: () => ({
-          id: "this-machine",
-          name: "This machine",
-          group: "own",
-          online: true,
-          offlineSince: null,
-          loadPercent: null,
-          diskPercent: null,
-          warning: null,
-        }),
-        onSome: (resources) => {
-          const own = resources.own;
-          const disk = own.disk;
-          const busy = own.memory?.warn === true || own.cpu?.warn === true;
-          return {
-            id: "this-machine",
-            name: "This machine",
-            group: "own",
-            online: true,
-            offlineSince: null,
-            loadPercent: percent(own.memory?.used ?? 0, own.memory?.limit ?? null),
-            diskPercent: disk === null ? null : percent(disk.used, disk.limit),
-            warning: disk?.warn
-              ? "Disk is almost full: new agents may fail to save work."
-              : busy
-                ? "Heavy load: new agents will wait."
-                : null,
-          };
-        },
-      });
       const linked = (yield* linkList).map((link): SetupMachine => ({
         id: link.environmentId,
         name: link.label,
@@ -254,25 +263,46 @@ const makeLiveSources = Effect.gen(function* () {
         diskPercent: null,
         warning: null,
       }));
-      return [here, ...linked];
+      return [
+        {
+          id: "this-machine",
+          name: "This machine",
+          group: "own",
+          online: true,
+          offlineSince: null,
+          ...(yield* here),
+        },
+        ...linked,
+      ];
     }),
     companyMachines: Effect.fn("BanneretSetupTab.companyMachines")(
       function* (relayOrigin: string) {
         const relay = yield* enrolment.relay(relayOrigin);
-        if (relay === undefined) return [];
-        const page = yield* relay.machines(undefined);
-        return page.items
-          .filter((machine) => machine.revokedAt === undefined && !machine.thisMachine)
-          .map((machine): SetupMachine => ({
-            id: machine.id,
-            name: machine.label,
-            group: "company",
-            online: machine.connected,
-            offlineSince: machine.connected ? null : machine.lastHeardAt,
-            loadPercent: null,
-            diskPercent: null,
-            warning: null,
-          }));
+        const me = relay === undefined ? undefined : (yield* relay.status).me?.login;
+        if (relay === undefined || me === undefined) return [];
+        const own = [];
+        let cursor: string | undefined;
+        for (let page = 0; page < 20; page += 1) {
+          const reply = yield* relay.machines(cursor);
+          own.push(
+            ...reply.items.filter(
+              (machine) => machine.revokedAt === undefined && same(machine.ownerLogin, me),
+            ),
+          );
+          if (reply.nextCursor === null) break;
+          cursor = reply.nextCursor;
+        }
+        const resources = yield* here;
+        return own.map((machine): SetupMachine => ({
+          id: machine.id,
+          name: machine.label,
+          group: "company",
+          online: machine.connected,
+          offlineSince: machine.connected ? null : machine.lastHeardAt,
+          ...(machine.thisMachine
+            ? resources
+            : { loadPercent: null, diskPercent: null, warning: null }),
+        }));
       },
       Effect.orElseSucceed(() => []),
     ),
@@ -285,7 +315,7 @@ const makeLiveSources = Effect.gen(function* () {
         status: link.status,
       })),
     ),
-    grants: cross[CROSS_WORKSPACE_WS_METHODS.list]().pipe(Effect.orElseSucceed(() => [])),
+    grants: cross.grants,
     unlink: (environmentId) =>
       Option.isNone(peerLinks)
         ? Effect.fail(refuse("unavailable", "Linked machines are off here."))
@@ -293,35 +323,11 @@ const makeLiveSources = Effect.gen(function* () {
             Effect.asVoid,
             Effect.mapError(() => refuse("unavailable", "Could not remove that link.")),
           ),
-    revokeGrant: (linkId, threadId) =>
-      cross[CROSS_WORKSPACE_WS_METHODS.revoke]({ linkId, threadId }).pipe(
-        Effect.mapError(() => refuse("unavailable", "Could not remove that grant.")),
-      ),
+    revokeGrant: cross.revokeGrant,
     skills: Effect.fn("BanneretSetupTab.skills")(
       function* (threadId: ThreadId) {
-        const catalog = yield* skillCatalog(threadId, yield* environment.getEnvironmentId, {
-          person: true,
-        });
+        const catalog = yield* skillCatalog(threadId, yield* environment.getEnvironmentId);
         return [...catalog.skills.values()].map(describeSkill);
-      },
-      Effect.provideContext(catalogContext),
-      Effect.orElseSucceed(() => []),
-    ),
-    standingRules: Effect.fn("BanneretSetupTab.standingRules")(
-      function* (threadId: ThreadId) {
-        const catalog = yield* skillCatalog(threadId, yield* environment.getEnvironmentId, {
-          person: true,
-        });
-        return yield* catalog.openPersonal((store) =>
-          store
-            .list(false)
-            .filter(
-              (row) =>
-                (row.kind === "user" || row.kind === "feedback") &&
-                !["proposed", "disputed", "archived"].includes(row.trust),
-            )
-            .map((row) => row.text),
-        );
       },
       Effect.provideContext(catalogContext),
       Effect.orElseSucceed(() => []),
@@ -338,11 +344,11 @@ const asSetupError = (error: unknown) =>
 export const orchestratorSetupRpcHandlers = Effect.fn("BanneretSetupTab.rpcHandlers")(function* (
   person: Effect.Effect<boolean>,
 ) {
-  const tab = makeSetupTab(yield* makeLiveSources);
+  const tab = makeSetupTab(yield* makeLiveSources(person));
   return {
     [ORCHESTRATOR_SETUP_METHOD]: (input: OrchestratorSetupRequest) =>
       (input.kind === "read"
-        ? tab.read(input.scope, input.threadId)
+        ? tab.read(input.scope, input.threadId, person)
         : tab.removeAccess(input.scope, input.threadId, input.access, person)
       ).pipe(Effect.mapError(asSetupError)),
   };

@@ -847,10 +847,13 @@ Besides "Moving a thread", what ships:
   threads whose parent is the orchestrator, because a started-by link is not recorded for launched threads
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" R1 to R9, R11, R17 to R22.
 - Setup tab data, server side only (no screen yet): one call, `server.banneretOrchestratorSetup`, reads an orchestrator's
-  Machines (this machine with its load and disk, linked machines, and in a company the relay's machines, each online or
-  not), Access (the peer links this machine reaches and the cross-workspace grants others hold here; Personal only) and
-  Rules and skills (the skill catalog by layer, company ones locked, and the person's confirmed standing rules). Removing
-  an access entry is a person's session only and only takes what the tab lists. Nothing new is stored for it
+  Machines, Access and Rules and skills, and a person's session only; any other session is refused and sees not even a
+  count. Machines are scoped to the workspace: a company shows the person's own machines enrolled there (this one with
+  its load and disk), Personal shows this machine and the person's linked machines. Access is Personal only: the peer
+  links this machine reaches and the grants others hold here, read through the Settings handlers. Rules and skills are
+  the skills the thread's agent sees, by layer with company locks, as its note boxes and disabled skills allow; a company
+  panel never carries a Personal skill, and notes are not listed. Removing an access entry takes only what the tab lists
+  and applies at once. Nothing is stored for it
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R4.
 - Planned, not built: the Memory strip moving into the Memory tab, the mode screen,
   the project orchestrator offer card and reports on the surface, a usage guard for each provider account that warns,
