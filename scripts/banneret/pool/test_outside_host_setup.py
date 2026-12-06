@@ -69,6 +69,13 @@ class OutsideHostSetup(unittest.TestCase):
             run.assert_not_called()
 
 
+    def test_apply_requires_dedicated_subordinate_ids_before_host_operations(self):
+        with patch.object(validation.os, "geteuid") as geteuid:
+            with contextlib.redirect_stderr(io.StringIO()) as output, self.assertRaises(SystemExit):
+                validation.main(["--apply", "--fixture-image", FIXTURE, "--uid", "65001"])
+            self.assertIn("--subids FIRST LAST", output.getvalue())
+            geteuid.assert_not_called()
+
     def test_incomplete_container_cleanup_keeps_the_account_and_retry_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "fixture"
@@ -83,7 +90,8 @@ class OutsideHostSetup(unittest.TestCase):
             ]
             podman.start.side_effect = lambda job: job.update(container_id="a" * 64)
             podman.clean.side_effect = RuntimeError("cleanup verification failed")
-            args = SimpleNamespace(uid=65001, fixture_image=FIXTURE, quota_size="8G", cleanup=False)
+            args = SimpleNamespace(uid=65001, fixture_image=FIXTURE, quota_size="8G", cleanup=False,
+                                   subids=[2000000, 2065535])
             with (
                 patch.object(validation, "STATE", state),
                 patch.object(validation, "root_directory"),
@@ -91,6 +99,8 @@ class OutsideHostSetup(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "cleanup verification failed"):
                     validation.run_fixture(args, throwaway, podman)
+                reserve_config = throwaway.reserve.call_args.args[1]["throwaway"]
+                self.assertEqual(reserve_config["subids"], [2000000, 2065535])
                 manifest = state / "uid-65001.json"
                 self.assertEqual(json.loads(manifest.read_text())["account_phase"], "ready")
                 throwaway.remove.assert_not_called()

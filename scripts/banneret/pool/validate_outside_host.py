@@ -47,13 +47,14 @@ def run_fixture(args, throwaway, podman):
             raise ValueError("\n".join(problems))
         reserved = throwaway.reserve(
             STATE,
-            {"throwaway": {"uids": [args.uid, args.uid], "tasks": {"fixture": 128},
+            {"throwaway": {"uids": [args.uid, args.uid], "subids": args.subids,
+                           "tasks": {"fixture": 128},
                            "image_store": str(STORE)}},
             "fixture",
             [],
         )
         if reserved is None:
-            raise ValueError("Choose a fresh, never-used test UID.")
+            raise ValueError("Choose a fresh test UID and a dedicated range with free subordinate IDs.")
         job = dict(
             id=f"outside-fixture-{args.uid}", name=f"banneret-tmp-478-{args.uid}",
             login=reserved["name"], uid=args.uid, throwaway=reserved["throwaway"],
@@ -94,6 +95,8 @@ def main(argv=None):
     parser.add_argument("--apply", action="store_true", help="Run the real fixture on this disposable host")
     parser.add_argument("--cleanup", action="store_true", help="Retry cleanup for the saved fixture UID")
     parser.add_argument("--uid", type=int)
+    parser.add_argument("--subids", nargs=2, type=int, metavar=("FIRST", "LAST"),
+                        help="Dedicated subordinate UID and GID range, inclusive")
     parser.add_argument("--fixture-image", type=fixture_reference)
     parser.add_argument("--quota-size", default="8G", type=quota_size)
     args = parser.parse_args(argv)
@@ -102,6 +105,11 @@ def main(argv=None):
         return 0
     if args.uid is None or not 60000 <= args.uid < 100000 or args.fixture_image is None:
         parser.error("--apply requires a fresh --uid in 60000–99999 and --fixture-image")
+    if not args.cleanup and (
+        args.subids is None or not 100000 <= args.subids[0] <= args.subids[1] < 2**31
+        or args.subids[1] - args.subids[0] + 1 < 65536
+    ):
+        parser.error("--apply requires --subids FIRST LAST with at least 65536 dedicated IDs")
     if os.geteuid() != 0:
         raise PermissionError("Run from a root terminal on the fixture host")
     root_directory(Path(DATA))

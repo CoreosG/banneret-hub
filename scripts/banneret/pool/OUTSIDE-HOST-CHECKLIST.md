@@ -18,8 +18,9 @@ PR #478 for validation. A checkout without that runner can still do host setup.
 - [ ] Choose a public test registry image with Banneret Hub and Node. Use the digest of
   the platform's image manifest. Build the fixture without relay config, provider
   sign-ins, proxy settings or other credentials. Use an unused UID in the dedicated
-  60000–99999 fixture range. Account creation must allocate a disjoint subordinate
-  UID range and GID range of at least 65536 each.
+  60000–99999 fixture range. Reserve a dedicated range with at least 65536 free
+  subordinate IDs for both UIDs and GIDs. Use a range that overlaps neither local
+  accounts nor allocations in `/etc/subuid` and `/etc/subgid`.
 - [ ] From a root terminal on the fixture host, open the repository and set the fixture
   reference below. Use the same image and size throughout.
 
@@ -39,17 +40,17 @@ PR #478 for validation. A checkout without that runner can still do host setup.
   relay. From the same root terminal and checkout, run the real validation.
 
   ```sh
-  python3 -B scripts/banneret/pool/validate_outside_host.py --apply --fixture-image "$fixture" --quota-size 8G --uid 65001
+  python3 -B scripts/banneret/pool/validate_outside_host.py --apply --fixture-image "$fixture" --quota-size 8G --uid 65001 --subids 2000000 2065535
   ```
 
-  Use your reserved fixture UID in place of `65001`. The test uses the real outside
+  Replace the example UID and subordinate range with the IDs reserved for the fixture. The test uses the real outside
   provisioner, that account's systemd manager, rootless Podman and runsc. It checks the
   container has no sign-in mounts or proxy variables, has an ephemeral loopback port,
   then verifies account cleanup. No relay client is used. CI can leave the script
   uninvoked. Without `--apply`, it prints the plan and exits.
 
 - [ ] On success, the command prints that container and account cleanup were verified.
-  The fixture UID reservation remains on disk to prevent reuse. If interrupted or
+  The fixture UID and subordinate ID reservation remain on disk to prevent reuse. If interrupted or
   cleanup fails, keep the fixture manifest and retry using the same UID and image.
 
   ```sh
