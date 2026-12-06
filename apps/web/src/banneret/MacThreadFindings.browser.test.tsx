@@ -1392,6 +1392,14 @@ function mockProposalReview(stack: DisposableStack, thread: FakeThread, count: n
 }
 
 async function clickAtCenter(element: Element, overlay?: Element) {
+  // A nested dialog slides in; a center read mid-transition misses once the click lands.
+  const moving = [element.closest('[role="alertdialog"], [role="dialog"]') ?? element, overlay];
+  await Promise.allSettled(
+    moving
+      .flatMap((node) => node?.getAnimations({ subtree: true }) ?? [])
+      .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+      .map((a) => a.finished),
+  );
   const { x, y, width, height } = element.getBoundingClientRect();
   const center = { x: x + width / 2, y: y + height / 2 };
   if (overlay) {
