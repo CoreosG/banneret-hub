@@ -20,7 +20,7 @@ import {
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
-import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
@@ -464,6 +464,10 @@ export class ThreadDiscovery extends Context.Service<
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
+/** How many message hits upstream's `searchThreads` keeps, before this wrapper filters them. */
+const UPSTREAM_MESSAGE_HITS = 50;
+const SUPPLEMENT_BATCH = 50;
+
 /**
  * Search finds only threads the caller could read: hits outside its reach are dropped before the
  * limit cuts, and the title and message slots are shared out as `searchThreads` shares them.
@@ -471,8 +475,55 @@ export class ThreadDiscovery extends Context.Service<
 const scopedThreadSearch = (
   search: ThreadSearch["Service"],
   visibleIds: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlySet<ThreadId>>,
-) =>
-  ThreadSearch.of({
+  shellOf: (id: ThreadId) => Effect.Effect<ThreadShell | null>,
+) => {
+  /**
+   * Message hits past the ones `searchThreads` kept, which hidden threads can use up: the next
+   * best hit per thread from `search`, in threads `searchThreads` lists, until `wanted` are
+   * visible. `search`'s own scan bounds how many there are.
+   */
+  const moreMessageHits = Effect.fn("Banneret.scopedSearchMoreMessages")(function* (
+    input: { readonly query: string; readonly projectId?: ProjectId | undefined },
+    seen: ReadonlySet<ThreadId>,
+    wanted: number,
+  ) {
+    const { matches } = yield* search.search({
+      query: input.query,
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    const pending = matches.filter(
+      (match) =>
+        !seen.has(match.threadId) &&
+        (input.projectId === undefined || match.projectId === input.projectId),
+    );
+    const found: Array<ThreadSearchHit> = [];
+    for (let start = 0; start < pending.length && found.length < wanted;) {
+      const batch = pending.slice(start, (start += SUPPLEMENT_BATCH));
+      const ids = yield* visibleIds(batch.map((match) => match.threadId));
+      for (const match of batch.filter((candidate) => ids.has(candidate.threadId))) {
+        const shell = yield* shellOf(match.threadId);
+        // As `searchThreads` lists them: no archived threads, subagents or side chats.
+        if (
+          shell === null ||
+          shell.deletedAt !== null ||
+          shell.archivedAt !== null ||
+          shell.lineage.relationshipToParent === "subagent" ||
+          shell.lineage.sideChat === true
+        )
+          continue;
+        found.push({
+          threadId: match.threadId,
+          projectId: match.projectId,
+          title: shell.title,
+          source: match.source,
+          snippet: match.snippet,
+          messageCreatedAt: match.messageCreatedAt,
+        });
+      }
+    }
+    return found.slice(0, wanted);
+  });
+  return ThreadSearch.of({
     search: Effect.fn("Banneret.scopedSearch")(function* (input) {
       const result = yield* search.search({ ...input, limit: Number.MAX_SAFE_INTEGER });
       const ids = yield* visibleIds(result.matches.map((match) => match.threadId));
@@ -485,7 +536,22 @@ const scopedThreadSearch = (
       const ids = yield* visibleIds(matches.map((match) => match.threadId));
       const visible = matches.filter((match) => ids.has(match.threadId));
       const titles = visible.filter((match) => match.source === "title");
-      const messages = visible.filter((match) => match.source !== "title");
+      const kept = visible.filter((match) => match.source !== "title");
+      // Message hits fill a fifth of the slots, or every slot titles leave.
+      const wanted = Math.max(Math.floor(limit / 5), limit - titles.length) - kept.length;
+      const cut =
+        matches.filter((match) => match.source !== "title").length >= UPSTREAM_MESSAGE_HITS;
+      const messages =
+        cut && wanted > 0
+          ? [
+              ...kept,
+              ...(yield* moreMessageHits(
+                input,
+                new Set(matches.map((match) => match.threadId)),
+                wanted,
+              )),
+            ]
+          : kept;
       const messageSlots = Math.min(messages.length, Math.floor(limit / 5));
       return { matches: [...titles.slice(0, limit - messageSlots), ...messages].slice(0, limit) };
     }),
@@ -495,6 +561,7 @@ const scopedThreadSearch = (
       return threadIds.filter((id) => ids.has(id));
     }),
   });
+};
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
@@ -504,7 +571,10 @@ export const scopedThreads = Layer.effectContext(
         yield* OrchestratorV2,
         yield* ProjectService,
       );
-    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds);
+    const unscoped = yield* ThreadManagementService;
+    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds, (id) =>
+      unscoped.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
+    );
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),

@@ -335,6 +335,36 @@ const scopedServices = Layer.build(
   ),
 );
 
+it.effect("finds visible message hits that hidden threads crowd out of the first search", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const context = yield* Layer.build(
+      scopedThreads.pipe(
+        Layer.provide(threadMocks),
+        Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+        Layer.provide(
+          Layer.mock(ThreadSearch)({
+            // Upstream keeps only its 50 best message hits, here all in a hidden thread.
+            searchThreads: () =>
+              Effect.succeed({
+                matches: Array.from({ length: 50 }, () => searchHit(companyThread, "user")),
+              }),
+            search: () =>
+              Effect.succeed({ matches: [companyThread, personalThread].map(searchMatch) }),
+          }),
+        ),
+      ),
+    );
+    const search = Context.get(context, ThreadSearch);
+    const { matches } = yield* search
+      .searchThreads({ query: "work", projectId: scratch, limit: 10 })
+      .pipe(Effect.provideService(McpInvocationContext, orchestratorCaller));
+    expect(matches.map((match) => [match.threadId, match.source, match.title])).toEqual([
+      [personalThread, "user", personalThread],
+    ]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
 it.effect("lets a peer link discover only its own link's threads, at any access", () =>
   Effect.gen(function* () {
     const reach = yield* setup;
