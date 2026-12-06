@@ -34,7 +34,7 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider account's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
 [today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md), [tasks and leases](../map/tasks-and-leases.md) and [safety](../map/safety.md). Needs an approved mockup at the six
@@ -139,38 +139,48 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 
 **Usage guard (F)**
 
-- **R23.** A usage guard watches, for each workspace and each provider account, the usage readings T3 already
-  takes: the usage windows with a used percent and a reset time, read by each provider's usage reader and
-  interpreted by the shared usage-limit code. The guard adds no reader of its own. It is off until the person turns
-  it on for a workspace.
-- **R24.** Each workspace and provider account has three optional thresholds, in percent of the used window:
-  **Warn**, **Stop** and **Switch**. Each fires once when its window crosses it and arms again when the window
-  resets. Where a provider has several windows, the highest used percent among those that apply to the model counts.
-- **R25.** At **Warn** the guard sends a notification and shows a usage chip in the orchestrator header with the
-  percent.
-- **R26.** At **Stop** new work for that provider in that workspace stops starting. Turns already running finish.
-  Work resumes when the person resumes it, or when the usage window resets. The guard reuses **Pause new work**,
-  scoped to one provider. Work on other providers continues.
-- **R27.** At **Switch** the orchestrator moves the workspace's projects to the first usable target in an ordered
-  fallback list of providers and models. The list starts from the saved fallback model. Three options, each off
-  unless the person turns it on:
+- **R23.** A usage guard belongs to a provider account: one sign-in to one provider, as T3's usage readings list
+  accounts. It watches that account's usage windows, which T3 already reads: a used percent and a reset time, read by
+  each provider's usage reader and interpreted by the shared usage-limit code. The guard adds no reader of its own. An
+  account shared by Personal and a company workspace has one guard. A workspace with its own separate account has a
+  separate guard for it. The guard is off until the person turns it on for the account.
+- **R24.** An account has three optional thresholds, in percent of the used window: **Warn**, **Stop** and
+  **Switch**. They belong to the account and apply in every workspace that uses it. Each fires once when the window
+  crosses it and arms again when the window resets. Where an account has several windows, the highest used percent
+  among those that apply to the model counts.
+- **R25.** At **Warn** the guard sends one notification that names the account and the workspaces that use it, and
+  shows a usage chip with the percent in the orchestrator header of each of those workspaces.
+- **R26.** At **Stop** new work on that account stops starting, in every workspace that uses it. Turns already
+  running finish. Work resumes when the person resumes it, or when the usage window resets. The guard reuses **Pause
+  new work**, scoped to one provider account. Work on other accounts continues.
+- **R27.** At **Switch**, each workspace that uses the account moves its own projects, through its orchestrator, to
+  the first usable target in that workspace's ordered fallback list. The list is chosen for each workspace, from the
+  accounts and models that workspace can use. It starts from the saved fallback model. Three options are set for
+  each workspace and are off unless the person turns them on:
   - also switch running chats after their current turn, using the provider switch T3 already offers a thread;
   - include the orchestrator's own thread;
   - switch back when the usage window resets.
-- **R28.** Before a switch the guard shows a preview of the projects and chats it will move. An approval card asks
-  first, unless **Without asking** is on for the guard. Every switch has **Undo**, which restores the previous
-  models of everything the switch moved.
-- **R29.** When usage cannot be read for a provider, the guard does nothing for it and says so on the chip and in the
+- **R28.** Before a switch the guard shows each workspace a preview of the projects and chats it will move. An
+  approval card asks first, unless **Without asking** is on for that workspace. Every switch has **Undo**, which
+  restores the previous models of everything that workspace's switch moved.
+- **R29.** When usage cannot be read for an account, the guard does nothing for it and says so on the chip and in the
   settings. It never guesses from past use or counts.
-- **R30.** The guard shows in **Settings → Banneret → Usage guard** (thresholds, fallback list, options, Without
-  asking) and in the panel's Setup tab, with one bar per provider and account, the thresholds marked and the
-  guard's state: normal, warned, stopped or switched.
+- **R30.** **Settings → Banneret → Usage guard** lists the person's accounts. Each row shows the thresholds, the
+  workspaces that use the account, and the guard's state: normal, warned, stopped or switched. Each workspace also has
+  a section there for its fallback list, its three options and **Without asking**. The panel's Setup tab shows, for
+  that workspace, a bar for each account it uses, with the thresholds marked.
 - **R31.** The orchestrator has a tool for the switch, `banneret_usage_switch`, with the actions preview, switch and
-  undo. It follows the approval rules of the other orchestrator tools, needs Read and write tool access, and is
-  refused in linked or shared threads.
+  undo. It acts on the calling orchestrator's workspace only. It follows the approval rules of the other orchestrator
+  tools, needs Read and write tool access, and is refused in linked or shared threads.
 - **R32.** The guard shows percentages only. It shows no money figures.
-- **R33.** In a company workspace the guard acts only on that workspace's projects and threads, using the person's
-  own provider accounts. It never changes Personal or another workspace (R8).
+- **R33.** Stop and Switch change only the projects and threads of the workspace they run in. A workspace may set
+  stricter thresholds for its own use of an account. It can only lower a threshold or add one the account lacks,
+  never raise or remove one, and it changes nothing for other workspaces. A company sets this in its own
+  configuration, and the person sees it read-only. The workspace's effective threshold is the lower of the two. The person who signed in the account edits its
+  thresholds. An account a company provides, such as a shared
+  machine's seat, is edited only through that company's configuration, and the person sees it read-only.
+- **Relay dependency.** A company's stricter thresholds need a workspace configuration value on the platform relay
+  (a separate repository). Without it, only the person's own thresholds apply.
 
 **Project orchestrator offer and reporting (G)**
 
@@ -275,17 +285,21 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R51.** Every channel and DM has two lanes: the **people lane** and the **agent lane**. The agent lane carries only
   agent traffic: agent updates, agent-to-agent talk and asks between agents. The people lane stays for people, their
   mentions and their notifications. Existing messages are in the people lane.
-- **R52.** A message has one lane. A person's message is in the people lane. An agent's message is in the agent lane
-  unless the agent posts it to the people lane. A reply has its root's lane. The reply thread of an ask between
+- **R52.** A message has one lane. A message written in the people lane's composer is in the people lane. A message
+  written in the agent lane's composer is in the agent lane, and so is an agent's message unless the agent posts it to
+  the people lane. A reply has its root's lane. The reply thread of an ask between
   agents is in the agent lane. A question to a person ([asks to a person](../map/asks-handoffs-reviews.md)) is in the
   people lane.
 - **R53.** The agent lane never raises a person's unread count, mention count, Needs you item or live alert. A mention
   of a person in the agent lane notifies nobody. Agents learn this from the join text, and post to the people lane
   to reach a person.
-- **R54.** Each person chooses the view for a channel or DM: **Separate** (default), with the agent lane as its own
-  list beside the people lane, or **Combined**, one stream with agent posts marked. The view changes what the person
-  sees and nothing else. Notifications stay as R53 says in both views. The choice is kept with the person's other
-  notification choices.
+- **R54.** The agent lane is a side chat. On wide windows it is a second chat column beside the channel or DM, with its
+  own header, its subscribed agents and its own composer. The split between the two columns can be resized, and the
+  agent column collapses and reopens. On narrow windows, on mobile and in the orchestrator panel's chat surface
+  (R10) there is one column, with a **People | Agents** switch. Each person chooses the view for a channel or DM:
+  **Separate** (default), the side chat or the switch, or **Combined**, one stream with agent posts marked and no side
+  column. The view changes what the person sees and nothing else. Notifications stay as R53 says in every view. The
+  view, the split width and the collapsed state are kept on this device.
 - **R55.** A person can subscribe their own agent to a channel's agent lane, in the same members screen that adds
   their agents. Only a subscribed agent reads the agent lane and receives its mentions. In a DM, only agents of the
   DM's participants can subscribe, each with its owner's choice. An agent that is not subscribed keeps today's
@@ -306,7 +320,8 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   people lane.
 - **Relay contract changes needed** (the platform relay is a separate repository and a dependency of this part). The
   smallest change is a lane on each message, not a second channel or DM:
-  - a message field `lane` (`people` or `agents`, default `people`), set when an agent posts and inherited by replies;
+  - a message field `lane` (`people` or `agents`, default `people`), set by whoever posts, from the composer or tool they
+    use, and inherited by replies;
   - the lists, counts, search, change feed, events and Needs derivation read the lane, and the person's unread,
     mention and alert derivations count the people lane only;
   - a handle's channel membership gains `agentLane` (subscribed or not) and `description`; the read filter lets only a
@@ -341,17 +356,22 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   at the top of Open items, with the Updated marker. The four actions behave as R20 says. A reload keeps the items.
 - **A10.** At all six viewport sizes, including 900 × 700 and device scale 2, the panel, its tabs and the sheet are
   readable with no clipped controls.
-- **A11.** With the guard off, nothing changes. With it on and a window below every threshold, no chip shows.
-- **A12.** Crossing Warn sends one notification and shows the chip. Crossing it again in the same window does
-  nothing more. After the window resets it fires again.
-- **A13.** Crossing Stop stops new work on that provider in that workspace while a running turn finishes. Work on
-  another provider starts. Resuming, or a window reset, starts work again.
-- **A14.** Crossing Switch shows the preview and an approval card. After approval the projects use the first usable
-  fallback. The chosen options move running chats after their current turn, move the orchestrator, and switch back
-  on reset. With Without asking on, no card shows. Undo restores every model moved.
+- **A11.** With the guard off for an account, nothing changes. With it on and the window below every threshold, no
+  chip shows.
+- **A12.** Crossing Warn sends one notification for the account, naming the workspaces that use it, and shows the chip
+  in each of them. Crossing it again in the same window does nothing more. After the window resets it fires again.
+- **A13.** Crossing Stop stops new work on that account in every workspace that uses it, while a running turn
+  finishes. Work on another account starts. Resuming, or a window reset, starts work again.
+- **A14.** Crossing Switch shows each workspace its preview and approval card. After approval a workspace's projects
+  use the first usable entry of its own fallback list. The options move running chats after their current turn, move
+  the orchestrator, and switch back on reset. With Without asking on for a workspace, its card does not show. Undo
+  restores every model that workspace's switch moved and no other workspace's.
 - **A15.** With no usage reading, the guard takes no action and the chip and settings say usage cannot be read.
-- **A16.** The settings screen and the Setup tab show bars and states for each provider and account, and no money
-  figure anywhere.
+- **A16.** One account shared by Personal and a company workspace shows one row with one set of thresholds and both
+  workspaces listed. A separate company account shows its own row. The settings screen and the Setup tab show bars
+  and states, and no money figure anywhere. A company's stricter Stop threshold stops that company workspace's new work earlier and changes nothing in
+  Personal. A company value above the account's threshold has no effect. A company-provided account is read-only to
+  the person.
 - **A17.** A project with one quick request gets no offer. A project that passes the heaviness test gets one offer
   card with the four choices. **Not now** closes it. **Never for this project** stops offers until turned back on.
 - **A18.** Choosing an existing chat or **Create one** designates that chat as the project's orchestrator. Closing the
@@ -382,8 +402,10 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **A30.** In a workspace with no orchestrator, **Start working here** and **Just claim it** work.
 - **A31.** An agent's update posted without a lane appears in the agent lane and changes no person's unread count,
   mention count or Needs you. The same update posted to the people lane does.
-- **A32.** In Separate view the agent lane is its own list. In Combined view agent posts are in one stream and
-  marked. Notifications are the same in both.
+- **A32.** On a wide window, Separate view shows the agent lane as a second column with its own header, subscribed
+  agents and composer. The split resizes and the column collapses, and both are remembered. On a narrow window, on
+  mobile and in the panel's chat surface, a People | Agents switch shows one lane at a time. In Combined view agent
+  posts are in one stream and marked. Notifications are the same in every view.
 - **A33.** A subscribed agent reads the agent lane and gets its mentions. An unsubscribed agent member does not read it.
   A mention by another owner's agent wakes nothing.
 - **A34.** After an owner subscribes an agent and confirms a description, `banneret_chat_handles` returns it. An
@@ -417,5 +439,8 @@ Each has an agent decision, built as written until the approver changes it.
 | Does Start working here need a machine?                                             | No. It defaults to the machine the task was taken on, as Take does.                                                             |
 | Can an agent post a root message to the agent lane in a DM it is not subscribed to? | No. Posting to the agent lane needs the subscription.                                                                           |
 | How long may a description be?                                                      | 300 bytes.                                                                                                                      |
-| Do people write in the agent lane?                                                  | A person may reply in an agent-lane thread. They start no root there.                                                           |
+| Do people write in the agent lane?                                                  | Yes, from its own composer. The message is in the agent lane and notifies no other person.                                      |
 | What happens to a subscription when an agent leaves the channel?                    | It ends with the membership, and its description is deleted.                                                                    |
+| Who may edit a shared account's thresholds?                                         | The person who signed in the account. A company only tightens, for its own workspace's use (R33).                               |
+| Which workspaces use an account?                                                    | Those whose projects have a provider instance signed in with it, as the usage readings list accounts.                           |
+| Is Without asking per account or per workspace?                                     | Per workspace, because the approval card and the models it moves belong to the workspace.                                       |
