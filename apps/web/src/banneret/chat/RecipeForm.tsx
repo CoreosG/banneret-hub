@@ -1,0 +1,378 @@
+// Banneret Hub: make or change a recipe and subscribe it to this channel's agent lane (PRD-ORCH-thread-header
+// R60 to R62, R84, R85, R87). A recipe starts a new chat when it is invoked from the lane. What it knows
+// stays on this machine: only its handle and the public description of this subscription go to the relay.
+import {
+  RECIPE_CHECK_PRESETS,
+  RECIPE_CHECK_TEXT_MAX,
+  RECIPE_INSTRUCTIONS_MAX,
+  RECIPE_MAX_CONCURRENT,
+  RECIPE_START_WINDOW_MINUTES,
+  type BanneretRecipe,
+} from "@t3tools/contracts";
+import { EyeIcon, LockIcon } from "lucide-react";
+import { useId, useState, type FormEvent } from "react";
+
+import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../../components/ui/dialog";
+import type { RelayTarget } from "../enrolmentStore";
+import { chatErrorMessage, chatRpc } from "./client";
+import { DESCRIPTION_MAX } from "./lane";
+import { useRecipeProjects } from "./recipeProjects";
+import { deleteRecipe, saveRecipe } from "./recipes";
+
+const PRESET_LABEL: Record<(typeof RECIPE_CHECK_PRESETS)[number], string> = {
+  changes_code: "It changes code",
+  touches_area: "It touches an area I did not name",
+  cannot_finish: "It cannot finish",
+  mentions_customer: "It mentions a customer",
+};
+const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+export function RecipeForm({
+  target,
+  workspaceId,
+  conversationId,
+  conversationName,
+  recipes,
+  current,
+  close,
+  saved,
+}: {
+  target: RelayTarget;
+  /** The workspace this channel belongs to: a recipe runs in one of its projects. */
+  workspaceId: string;
+  conversationId: string;
+  conversationName: string;
+  /** The person's recipes, to subscribe one that exists already. */
+  recipes: readonly BanneretRecipe[];
+  /** Set when changing a subscription: the recipe and the description kept here. */
+  current?: { recipe: BanneretRecipe; description: string };
+  close: () => void;
+  saved: () => void;
+}) {
+  const ids = useId();
+  const projects = useRecipeProjects(target.environmentId, workspaceId);
+  const [pick, setPick] = useState(current?.recipe.id ?? "");
+  const start = current?.recipe ?? recipes.find((r) => r.id === pick);
+  const [name, setName] = useState(start?.name ?? "");
+  const [projectId, setProjectId] = useState(start?.projectId ?? projects[0]?.id ?? "");
+  const [instructions, setInstructions] = useState(start?.instructions ?? "");
+  const [maxConcurrent, setMaxConcurrent] = useState(start?.maxConcurrent ?? 1);
+  const [windowMinutes, setWindowMinutes] = useState(
+    start?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES,
+  );
+  const [posting, setPosting] = useState<"now" | "keep">(start?.output.posting ?? "now");
+  const [presets, setPresets] = useState<readonly string[]>(start?.output.checkPresets ?? []);
+  const [checkText, setCheckText] = useState(start?.output.checkText ?? "");
+  const [description, setDescription] = useState(current?.description ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // Choosing another existing recipe loads its fields into the form.
+  const choose = (id: string) => {
+    setPick(id);
+    const next = recipes.find((r) => r.id === id);
+    setName(next?.name ?? "");
+    setProjectId(next?.projectId ?? projects[0]?.id ?? "");
+    setInstructions(next?.instructions ?? "");
+    setMaxConcurrent(next?.maxConcurrent ?? 1);
+    setWindowMinutes(next?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES);
+    setPosting(next?.output.posting ?? "now");
+    setPresets(next?.output.checkPresets ?? []);
+    setCheckText(next?.output.checkText ?? "");
+  };
+  const text = description.trim();
+  const ready =
+    NAME.test(name) &&
+    projectId !== "" &&
+    instructions.trim().length > 0 &&
+    text.length > 0 &&
+    text.length <= DESCRIPTION_MAX;
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError("");
+    let recipe: BanneretRecipe;
+    try {
+      recipe = await saveRecipe(target, {
+        ...(start && { id: start.id }),
+        name,
+        projectId,
+        instructions: instructions.trim(),
+        maxConcurrent,
+        startWindowMinutes: windowMinutes,
+        output: {
+          posting,
+          checkPresets: presets as BanneretRecipe["output"]["checkPresets"],
+          checkText: checkText.trim(),
+        },
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the recipe.");
+      setBusy(false);
+      return;
+    }
+    try {
+      await chatRpc.run(target, {
+        kind: "subscribeLane",
+        id: conversationId,
+        agent: recipe.handleId,
+        lane: { agentLane: true, description: text },
+      });
+    } catch (cause) {
+      setError("The recipe was saved, but it was not subscribed here: " + chatErrorMessage(cause));
+      setBusy(false);
+      saved();
+      return;
+    }
+    saved();
+    close();
+  }
+  async function remove() {
+    if (!current || busy) return;
+    setBusy(true);
+    try {
+      await deleteRecipe(target, current.recipe.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not delete the recipe.");
+      setBusy(false);
+      return;
+    }
+    saved();
+    close();
+  }
+  const field = "rounded-md border bg-background px-2 text-sm";
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogPopup>
+        <form onSubmit={(e) => void submit(e)} className="contents">
+          <DialogHeader>
+            <DialogTitle>{current ? "Change recipe" : "Add a recipe"}</DialogTitle>
+            <DialogDescription>
+              #{conversationName}. A recipe starts a new chat when someone mentions it or asks it
+              something in the agents lane. Changes apply to future runs only.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel data-lane-recipe>
+            <div className="grid gap-4">
+              {!current && recipes.length > 0 && (
+                <label className="grid gap-1 text-sm" htmlFor={ids + "-pick"}>
+                  <span className="font-medium">Recipe</span>
+                  <select
+                    id={ids + "-pick"}
+                    aria-label="Recipe"
+                    value={pick}
+                    disabled={busy}
+                    onChange={(e) => choose(e.target.value)}
+                    className={"h-8 " + field}
+                  >
+                    <option value="">A new recipe</option>
+                    {recipes.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="grid gap-1 text-sm">
+                <span className="font-medium">Name</span>
+                <input
+                  aria-label="Recipe name"
+                  value={name}
+                  disabled={busy}
+                  maxLength={32}
+                  onChange={(e) => setName(e.target.value.toLowerCase())}
+                  className={"h-8 " + field}
+                />
+                <span className="text-xs text-muted-foreground">
+                  Lowercase letters, numbers and hyphens. Others mention it as you/{name || "name"}.
+                </span>
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="font-medium">Project</span>
+                <select
+                  aria-label="Project"
+                  value={projectId}
+                  disabled={busy}
+                  onChange={(e) => setProjectId(e.target.value)}
+                  className={"h-8 " + field}
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs text-muted-foreground">
+                  Runs happen on this machine, in this project, on the project's model and your
+                  usage.
+                </span>
+              </label>
+              <section className="grid gap-1 rounded-lg border border-dashed p-3">
+                <h3 className="flex items-center gap-1.5 text-sm font-medium">
+                  <LockIcon aria-hidden className="size-3.5" />
+                  Instructions
+                  <span className="rounded bg-accent px-1.5 py-0.5 text-2xs font-semibold">
+                    Only its runs see them
+                  </span>
+                </h3>
+                <textarea
+                  aria-label="Instructions"
+                  value={instructions}
+                  disabled={busy}
+                  rows={5}
+                  maxLength={RECIPE_INSTRUCTIONS_MAX}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  className="rounded-md border bg-background p-2 text-sm"
+                />
+                <span className="justify-self-end text-xs tabular-nums text-muted-foreground">
+                  {instructions.length} of {RECIPE_INSTRUCTIONS_MAX} characters
+                </span>
+              </section>
+              <section className="grid gap-1 rounded-lg border p-3">
+                <h3 className="flex items-center gap-1.5 text-sm font-medium">
+                  <EyeIcon aria-hidden className="size-3.5" />
+                  Public description
+                  <span className="rounded bg-accent px-1.5 py-0.5 text-2xs font-semibold">
+                    Others see this
+                  </span>
+                </h3>
+                <textarea
+                  aria-label="Public description"
+                  value={description}
+                  disabled={busy}
+                  rows={2}
+                  maxLength={DESCRIPTION_MAX + 40}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="rounded-md border bg-background p-2 text-sm"
+                />
+                <span
+                  className="justify-self-end text-xs tabular-nums text-muted-foreground"
+                  data-over={text.length > DESCRIPTION_MAX}
+                >
+                  {text.length} of {DESCRIPTION_MAX} characters
+                </span>
+              </section>
+              <fieldset className="grid gap-2 text-sm" disabled={busy}>
+                <legend className="font-medium">Limits</legend>
+                <label className="flex items-center gap-2">
+                  Most runs at once
+                  <select
+                    aria-label="Most runs at once"
+                    value={maxConcurrent}
+                    onChange={(e) => setMaxConcurrent(Number(e.target.value))}
+                    className={"h-8 " + field}
+                  >
+                    {Array.from({ length: RECIPE_MAX_CONCURRENT }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2">
+                  Start within
+                  <input
+                    type="number"
+                    aria-label="Start window in minutes"
+                    min={1}
+                    max={60}
+                    value={windowMinutes}
+                    onChange={(e) =>
+                      setWindowMinutes(Math.max(1, Math.min(60, Number(e.target.value) || 1)))
+                    }
+                    className={"h-8 w-20 " + field}
+                  />
+                  minutes, else it is refused
+                </label>
+              </fieldset>
+              <fieldset className="grid gap-2 text-sm" disabled={busy}>
+                <legend className="font-medium">Output</legend>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name={ids + "-posting"}
+                    aria-label="Post right away"
+                    checked={posting === "now"}
+                    onChange={() => setPosting("now")}
+                  />
+                  Post right away
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name={ids + "-posting"}
+                    aria-label="Keep for my approval"
+                    checked={posting === "keep"}
+                    onChange={() => setPosting("keep")}
+                  />
+                  Keep for my approval
+                  <span className="text-xs text-muted-foreground">(nothing posts by itself)</span>
+                </label>
+                <p className="pt-1 font-medium">Check with me first if…</p>
+                {RECIPE_CHECK_PRESETS.map((preset) => (
+                  <label key={preset} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={PRESET_LABEL[preset]}
+                      checked={presets.includes(preset)}
+                      onChange={(e) =>
+                        setPresets(
+                          e.target.checked
+                            ? [...presets, preset]
+                            : presets.filter((p) => p !== preset),
+                        )
+                      }
+                    />
+                    {PRESET_LABEL[preset]}
+                  </label>
+                ))}
+                <textarea
+                  aria-label="Other conditions"
+                  value={checkText}
+                  rows={2}
+                  maxLength={RECIPE_CHECK_TEXT_MAX}
+                  placeholder="Anything else the run should check"
+                  onChange={(e) => setCheckText(e.target.value)}
+                  className="rounded-md border bg-background p-2 text-sm"
+                />
+                <span className="text-xs text-muted-foreground">
+                  The run judges these and may always keep its result back. A kept result waits for
+                  you in the recipe's row; it never posts by itself.
+                </span>
+              </fieldset>
+              {error && <p role="alert">{error}</p>}
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            {current && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                disabled={busy}
+                onClick={() => void remove()}
+              >
+                Delete recipe
+              </Button>
+            )}
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!ready || busy}>
+              {current ? "Save" : "Save and subscribe"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}

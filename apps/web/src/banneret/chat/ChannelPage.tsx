@@ -51,6 +51,7 @@ import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
 import { LaneColumn, LaneSwitch, LaneTab, LaneViewControl, useLaneLayout } from "./LaneColumn";
 import { laneOffered, laneViewOf, subscribedAgents } from "./lane";
+import { recipes as readRecipes, recipesOffered } from "./recipes";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { systemSentence } from "./systemSentence";
 
@@ -171,6 +172,12 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   const [narrowLane, setNarrowLane] = useState<"people" | "agents">("people");
   const view = channel ? laneViewOf(channel) : "separate";
   const subscribed = subscribedAgents(roster.value ?? []);
+  // The person's recipes live on this machine; the relay only knows their handles.
+  const recipesOn = recipesOffered(flags);
+  const recipeList = useChatRead(
+    () => (recipesOn ? readRecipes(enterprise.target) : Promise.resolve([])),
+    revision + ":" + membershipRevision + ":" + recipesOn,
+  );
   // Only this machine's agents can be subscribed from here: the brief and the wake both live on it.
   const mineToSubscribe = (agents.value ?? []).filter(
     (h) =>
@@ -415,6 +422,9 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 members={subscribed}
                 me={me?.login}
                 mine={mineToSubscribe}
+                recipes={recipeList.value ?? []}
+                recipesOn={recipesOn}
+                workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked={false}
                 width={lane.layout.width}
@@ -452,6 +462,9 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 members={subscribed}
                 me={me?.login}
                 mine={mineToSubscribe}
+                recipes={recipeList.value ?? []}
+                recipesOn={recipesOn}
+                workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked
                 width={lane.layout.width}
