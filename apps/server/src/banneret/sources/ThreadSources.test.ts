@@ -227,6 +227,7 @@ describe("tool names", () => {
     const page = joinText({
       company: "Acme",
       login: "ada",
+      offered: new Set(),
       elsewhere: { tasks: owner, skills: owner, memory: owner },
     });
     const named = [...page.matchAll(/\bzz_([a-z_]+)/g)].map((match) => match[1]!);
