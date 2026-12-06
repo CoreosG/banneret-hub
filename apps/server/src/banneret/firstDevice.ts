@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import { AuthAccessReadScope, type AuthClientSession } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import {
   FIRST_DEVICE_MAX_ATTEMPTS,
   updatePersonDevices,
@@ -14,7 +15,12 @@ const FIRST_DEVICE_WINDOW_MS = 5 * 60 * 1000;
 
 type Sessions<E, R> = Effect.Effect<ReadonlyArray<AuthClientSession>, E, R>;
 
-const refuses = (message: string) => Effect.fail(new Error(message));
+class FirstDeviceRefusal extends Schema.TaggedError<FirstDeviceRefusal>()(
+  "FirstDeviceRefusal",
+  { message: Schema.String },
+) {}
+
+const refuses = (message: string) => Effect.fail(new FirstDeviceRefusal({ message }));
 
 export const deviceFingerprint = (sessionId: string) =>
   NodeCrypto.createHash("sha256").update(sessionId).digest("hex").slice(0, 10);

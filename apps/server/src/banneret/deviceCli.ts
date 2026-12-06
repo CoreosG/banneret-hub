@@ -7,12 +7,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { Command, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
-import { ServerConfig } from "../config.ts";
+import * as ServerConfig from "../config.ts";
 import {
   beginFirstDevice,
   deviceFingerprint,
@@ -20,6 +21,7 @@ import {
   submitFirstDevice,
 } from "./firstDevice.ts";
 
+const isUserError = Schema.is(CliError.UserError);
 const userError = (userMessage: string) =>
   new CliError.UserError({ userMessage, cause: userMessage });
 
@@ -113,7 +115,7 @@ const confirmFirst = Command.make("confirm-first", authLocationFlags).pipe(
       );
     }).pipe(
       Effect.mapError((cause) =>
-        cause instanceof CliError.UserError
+        isUserError(cause)
           ? cause
           : userError(
               cause instanceof Error ? cause.message : "The first device could not be confirmed.",

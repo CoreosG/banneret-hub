@@ -81,7 +81,7 @@ export const updatePersonDevices = <A, E, R>(
           try: () => lock(file, { realpath: false, retries: { retries: 5, minTimeout: 100 } }),
           catch: failure,
         }),
-        (release) => Effect.tryPromise(() => release()).pipe(Effect.ignore),
+        (release) => Effect.tryPromise({ try: () => release(), catch: failure }).pipe(Effect.ignore),
       );
       const record = yield* Effect.try({ try: () => read(file), catch: failure });
       const { next, value } = yield* update(record);

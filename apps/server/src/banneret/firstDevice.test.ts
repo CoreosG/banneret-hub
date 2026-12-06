@@ -27,14 +27,22 @@ const layers = ServerConfig.layerTest(process.cwd(), { prefix: "confirm-first-" 
   Layer.provideMerge(NodeServices.layer),
 );
 const id = (value: string) => AuthSessionId.make(value);
-const row = (sessionId: string, subject = "one-time-token", deviceType = "desktop") =>
-  ({
-    sessionId: id(sessionId),
-    subject,
-    scopes: [AuthAccessReadScope],
-    client: { deviceType },
-    issuedAt: DateTime.makeUnsafe(0),
-  }) as AuthClientSession;
+const row = (
+  sessionId: string,
+  subject = "one-time-token",
+  deviceType: AuthClientSession["client"]["deviceType"] = "desktop",
+): AuthClientSession => ({
+  sessionId: id(sessionId),
+  subject,
+  scopes: [AuthAccessReadScope],
+  method: "bearer-access-token",
+  client: { deviceType },
+  issuedAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(86400000),
+  lastConnectedAt: null,
+  connected: false,
+  current: false,
+});
 
 const paired = row("paired");
 const other = row("other");

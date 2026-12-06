@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
@@ -48,6 +49,8 @@ import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import { projectOrchestratorRpcHandlers } from "./ProjectOrchestratorLive.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
+
+const isPersonDeviceError = Schema.is(PersonDeviceError);
 
 export const handlers = Effect.fnUntraced(function* (
   session: EnvironmentAuth.AuthenticatedSession,
@@ -117,7 +120,7 @@ export const handlers = Effect.fnUntraced(function* (
       )(input).pipe(
         Effect.provideContext(personContext),
         Effect.mapError((cause) =>
-          cause instanceof PersonDeviceError
+          isPersonDeviceError(cause)
             ? cause
             : new PersonDeviceError({
                 code: "unavailable",
