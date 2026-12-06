@@ -89,40 +89,56 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     );
     return owner === undefined || owner?.id === scope.key;
   };
-  const isFolder = (root: string) =>
-    fs.stat(root).pipe(
-      Effect.map((info) => info.type === "Directory"),
+  // The folder as the disk has it: ownership is judged on this path, never on an alias of it, and the
+  // folder itself may not be a link.
+  const canonical = Effect.fn("TakeDelivery.canonical")(function* (given: string, what: string) {
+    if (!path.isAbsolute(given))
+      return yield* refuse("invalid", `Choose ${what} by its full path.`);
+    const resolved = path.resolve(given);
+    const linked = yield* fs.readLink(resolved).pipe(
+      Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
+    if (linked)
+      return yield* refuse("invalid", "A linked folder cannot be used. Choose the real one.");
+    const real = yield* fs
+      .realPath(resolved)
+      .pipe(Effect.mapError(() => refuse("invalid", `${what} does not exist on this machine.`)));
+    const info = yield* fs.stat(real).pipe(Effect.orElseSucceed(() => undefined));
+    if (info?.type !== "Directory")
+      return yield* refuse("invalid", `${what} does not exist on this machine.`);
+    return real;
+  });
+  // A project already on this folder, found through any path that leads to it.
+  const projectAt = Effect.fn("TakeDelivery.projectAt")(function* (real: string) {
+    for (const shell of yield* projects.listShells()) {
+      const there = yield* fs.realPath(shell.workspaceRoot).pipe(Effect.orElseSucceed(() => ""));
+      if (there === real) return shell;
+    }
+    return undefined;
+  });
   if (place.kind === "project") return yield* openProject(place.projectId);
   if (place.kind === "folder") {
-    if (!path.isAbsolute(place.path))
-      return yield* refuse("invalid", "Choose the folder by its full path.");
-    const existing = Option.getOrUndefined(yield* projects.getByWorkspaceRoot(place.path));
-    if (existing) return yield* openProject(existing.id);
-    if (!(yield* isFolder(place.path)))
-      return yield* refuse("invalid", "That folder does not exist on this machine.");
-    if (!freeToClaim(place.path))
+    const real = yield* canonical(place.path, "The folder");
+    const existing = yield* projectAt(real);
+    if (existing) return yield* belongsHere(existing);
+    if (!freeToClaim(real))
       return yield* refuse("refused", "That folder belongs to another workspace.");
-    return {
-      kind: "create",
-      root: place.path,
-      title: path.basename(place.path),
-      named: false,
-    } as const;
+    return { kind: "create", root: real, title: path.basename(real), named: false } as const;
   }
   if (place.name === "." || place.name === "..")
     return yield* refuse("invalid", "Give the new folder a name.");
   if (place.parent === undefined)
     return { kind: "create", root: place.name, title: place.name, named: true } as const;
-  if (!path.isAbsolute(place.parent) || !(yield* isFolder(place.parent)))
-    return yield* refuse("invalid", "The folder to create it in does not exist on this machine.");
-  const root = path.join(place.parent, place.name);
-  const existing = Option.getOrUndefined(yield* projects.getByWorkspaceRoot(root));
-  if (existing) return yield* openProject(existing.id);
-  if (yield* fs.exists(root).pipe(Effect.orElseSucceed(() => true)))
+  const parent = yield* canonical(place.parent, "The folder to create it in");
+  const root = path.join(parent, place.name);
+  // The project lookup refuses a folder that is not there yet, so ask the disk first.
+  if (yield* fs.exists(root).pipe(Effect.orElseSucceed(() => true))) {
+    const existing = yield* projectAt(yield* canonical(root, "The folder"));
+    if (existing) return yield* belongsHere(existing);
     return yield* refuse("invalid", "A folder with that name already exists there.");
-  return { kind: "create", root, title: place.name, named: false } as const;
+  }
+  return { kind: "create", root, title: place.name, named: false, fresh: true } as const;
 });
 
 const scopeOf = Effect.fn("TakeDelivery.scopeOf")(function* (relayOrigin: string) {
@@ -194,13 +210,25 @@ const startHere = Effect.fn("TakeDelivery.startHere")(function* (
   choice: Extract<TakeChoice, { kind: "start_here" }>,
 ) {
   const scope = yield* scopeOf(input.relayOrigin);
-  const place = yield* resolvePlace(scope, choice.place);
+  // Whatever the place is by now, a refusal here means nothing can be made: the claim stands.
+  const place = yield* resolvePlace(scope, choice.place).pipe(
+    Effect.mapError((error) =>
+      isTaskLeaseError(error) ? refuse("no_place", error.detail) : error,
+    ),
+  );
   const projects = yield* ProjectService;
+  const fs = yield* FileSystem.FileSystem;
   const key = relayHash([input.relayOrigin, task.url, task.claim].join("\n"));
   const project =
     place.kind === "project"
       ? place.project
       : yield* Effect.gen(function* () {
+          if (!place.named && "fresh" in place) {
+            yield* fs.makeDirectory(place.root);
+            // Made inside the parent that was checked, and nothing swapped in for it.
+            if ((yield* fs.realPath(place.root)) !== place.root)
+              return yield* refuse("no_place", "The new folder did not stay where it was made.");
+          }
           const created = place.named
             ? yield* (yield* ManagedProjectFolders).createNamedProject({ name: place.title })
             : yield* projects.create({
@@ -208,7 +236,6 @@ const startHere = Effect.fn("TakeDelivery.startHere")(function* (
                 projectId: ProjectId.make("take-project-" + key),
                 title: place.title,
                 workspaceRoot: place.root,
-                createWorkspaceRootIfMissing: true,
               });
           const id = "projectId" in created ? created.projectId : created.id;
           const root = "workspaceRoot" in created ? created.workspaceRoot : place.root;

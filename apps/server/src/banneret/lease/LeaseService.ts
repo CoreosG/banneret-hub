@@ -72,6 +72,7 @@ import * as Stream from "effect/Stream";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import { isVerifiedPersonSession } from "../personSession.ts";
 import {
   delivers,
   planTake,
@@ -1858,6 +1859,17 @@ export const sessionHandlers = (
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) => ({
   ...rpcHandlers,
+  // Where a task goes is the person's call: an agent that holds this session's grants never makes it.
+  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (
+    input: TaskLeaseTakeInput,
+  ) {
+    if (input.choice !== undefined && !(yield* isVerifiedPersonSession(session, auth)))
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "Only the person at the app can choose where a task goes.",
+      });
+    return yield* rpcHandlers[TASK_LEASE_WS_METHODS.take](input);
+  }),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
     Orchestrator.selection(input, "person", session),
   "memory.workflow": Effect.fn(function* (

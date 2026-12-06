@@ -20,6 +20,16 @@ import { isNoModel, isNoOrchestrator } from "../Orchestrator.ts";
 import { isNoPlace, deliverTake, planTake } from "../TakeDelivery.ts";
 import { dropHandoffChoice, heldHandoffChoice, holdHandoffChoice } from "../TakeChoiceStore.ts";
 
+const SEND: TakeChoice = { kind: "send_to_orchestrator" };
+
+/** Accepting needs an orchestrator only when the person sends the task to it (or chooses nothing). */
+export const acceptNeedsOrchestrator = (action: {
+  readonly kind: string;
+  readonly choice?: TakeChoice;
+}) =>
+  action.kind === "acceptHandoff" &&
+  (action.choice === undefined || action.choice.kind === SEND.kind);
+
 /** Where the choice made on accepting is kept until the take it belongs to runs. */
 export interface HandoffChoices {
   readonly hold: (id: string, choice: TakeChoice) => Effect.Effect<unknown>;
@@ -174,10 +184,10 @@ export function handoffsForMachine(
       });
     } else if (take && current.actions.take && !current.lease) {
       // What the receiver chose when accepting; a rule's acceptance chose nothing, so the task goes to the orchestrator.
-      const choice: TakeChoice = (yield* choices.held(h.id)) ?? {
-        kind: "send_to_orchestrator",
-      };
+      const choice: TakeChoice = (yield* choices.held(h.id)) ?? SEND;
       const input = { ...ref, handoffTaskId: h.taskId, choice };
+      // Only Send needs an orchestrator; when there is none the hand-off waits, nothing taken.
+      yield* plan(input);
       const result = yield* leases.take(input);
       if (result.handoff) yield* dispatch(input, result.handoff);
       yield* choices.drop(h.id);
@@ -196,7 +206,7 @@ export function handoffsForMachine(
     const ref = yield* taskRef(relay, read, h.taskId);
     yield* requireSandboxAdmission(ref, relay);
     // Refused here, nothing is accepted: the claim and the choice are made after the acceptance.
-    if (choice) yield* plan({ ...ref, handoffTaskId: h.taskId, choice });
+    yield* plan({ ...ref, handoffTaskId: h.taskId, choice: choice ?? SEND });
     const current = yield* leases.check(ref);
     if (
       current.availability !== "available" ||
@@ -207,11 +217,14 @@ export function handoffsForMachine(
       return yield* invalid(
         current.detail ?? "Check the tracker account and current holder before accepting.",
       );
-    const accepted = (yield* relay.signedChat("POST", "handoffs/" + h.id + "/accept", {
-      machineId,
-      ...(byRule && { byRule: true }),
-    })).body;
+    // Kept before the relay hears of the acceptance, so a restart in between cannot turn the choice into a send.
     if (choice) yield* choices.hold(h.id, choice);
+    const accepted = (yield* relay
+      .signedChat("POST", "handoffs/" + h.id + "/accept", {
+        machineId,
+        ...(byRule && { byRule: true }),
+      })
+      .pipe(Effect.tapError(() => (choice ? choices.drop(h.id) : Effect.void)))).body;
     return accepted;
   });
   const admit = <A, E, R>(relay: RelayEnrolment, work: Effect.Effect<A, E, R>) =>

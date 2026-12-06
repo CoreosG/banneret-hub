@@ -48,6 +48,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
+    ...BanneretRelayFeed.sessionRpcHandlers(isVerifiedPersonSession(session, serverAuth)),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),

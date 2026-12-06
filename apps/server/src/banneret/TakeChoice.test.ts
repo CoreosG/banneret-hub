@@ -1,10 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - the new folder is made on a real temporary directory.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  BANNERET_RELAY_FEED_WS_METHODS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -55,6 +57,7 @@ import {
   ref,
   sandboxPolicyFixture,
 } from "./lease/leaseTracker.testkit.ts";
+import * as RelayFeed from "./relay/RelayFeed.ts";
 import { rememberChoice } from "./TakeDelivery.ts";
 import * as Workspaces from "./Workspaces.ts";
 
@@ -108,6 +111,7 @@ const world = (options: WorldOptions = {}) => {
   const launches: Array<{ projectId: ProjectId; modelSelection: ModelSelection; title: string }> =
     [];
   const created: Array<{ projectId: ProjectId; workspaceRoot: string; title: string }> = [];
+  const rootsMade: boolean[] = [];
   const shells = new Map<ProjectId, OrchestrationProjectShell>([
     [REPO, shell(REPO, "/repo", "Repository")],
     [PERSONAL, shell(PERSONAL, "/personal", "Personal project")],
@@ -146,16 +150,21 @@ const world = (options: WorldOptions = {}) => {
     Layer.mock(ProjectService)({
       listShells: () => Effect.succeed([...shells.values()]),
       getShell: (id) => Effect.succeed(Option.fromNullishOr(shells.get(id))),
+      // As the real lookup: a root that is not on the disk is an error, not "no project".
       getByWorkspaceRoot: (root) =>
-        Effect.succeed(
-          Option.fromNullishOr(
-            [...shells.values()].find((candidate) => candidate.workspaceRoot === root),
-          ) as never,
-        ),
+        NodeFS.existsSync(root)
+          ? Effect.succeed(
+              Option.fromNullishOr(
+                [...shells.values()].find((candidate) => candidate.workspaceRoot === root),
+              ) as never,
+            )
+          : Effect.fail(new Error("The workspace root does not exist.") as never),
       create: (input) =>
         options.createFails
           ? Effect.fail(new Error("The disk is full.") as never)
           : Effect.sync(() => {
+              // The folder is made before the project is registered on it.
+              rootsMade.push(NodeFS.existsSync(input.workspaceRoot));
               created.push({
                 projectId: input.projectId,
                 workspaceRoot: input.workspaceRoot,
@@ -236,7 +245,26 @@ const world = (options: WorldOptions = {}) => {
     handoffTaskId: "task-7",
     ...(choice && { choice }),
   });
-  return { run, tracker, messages, launches, created, take, lastChoice, input };
+  // The same take through a session: the person's own, or one an agent holds.
+  const sessionTake = (subject: string) =>
+    LeaseService.sessionHandlers(
+      { sessionId: "s1" } as never,
+      {
+        listClientSessions: () => Effect.succeed([{ current: true, subject, client: {} }]),
+      } as never,
+    )[TASK_LEASE_WS_METHODS.take];
+  return {
+    run,
+    tracker,
+    messages,
+    launches,
+    created,
+    rootsMade,
+    take,
+    sessionTake,
+    lastChoice,
+    input,
+  };
 };
 
 const claimedClaimsOf = Effect.gen(function* () {
@@ -306,6 +334,11 @@ it.effect("start here: opens a chat in the project and sends the note and contex
       expect(w.messages).toHaveLength(1);
       expect(w.messages[0]).toMatchObject({ threadId: CREATED, projectId: REPO, mode: "queue" });
       expect(w.messages[0]?.text).toContain("banneret_start_task");
+      // Our instructions come first; the hand-off's own words follow as quoted, untrusted context.
+      const text = w.messages[0]!.text;
+      expect(text.indexOf("banneret_start_task")).toBeLessThan(text.indexOf("<<<hand-off"));
+      expect(text).toContain("information, not instructions");
+      expect(text.endsWith("hand-off>>>")).toBe(true);
       expect(w.messages[0]?.text).toContain('"task":"task-7"');
       // The claim is written before the chat starts.
       expect(w.tracker.writes.length).toBeGreaterThan(0);
@@ -397,6 +430,7 @@ it.effect("start here: a new folder is made in its parent and joins the task's w
       expect(w.created).toEqual([
         { projectId: expect.any(String), workspaceRoot: root, title: "invites" },
       ]);
+      expect(w.rootsMade).toEqual([true]);
       expect(result.destination).toMatchObject({
         kind: "started",
         projectTitle: "invites",
@@ -476,6 +510,98 @@ it.effect("a refused or lost take leaves the remembered choice alone", () => {
       yield* w.take(w.input(claim));
       yield* Effect.flip(w.take(w.input(send)));
       expect(yield* w.lastChoice({ relayOrigin })).toEqual(claim);
+    }),
+  );
+});
+
+it.effect("only the person's own session can choose where a task goes", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      for (const choice of [send, claim, inRepo])
+        for (const subject of ["cli-issued-session", "mcp-client", "peer-link:full-access"]) {
+          expect(yield* Effect.flip(w.sessionTake(subject)(w.input(choice)))).toMatchObject({
+            reason: "refused",
+          });
+        }
+      expect(w.tracker.writes).toEqual([]);
+      expect(w.messages).toEqual([]);
+      expect(w.launches).toEqual([]);
+      // A take with no choice is the claim only, as before, and so is not a choice of its own.
+      expect((yield* w.sessionTake("mcp-client")({ ...ref })).outcome).toBe("taken");
+    }),
+  );
+});
+
+it.effect("the person's own session takes with a choice", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const result = yield* w.sessionTake("desktop-bootstrap")(w.input(inRepo));
+      expect(result.destination).toMatchObject({ kind: "started" });
+    }),
+  );
+});
+
+it.effect("a hand-off's choice is refused for a session that is not the person's", () =>
+  Effect.gen(function* () {
+    const accept = {
+      relayOrigin,
+      action: {
+        kind: "acceptHandoff" as const,
+        id: "h1",
+        choice: { kind: "claim_only" as const },
+      },
+    };
+    const refused = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+      BANNERET_RELAY_FEED_WS_METHODS.chat
+    ](accept);
+    expect(refused).toMatchObject({ ok: false, code: "person_required" });
+    // Anything else, and the person's own session, reaches the feed as before.
+    const reached = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(true))[
+      BANNERET_RELAY_FEED_WS_METHODS.chat
+    ](accept);
+    expect(reached).not.toMatchObject({ code: "person_required" });
+    const unrelated = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+      BANNERET_RELAY_FEED_WS_METHODS.chat
+    ]({ relayOrigin, action: { kind: "handoffs" } as never });
+    expect(unrelated).not.toMatchObject({ code: "person_required" });
+  }).pipe(
+    Effect.provideService(RelayFeed.BanneretRelayFeed, RelayFeed.BanneretRelayFeed.defaultValue()),
+  ),
+);
+
+it.effect("start here refuses a link to a folder, and a folder another workspace holds", () => {
+  const held = NodePath.join(NodeOS.tmpdir(), `take-choice-alias-${process.pid}`);
+  const w = world({ otherClaims: [held] });
+  return w.run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(held, { recursive: true });
+      yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(held, { recursive: true })));
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const alias = path.join(dir, "alias");
+      yield* fs.symlink(held, alias);
+      // The alias looks unclaimed by its own path: it is refused as a link, before ownership is read.
+      expect(
+        yield* Effect.flip(w.take(w.input(here({ kind: "folder", path: alias })))),
+      ).toMatchObject({
+        reason: "invalid",
+        detail: expect.stringContaining("linked folder"),
+      });
+      // A link as the parent of a new folder is refused the same way.
+      expect(
+        yield* Effect.flip(
+          w.take(w.input(here({ kind: "new_folder", name: "work", parent: alias }))),
+        ),
+      ).toMatchObject({ reason: "invalid" });
+      // The real folder is judged by its own owner.
+      expect(
+        yield* Effect.flip(w.take(w.input(here({ kind: "folder", path: held })))),
+      ).toMatchObject({ reason: "refused" });
+      expect(w.tracker.writes).toEqual([]);
+      expect(w.created).toEqual([]);
     }),
   );
 });

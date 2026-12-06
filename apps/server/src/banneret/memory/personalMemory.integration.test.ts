@@ -426,7 +426,9 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
 
     // The workspace's store, and the Personal store beside it.
     expect(
-      (yield* fs.readDirectory(path.join(home, ".banneret", "userdata", "banneret", "memory"))).toSorted(),
+      (yield* fs.readDirectory(
+        path.join(home, ".banneret", "userdata", "banneret", "memory"),
+      )).toSorted(),
     ).toEqual([expect.stringMatching(/^[a-f0-9]{64}\.sqlite$/), "personal.sqlite"]);
     expect(yield* fs.exists(path.join(home, ".t3"))).toBe(false);
     expect(relayLookup).not.toHaveBeenCalled();
