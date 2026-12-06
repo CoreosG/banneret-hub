@@ -243,9 +243,34 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   at the relay and comes again. It is read against the thread's current workspace when it is sent; an agent that
   moved to another workspace gets it refused (`thread_gone`). With the flag off no lane delivery wakes anything.
   [apps/server/src/banneret/chat/LaneText.ts] [apps/server/src/banneret/chat/LaneWake.ts]
-- **Not shipped:** subscribing a recipe (a handle that starts a new chat when called), recipe output rules, an
+- **Recipes.** With the relay's `recipes` flag (and the lane), **Add a recipe** makes a recipe and subscribes it to the
+  lane in one form: a name (its handle is `<owner>/<name>`), a project of this workspace on this machine, the
+  instructions (its brief, which only its runs see), a public description for this channel, limits (most runs at
+  once, a start window of 15 minutes by default) and output rules (**Post right away** or **Keep for my approval**,
+  and conditions to **check with me first**). A recipe is saved on this machine only; the relay learns its handle (kind
+  `recipe`, a name, this machine) and the description of the subscription. Only a person saves, changes, deletes or
+  decides, verified on the server (`isVerifiedPersonSession`). Editing changes future runs only; deleting retires the
+  handle and runs in progress finish. [apps/server/src/banneret/chat/RecipeRpc.ts]
+  [apps/web/src/banneret/chat/RecipeForm.tsx]
+- **A recipe run.** A mention (or an ask) in the lane for a recipe handle starts one run: a new chat in the recipe's
+  project, on its model (the project's pick when none is set), approval-required, sent as the relay's turn (a
+  `chat-lane:` message id, as the agent's, so it is never the person's and nothing on it is approved automatically)
+  with the recipe's instructions as the brief and the lane's words as quoted data. The run returns its result as data
+  and the Hub posts it once, in the invocation's reply thread, as the recipe's handle (an ask is answered when it is
+  still open). State per delivery, kept on this machine: queued, running, then posted, failed or expired; a kept
+  result waits as kept, then posted or discarded. The relay delivery is consumed only once the run is saved as
+  running, so a restart resumes from the saved row. The start window is measured from the invocation: a delivery
+  older than the window, or one that could not start inside it (all slots busy, paused, the usage guard stopping the
+  model), is refused and the relay writes `not_delivered`. A run that has not ended after 30 minutes is stopped and
+  fails; one that ends with no result posts a line saying so and its ask ends unanswered. The recipe's row in the lane
+  shows its runs to its owner; a kept result shows **Post** and **Discard**, and never posts by itself.
+  [apps/server/src/banneret/chat/RecipeRuns.ts] [apps/web/src/banneret/chat/RecipeRunsList.tsx]
+- **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **OK before each
+  run**, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
+  a kept result in Needs you, the usage guard's Switch for a recipe, the auto-accept budgets of part K (they need the
+  relay's `autoDecision` policy field and `ruleMatch` on asks, which relay v1 does not have), the guided setup chat, an
   orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
-  it). The Hub refuses a recipe's delivery at once (`recipes_not_supported`).
+  it).
 
 ### Search
 
@@ -545,7 +570,7 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
-- Planned, not built: the rest of part J, subscribing a recipe (an agent that starts a new chat when invoked), its output rules and budgets, and a description or brief an orchestrator drafts. The agent lane, its view choice and subscribing an existing agent with a description and a brief are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
+- Planned, not built: the rest of part J and part K: what "Not shipped" lists under Agent lane. The agent lane, its view choice, subscribing an existing agent with a description and a brief, and recipes with their runs and output rules are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

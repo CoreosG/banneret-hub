@@ -1,19 +1,18 @@
 // Banneret Hub: the runs of recipes (PRD-ORCH-thread-header R63 to R67, R84 to R87). A lane delivery for a
-// recipe handle starts one run: a new chat in the recipe's project, with the recipe's instructions as the brief
-// and the lane's words as quoted data. The run returns its result as data and the Hub posts it, once, in the
-// reply thread of the invocation, as the recipe's handle. Everything about a run is kept here, so a restart
-// resumes it and nothing is half applied.
-//
-// State of a run, kept per delivery (state | event | next, and what is done on the way):
-//   (none)  | slot free, inside the start window     | queued   | row saved; the relay delivery stays unconsumed
-//   queued  | chat created, first turn sent           | running  | thread and run saved, then the delivery is consumed
-//   queued  | start window passed, never started      | expired  | the delivery is refused (the relay writes `not_delivered`)
-//   running | result returned, posting `now`, no hold | posted   | one post with a key made from the delivery
-//   running | result returned, posting `keep` or kept | kept     | the result waits on this machine for the owner
-//   running | ended with no result, failed or too long | failed   | a line says so; an ask ends unanswered
-//   kept    | owner posts / owner discards             | posted / discarded
-// A post that crashes before the row is updated is repeated with the same key, which the relay answers
-// with the first message.
+// recipe handle starts one run: a new chat in the recipe's project, the recipe's instructions as the brief,
+// the lane's words as quoted data. The run returns its result as data; the Hub posts it once, as the recipe.
+
+// State of a run, per delivery (state | event | next | done on the way):
+//   (none)  | slot free, inside the start window   | queued  | row saved; delivery left unconsumed
+//   queued  | chat created, first turn sent         | running | thread and run saved, then consumed
+//   queued  | start window passed, never started    | expired | delivery refused; relay writes `not_delivered`
+
+//   running | posting `now`, result, not kept       | posted  | one post, its key made from the delivery
+//   running | posting `keep`, or the run keeps       | kept    | the result waits here for the owner
+//   running | no result, failed, or over 30 minutes  | failed  | a line says so; an ask ends unanswered
+//   kept    | owner posts / owner discards           | posted / discarded
+
+// A post that crashes before the row moves is repeated with the same key, which the relay answers with the first.
 import {
   type ChatDelivery,
   CommandId,
@@ -33,10 +32,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import {
-  ThreadManagementService,
-  type ThreadManagementServiceShape,
-} from "../../orchestration-v2/ThreadManagementService.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -56,7 +52,7 @@ export const RECIPE_RUN_MAX_MS = 30 * 60_000;
 const RESULT_MAX = 4000;
 
 /** What a run returns as data; the Hub posts `result` unless the run or the recipe keeps it. */
-export const RECIPE_RESULT_SCHEMA = {
+const RECIPE_RESULT_SCHEMA = {
   type: "object",
   properties: {
     result: { type: "string", description: "What to post in the lane, in plain words." },
@@ -97,12 +93,12 @@ export interface RunRow {
   readonly draft: string | null;
 }
 
-export const recipeRunId = (origin: string, delivery: string) =>
+const recipeRunId = (origin: string, delivery: string) =>
   NodeCrypto.createHash("sha256")
     .update(origin + "/" + delivery)
     .digest("hex")
     .slice(0, 32);
-export const recipeThreadId = (origin: string, delivery: string) =>
+const recipeThreadId = (origin: string, delivery: string) =>
   ThreadId.make("recipe-run-" + recipeRunId(origin, delivery));
 
 export const makeRecipeRunStore = Effect.gen(function* () {
@@ -280,7 +276,9 @@ export const makeRecipeRuns = Effect.gen(function* () {
     const brief =
       recipe.instructions +
       "\n\nReturn what to post as the result of this run. Set keep to true, with a keepReason, to hold the result back for your owner instead of posting it." +
-      (conditions === "" ? "" : "\nHold the result back too when any of these applies: " + conditions);
+      (conditions === ""
+        ? ""
+        : "\nHold the result back too when any of these applies: " + conditions);
     return laneDeliveryText(d, brief, laneNonce(), "recipe");
   };
 

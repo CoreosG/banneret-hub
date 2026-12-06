@@ -80,7 +80,7 @@ export const BanneretRecipeDeleteInput = Schema.Struct({
 export type BanneretRecipeDeleteInput = typeof BanneretRecipeDeleteInput.Type;
 
 /** queued -> running -> posted | failed | expired; kept -> posted | discarded. */
-export const RECIPE_RUN_STATES = [
+const RECIPE_RUN_STATES = [
   "queued",
   "running",
   "kept",

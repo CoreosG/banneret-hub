@@ -3,7 +3,7 @@
 // split the person drags, and a slim tab it collapses to. Nothing here raises an unread count.
 import { BotIcon, ChevronLeftIcon, ChevronRightIcon, LockIcon, PlusIcon } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import type { ChatConversation, ChatLaneView } from "@t3tools/contracts";
+import type { BanneretRecipe, ChatConversation, ChatLaneView } from "@t3tools/contracts";
 
 import { Button } from "../../components/ui/button";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
@@ -19,6 +19,8 @@ import {
   type LaneLayout,
   type SubscribedAgent,
 } from "./lane";
+import { RecipeForm } from "./RecipeForm";
+import { RecipeRunsList } from "./RecipeRunsList";
 import { SubscribeAgent, type LaneAgentChoice } from "./SubscribeAgent";
 
 /** What a person chose on this device, kept there when they change it. */
@@ -118,6 +120,8 @@ function SubscribedList({
   mine,
   changed,
   revision,
+  recipes,
+  workspaceId,
 }: {
   target: RelayTarget;
   channel: ChatConversation;
@@ -127,10 +131,14 @@ function SubscribedList({
   /** Called when a subscription or a brief changed, so the briefs are read again. */
   changed: () => void;
   revision: number;
+  /** The person's recipes on this machine; empty when the relay offers none. */
+  recipes: readonly BanneretRecipe[];
+  workspaceId: string;
 }) {
   const briefs = useChatRead(() => laneBriefs(target), revision);
   const [editing, edit] = useState<SubscribedAgent | null>(null);
   const [error, setError] = useState("");
+  const recipeOf = (m: SubscribedAgent) => recipes.find((r) => r.handleId === m.id);
   const brief = (handleId: string) =>
     briefs.value?.find((b) => b.conversationId === channel.id && b.handleId === handleId)?.brief ??
     "";
@@ -166,11 +174,31 @@ function SubscribedList({
                   Yours
                 </span>
               )}
+              {recipeOf(m) && (
+                <span className="rounded border px-1.5 py-0.5 text-2xs font-semibold">Recipe</span>
+              )}
             </span>
             <span className="text-xs text-muted-foreground">
               {m.description ?? "No description."}
             </span>
-            {own(m) && (
+            {own(m) && recipeOf(m) && (
+              <>
+                <RecipeRunsList
+                  target={target}
+                  recipeId={recipeOf(m)!.id}
+                  conversationId={channel.id}
+                />
+                <span className="flex gap-2">
+                  <Button size="xs" variant="outline" onClick={() => edit(m)}>
+                    Change
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={() => void unsubscribe(m)}>
+                    Unsubscribe
+                  </Button>
+                </span>
+              </>
+            )}
+            {own(m) && !recipeOf(m) && (
               <>
                 <details data-lane-brief className="text-xs text-muted-foreground">
                   <summary className="flex cursor-default items-center gap-1">
@@ -207,7 +235,20 @@ function SubscribedList({
           {error}
         </p>
       )}
-      {editing && (
+      {editing && recipeOf(editing) && (
+        <RecipeForm
+          key={editing.id}
+          target={target}
+          workspaceId={workspaceId}
+          conversationId={channel.id}
+          conversationName={channel.kind === "channel" ? channel.name : "this conversation"}
+          recipes={recipes}
+          current={{ recipe: recipeOf(editing)!, description: editing.description ?? "" }}
+          close={() => edit(null)}
+          saved={changed}
+        />
+      )}
+      {editing && !recipeOf(editing) && (
         <SubscribeAgent
           key={editing.id}
           target={target}
@@ -242,6 +283,9 @@ export function LaneColumn({
   width,
   collapse,
   resize,
+  recipes,
+  recipesOn,
+  workspaceId,
   children,
 }: {
   target: RelayTarget;
@@ -255,9 +299,16 @@ export function LaneColumn({
   width: number;
   collapse: () => void;
   resize: { preview: (width: number) => void; keep: (width: number) => void };
+  /** The person's recipes on this machine (none unless the relay offers recipes). */
+  recipes: readonly BanneretRecipe[];
+  /** The relay offers recipes (the chat flag `recipes`), so one can be added. */
+  recipesOn: boolean;
+  /** The workspace this channel is in: a recipe's project is one of its projects. */
+  workspaceId: string;
   children: ReactNode;
 }) {
   const [subscribing, setSubscribing] = useState(false);
+  const [addingRecipe, setAddingRecipe] = useState(false);
   const [briefRevision, setBriefRevision] = useState(0);
   const refreshed = () => {
     changed();
@@ -322,6 +373,12 @@ export function LaneColumn({
           <PlusIcon aria-hidden />
           Subscribe my agent
         </Button>
+        {recipesOn && (
+          <Button size="xs" variant="outline" onClick={() => setAddingRecipe(true)}>
+            <PlusIcon aria-hidden />
+            Add a recipe
+          </Button>
+        )}
         {docked && (
           <Button
             size="icon-xs"
@@ -341,7 +398,20 @@ export function LaneColumn({
         mine={mine}
         changed={refreshed}
         revision={briefRevision}
+        recipes={recipes}
+        workspaceId={workspaceId}
       />
+      {addingRecipe && (
+        <RecipeForm
+          target={target}
+          workspaceId={workspaceId}
+          conversationId={channel.id}
+          conversationName={channel.kind === "channel" ? channel.name : "this conversation"}
+          recipes={recipes.filter((r) => !members.some((m) => m.id === r.handleId))}
+          close={() => setAddingRecipe(false)}
+          saved={refreshed}
+        />
+      )}
       {subscribing && (
         <SubscribeAgent
           target={target}

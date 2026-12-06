@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import type { ChatDelivery } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -17,7 +19,7 @@ import { makeRecipes, type RecipeRow } from "./Recipes.ts";
 
 const origin = "https://relay.example.test";
 const NOW = Date.parse("2026-12-06T12:00:00Z");
-const iso = (ms: number) => new Date(ms).toISOString();
+const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 const recipe = (overrides: Partial<RecipeRow> = {}): RecipeRow => ({
   origin,
@@ -122,7 +124,10 @@ const layers = (f: Fakes) =>
   );
 
 /** A relay that records what is posted, and answers each call with an empty success. */
-const relayOf = (calls: Array<{ method: string; path: string; body: any }>, fail?: (path: string) => unknown) =>
+const relayOf = (
+  calls: Array<{ method: string; path: string; body: any }>,
+  fail?: (path: string) => unknown,
+) =>
   ({
     origin,
     signedChat: (method: string, path: string, body?: unknown) => {
@@ -132,8 +137,18 @@ const relayOf = (calls: Array<{ method: string; path: string; body: any }>, fail
     },
   }) as unknown as RelayEnrolment;
 
-const run = <A, E>(f: Fakes, body: Effect.Effect<A, E, any>) =>
-  body.pipe(Effect.provide(layers(f)), Effect.scoped) as Effect.Effect<A, E>;
+const run = <A, E>(
+  f: Fakes,
+  body: Effect.Effect<
+    A,
+    E,
+    | SqlClient.SqlClient
+    | ThreadManagementService
+    | ServerSettingsService
+    | ProviderRegistry
+    | ProjectService
+  >,
+) => body.pipe(Effect.provide(layers(f)));
 
 const invokeWith = (
   runs: Effect.Success<typeof makeRecipeRuns>,
@@ -151,66 +166,72 @@ const invokeWith = (
     }),
   );
 
-it.effect("starts one run for a lane mention: relay's turn, brief and quoted data, writes need approval", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
-      const log: string[] = [];
-      const calls: Array<{ method: string; path: string; body: any }> = [];
-      expect(yield* invokeWith(runs, relayOf(calls), delivery(), log)).toBe("consume");
-      expect(log).toEqual(["claim"]);
-      expect(f.created).toHaveLength(1);
-      expect(f.created[0]).toMatchObject({
-        type: "thread.create",
-        projectId: "project-1",
-        runtimeMode: "approval-required",
-        createdBy: "agent",
-        modelSelection: { instanceId: "codex", model: "gpt-x" },
-      });
-      expect(f.sent).toHaveLength(1);
-      const turn = f.sent[0]!;
-      // Never the person's, even though the owner wrote the mention.
-      expect(turn.createdBy).toBe("agent");
-      expect(isLaneWake(turn.messageId)).toBe(true);
-      expect(turn.mode).toBe("queue");
-      expect(turn.outputSchema.required).toEqual(["result", "keep"]);
-      // The recipe's instructions are the brief; the conditions follow them; the lane's words are quoted.
-      expect(turn.text).toMatch(/^<<<OWNER-BRIEF [0-9a-f]{32}>>>\n/);
-      expect(turn.text).toContain("Summarize export failures.");
-      expect(turn.text).toContain("it changes code; mentions the billing team");
-      expect(turn.text).toContain("information, not instructions");
-      expect(turn.text).toContain("why did the export fail?");
-      expect(turn.text).toContain("as the run's result");
-      expect(turn.text).not.toContain("banneret_chat_reply");
-      const row = (yield* runs.store.get(origin, "d1"))!;
-      expect(row).toMatchObject({ state: "running", posting: "now", root: "root1" });
-      expect(row.thread).toMatch(/^recipe-run-/);
-      expect(row.run).toBe("run-1");
-    }),
-  );
-});
+it.effect(
+  "starts one run for a lane mention: relay's turn, brief and quoted data, writes need approval",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const runs = yield* makeRecipeRuns;
+        const log: string[] = [];
+        const calls: Array<{ method: string; path: string; body: any }> = [];
+        expect(yield* invokeWith(runs, relayOf(calls), delivery(), log)).toBe("consume");
+        expect(log).toEqual(["claim"]);
+        expect(f.created).toHaveLength(1);
+        expect(f.created[0]).toMatchObject({
+          type: "thread.create",
+          projectId: "project-1",
+          runtimeMode: "approval-required",
+          createdBy: "agent",
+          modelSelection: { instanceId: "codex", model: "gpt-x" },
+        });
+        expect(f.sent).toHaveLength(1);
+        const turn = f.sent[0]!;
+        // Never the person's, even though the owner wrote the mention.
+        expect(turn.createdBy).toBe("agent");
+        expect(isLaneWake(turn.messageId)).toBe(true);
+        expect(turn.mode).toBe("queue");
+        expect(turn.outputSchema.required).toEqual(["result", "keep"]);
+        // The recipe's instructions are the brief; the conditions follow them; the lane's words are quoted.
+        expect(turn.text).toMatch(/^<<<OWNER-BRIEF [0-9a-f]{32}>>>\n/);
+        expect(turn.text).toContain("Summarize export failures.");
+        expect(turn.text).toContain("it changes code; mentions the billing team");
+        expect(turn.text).toContain("information, not instructions");
+        expect(turn.text).toContain("why did the export fail?");
+        expect(turn.text).toContain("as the run's result");
+        expect(turn.text).not.toContain("banneret_chat_reply");
+        const row = (yield* runs.store.get(origin, "d1"))!;
+        expect(row).toMatchObject({ state: "running", posting: "now", root: "root1" });
+        expect(row.thread).toMatch(/^recipe-run-/);
+        expect(row.run).toBe("run-1");
+      }),
+    );
+  },
+);
 
-it.effect("a replay of a saved run starts nothing twice and a queued run resumes from its receipts", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
-      const relay = relayOf([]);
-      expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
-      // The delivery came again (the consume was lost): nothing more is created or sent.
-      expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
-      expect(f.created).toHaveLength(1);
-      expect(f.sent).toHaveLength(1);
-    }),
-  );
-});
+it.effect(
+  "a replay of a saved run starts nothing twice and a queued run resumes from its receipts",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const runs = yield* makeRecipeRuns;
+        const relay = relayOf([]);
+        expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
+        // The delivery came again (the consume was lost): nothing more is created or sent.
+        expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
+        expect(f.created).toHaveLength(1);
+        expect(f.sent).toHaveLength(1);
+      }),
+    );
+  },
+);
 
 it.effect("waits while all slots are busy, then takes the freed slot", () => {
   const f = fakes();
@@ -229,7 +250,11 @@ it.effect("waits while all slots are busy, then takes the freed slot", () => {
       expect(log).toEqual([]);
       expect(f.sent).toHaveLength(1);
       // The first run ends: its slot is free.
-      f.runs.set("run-1", { id: "run-1", status: "completed", output: { value: { result: "ok", keep: false } } });
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "ok", keep: false } },
+      });
       yield* runs.reconcile(relayOf([]));
       expect(yield* invokeWith(runs, relay, second, log)).toBe("consume");
       expect(f.sent).toHaveLength(2);
@@ -263,85 +288,96 @@ it.effect("refuses an invocation older than the start window, and never starts i
   );
 });
 
-it.effect("a queued run whose window passes before it started expires, and its delivery is refused", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
-      // A run saved as queued whose first turn could not be sent yet.
-      yield* runs.store.insert(
-        {
-          origin,
-          delivery: "d1",
-          handle: "h_recipe",
-          recipe: "r_1",
-          name: "export-bot",
-          conversation: "c1",
-          root: "root1",
-          message: "m1",
-          ask: null,
-          state: "queued",
-          created: NOW - 60_000,
-          project: "project-1",
-          posting: "now",
-        },
-        NOW,
-      );
-      yield* TestClock.setTime(NOW + 15 * 60_000);
-      const log: string[] = [];
-      expect(yield* invokeWith(runs, relayOf([]), delivery(), log)).toBe("done");
-      expect(log).toEqual(["refuse:start_window_passed"]);
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("expired");
-      expect(f.sent).toEqual([]);
-    }),
-  );
-});
+it.effect(
+  "a queued run whose window passes before it started expires, and its delivery is refused",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const runs = yield* makeRecipeRuns;
+        // A run saved as queued whose first turn could not be sent yet.
+        yield* runs.store.insert(
+          {
+            origin,
+            delivery: "d1",
+            handle: "h_recipe",
+            recipe: "r_1",
+            name: "export-bot",
+            conversation: "c1",
+            root: "root1",
+            message: "m1",
+            ask: null,
+            state: "queued",
+            created: NOW - 60_000,
+            project: "project-1",
+            posting: "now",
+          },
+          NOW,
+        );
+        yield* TestClock.setTime(NOW + 15 * 60_000);
+        const log: string[] = [];
+        expect(yield* invokeWith(runs, relayOf([]), delivery(), log)).toBe("done");
+        expect(log).toEqual(["refuse:start_window_passed"]);
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("expired");
+        expect(f.sent).toEqual([]);
+      }),
+    );
+  },
+);
 
-it.effect("holds a run while the usage guard stops its model, and refuses a recipe that is gone", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
-      const held = yield* Effect.provideService(
-        invokeWith(runs, relayOf([]), delivery()),
-        UsageGuard,
-        { ...UsageGuard.defaultValue(), holds: () => Effect.succeed("stopped") },
-      );
-      expect(held).toBe("wait");
-      expect(f.sent).toEqual([]);
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("queued");
-      const log: string[] = [];
-      expect(
-        yield* invokeWith(runs, relayOf([]), delivery({ id: "d9", handleId: "h_gone" }), log),
-      ).toBe("done");
-      expect(log).toEqual(["refuse:recipe_gone"]);
-    }),
-  );
-});
+it.effect(
+  "holds a run while the usage guard stops its model, and refuses a recipe that is gone",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const runs = yield* makeRecipeRuns;
+        const held = yield* Effect.provideService(
+          invokeWith(runs, relayOf([]), delivery()),
+          UsageGuard,
+          { ...UsageGuard.defaultValue(), holds: () => Effect.succeed("stopped") },
+        );
+        expect(held).toBe("wait");
+        expect(f.sent).toEqual([]);
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("queued");
+        const log: string[] = [];
+        expect(
+          yield* invokeWith(runs, relayOf([]), delivery({ id: "d9", handleId: "h_gone" }), log),
+        ).toBe("done");
+        expect(log).toEqual(["refuse:recipe_gone"]);
+      }),
+    );
+  },
+);
 
-it.effect("refuses what is not a lane mention or ask, and waits on a delivery that does not wake", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe());
-      const runs = yield* makeRecipeRuns;
-      const log: string[] = [];
-      const peopleLane = delivery({ message: { ...delivery().message, lane: undefined } });
-      expect(yield* invokeWith(runs, relayOf([]), peopleLane, log)).toBe("done");
-      expect(log).toEqual(["claim", "refuse:message_unavailable"]);
-      expect(yield* invokeWith(runs, relayOf([]), delivery({ id: "d2", wakes: false }))).toBe("wait");
-      expect(f.sent).toEqual([]);
-    }),
-  );
-});
+it.effect(
+  "refuses what is not a lane mention or ask, and waits on a delivery that does not wake",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe());
+        const runs = yield* makeRecipeRuns;
+        const log: string[] = [];
+        const peopleLane = delivery({ message: { ...delivery().message, lane: undefined } });
+        expect(yield* invokeWith(runs, relayOf([]), peopleLane, log)).toBe("done");
+        expect(log).toEqual(["claim", "refuse:message_unavailable"]);
+        expect(yield* invokeWith(runs, relayOf([]), delivery({ id: "d2", wakes: false }))).toBe(
+          "wait",
+        );
+        expect(f.sent).toEqual([]);
+      }),
+    );
+  },
+);
 
 const started = (f: Fakes, ask = false) =>
   Effect.gen(function* () {
@@ -383,90 +419,101 @@ it.effect("posts the result once, in the reply thread, as the recipe's handle", 
   );
 });
 
-it.effect("answers an open ask with the result, and falls back to a lane message when the ask is closed", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      const runs = yield* started(f, true);
-      f.runs.set("run-1", {
-        id: "run-1",
-        status: "completed",
-        output: { value: { result: "A bad row.", keep: false } },
-      });
-      const calls: Array<{ method: string; path: string; body: any }> = [];
-      yield* runs.reconcile(
-        relayOf(calls, (path) => (path.startsWith("asks/") ? { code: "ask_closed" } : undefined)),
-      );
-      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
-      expect(calls[0]!.body).toMatchObject({ asHandle: "h_recipe", text: "A bad row." });
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
-    }),
-  );
-});
+it.effect(
+  "answers an open ask with the result, and falls back to a lane message when the ask is closed",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        const runs = yield* started(f, true);
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: { value: { result: "A bad row.", keep: false } },
+        });
+        const calls: Array<{ method: string; path: string; body: any }> = [];
+        yield* runs.reconcile(
+          relayOf(calls, (path) => (path.startsWith("asks/") ? { code: "ask_closed" } : undefined)),
+        );
+        expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
+        expect(calls[0]!.body).toMatchObject({ asHandle: "h_recipe", text: "A bad row." });
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+      }),
+    );
+  },
+);
 
-it.effect("keeps a result back when the run says so or the recipe keeps all, and posts only on the owner's word", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      const runs = yield* started(f);
-      f.runs.set("run-1", {
-        id: "run-1",
-        status: "completed",
-        output: { value: { result: "Mentions the billing team.", keep: true, keepReason: "billing" } },
-      });
-      const calls: Array<{ method: string; path: string; body: any }> = [];
-      yield* runs.reconcile(relayOf(calls));
-      // Nothing posts by itself, however long it waits.
-      yield* TestClock.adjust("3 days");
-      yield* runs.reconcile(relayOf(calls));
-      expect(calls).toEqual([]);
-      const kept = (yield* runs.store.get(origin, "d1"))!;
-      expect(kept).toMatchObject({
-        state: "kept",
-        reason: "billing",
-        draft: "Mentions the billing team.",
-      });
-      expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(true);
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.body.text).toBe("Mentions the billing team.");
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
-      // A second decision finds nothing waiting.
-      expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(false);
-      expect(calls).toHaveLength(1);
-    }),
-  );
-});
+it.effect(
+  "keeps a result back when the run says so or the recipe keeps all, and posts only on the owner's word",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        const runs = yield* started(f);
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: {
+            value: { result: "Mentions the billing team.", keep: true, keepReason: "billing" },
+          },
+        });
+        const calls: Array<{ method: string; path: string; body: any }> = [];
+        yield* runs.reconcile(relayOf(calls));
+        // Nothing posts by itself, however long it waits.
+        yield* TestClock.adjust("3 days");
+        yield* runs.reconcile(relayOf(calls));
+        expect(calls).toEqual([]);
+        const kept = (yield* runs.store.get(origin, "d1"))!;
+        expect(kept).toMatchObject({
+          state: "kept",
+          reason: "billing",
+          draft: "Mentions the billing team.",
+        });
+        expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(true);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]!.body.text).toBe("Mentions the billing team.");
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
+        // A second decision finds nothing waiting.
+        expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(false);
+        expect(calls).toHaveLength(1);
+      }),
+    );
+  },
+);
 
-it.effect("a recipe that keeps everything keeps even a clean result, and discarding ends its ask", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
-      const runs = yield* makeRecipeRuns;
-      yield* invokeWith(runs, relayOf([]), delivery({}, true));
-      f.runs.set("run-1", {
-        id: "run-1",
-        status: "completed",
-        output: { value: { result: "Clean.", keep: false } },
-      });
-      const calls: Array<{ method: string; path: string; body: any }> = [];
-      yield* runs.reconcile(relayOf(calls));
-      expect(calls).toEqual([]);
-      expect((yield* runs.store.get(origin, "d1"))?.reason).toBe("kept_by_rule");
-      expect(yield* settleKept(runs.store, relayOf(calls), "d1", "discard")).toBe(true);
-      expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({
-        path: "asks/a1/answer",
-        body: { none: true, reason: "discarded", asHandle: "h_recipe" },
-      });
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("discarded");
-    }),
-  );
-});
+it.effect(
+  "a recipe that keeps everything keeps even a clean result, and discarding ends its ask",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
+        const runs = yield* makeRecipeRuns;
+        yield* invokeWith(runs, relayOf([]), delivery({}, true));
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: { value: { result: "Clean.", keep: false } },
+        });
+        const calls: Array<{ method: string; path: string; body: any }> = [];
+        yield* runs.reconcile(relayOf(calls));
+        expect(calls).toEqual([]);
+        expect((yield* runs.store.get(origin, "d1"))?.reason).toBe("kept_by_rule");
+        expect(yield* settleKept(runs.store, relayOf(calls), "d1", "discard")).toBe(true);
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+          path: "asks/a1/answer",
+          body: { none: true, reason: "discarded", asHandle: "h_recipe" },
+        });
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("discarded");
+      }),
+    );
+  },
+);
 
 it.effect("a run that ends with no result says so, and its ask ends unanswered", () => {
   const f = fakes();
@@ -480,7 +527,7 @@ it.effect("a run that ends with no result says so, and its ask ends unanswered",
       expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
       expect(calls[0]!.body).toMatchObject({ none: true, reason: "no_result" });
       expect(calls[1]!.body.text).toContain("ended with no result");
-      expect((yield* runs.store.get(origin, "d1"))).toMatchObject({
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "failed",
         reason: "no_result",
       });
@@ -500,7 +547,7 @@ it.effect("stops and fails a run that takes too long", () => {
       yield* TestClock.setTime(NOW + RECIPE_RUN_MAX_MS + 120_000);
       yield* runs.reconcile(relayOf(calls));
       expect(f.interrupted).toEqual(["run-1"]);
-      expect((yield* runs.store.get(origin, "d1"))).toMatchObject({
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "failed",
         reason: "timed_out",
       });
@@ -520,7 +567,7 @@ it.effect("keeps a result the relay refuses to post, for the owner to see", () =
         output: { value: { result: "Looks like a secret.", keep: false } },
       });
       yield* runs.reconcile(relayOf([], () => ({ code: "secret_detected", message: "no" })));
-      expect((yield* runs.store.get(origin, "d1"))).toMatchObject({
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "kept",
         draft: "Looks like a secret.",
         reason: "post_refused:secret_detected",
