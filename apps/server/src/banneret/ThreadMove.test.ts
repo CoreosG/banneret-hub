@@ -31,8 +31,9 @@ import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts
 import type { ThreadWorkspaceDestination } from "@t3tools/contracts";
 import { ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { layer as promotionGuard } from "./scratchPromotionGuard.ts";
-import { guardHandoffImport, layer as handoffGuard } from "./handoffGuard.ts";
+import { departureLayer, guardHandoffImport, layer as handoffGuard } from "./handoffGuard.ts";
 import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
+import { DepartureCheck } from "./departureCheck.ts";
 import * as BanneretEnrolment from "./relay/Enrolment.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -1613,10 +1614,15 @@ describe("a thread handed to another machine keeps its workspace and its task", 
             }),
         } as never),
     });
-  const land = (projectRoot: string, from: EnvironmentId, listed: ReadonlyArray<string>) =>
+  const land = (
+    projectRoot: string,
+    from: EnvironmentId,
+    listed: ReadonlyArray<string>,
+    workspaceId: string | null = null,
+  ) =>
     guardHandoffImport(
       { id: company, workspaceRoot: projectRoot, repositoryIdentity: null },
-      { environmentId: from },
+      { environmentId: from, workspaceId },
       { environmentId: EnvironmentId.make("local") },
     ).pipe(Effect.provide(machines(...listed)));
 
@@ -1637,5 +1643,47 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   it.effect("takes a Personal project's thread from any linked machine", () => {
     const w = world();
     return w.run(land("/me/app", EnvironmentId.make("stranger"), []));
+  });
+
+  it.effect("refuses a company's thread into Personal or another company's project", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        yield* land("/company/app", SENDER, [SENDER], companyWorkspaceId);
+        const intoPersonal = yield* Effect.flip(
+          land("/me/app", SENDER, [SENDER], companyWorkspaceId),
+        );
+        expect(intoPersonal.code).toBe("capability_denied");
+        const intoOther = yield* Effect.flip(
+          land("/company/app", SENDER, [SENDER], "ent-1111111111111111"),
+        );
+        expect(intoOther.code).toBe("capability_denied");
+      }),
+    );
+  });
+
+  it.effect("checks the lease again as the move leaves, and names the workspace it leaves", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* joinedRemote;
+        const check = yield* DepartureCheck.pipe(Effect.provide(departureLayer));
+        const thread = { id: id("in-company"), projectId: company };
+        expect(yield* check(thread, true)).toEqual({ workspaceId: companyWorkspaceId });
+        const personalThread = { id: id("in-personal"), projectId: personal };
+        expect(yield* check(personalThread, true)).toEqual({ workspaceId: null });
+        yield* withThreadLeaseLock(
+          trackThreadTake(
+            ref,
+            thread.id,
+            Effect.succeed({ outcome: "taken", status: {} as never }),
+          ),
+        );
+        expect((yield* Effect.flip(check(thread, true))).message).toBe("Release the task first");
+        // A move that already sent its import has left; it is no longer refused.
+        expect(yield* check(thread, false)).toEqual({ workspaceId: companyWorkspaceId });
+      }),
+    );
   });
 });

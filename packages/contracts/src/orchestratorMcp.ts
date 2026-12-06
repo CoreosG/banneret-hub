@@ -702,6 +702,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     environmentId: EnvironmentId,
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+    /** The workspace the thread belongs to on the sender; null for Personal. */
+    workspaceId: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   }),
   projectId: ProjectId,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),

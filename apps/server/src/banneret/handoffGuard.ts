@@ -19,7 +19,8 @@ import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
+import { ThreadHandoff, layer as upstreamLayer } from "../peer/handoff/ThreadHandoff.ts";
+import { DepartureCheck } from "./departureCheck.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { requireNoThreadLease } from "./lease/ThreadLeaseOwnership.ts";
@@ -111,6 +112,49 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
     return yield* refused("That project belongs to another workspace.");
 });
 
+/**
+ * The sender's half again as the move leaves, which can be after a turn ended: a thread that took a
+ * task lease while its move waited stays where it is. Names the workspace the thread leaves.
+ */
+export const departureLayer = Layer.effect(
+  DepartureCheck,
+  Effect.gen(function* () {
+    const context = yield* Effect.context<
+      Effect.Services<ReturnType<typeof originOf>> | Effect.Services<typeof requireNoThreadLease>
+    >();
+    return (thread, fresh) =>
+      Effect.gen(function* () {
+        if (fresh) yield* requireNoThreadLease(thread.id);
+        return { workspaceId: yield* originOf(thread) };
+      }).pipe(
+        Effect.provideContext(context),
+        Effect.mapError((cause) =>
+          cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
+        ),
+      );
+  }),
+);
+
+/** The company workspace a thread belongs to, or null. Other threads are the person's own. */
+const originOf = Effect.fn("Banneret.handoffOrigin")(function* (thread: {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+}) {
+  const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const enrichment = yield* ProjectEnrichmentService;
+  const source = yield* threadWorkspace(
+    thread.id,
+    thread.projectId,
+    environment,
+    enrichment.readRepositoryIdentity,
+  );
+  if (!source) return yield* refused("This thread's workspace cannot be read.");
+  return source.owner?.kind === "enterprise" ? source.owner.id : null;
+});
+
+/** Upstream's handoff, with the departure check beneath it. */
+export const threadHandoffLayer = upstreamLayer.pipe(Layer.provide(departureLayer));
+
 /** Upstream's handoff, behind the sender's half of the check. */
 export const layer = Layer.effect(
   ThreadHandoff,
@@ -134,7 +178,8 @@ export const layer = Layer.effect(
 
 /**
  * The receiving half: a thread lands in a company's project only from a machine that company's
- * relay lists. A project two workspaces claim takes no thread.
+ * relay lists, and a company's thread lands in no other project. A project two workspaces claim
+ * takes no thread.
  */
 /** Every workspace's claims here. A machine without a Hub state directory reads none: no thread lands. */
 const readOwners = Effect.gen(function* () {
@@ -152,7 +197,7 @@ const readOwners = Effect.gen(function* () {
 
 export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(function* (
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
-  source: { readonly environmentId: EnvironmentId },
+  source: { readonly environmentId: EnvironmentId; readonly workspaceId: string | null },
   here: { readonly environmentId: EnvironmentId },
 ) {
   const enrichment = yield* Effect.serviceOption(ProjectEnrichmentService);
@@ -167,6 +212,11 @@ export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(funct
     here.environmentId,
   );
   if (owner === null) return yield* deny("Several workspaces claim this project.");
+  // The sender says where the thread comes from; a company's thread lands only in that company.
+  if (source.workspaceId !== null && owner?.id !== source.workspaceId)
+    return yield* deny(
+      "This thread belongs to a company workspace and cannot land in this project.",
+    );
   if (owner?.kind !== "enterprise") return;
   if (!owner.relay || !(yield* relayHasMachine(owner.relay.origin, source.environmentId)))
     return yield* deny(`This project belongs to ${owner.name}; the sending machine is not in it.`);

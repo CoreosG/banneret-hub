@@ -30,6 +30,7 @@ const source = {
   environmentId: EnvironmentId.make("environment:laptop"),
   threadId: ThreadId.make("thread:on-the-laptop"),
   handoffId: "handoff-1",
+  workspaceId: null,
 };
 const history = [
   {
