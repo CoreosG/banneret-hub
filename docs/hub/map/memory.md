@@ -313,7 +313,8 @@ one review queue at the main orchestrator.
 - Candidates and the queue live in stores on the person's machine. The relay copy and the Git copy read only
   confirmed notes, so neither carries a candidate or a queued proposal.
 - Only a person's session confirms, edits, dismisses or restores: `memory.review`, `memory.confirmProposals` and
-  `memory.restoreDropped` refuse a bot session, and a chat that is not an orchestrator cannot review at all.
+  `memory.restoreDropped`, `memory.dropped`, `memory.held` and `memory.chatSummary` refuse a bot session, and a chat that
+  is not an orchestrator cannot review at all.
 - A project note keeps the project it was raised in when another orchestrator forwards it.
 - Agent decisions: an orchestrator's own proposals skip triage; an item the person's repeated correction raised
   is never held, so it cannot be dropped; forwarding keeps the sender's layer so the main orchestrator can pass
@@ -645,14 +646,19 @@ Memory lives inside the orchestrator thread, not in a side panel
 - The Orchestrator panel has a **Memory** tab [apps/web/src/banneret/orchestratorSurface/MemoryTab.tsx]. At the main
   orchestrator it holds **To review** (the one queue, every project and layer, with a quiet number that adds to
   no badge), **Dropped by orchestrator**, the notes with their layer badges and counts, and **Open Memory page**.
-  A project orchestrator sees its own dropped candidates and its notes, read-only, with a pointer to the main
-  orchestrator for review. It reuses the same components as the thread's Memory panel.
+  A project orchestrator sees what it still holds (**Held by this orchestrator**, collapsed, its own project only,
+  with the origin chain and the reason, and nothing to act on), its dropped candidates and its notes, read-only,
+  with a pointer to the main orchestrator for review. It reuses the same components as the thread's Memory panel.
 - **Change** sits on each queued proposal for a verified person: a menu of the layers the sending chat ticked
   (see Change above). A refused change shows the server's reason and leaves the proposal where it was.
 - The **Memory page** [apps/web/src/banneret/memoryPage/MemoryPage.tsx] lists notes per layer (Project, Workspace,
   Personal · all your workspaces) with search, **+ New note** (layer, kind, text; secrets refused), **Edit**, **Pin**
   and **Delete**. Delete shows **Undo** for five seconds. A session that is not a verified person's sees the
-  notes read-only. The page is not a review screen.
+  notes read-only. The page is not a review screen. A **This chat** group, read-only ("Read-only: written by
+  memory."), shows this chat's own running summary; it has no Pin, Edit or Delete, and **+ New note** offers no
+  This chat layer. **Group by** switches the cards from layer to source chat: one card per chat a note came from
+  ("From chat · <title>"), and one per other source (for example "Added by you"). Search and the layer filter
+  apply to either.
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
 - When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is
@@ -732,10 +738,9 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
-- Planned, not built. The Memory page does not group notes by their source chat, and **Change** does not offer
-  "This chat group" (the chat layer is not a proposal target). A project orchestrator has no list of the
-  candidates it still holds, only the ones dropped. The server side is under
-  [the proposal funnel](#the-proposal-funnel).
+- **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
+  chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
+  is shown read-only, and New note has no This chat layer).
 - Planned, not built. The composer's memory chip with its budget line, and the screens for the memory models
   and the roundup (their server side is built).
 - Planned, not built. The approved direction adds learning from idle chats, settable fade times, matching of

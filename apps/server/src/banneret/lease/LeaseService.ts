@@ -2,6 +2,8 @@
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
 import { forwardCandidate, newNoteKey, recoverForwards, roleKey } from "../memory/funnel.ts";
+import { chatMemory } from "../memory/chatMemory.ts";
+import { chatMemoryDir } from "../memory/chatSummary.ts";
 import { changeTargets, holderOf, recoverMoves, retarget } from "../memory/retarget.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
@@ -1829,6 +1831,37 @@ export const rpcHandlers = {
       })),
     );
   }, Effect.mapError(memoryRpcError)),
+  /** What this orchestrator still holds: its own queue only, so a project orchestrator sees its project's. */
+  "memory.held": Effect.fn("BanneretMemory.held")(function* ({ threadId }: { threadId: ThreadId }) {
+    const access = yield* reviewAccess(threadId);
+    const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+    const holder = roleKey(access.main, thread.projectId);
+    const place = yield* placeOf(access, threadId);
+    return yield* access.open((s) =>
+      s.heldCandidates(holder).map((c) => ({
+        place,
+        key: c.key,
+        text: c.text,
+        kind: c.kind,
+        scope: c.scope,
+        why: c.why ?? "",
+        reason: c.reason,
+        seen: c.seen,
+        chain: [...c.chain],
+      })),
+    );
+  }, Effect.mapError(memoryRpcError)),
+  /** The chat's own summary, for the Memory page's read-only "This chat" group. */
+  "memory.chatSummary": Effect.fn("BanneretMemory.chatSummary")(function* ({
+    threadId,
+  }: {
+    threadId: ThreadId;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    const place = yield* placeOf(access, threadId);
+    const row = chatMemory(yield* chatMemoryDir).read(threadId);
+    return row?.text ? { place, text: row.text } : null;
+  }, Effect.mapError(memoryRpcError)),
   /** Change: moves a queued proposal to a layer its sending chat ticked, refusing anything else. */
   "memory.retarget": Effect.fn("BanneretMemory.retarget")(function* ({
     threadId,
@@ -2085,6 +2118,9 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
     // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
     "memory.dropped": guard(rpcHandlers["memory.dropped"]),
+    // Held candidates and the chat summary carry other chats' wording, so only a person sees them.
+    "memory.held": guard(rpcHandlers["memory.held"]),
+    "memory.chatSummary": guard(rpcHandlers["memory.chatSummary"]),
     "memory.retarget": guard(rpcHandlers["memory.retarget"]),
     "memory.addNote": guard(rpcHandlers["memory.addNote"]),
     "memory.deleteNote": guard(rpcHandlers["memory.deleteNote"]),
