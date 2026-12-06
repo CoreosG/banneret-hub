@@ -35,12 +35,14 @@ import {
 import { ToastProvider, toastManager } from "../components/ui/toast";
 import { leaseRpc, runLease } from "./leaseStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
+import { QuestionDialog } from "./ThreadMoveHost";
 import { memorySetting } from "./MemorySettings";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
 import { orchestratorUpdates, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { chatRpc } from "./chat/client";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
+import { useFeatureChoices } from "./featuresStore";
 import { useRelayFeedStore } from "./relayFeedStore";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -163,6 +165,7 @@ const cleanUp = (): Disposable => ({
     useSetupCard.setState({ card: null });
     useOrchestrators.setState({ byRelay: {} });
     useEnrolmentStore.setState({ views: {} });
+    useFeatureChoices.setState({});
     useRelayFeedStore.setState({ feeds: {} });
     useWorkspacesStore.setState({ local: [], byEnvironment: {}, activeId: null });
     routed.value = null;
@@ -982,3 +985,100 @@ for (const theme of ["light", "dark"] as const) {
     [{ id: "1920x1080", width: 1920, height: 1080, deviceScaleFactor: 1 }],
   );
 }
+
+/** The company's sidebar row on its own, in a router that can open a thread. */
+function companyRow(target: Scope["target"]) {
+  const root = createRootRoute({
+    component: () => (
+      <ToastProvider timeout={0}>
+        <OrchestratorSetupHost />
+        <QuestionDialog />
+        <SidebarProvider>
+          <SidebarMenu aria-label="Company">
+            <MainOrchestratorRow target={target} />
+          </SidebarMenu>
+        </SidebarProvider>
+      </ToastProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/", component: () => null }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  return <RouterProvider router={router as never} />;
+}
+
+const away = (online: boolean) => ({
+  role: "main" as const,
+  slot: "main",
+  environmentId: EnvironmentId.make("office"),
+  threadId: ThreadId.make("office-main"),
+  machineId: "m_office",
+  machine: "Office desktop",
+  online,
+});
+
+it.each([
+  { online: true, line: "Main orchestrator · on Office desktop" },
+  { online: false, line: "Main orchestrator · on Office desktop · offline" },
+])(
+  "says where the main orchestrator is when another machine holds it ($line)",
+  async ({ online, line }) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    const { target } = joinedCompany();
+    server.slots.set(target.relayOrigin, { ...empty, elsewhere: [away(online)] });
+    await using _screen = await render(companyRow(target));
+    await expect.element(page.getByText(line, { exact: true })).toBeVisible();
+    // The row does not offer a thread it cannot open, and nothing replaces it by itself.
+    await expect
+      .element(page.getByRole("button", { name: "Orchestrator", exact: true }))
+      .not.toBeInTheDocument();
+    expect(changes(server.calls)).toEqual([]);
+  },
+);
+
+it.each([
+  { button: "Keep both", replace: "keep" },
+  { button: "Settle", replace: "settle" },
+])(
+  "Set up here instead asks before it replaces the other machine's main ($button)",
+  async ({ button, replace }) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    const { target } = joinedCompany();
+    server.slots.set(target.relayOrigin, { ...empty, elsewhere: [away(false)] });
+    useFeatureChoices.setState({
+      [env]: [{ workspaceId: "guild", feature: "orchestrators", enabled: true }],
+    });
+    useEnrolmentStore.setState({
+      views: {
+        [env]: [
+          { state: "configured", relayOrigin: target.relayOrigin, workspaceId: "guild" },
+        ] as never,
+      },
+    });
+    await using _screen = await render(companyRow(target));
+    await page.getByRole("button", { name: "Set up here instead" }).click();
+    await expect.element(card()).toBeVisible();
+    expect(changes(server.calls)).toEqual([]);
+    // Creating the main asks first; nothing is sent until the person answers.
+    await page.getByRole("button", { name: "Create my main orchestrator" }).click();
+    await expect
+      .element(
+        page.getByRole("alertdialog").getByText("Settle the main orchestrator on Office desktop?"),
+      )
+      .toBeVisible();
+    expect(changes(server.calls)).toEqual([]);
+    await page.getByRole("alertdialog").getByRole("button", { name: button, exact: true }).click();
+    await vi.waitFor(() =>
+      expect(changes(server.calls)).toContainEqual(
+        expect.objectContaining({ action: "create", replace }),
+      ),
+    );
+  },
+);

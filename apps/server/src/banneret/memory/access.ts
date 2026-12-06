@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { isLinkedThread } from "../linkedThread.ts";
 import { Features, featureEnabled } from "../Features.ts";
 import { readPlugins } from "../plugins/registry.ts";
 // @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
@@ -128,7 +129,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
   ) {
     if (capability === "memory" && !(yield* memoryEnabled)) return yield* featureOff();
     const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
-    if (thread.linkOrigin || thread.guestShare || thread.deletedAt || thread.archivedAt)
+    if (isLinkedThread(thread) || thread.guestShare || thread.deletedAt || thread.archivedAt)
       return yield* unavailable();
     const workspace = yield* threadWorkspace(threadId, thread.projectId, environment);
     if (!workspace) return yield* unavailable();

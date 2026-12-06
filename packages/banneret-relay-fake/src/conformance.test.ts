@@ -1375,6 +1375,75 @@ it.skipIf(external)("leaves memory copies disabled by default", async () => {
   );
 });
 
+// quarantine: the orchestrator designation routes are staged in the fake first; the platform relay follows.
+it.skipIf(external)(
+  "records one holder per role for a person and replaces it only on a matching revision",
+  async () => {
+    const person = await enrol();
+    const second = await enrol({ login: person.login });
+    const other = await enrol();
+    const path = "/relay/v1/orchestrators/main";
+    expect((await call(person, "GET", "/relay/v1/orchestrators")).body).toEqual({ items: [] });
+    expectError(await call(person, "PUT", path, { threadId: "t1" }), 428, "revision_required");
+    expectError(
+      await call(person, "PUT", path + "?revision=absent", { threadId: "t1", extra: 1 }),
+      400,
+      "malformed",
+    );
+    expectError(
+      await call(person, "PUT", "/relay/v1/orchestrators/other?revision=absent", {
+        threadId: "t1",
+      }),
+      404,
+      "not_found",
+    );
+    const created = await call(person, "PUT", path + "?revision=absent", { threadId: "t1" });
+    expect(created.status).toBe(201);
+    expectSchema("OrchestratorDesignation", created.body);
+    const first = created.body as { revision: string; environmentId: string };
+    expectError(
+      await call(person, "PUT", path + "?revision=absent", { threadId: "t2" }),
+      412,
+      "revision_mismatch",
+    );
+    expect((await call(second, "GET", "/relay/v1/orchestrators")).body).toEqual({
+      items: [created.body],
+    });
+    expect((await call(other, "GET", "/relay/v1/orchestrators")).body).toEqual({ items: [] });
+    const moved = await call(second, "PUT", path + "?revision=" + first.revision, {
+      threadId: "t9",
+    });
+    expect(moved.status).toBe(200);
+    expectSchema("OrchestratorDesignation", moved.body);
+    expect(moved.body).toMatchObject({
+      machineId: second.machineId,
+      threadId: "t9",
+      previous: { environmentId: first.environmentId, threadId: "t1" },
+    });
+    const { revision } = moved.body as { revision: string };
+    // The person's answer to "settle the one it replaces" is kept with the holder it replaced.
+    const settling = await call(person, "PUT", path + "?revision=" + revision, {
+      threadId: "t10",
+      settle: true,
+    });
+    expectSchema("OrchestratorDesignation", settling.body);
+    expect(settling.body).toMatchObject({ previous: { threadId: "t9", settle: true } });
+    const settled = settling.body as { revision: string };
+    expectError(
+      await call(person, "DELETE", path + "?revision=" + first.revision),
+      412,
+      "revision_mismatch",
+    );
+    expect((await call(person, "DELETE", path + "?revision=" + settled.revision)).status).toBe(204);
+    expectError(
+      await call(person, "DELETE", path + "?revision=" + settled.revision),
+      404,
+      "not_found",
+    );
+    expect((await call(person, "GET", "/relay/v1/orchestrators")).body).toEqual({ items: [] });
+  },
+);
+
 describe("capabilities with a failing token", () => {
   it("refuses a token sent without a signature instead of falling back", async () => {
     const machine = await enrol();

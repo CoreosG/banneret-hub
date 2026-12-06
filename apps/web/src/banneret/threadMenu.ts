@@ -284,6 +284,33 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   };
 }
 
+/** The main another of the person's machines holds, while this machine has none of its own. */
+export const remoteMainOf = (scope: Scope) => {
+  const designations = designationsOf(scope);
+  return designations.main === null
+    ? designations.elsewhere?.find((role) => role.role === "main")
+    : undefined;
+};
+
+/** A main on another machine is never replaced unasked: settle it there, or keep both. */
+export function askAboutRemoteMain(
+  remote: NonNullable<ReturnType<typeof remoteMainOf>>,
+  proceed: (replace: "settle" | "keep") => Promise<void>,
+  extra: ReadonlyArray<string> = [],
+) {
+  askQuestion({
+    title: `Settle the main orchestrator on ${remote.machine}?`,
+    lines: [
+      `A new main orchestrator replaces it. It is on ${remote.machine}${remote.online ? "" : ", which is offline"}. Settle ends it when that machine next reads this; Keep both leaves it there as an ordinary thread.`,
+      ...extra,
+    ],
+    buttons: [
+      { label: "Settle", primary: true, run: () => proceed("settle") },
+      { label: "Keep both", run: () => proceed("keep") },
+    ],
+  });
+}
+
 /** Makes a thread of the workspace its main orchestrator, asking first when the slot is held. */
 export const designateMain = (scope: Scope, candidate: ScopedThreadRef, projectId?: ProjectId) =>
   designate({
@@ -350,6 +377,8 @@ async function designate(input: {
       ),
     ];
   }
+  const remote = projectId === undefined && !holder ? remoteMainOf(scope) : undefined;
+  if (remote) return askAboutRemoteMain(remote, send, lines);
   if (!outside && !holder) return send();
   const title = shell?.title ?? "this thread";
   if (!holder)

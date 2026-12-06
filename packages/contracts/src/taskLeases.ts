@@ -5,7 +5,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "./auth.ts";
-import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { IssueRef } from "./issue.ts";
 import { RELEASE_TOKEN } from "./leaseProtocol.ts";
@@ -264,6 +264,8 @@ export const OrchestratorSelection = Schema.Union([
     model: Schema.optional(ModelSelection),
     /** Absent: read and write. */
     toolLevel: Schema.optional(OrchestratorToolLevel),
+    /** Required when the company's relay names the main on another machine: settle it there, or keep both. */
+    replace: Schema.optional(Schema.Literals(["settle", "keep"])),
   }),
   Schema.Struct({
     relayOrigin: Schema.optional(Schema.NonEmptyString),
@@ -283,7 +285,7 @@ export const OrchestratorSelection = Schema.Union([
     action: Schema.Literal("set"),
     projectId: Schema.optional(ProjectId),
     threadId: Schema.NullOr(ThreadId),
-    /** Required when the slot already holds another thread: settle that thread, or keep it as an ordinary one. */
+    /** Required when the slot already holds another thread, here or on another machine: settle it, or keep it as an ordinary one. */
     replace: Schema.optional(Schema.Literals(["settle", "keep"])),
     /** Move a thread from outside the workspace into No project first; without it that thread is refused. */
     moveIn: Schema.optional(Schema.Boolean),
@@ -291,11 +293,27 @@ export const OrchestratorSelection = Schema.Union([
 ]);
 export type OrchestratorSelection = typeof OrchestratorSelection.Type;
 
+/** A role the person's company relay names on another of their machines. */
+export const OrchestratorElsewhere = Schema.Struct({
+  role: Schema.Literals(["main", "project"]),
+  /** The relay's slot for the role: `main`, or a repository's project slot. */
+  slot: Schema.String,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  machineId: Schema.String,
+  machine: Schema.String,
+  /** False when the relay has not heard from that machine lately. */
+  online: Schema.Boolean,
+});
+export type OrchestratorElsewhere = typeof OrchestratorElsewhere.Type;
+
 export const OrchestratorDesignations = Schema.Struct({
   main: Schema.NullOr(ThreadId),
   projects: Schema.Record(Schema.String, ThreadId),
   /** Present only while `main` is null and the person has answered the setup card. */
   choice: Schema.optional(OrchestratorChoice),
+  /** Only in a company's `get`: the roles its relay names on the person's other machines. */
+  elsewhere: Schema.optional(Schema.Array(OrchestratorElsewhere)),
 });
 export type OrchestratorDesignations = typeof OrchestratorDesignations.Type;
 

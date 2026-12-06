@@ -1,4 +1,5 @@
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
+import { isLinkedThread } from "../linkedThread.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
 import { approvalSecrets } from "../safety/approvalSecrets.ts";
 import { unavailableMessage } from "../Features.ts";
@@ -410,7 +411,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               message?.createdBy === "user" &&
               !message.senderThreadId &&
               !message.linkedSender &&
-              !shell.linkOrigin &&
+              !isLinkedThread(shell) &&
               !shell.delegatedFrom;
             const bound = yield* destination(thread, transport?.endpoint);
             const original = {

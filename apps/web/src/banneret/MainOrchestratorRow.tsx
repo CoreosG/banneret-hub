@@ -13,6 +13,7 @@ import { cn } from "../lib/utils";
 import { useQuietThreadShell } from "../state/entities";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { isInactiveDesignation } from "./OrchestratorMarker";
+import { MainOrchestratorElsewhere } from "./OrchestratorElsewhere";
 import { openSetupFor } from "./OrchestratorSetup";
 import { orchestratorUpdates, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { useShowsOrchestrator } from "./sidebarOrchestrators";
@@ -65,6 +66,9 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
       void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" });
   }, [environmentId, relayOrigin, main, shellUnavailable]);
 
+  const away =
+    main === null ? designations?.elsewhere?.find((role) => role.role === "main") : undefined;
+  if (away) return <MainOrchestratorElsewhere target={target} away={away} />;
   const setUp = main === null && designations?.choice !== undefined;
   const Icon = setUp ? CirclePlusIcon : WorkflowIcon;
   const status = shown !== null && pinned ? orchestratorStatus(pinned) : null;

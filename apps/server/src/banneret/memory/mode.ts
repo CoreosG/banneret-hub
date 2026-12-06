@@ -11,6 +11,7 @@ import {
   type ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { isLinkedThread } from "../linkedThread.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -43,7 +44,7 @@ const threadScope = Effect.fn("MemoryMode.threadScope")(function* (threadId: Thr
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const threads = yield* ThreadManagementService;
   const shell = yield* threads.getThreadShell(threadId);
-  if (!shell || shell.linkOrigin || shell.deletedAt || shell.archivedAt) return null;
+  if (!shell || isLinkedThread(shell) || shell.deletedAt || shell.archivedAt) return null;
   const { thread } = yield* threads.getThreadRecords(threadId, []);
   if (thread.guestShare) return null;
   const scope = yield* threadWorkspace(threadId, thread.projectId, environment);

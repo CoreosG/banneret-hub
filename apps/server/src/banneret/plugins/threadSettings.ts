@@ -1,6 +1,7 @@
 // Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
 // row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
 // screen alike.
+import { isLinkedThread } from "../linkedThread.ts";
 import {
   BANNERET_SETTINGS_WS_METHODS,
   BanneretSettingsError,
@@ -195,7 +196,7 @@ const save = (edit: (stored: Stored) => Stored) =>
 /** Delegated, linked, agent-made and agent-step threads skip the personal and company defaults. */
 const takesDefaults = (shell: OrchestrationV2ThreadShell | null | undefined) =>
   !shell ||
-  (!shell.linkOrigin &&
+  (!isLinkedThread(shell) &&
     shell.creationSource !== "mcp" &&
     shell.delegatedFrom == null &&
     shell.lineage.relationshipToParent !== "subagent" &&
@@ -630,7 +631,7 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
   for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
     if (current.startsWith("review-")) return false;
     const shell = yield* threads.getThreadShell(current);
-    if (!shell || shell.linkOrigin || isDelegatedAppThread(shell)) return false;
+    if (!shell || isLinkedThread(shell) || isDelegatedAppThread(shell)) return false;
     if (hops === 0) runId ??= shell.activeRunId;
     if (!runId) return false;
     const records = yield* threads.getThreadRecords(current, ["runs", "messages"], {

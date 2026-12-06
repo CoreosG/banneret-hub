@@ -18,6 +18,7 @@ security:
 tags:
   - name: discovery
   - name: memory
+  - name: orchestrators
   - name: enrolment
   - name: machines
   - name: facts
@@ -2465,6 +2466,92 @@ paths:
       responses:
         '204': { description: The note is deleted. }
         '400': { $ref: '#/components/responses/Error' }
+        '412': { $ref: '#/components/responses/Error' }
+        '428': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+  /orchestrators:
+    parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+    get:
+      tags: [orchestrators]
+      operationId: listOrchestratorDesignations
+      description: |
+        The caller's own orchestrator designations: at most one main and one per repository, each naming the
+        machine and thread that holds the role. Only the caller's own are listed.
+      responses:
+        '200':
+          description: The caller's designations.
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrchestratorDesignations' }
+        default: { $ref: '#/components/responses/Error' }
+  /orchestrators/{slot}:
+    parameters:
+      - name: slot
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/OrchestratorSlot' }
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+    put:
+      tags: [orchestrators]
+      operationId: putOrchestratorDesignation
+      description: |
+        Names the calling machine and `threadId` as the holder of the caller's role in `slot`, if `revision` is the
+        slot's current revision (or `absent` for an empty slot). The relay records the holder it replaced as
+        `previous`. A match under another machine answers 412 `revision_mismatch`.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema:
+            oneOf:
+              - { $ref: '#/components/schemas/MemoryCopyToken' }
+              - { const: absent }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrchestratorHolder' }
+      responses:
+        '200':
+          description: The new designation.
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrchestratorDesignation' }
+        '201':
+          description: The new designation, for an empty slot.
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrchestratorDesignation' }
+        '400': { $ref: '#/components/responses/Error' }
+        '412': { $ref: '#/components/responses/Error' }
+        '428': { $ref: '#/components/responses/Error' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [orchestrators]
+      operationId: deleteOrchestratorDesignation
+      description: Empties the caller's slot if `revision` is its current revision. Leaves no tombstone.
+      parameters:
+        - name: revision
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/MemoryCopyToken' }
+      responses:
+        '204': { description: The slot is empty. }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '412': { $ref: '#/components/responses/Error' }
         '428': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
@@ -6727,6 +6814,49 @@ components:
       if: { required: [relayCopy], properties: { relayCopy: { const: true } } }
       then: { required: [envelopeVersions] }
       else: { not: { required: [envelopeVersions] } }
+    OrchestratorSlot:
+      description: '`main`, or `project-` and the 64 hex digits of a repository project key.'
+      type: string
+      pattern: '^(main|project-[0-9a-f]{64})$'
+    OrchestratorHolder:
+      type: object
+      additionalProperties: false
+      required: [threadId]
+      properties:
+        threadId: { type: string, minLength: 1, maxLength: 200 }
+        settle:
+          description: The person chose to settle the thread this one replaces; its machine does so when it next reads the record.
+          type: boolean
+    OrchestratorDesignation:
+      description: |
+        The machine and thread that hold a person's role. `machineId` and `environmentId` are the caller's own on a PUT.
+        `previous` is the holder this one replaced, until the next change.
+      type: object
+      additionalProperties: false
+      required: [slot, machineId, environmentId, threadId, revision]
+      properties:
+        slot: { $ref: '#/components/schemas/OrchestratorSlot' }
+        machineId: { $ref: '#/components/schemas/Id' }
+        environmentId: { $ref: '#/components/schemas/EnvironmentId' }
+        threadId: { type: string, minLength: 1, maxLength: 200 }
+        revision: { $ref: '#/components/schemas/MemoryCopyToken' }
+        previous:
+          type: object
+          additionalProperties: false
+          required: [environmentId, threadId]
+          properties:
+            environmentId: { $ref: '#/components/schemas/EnvironmentId' }
+            threadId: { type: string, minLength: 1, maxLength: 200 }
+            settle: { const: true }
+    OrchestratorDesignations:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 101
+          items: { $ref: '#/components/schemas/OrchestratorDesignation' }
     MemoryCopyToken:
       type: string
       pattern: '^[A-Za-z0-9_-]{21}[AQgw]$'

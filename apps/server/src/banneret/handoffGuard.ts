@@ -8,12 +8,14 @@ import {
   type EnvironmentId,
   type OrchestrationProjectShell,
   type OrchestratorMcpThreadImportInput,
-  type ProjectId,
+  ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+// @effect-diagnostics nodeBuiltinImport:off - the id upstream derives is a plain SHA-256.
+import * as NodeCrypto from "node:crypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,6 +27,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ThreadHandoff, layer as upstreamLayer } from "../peer/handoff/ThreadHandoff.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
@@ -33,8 +36,24 @@ import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
+import { designationLock, readDesignations } from "./OrchestratorState.ts";
+import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
+import {
+  followRoles,
+  joinedRelay,
+  rolesToFollow,
+  syncCompanyQuietly,
+} from "./OrchestratorRelay.ts";
+import { readRelayDesignations } from "./relay/Designations.ts";
+import { recordScratchOwner } from "./ScratchOwnership.ts";
 
 const MACHINE_PAGES = 10;
+
+/**
+ * The destination a No project thread names: this machine's own No project, which the sender cannot name by id.
+ * The receiver maps it to its scratch project and records which workspace the thread belongs to.
+ */
+const SCRATCH_DESTINATION = ProjectId.make("banneret:no-project");
 
 /** Whether the company's relay lists `environmentId` as one of its machines. Unreadable reads no. */
 const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
@@ -69,6 +88,44 @@ const refused = (message: string) => new ThreadHandoffError({ reason: "refused",
 const deny = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
+/**
+ * A thread that holds an orchestrator role moves only when the role can follow it: a company's relay names
+ * this thread as the holder, so the machine it lands on can take the role over. A Personal role has no
+ * relay to carry it yet.
+ */
+export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (threadId: ThreadId) {
+  const held = Object.entries(yield* readDesignations).filter(
+    ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
+  );
+  if (held.length === 0) return;
+  if (held.some(([key]) => key === PERSONAL_KEY))
+    return yield* refused(
+      "A Personal orchestrator can't move to another machine yet. Retire its role first, move the thread, then set one up again there.",
+    );
+  const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const scopes = yield* loadScopes();
+  for (const [key] of held) {
+    const scope = scopes.find((candidate) => candidate.key === key);
+    const origin = scope?.relayOrigin;
+    if (scope === undefined || origin === undefined) continue;
+    yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+    const relay = yield* joinedRelay(origin);
+    const records = relay === undefined ? null : yield* readRelayDesignations(relay);
+    if (records === null)
+      return yield* refused(
+        `${scope.name}'s relay can't keep an orchestrator across machines yet. Retire the role first, or keep the thread here.`,
+      );
+    if (
+      !records.some(
+        (record) => record.environmentId === environment && record.threadId === threadId,
+      )
+    )
+      return yield* refused(
+        `Could not confirm this orchestrator with ${scope.name}. Try again when it can be reached.`,
+      );
+  }
+});
+
 /** The sender's half: refuses a move the Hub's thread-move rules would refuse. */
 export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(function* (
   handoff: ThreadHandoff["Service"],
@@ -81,6 +138,7 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   yield* requireNoThreadLease(input.threadId).pipe(
     Effect.mapError((error) => refused(error.message)),
   );
+  yield* guardRoles(input.threadId);
   const thread = yield* (yield* ThreadManagementService).getThreadShell(input.threadId);
   if (!thread) return;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
@@ -92,6 +150,14 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
     enrichment.readRepositoryIdentity,
   );
   if (!source) return yield* refused("This thread's workspace cannot be read.");
+  if (input.projectId === SCRATCH_DESTINATION && !source.scratch)
+    return yield* refused("Only a No project thread continues in another machine's No project.");
+  if (source.scratch) {
+    // No project goes to No project, in the same workspace (the receiver checks the workspace again).
+    if (input.projectId !== undefined && input.projectId !== SCRATCH_DESTINATION)
+      return yield* refused("A No project thread continues in the other machine's No project.");
+    return;
+  }
   const identity = source.scratch
     ? null
     : yield* enrichment.readRepositoryIdentity(thread.worktreePath ?? source.root);
@@ -174,14 +240,51 @@ export const departureForwarding = Layer.effect(
 /** Upstream's handoff, sending through the departure check. */
 export const threadHandoffLayer = upstreamLayer.pipe(Layer.provide(departureForwarding));
 
+/** Whether a thread works in No project here. */
+const isScratchThread = Effect.fn("Banneret.isScratchThread")(function* (threadId: ThreadId) {
+  const thread = yield* (yield* ThreadManagementService).getThreadShell(threadId);
+  if (!thread) return false;
+  const enrichment = yield* ProjectEnrichmentService;
+  const source = yield* threadWorkspace(
+    thread.id,
+    thread.projectId,
+    yield* (yield* ServerEnvironment).getEnvironmentId,
+    enrichment.readRepositoryIdentity,
+  );
+  return source?.scratch === true;
+});
+
 /** Upstream's handoff, behind the sender's half of the check. */
 export const layer = Layer.effect(
   ThreadHandoff,
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff;
-    const context = yield* Effect.context<Effect.Services<ReturnType<typeof guardHandoffStart>>>();
+    const context =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof guardHandoffStart> | ReturnType<typeof isScratchThread>>
+      >();
     return ThreadHandoff.of({
       ...handoff,
+      // A No project thread has no repository to match: its destination is the other machine's No project.
+      options: Effect.fn("Banneret.handoffOptions")(function* (threadId) {
+        const offered = yield* handoff.options(threadId);
+        const scratch = yield* isScratchThread(threadId).pipe(
+          Effect.provideContext(context),
+          Effect.orElseSucceed(() => false),
+        );
+        return scratch
+          ? offered.map((option) =>
+              option.projectId === null && option.projectSelectionRequired === true
+                ? {
+                    ...option,
+                    projectId: SCRATCH_DESTINATION,
+                    reason: null,
+                    projectSelectionRequired: false,
+                  }
+                : option,
+            )
+          : offered;
+      }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
         yield* guardHandoffStart(handoff, input).pipe(
           Effect.provideContext(context),
@@ -259,6 +362,40 @@ export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(funct
     return yield* deny(`This project belongs to ${owner.name}; the sending machine is not in it.`);
 });
 
+/**
+ * A No project thread lands in this machine's No project, in the workspace the sender names. A company's
+ * thread needs that company joined here and the sending machine in its relay; a Personal claim is held to the
+ * same rule as for a project (`guardHandoffImport`).
+ */
+const guardScratchImport = Effect.fn("Banneret.guardScratchImport")(function* (
+  scratch: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
+  source: { readonly environmentId: EnvironmentId | null; readonly workspaceId: string | null },
+  here: { readonly environmentId: EnvironmentId },
+) {
+  if (source.workspaceId === null) return yield* guardHandoffImport(scratch, source, here);
+  const company = (yield* readOwners).find(
+    (workspace) =>
+      workspace.id === source.workspaceId &&
+      !workspace.deleted &&
+      workspace.kind === "enterprise" &&
+      workspace.relay !== undefined,
+  );
+  if (company?.relay === undefined)
+    return yield* deny("This thread belongs to a company workspace this machine has not joined.");
+  if (
+    source.environmentId === null ||
+    !(yield* relayHasMachine(company.relay.origin, source.environmentId))
+  )
+    return yield* deny(`This thread belongs to ${company.name}; the sending machine is not in it.`);
+});
+
+/** The id upstream gives the thread an import of `source` creates, so its folder can be named before it lands. */
+const importedThreadId = (source: OrchestratorMcpThreadImportInput["source"]) =>
+  `thread:import:${NodeCrypto.createHash("sha256")
+    .update(`${source.environmentId}\n${source.threadId}\n${source.handoffId}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+
 /** The machine this receiver's own record names for a link session; the payload's claim is not used. */
 const linkedEnvironment = Effect.fn("Banneret.linkedEnvironment")(function* (
   sessionId: string | undefined,
@@ -278,25 +415,107 @@ export const importLayer = Layer.effect(
   Effect.gen(function* () {
     const imports = yield* ThreadImportService;
     const projects = yield* ProjectService;
-    const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const serverEnvironment = yield* ServerEnvironment;
+    const environmentId = yield* serverEnvironment.getEnvironmentId;
+    /** Runs the role steps with the services this machine's roles are read through. */
+    const withRoleServices = Effect.fn("Banneret.withRoleServices")(function* <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      const config = yield* Effect.serviceOption(ServerConfig);
+      const files = yield* Effect.serviceOption(FileSystem.FileSystem);
+      if (Option.isNone(config) || Option.isNone(files))
+        return yield* deny("This machine cannot read its orchestrators.");
+      return yield* effect.pipe(
+        Effect.provideService(ServerConfig, config.value),
+        Effect.provideService(FileSystem.FileSystem, files.value),
+        Effect.provideService(ProjectService, projects),
+        Effect.provideService(ServerEnvironment, serverEnvironment),
+        Effect.provide(NodePath.layer),
+      );
+    });
+    const failing = (fallback: string) =>
+      Effect.mapError((error: { readonly _tag?: string; readonly message?: string }) =>
+        error._tag === "OrchestratorMcpFailure"
+          ? (error as OrchestratorMcpFailure)
+          : deny(fallback),
+      );
     // The tool maps a failure it did not expect, so the denial reaches the sender as it is.
     const importThread = ((input) =>
       Effect.gen(function* () {
         const sender = yield* linkedEnvironment(input.linkOrigin?.sessionId);
         if (sender !== null && sender !== input.source.environmentId)
           return yield* deny("The sending machine is not the one this link was made with.");
-        const project = yield* projects
-          .getShell(input.projectId)
-          .pipe(Effect.mapError(() => deny("This project cannot be read.")));
-        if (Option.isSome(project))
-          yield* guardHandoffImport(
-            project.value,
-            { environmentId: sender, workspaceId: input.source.workspaceId ?? null },
+        const claim = input.source.workspaceId ?? null;
+        const toScratch = input.projectId === SCRATCH_DESTINATION;
+        const folders = yield* Effect.serviceOption(ManagedProjectFolders);
+        let landing = input;
+        let scratchOwner: string | null = null;
+        if (toScratch) {
+          if (Option.isNone(folders)) return yield* deny("This machine has no No project.");
+          const scratch = yield* folders.value.ensureScratchProject.pipe(
+            Effect.mapError(() => deny("This machine's No project cannot be used.")),
+          );
+          const shell = yield* projects
+            .getShell(scratch.projectId)
+            .pipe(Effect.mapError(() => deny("This project cannot be read.")));
+          if (Option.isNone(shell)) return yield* deny("This machine's No project cannot be read.");
+          yield* guardScratchImport(
+            shell.value,
+            { environmentId: sender, workspaceId: claim },
             { environmentId },
           );
-      }).pipe(
-        Effect.andThen(imports.importThread(input)),
-      )) as ThreadImportService["Service"]["importThread"];
+          const folder = yield* folders.value
+            .folderForThread({
+              projectId: scratch.projectId,
+              threadId: importedThreadId(input.source) as ThreadId,
+              text: input.title,
+            })
+            .pipe(
+              Effect.mapError(() => deny("This machine could not make a folder for the thread.")),
+            );
+          landing = {
+            ...input,
+            projectId: scratch.projectId,
+            ...(Option.isSome(folder) && input.bundle === undefined
+              ? { worktreePath: folder.value }
+              : {}),
+          };
+          scratchOwner = claim ?? "personal";
+        }
+        const project = yield* projects
+          .getShell(landing.projectId)
+          .pipe(Effect.mapError(() => deny("This project cannot be read.")));
+        if (Option.isNone(project)) return yield* imports.importThread(landing);
+        if (!toScratch)
+          yield* guardHandoffImport(
+            project.value,
+            { environmentId: sender, workspaceId: claim },
+            { environmentId },
+          );
+        // The roles the source thread holds are the relay's word for the machine this link was made with,
+        // never the payload's claim. A link with no record of its machine carries no role.
+        const roles =
+          sender === null
+            ? []
+            : yield* withRoleServices(
+                rolesToFollow(
+                  project.value,
+                  { environmentId: sender, threadId: input.source.threadId },
+                  scratchOwner,
+                ),
+              ).pipe(failing("This project's orchestrators cannot be read."));
+        const arrived = yield* imports.importThread(landing);
+        if (scratchOwner !== null)
+          yield* withRoleServices(recordScratchOwner(arrived.threadId, scratchOwner)).pipe(
+            failing("The thread's workspace could not be recorded. Try again."),
+          );
+        // The roles are the relay's before they are this machine's; a move that cannot be confirmed fails,
+        // and the role stays where it was.
+        yield* withRoleServices(followRoles(project.value, roles, arrived, scratchOwner)).pipe(
+          failing("The orchestrator role could not be moved. Try again."),
+        );
+        return arrived;
+      })) as ThreadImportService["Service"]["importThread"];
     return ThreadImportService.of({ importThread });
   }),
 );
