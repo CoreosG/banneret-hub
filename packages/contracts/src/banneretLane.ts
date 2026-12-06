@@ -8,9 +8,19 @@ import { EnvironmentAuthorizationError } from "./auth.ts";
 export const BANNERET_LANE_WS_METHODS = {
   briefs: "server.banneretLaneBriefs",
   setBrief: "server.banneretLaneBriefSet",
+  draft: "server.banneretLaneDraft",
 } as const;
 
 export const LANE_BRIEF_MAX_CHARACTERS = 600;
+export const LANE_DESCRIPTION_MAX_CHARACTERS = 240;
+
+export const BanneretLaneDraftInput = Schema.Struct({
+  relayOrigin: Schema.String,
+  handleId: Schema.String,
+  field: Schema.Literals(["description", "brief"]),
+  words: Schema.NonEmptyString.check(Schema.isMaxLength(LANE_BRIEF_MAX_CHARACTERS)),
+});
+export type BanneretLaneDraftInput = typeof BanneretLaneDraftInput.Type;
 
 export const BanneretLaneBrief = Schema.Struct({
   conversationId: Schema.String,
@@ -33,7 +43,17 @@ export type BanneretLaneBriefSetInput = typeof BanneretLaneBriefSetInput.Type;
 
 export class BanneretLaneError extends Schema.TaggedError<BanneretLaneError>()(
   "BanneretLaneError",
-  { code: Schema.Literals(["not_person", "not_enrolled", "secret", "lane_unavailable", "not_local"]), message: Schema.String },
+  {
+    code: Schema.Literals([
+      "not_person",
+      "not_enrolled",
+      "secret",
+      "lane_unavailable",
+      "not_local",
+      "draft_unavailable",
+    ]),
+    message: Schema.String,
+  },
 ) {}
 
 const error = Schema.Union([BanneretLaneError, EnvironmentAuthorizationError]);
@@ -47,6 +67,11 @@ export const banneretLaneRpcs = [
   Rpc.make(BANNERET_LANE_WS_METHODS.setBrief, {
     payload: BanneretLaneBriefSetInput,
     success: Schema.Void,
+    error,
+  }),
+  Rpc.make(BANNERET_LANE_WS_METHODS.draft, {
+    payload: BanneretLaneDraftInput,
+    success: Schema.String,
     error,
   }),
 ] as const;

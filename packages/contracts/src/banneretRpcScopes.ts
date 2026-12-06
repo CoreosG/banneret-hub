@@ -74,6 +74,7 @@ export const banneretRpcScopes = {
   // The lane handlers also refuse any session that is not a person's.
   [BANNERET_LANE_WS_METHODS.briefs]: AuthOrchestrationReadScope,
   [BANNERET_LANE_WS_METHODS.setBrief]: AuthOrchestrationOperateScope,
+  [BANNERET_LANE_WS_METHODS.draft]: AuthOrchestrationOperateScope,
   // The recipe handlers also refuse any session that is not a person's.
   [BANNERET_RECIPE_WS_METHODS.list]: AuthOrchestrationReadScope,
   [BANNERET_RECIPE_WS_METHODS.runs]: AuthOrchestrationReadScope,

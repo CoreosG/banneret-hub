@@ -53,6 +53,42 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("drafts only for the person, checks both texts, and saves nothing", () =>
+  Effect.gen(function* () {
+    const input = {
+      relayOrigin: origin,
+      handleId: "h1",
+      field: "description",
+      words: "  Checks release notes.  ",
+    } as const;
+    const calls: string[] = [];
+    let output = "Reviews release notes when asked.";
+    const generator = ({ words }: { readonly words: string }) =>
+      Effect.sync(() => {
+        calls.push(words);
+        return output;
+      });
+    const person = yield* laneBriefRpcHandlers(Effect.succeed(true), access(), generator);
+    const agent = yield* laneBriefRpcHandlers(Effect.succeed(false), access(), generator);
+    const method = BANNERET_LANE_WS_METHODS.draft;
+    const token = "ghp_" + "a".repeat(36);
+    expect((yield* Effect.flip(agent[method](input))).code).toBe("not_person");
+    expect((yield* Effect.flip(person[method]({ ...input, handleId: "another" }))).code).toBe(
+      "not_local",
+    );
+    expect((yield* Effect.flip(person[method]({ ...input, words: token }))).code).toBe("secret");
+    expect(calls).toEqual([]);
+
+    expect(yield* person[method](input)).toBe(output);
+    expect(calls).toEqual(["Checks release notes."]);
+    output = "Use token " + token;
+    expect((yield* Effect.flip(person[method](input))).code).toBe("secret");
+    output = "x".repeat(241);
+    expect((yield* Effect.flip(person[method](input))).code).toBe("draft_unavailable");
+    expect(yield* (yield* makeLaneBriefs).list(origin)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("sets a brief only for a person, and never with a secret in it", () =>
   Effect.gen(function* () {
     const asPerson = yield* laneBriefRpcHandlers(Effect.succeed(true), access());

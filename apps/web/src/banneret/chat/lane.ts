@@ -5,6 +5,7 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import {
   BANNERET_LANE_WS_METHODS,
   type BanneretLaneBrief,
+  type BanneretLaneDraftInput,
   type ChatConversation,
   type ChatLaneView,
   type ChatMember,
@@ -27,7 +28,7 @@ export const subscribedAgents = (members: readonly ChatMember[]): SubscribedAgen
   members.filter((m): m is SubscribedAgent => m.kind === "agent" && m.agentLane === true);
 
 /** The description other people's agents read, 1 to 240 characters, as the relay accepts it. */
-export const DESCRIPTION_MAX = 240;
+export { LANE_DESCRIPTION_MAX_CHARACTERS as DESCRIPTION_MAX } from "@t3tools/contracts";
 export { LANE_BRIEF_MAX_CHARACTERS as BRIEF_MAX } from "@t3tools/contracts";
 
 export const LANE_MIN_WIDTH = 320;
@@ -105,4 +106,23 @@ export async function saveLaneBrief(
     input: { relayOrigin, conversationId, handleId, brief },
   });
   if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not save the brief."));
+}
+
+const draftCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:lane-draft",
+  tag: BANNERET_LANE_WS_METHODS.draft,
+});
+
+export async function draftLaneField(
+  { environmentId, relayOrigin }: RelayTarget,
+  handleId: string,
+  field: BanneretLaneDraftInput["field"],
+  words: string,
+) {
+  const reply = await runAtomCommand(appAtomRegistry, draftCommand, {
+    environmentId,
+    input: { relayOrigin, handleId, field, words },
+  });
+  if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not draft this."));
+  return reply.value;
 }

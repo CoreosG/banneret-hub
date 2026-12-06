@@ -152,9 +152,11 @@ vi.mock("./recipes", async (original) => ({
     );
   },
 }));
+const draftLaneField = vi.hoisted(() => vi.fn());
 vi.mock("./lane", async (original) => ({
   ...(await original<typeof import("./lane")>()),
   laneBriefs: async () => briefs.saved,
+  draftLaneField,
   saveLaneBrief: async (
     _target: unknown,
     conversationId: string,
@@ -1313,6 +1315,58 @@ it("resizes the split by the keyboard within its limits", async () => {
   await vi.waitFor(() => expect(lane.getBoundingClientRect().width).toBeGreaterThan(before));
   for (let i = 0; i < 14; i++) await userEvent.keyboard("{ArrowRight}");
   await vi.waitFor(() => expect(lane.getBoundingClientRect().width).toBeCloseTo(320, -1));
+});
+
+forEachViewport("drafts a lane description and brief before confirmation", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  draftLaneField
+    .mockReset()
+    .mockImplementation(async (_target, _handle, field) =>
+      field === "description" ? "Reviews release notes in this channel." : "Check the links only.",
+    );
+  resources.defer(() => draftLaneField.mockReset());
+  const { screen, rpc } = await openLaneChannel(resources, null);
+  if (at.width < 1180)
+    await screen
+      .getByRole("group", { name: "Lane" })
+      .getByRole("button", { name: "Agents" })
+      .click();
+  await screen.getByRole("button", { name: "Subscribe my agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOptions("h_ada_builder");
+
+  await dialog.getByRole("button", { name: "Draft description from my words" }).click();
+  await dialog
+    .getByRole("textbox", { name: "In plain words for the description" })
+    .fill("Check notes");
+  await dialog.getByRole("button", { name: "Draft description", exact: true }).click();
+  await expect
+    .element(dialog.getByText("Drafted by your orchestrator · not saved yet"))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("textbox", { name: "Public description" })).toHaveValue("");
+  await expect
+    .element(dialog.getByRole("button", { name: "Confirm and subscribe" }))
+    .toBeDisabled();
+  await at.screenshot();
+  await dialog.getByRole("button", { name: "Use this" }).click();
+
+  await dialog.getByRole("button", { name: "Draft brief from my words" }).click();
+  await dialog.getByRole("textbox", { name: "In plain words for the brief" }).fill("Only links");
+  await dialog.getByRole("button", { name: "Draft brief", exact: true }).click();
+  await dialog.getByRole("button", { name: "Use this" }).click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Private brief" }))
+    .toHaveValue("Check the links only.");
+  expect(briefs.writes).toEqual([]);
+  expect(rpc.mock.calls.some(([, action]) => action.kind === "subscribeLane")).toBe(false);
+  await dialog.getByRole("button", { name: "Confirm and subscribe" }).click();
+  await vi.waitFor(() => expect(briefs.writes).toEqual(["Check the links only."]));
+  expect(
+    draftLaneField.mock.calls.map(([, handle, field, words]) => [handle, field, words]),
+  ).toEqual([
+    ["h_ada_builder", "description", "Check notes"],
+    ["h_ada_builder", "brief", "Only links"],
+  ]);
 });
 
 it("subscribes one of my agents with a public description and a private brief, kept apart", async () => {

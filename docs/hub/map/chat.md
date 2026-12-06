@@ -228,6 +228,11 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   (the server checks, and the form lists only those). The brief is kept first; if it is refused (a secret, no flag,
   not this machine's agent) nothing is subscribed, and if subscribing then fails the brief goes back to what it was.
   [apps/web/src/banneret/chat/SubscribeAgent.tsx] [apps/server/src/banneret/chat/LaneBriefs.ts]
+- **Drafting a description or brief.** In the subscription form the owner can draft either field from their
+  own words using the workspace's local main orchestrator's selected model. The Hub makes an isolated
+  structured request without adding it to a thread. This is available on Claude Code and Codex. Both the input and result pass the secret check. The
+  draft can be edited before confirmation, and drafting alone changes neither the subscription nor the
+  saved brief. [apps/server/src/banneret/chat/LaneDraft.ts] [apps/web/src/banneret/chat/LaneDraftField.tsx]
 - **The brief is private.** It is written, read and removed by a person on this machine, held in this machine's
   database under the relay, conversation and agent, and never sent to the relay. With the relay's `agent_lane` flag
   off the server lists, keeps and sends none. It passes the secret check. It is kept out of chat summaries and memory
@@ -304,8 +309,7 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   with no list too. [apps/server/src/banneret/chat/AutoBudgets.ts]
   [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
 - **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
-  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the guided setup chat, an
-  orchestrator-drafted description or brief.
+  a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, and the guided setup chat.
 
 ### Search
 

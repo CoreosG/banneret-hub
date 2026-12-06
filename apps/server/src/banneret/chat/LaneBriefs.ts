@@ -5,6 +5,7 @@ import {
   BANNERET_LANE_WS_METHODS,
   BanneretLaneError,
   type BanneretLaneBriefSetInput,
+  type BanneretLaneDraftInput,
   type BanneretLaneBriefsInput,
   type ChannelAction,
   type ChannelResult,
@@ -20,6 +21,7 @@ import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { handleId } from "./AgentChat.ts";
 import { makeRecipes } from "./Recipes.ts";
+import { draftLimit, draftWithOrchestrator, laneDraftUnavailable } from "./LaneDraft.ts";
 
 interface Row {
   readonly conversation_id: string;
@@ -110,6 +112,7 @@ export const makeLaneAccess = Effect.gen(function* () {
 export const laneBriefRpcHandlers = Effect.fn("BanneretLane.rpcHandlers")(function* (
   personSession: Effect.Effect<boolean>,
   access: LaneAccess,
+  draft = draftWithOrchestrator,
 ) {
   const briefs = yield* makeLaneBriefs;
   const enrolment = yield* BanneretEnrolment;
@@ -138,6 +141,43 @@ export const laneBriefRpcHandlers = Effect.fn("BanneretLane.rpcHandlers")(functi
   return {
     [BANNERET_LANE_WS_METHODS.briefs]: ({ relayOrigin }: BanneretLaneBriefsInput) =>
       person.pipe(Effect.andThen(offered(relayOrigin)), Effect.andThen(briefs.list(relayOrigin))),
+    [BANNERET_LANE_WS_METHODS.draft]: Effect.fn("BanneretLane.draft")(function* (
+      input: BanneretLaneDraftInput,
+    ) {
+      yield* person;
+      yield* offered(input.relayOrigin);
+      if (!(yield* access.localAgent(input.relayOrigin, input.handleId)))
+        return yield* new BanneretLaneError({
+          code: "not_local",
+          message: "Only an agent on this machine, in this workspace, can get a draft here.",
+        });
+      const relay = yield* enrolment.relay(input.relayOrigin);
+      if (!relay)
+        return yield* new BanneretLaneError({
+          code: "not_enrolled",
+          message: "This machine is not enrolled with that relay.",
+        });
+      const secret = new BanneretLaneError({
+        code: "secret",
+        message: "The draft could not pass the secret check.",
+      });
+      const scan = yield* relay.secretScanner.pipe(Effect.mapError(() => secret));
+      const words = input.words.trim();
+      if (!words) return yield* laneDraftUnavailable("Enter a few words to draft from.");
+      if (scan.has({ text: words })) return yield* secret;
+
+      const text = yield* draft({ ...input, words });
+      if (!text || text.length > draftLimit(input.field))
+        return yield* laneDraftUnavailable("The draft did not fit. Try again.");
+      if (scan.has({ text })) return yield* secret;
+      yield* offered(input.relayOrigin);
+      if (!(yield* access.localAgent(input.relayOrigin, input.handleId)))
+        return yield* new BanneretLaneError({
+          code: "not_local",
+          message: "This agent is no longer on this machine in this workspace.",
+        });
+      return text;
+    }),
     [BANNERET_LANE_WS_METHODS.setBrief]: Effect.fn("BanneretLane.setBrief")(function* (
       input: BanneretLaneBriefSetInput,
     ) {

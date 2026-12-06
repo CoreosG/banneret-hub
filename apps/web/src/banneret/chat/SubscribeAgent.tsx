@@ -17,6 +17,7 @@ import {
 import type { RelayTarget } from "../enrolmentStore";
 import { chatErrorMessage, chatRpc } from "./client";
 import { BRIEF_MAX, DESCRIPTION_MAX, saveLaneBrief } from "./lane";
+import { LaneDraftField } from "./LaneDraftField";
 
 export interface LaneAgentChoice {
   readonly id: string;
@@ -48,13 +49,14 @@ export function SubscribeAgent({
   const [description, setDescription] = useState(current?.description ?? "");
   const [brief, setBrief] = useState(current?.brief ?? "");
   const [busy, setBusy] = useState(false);
+  const [drafting, setDrafting] = useState<"description" | "brief" | null>(null);
   const [error, setError] = useState("");
   const agent = choices.find((a) => a.id === agentId);
   const text = description.trim();
   const ready = agent !== undefined && text.length > 0 && text.length <= DESCRIPTION_MAX;
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!ready || busy) return;
+    if (!ready || busy || drafting !== null) return;
     setBusy(true);
     setError("");
     // The brief first: a brief the Hub refuses (a secret, no flag, not this machine's agent) means no
@@ -114,7 +116,7 @@ export function SubscribeAgent({
                   id={ids + "-agent"}
                   aria-label="Agent"
                   value={agentId}
-                  disabled={busy || current !== undefined}
+                  disabled={busy || drafting !== null || current !== undefined}
                   onChange={(e) => setAgentId(e.target.value)}
                   className="h-8 rounded-md border bg-background px-2 text-sm"
                 >
@@ -155,6 +157,17 @@ export function SubscribeAgent({
                 >
                   {text.length} of {DESCRIPTION_MAX} characters
                 </span>
+                {agent && (
+                  <LaneDraftField
+                    key={agent.id}
+                    target={target}
+                    handleId={agent.id}
+                    field="description"
+                    disabled={busy || drafting === "brief"}
+                    setDrafting={(pending) => setDrafting(pending ? "description" : null)}
+                    applyDraft={setDescription}
+                  />
+                )}
               </section>
               <section
                 className="grid gap-1 rounded-lg border border-dashed p-3"
@@ -185,6 +198,17 @@ export function SubscribeAgent({
                 <span className="justify-self-end text-xs tabular-nums text-muted-foreground">
                   {brief.length} of {BRIEF_MAX} characters
                 </span>
+                {agent && (
+                  <LaneDraftField
+                    key={agent.id}
+                    target={target}
+                    handleId={agent.id}
+                    field="brief"
+                    disabled={busy || drafting === "description"}
+                    setDrafting={(pending) => setDrafting(pending ? "brief" : null)}
+                    applyDraft={setBrief}
+                  />
+                )}
               </section>
               {error && <p role="alert">{error}</p>}
             </div>
@@ -193,7 +217,7 @@ export function SubscribeAgent({
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!ready || busy}>
+            <Button type="submit" disabled={!ready || busy || drafting !== null}>
               {current ? "Save" : "Confirm and subscribe"}
             </Button>
           </DialogFooter>
