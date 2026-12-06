@@ -20,6 +20,8 @@ import { providerRules } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAccess.ts";
 import { setupChatMemory } from "./chatSummary.ts";
+import { pastIndexOnlyLimit } from "./memoryBudget.ts";
+import { setupMemoryModels } from "./memoryModelAccess.ts";
 import { personalMessage } from "./corrections.ts";
 import {
   candidates,
@@ -242,6 +244,7 @@ export const setupWatcher = Effect.gen(function* () {
         }).pipe(Effect.provideContext(context), failOpen),
       ),
     );
+  yield* setupMemoryModels;
   const chat = yield* setupChatMemory;
   const index = yield* setupIndexHook(chat);
   yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote(chat), index), hook), index);
@@ -274,7 +277,11 @@ export const setupWatcher = Effect.gen(function* () {
       const boxes = touched.length
         ? (yield* agentMemoryBoxes(event.threadId, environment)).boxes
         : [];
-      const paths = readsNotes(boxes) ? touched : [];
+      // Past the budget's index-only limit, path-scoped notes stop (S34).
+      const paths =
+        readsNotes(boxes) && touched.length && !(yield* pastIndexOnlyLimit(event.threadId))
+          ? touched
+          : [];
       const scoped: { key: string; text: string; layer: "workspace" | "personal" }[] = [];
       let driver: string | undefined;
       if (paths.length) {
