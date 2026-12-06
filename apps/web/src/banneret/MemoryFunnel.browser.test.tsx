@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../test/render";
-import { DroppedByOrchestrator, SentToOrchestrator } from "./MemoryFunnel";
+import { DroppedByOrchestrator, FunnelLine, SentToOrchestrator } from "./MemoryFunnel";
 import { MemoryNotes, useMemoryProposalReview } from "./MemoryReview";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 
@@ -304,4 +304,38 @@ forEachViewport("memory queue with origin chains and the dropped list", async ({
   } finally {
     html.classList.toggle("dark", original);
   }
+});
+
+it("offers Change only for the layers the server lists, and moves the proposal there", async () => {
+  const change = vi.fn().mockResolvedValue(undefined);
+  const note = {
+    ...candidate,
+    funnel: { ...candidate.funnel, changeTo: ["project"] },
+  } as never;
+  await using screen = await render(<FunnelLine note={note} change={change} />);
+  await screen.getByText("Change").click();
+  // Only the listed layer: not Personal, which the sending chat did not tick.
+  expect(screen.getByRole("button", { name: "Personal · all your workspaces" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Project" }).click();
+  expect(change).toHaveBeenCalledWith("project");
+  // With nothing listed, or no way to change, there is no Change link.
+  await using none = await render(
+    <FunnelLine
+      note={{ ...candidate, funnel: { ...candidate.funnel, changeTo: [] } } as never}
+      change={change}
+    />,
+  );
+  expect(none.getByText("Change").query()).toBeNull();
+});
+
+it("says so when a change was refused, and leaves the proposal where it was", async () => {
+  const change = vi.fn().mockRejectedValue(new Error("no"));
+  const note = { ...candidate, funnel: { ...candidate.funnel, changeTo: ["project"] } } as never;
+  await using screen = await render(<FunnelLine note={note} change={change} />);
+  await screen.getByText("Change").click();
+  await screen.getByRole("button", { name: "Project" }).click();
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("It could not be moved. It may have changed, or that layer is not allowed.");
+  await expect.element(screen.getByText(/Saves into Workspace/)).toBeVisible();
 });

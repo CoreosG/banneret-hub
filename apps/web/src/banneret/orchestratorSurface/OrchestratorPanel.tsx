@@ -20,6 +20,7 @@ import {
   useRemembered,
   type SurfaceTab,
 } from "./surfaceState";
+import { MemoryTab } from "./MemoryTab";
 import { useWork } from "./useWork";
 import { WorkTab } from "./WorkTab";
 
@@ -28,8 +29,7 @@ const TAB_WORD: Readonly<Record<SurfaceTab, string>> = {
   memory: "Memory",
   setup: "Setup",
 };
-const QUIET: Readonly<Record<Exclude<SurfaceTab, "work">, string>> = {
-  memory: "Notes and what is waiting to be reviewed will show here.",
+const QUIET: Readonly<Record<"setup", string>> = {
   setup: "Schedules, machines, access and rules will show here.",
 };
 
@@ -152,6 +152,13 @@ function Panel(props: {
           <WorkTab
             work={work}
             chat={enterprise ? { ...chats, open: setChat } : null}
+            folded={remembered.folded}
+            toggle={(section) => toggleSurfaceFolded(key, section)}
+          />
+        ) : remembered.tab === "memory" ? (
+          <MemoryTab
+            threadRef={threadRef}
+            main={role.role === "main"}
             folded={remembered.folded}
             toggle={(section) => toggleSurfaceFolded(key, section)}
           />

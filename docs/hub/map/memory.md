@@ -312,7 +312,45 @@ one review queue at the main orchestrator.
 - A project note keeps the project it was raised in when another orchestrator forwards it.
 - Agent decisions: an orchestrator's own proposals skip triage; an item the person's repeated correction raised
   is never held, so it cannot be dropped; forwarding keeps the sender's layer so the main orchestrator can pass
-  on a project note without ticking Project. The "To review" screen, the quiet count and the roundup are not built.
+  on a project note without ticking Project. The quiet count and the roundup are not built.
+
+### Change, Memory page edits and Undo (state tables)
+
+Each operation below is written so a note is in exactly one place, and so a restart finishes or undoes it. The
+states and their durable records live in [apps/server/src/banneret/memory/noteMoves.ts] and
+[apps/server/src/banneret/memory/retarget.ts].
+
+**Change** moves a queued proposal to another layer (`memory.retarget`, person only, with the note's `version`).
+
+| State                                          | Where it is                                                                | Next                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------- |
+| Pending                                        | one store, one layer                                                       | Project ↔ Workspace: one update     |
+| Moving (across Personal and a workspace store) | `retargets` row and a hidden copy in the source; nothing yet in the target | the target copy is written          |
+| Written                                        | both stores hold it; the source copy stays hidden                          | the source copy and row are removed |
+| Done                                           | the target store only                                                      | —                                   |
+
+A restart (`recoverMoves`, run when an orchestrator reads memory) finishes a move at "Moving" or "Written". A
+stale `version` is refused with "That proposal changed since you saw it." and nothing moves.
+
+- Change offers the layers the **sending chat** ticked, never more than the company allows, and never the layer
+  it already saves into. A project move needs the project the proposal came from. The server checks the same
+  rule when the move is asked for, so a layer that was not offered is refused with the reason.
+- Change is person-only: a bot session is refused, like Confirm.
+
+**Add a note** (`memory.addNote`, the **+ New note** button) writes the note, confirmed and "added by you", in
+one transaction, or not at all. It refuses a secret, a layer the person's boxes do not allow and, for Project,
+a thread with no project.
+
+**Delete with Undo** (`memory.deleteNote`, `memory.undoDelete`):
+
+| State   | Where                                                                    | Next                                      |
+| ------- | ------------------------------------------------------------------------ | ----------------------------------------- |
+| Live    | its store                                                                | delete                                    |
+| Trashed | the whole note held 5 seconds in `trashed_notes`, hidden from every read | Undo puts it back; otherwise it is purged |
+| Purged  | gone                                                                     | —                                         |
+| Live    | after Undo, with its version, uses and links as before                   | —                                         |
+
+Edit uses the existing review action `edit` with the current `version`.
 
 ### Chat memory
 
@@ -548,6 +586,17 @@ Memory lives inside the orchestrator thread, not in a side panel
   its own panel. The controls that confirm or change notes show only when the server says the session is a
   verified person's, and rows read for another workspace or project are never shown
   [apps/web/src/banneret/MemoryFunnel.tsx], [apps/web/src/banneret/MemoryReview.tsx].
+- The Orchestrator panel has a **Memory** tab [apps/web/src/banneret/orchestratorSurface/MemoryTab.tsx]. At the main
+  orchestrator it holds **To review** (the one queue, every project and layer, with a quiet number that adds to
+  no badge), **Dropped by orchestrator**, the notes with their layer badges and counts, and **Open Memory page**.
+  A project orchestrator sees its own dropped candidates and its notes, read-only, with a pointer to the main
+  orchestrator for review. It reuses the same components as the thread's Memory panel.
+- **Change** sits on each queued proposal for a verified person: a menu of the layers the sending chat ticked
+  (see Change above). A refused change shows the server's reason and leaves the proposal where it was.
+- The **Memory page** [apps/web/src/banneret/memoryPage/MemoryPage.tsx] lists notes per layer (Project, Workspace,
+  Personal · all your workspaces) with search, **+ New note** (layer, kind, text; secrets refused), **Edit**, **Pin**
+  and **Delete**. Delete shows **Undo** for five seconds. A session that is not a verified person's sees the
+  notes read-only. The page is not a review screen.
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
 - When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is
@@ -624,14 +673,14 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
-- Planned, not built. The Orchestrator panel's **Memory** tab and its **To review** queue as a tab (the queue
-  above lives in the existing Memory panel until the tab exists), the **Change** link that moves a proposal to
-  another layer, the quiet roundup, the Memory page with **+ New note**, notes grouped by layer with source links,
-  and the composer's memory chip with its budget line. The server side is under
+- Planned, not built. The Memory page does not group notes by their source chat, and **Change** does not offer
+  "This chat group" (the chat layer is not a proposal target). A project orchestrator has no list of the
+  candidates it still holds, only the ones dropped. The server side is under
   [the proposal funnel](#the-proposal-funnel).
+- Planned, not built. The composer's memory chip with its budget line, the memory models and the quiet roundup.
 - Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
   index only past about 10%), learning from idle chats, settable fade times, matching of notes against
-  providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New
+  providers' own files so that a note is not delivered twice. The "New
   notes go to" picker is removed. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. Memory work uses the chat's own provider (summaries) or the generator chosen per
