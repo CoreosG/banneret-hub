@@ -218,6 +218,7 @@ async function confirmWorkspaceSwitch(name: string) {
 
 /** Clicks a tab and waits for its workspace and `to`. */
 async function selectTab(name: string, to: string | RegExp) {
+  await vi.waitFor(() => expect(tabTitles()).toContain(name));
   await userEvent.click(tabNamed(name));
   await vi.waitFor(() => {
     expect(activeTitle()).toBe(name);
