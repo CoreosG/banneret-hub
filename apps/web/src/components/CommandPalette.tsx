@@ -3107,9 +3107,7 @@ function OpenCommandPaletteDialog(props: {
     <span className="text-muted-foreground text-xs">
       <T>Searching messages…</T>
     </span>
-  ) : (
-    Palette.machineSwitch(currentView)
-  );
+  ) : null;
 
   return (
     <CommandPaletteContent
@@ -3117,7 +3115,7 @@ function OpenCommandPaletteDialog(props: {
       aria-label={gt("Command palette")}
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
-      footerTrailing={footerTrailing}
+      footerTrailing={footerTrailing ?? Palette.machineSwitch(currentView)}
       inputAccessory={inputAccessory}
       inputProps={{
         className: hasHighlightedNewProjectItem

@@ -88,6 +88,4 @@ export const ChatComposer = memo(function ChatComposer({
     />
   );
 });
-export { ThreadTimeline } from "./ThreadCards";
-export { DraftHeroHeadline } from "./DraftHeroHeadline";
 export { linkOriginLabel } from "./linkOriginLabel";
