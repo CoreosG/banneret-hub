@@ -25,9 +25,12 @@ const settable = (tools: ReadonlyArray<ListedTool>) =>
     .filter(
       (tool) =>
         tool.name.startsWith("banneret_") &&
-        !["banneret_agent_answer", "banneret_agent_ask", "banneret_thread_move"].includes(
-          tool.name,
-        ) &&
+        ![
+          "banneret_agent_answer",
+          "banneret_agent_ask",
+          "banneret_thread_move",
+          "banneret_open_item",
+        ].includes(tool.name) &&
         (tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint === true),
     )
     .map((tool) => tool.name)

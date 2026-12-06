@@ -362,7 +362,7 @@ export const makeOpenItems = Effect.gen(function* () {
         ) =>
           sql`UPDATE banneret_open_items SET status = ${status}, round = ${round},
               resolution = ${resolution === null ? null : encodeResolution(resolution)},
-              seen_revision = revision, updated_at = ${at} WHERE id = ${input.id}`.pipe(
+              seen_revision = revision WHERE id = ${input.id}`.pipe(
             Effect.orDie,
             Effect.andThen(readExisting(input.id)),
           );
