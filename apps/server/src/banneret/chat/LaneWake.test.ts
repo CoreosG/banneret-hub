@@ -19,10 +19,10 @@ const owned = {
   },
 } as unknown as ChatDelivery;
 
-const seams = (overrides: Partial<LaneWakeSeams> = {}) => {
+const seams = (overrides: Partial<LaneWakeSeams<never, string>> = {}) => {
   const sent: Array<{ key: string; text: string; createdBy: string }> = [];
   const reads: string[] = [];
-  const base: LaneWakeSeams = {
+  const base: LaneWakeSeams<never, string> = {
     agentLane: Effect.succeed(true),
     destination: Effect.succeed(origin),
     featureEnabled: Effect.succeed(true),
@@ -71,6 +71,15 @@ it.effect("refuses a delivery whose agent has moved to another workspace, and re
       expect(sent).toEqual([]);
       expect(reads).toEqual([]);
     }
+  }),
+);
+
+it.effect("waits, and does not refuse, when where the thread works cannot be read", () =>
+  Effect.gen(function* () {
+    const { seams: s, sent, reads } = seams({ destination: Effect.fail("store unavailable") });
+    expect(yield* wakeFromLane(owned, origin, s)).toBe("waiting");
+    expect(sent).toEqual([]);
+    expect(reads).toEqual([]);
   }),
 );
 

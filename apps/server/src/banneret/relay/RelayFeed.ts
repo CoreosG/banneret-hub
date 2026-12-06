@@ -2311,6 +2311,9 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
         ),
       ),
   };
+  // Deliveries are made before this service exists (they are a layer input), so they cannot read the
+  // feed's flags themselves; the feed hands over the one question they need.
+  if (agents) yield* agents.bindAgentLane(service.agentLane);
   return service;
 });
 

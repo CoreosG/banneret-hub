@@ -41,7 +41,6 @@ import { readAsks, readDeliveries } from "./lenient.ts";
 import { makeLaneBriefs } from "./LaneBriefs.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { wakeFromLane, type LaneWakeOutcome } from "./LaneWake.ts";
-import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
@@ -299,9 +298,13 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
     )
       continue;
     if (!(yield* mayStartReview(ask))) continue;
-    // Without the relay's lane flag a lane question wakes nothing (it stays for when the lane is back).
+    // The inbox read has consumed this ask, so with the relay's lane flag off it cannot wait: it ends
+    // unanswered, and the asker hears why.
     const lane = d.message.lane === "agents";
-    if (lane && !(yield* services.agentLane(relay.origin))) continue;
+    if (lane && !(yield* services.agentLane(relay.origin))) {
+      yield* noAnswer(relay, ask, d.handleId, "lane_unavailable").pipe(Effect.ignore);
+      continue;
+    }
     const turn = yield* (
       paused || (yield* heldByGuard(t)) !== undefined
         ? noAnswer(relay, ask, d.handleId, "paused")
@@ -371,7 +374,9 @@ export const makeDeliveries = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const answers = yield* makeAnswerRuns;
   const laneBriefs = yield* makeLaneBriefs;
-  const { agentLane } = yield* BanneretRelayFeed;
+  // Bound by the feed that owns this (see `bindAgentLane`); until then no relay offers the lane.
+  let laneOffered: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
+  const agentLane = (relayOrigin: string) => Effect.suspend(() => laneOffered(relayOrigin));
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -579,7 +584,7 @@ export const makeDeliveries = Effect.gen(function* () {
           Effect.gen(function* () {
             woke.outcome = yield* wakeFromLane(d, relay.origin, {
               agentLane: agentLane(relay.origin),
-              destination: workspaceRelay(t.id).pipe(Effect.orElseSucceed(() => undefined)),
+              destination: workspaceRelay(t.id),
               featureEnabled: featureEnabled(feature, relay.origin),
               guarded: Effect.map(heldByGuard(t), (held) => held !== undefined),
               brief: laneBriefs.get(relay.origin, d.message.conversationId, d.handleId),
@@ -722,6 +727,11 @@ export const makeDeliveries = Effect.gen(function* () {
   });
   return {
     drainHeld,
+    /** The feed tells deliveries which relays offer the agent lane. */
+    bindAgentLane: (offered: (relayOrigin: string) => Effect.Effect<boolean>) =>
+      Effect.sync(() => {
+        laneOffered = offered;
+      }),
     startReview: (relay: RelayEnrolment, id: string) =>
       lock
         .withPermits(1)(

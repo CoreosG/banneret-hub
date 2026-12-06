@@ -80,6 +80,9 @@ export const makeLaneAccess = Effect.gen(function* () {
       )
     : Option.none();
   const feed = yield* BanneretRelayFeed;
+  // The server provides both; a build without them would refuse every subscription, so say so.
+  if (Option.isNone(threads) || Option.isNone(relays))
+    yield* Effect.logWarning("Agent lane: no thread store here, so no agent can be subscribed");
   return {
     offered: feed.agentLane,
     localAgent: Effect.fn("BanneretLane.localAgent")(

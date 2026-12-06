@@ -24,11 +24,15 @@ export type LaneWakeOutcome =
   /** The agent is no longer in this workspace: the delivery is refused. */
   | "refused";
 
-export interface LaneWakeSeams<E = never> {
+export interface LaneWakeSeams<E = never, D = never> {
   /** The relay still offers the lane. */
   readonly agentLane: Effect.Effect<boolean>;
-  /** Where the thread works now (its current workspace's relay), read at the moment of sending. */
-  readonly destination: Effect.Effect<string | null | undefined>;
+  /**
+   * Where the thread works now (its current workspace's relay), read at the moment of sending. A failed
+   * read means "do not know": the delivery waits. `null` (a solo workspace), nothing or another relay
+   * means the agent is no longer here.
+   */
+  readonly destination: Effect.Effect<string | null | undefined, D>;
   readonly featureEnabled: Effect.Effect<boolean>;
   /** The usage guard holds new turns on the thread's model. */
   readonly guarded: Effect.Effect<boolean>;
@@ -41,13 +45,15 @@ export interface LaneWakeSeams<E = never> {
   }) => Effect.Effect<void, E>;
 }
 
-export const wakeFromLane = Effect.fn("Chat.wakeFromLane")(function* <E>(
+export const wakeFromLane = Effect.fn("Chat.wakeFromLane")(function* <E, D>(
   d: ChatDelivery,
   relayOrigin: string,
-  seams: LaneWakeSeams<E>,
+  seams: LaneWakeSeams<E, D>,
 ) {
   if (!(yield* seams.agentLane)) return "waiting" as const;
-  if ((yield* seams.destination) !== relayOrigin) return "refused" as const;
+  const destination = yield* Effect.result(seams.destination);
+  if (destination._tag === "Failure") return "waiting" as const;
+  if (destination.success !== relayOrigin) return "refused" as const;
   if (!(yield* seams.featureEnabled) || (yield* seams.guarded)) return "waiting" as const;
   const key = laneWakeKey(relayOrigin, d.handleId, d.id);
   if (!(yield* seams.hasReceipt(key))) {
