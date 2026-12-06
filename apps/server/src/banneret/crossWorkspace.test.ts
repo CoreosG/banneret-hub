@@ -11,6 +11,7 @@ import {
   type MilestoneEvent,
   MilestoneId,
   MessageId,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -31,6 +32,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import { Tool, Toolkit } from "effect/ai";
 import { Command } from "effect/cli";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
@@ -41,6 +45,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -602,6 +607,154 @@ it.effect("shows a context transfer only when the caller reaches both of its thr
         );
     expect(yield* transfers(peerFrom(laptop, "full-access"))).toEqual(["within-link"]);
     expect(yield* transfers(cli)).toEqual(["into-company", "within-link"]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+/** A thread service that records every change that reaches it. */
+const recordingThreads = (touched: Array<string>) => {
+  const touch =
+    (name: string) =>
+    <A>(value: A) =>
+    (input: unknown) =>
+      Effect.sync(() => {
+        const threadId =
+          typeof input === "string" ? input : (input as { readonly threadId: string }).threadId;
+        touched.push(`${name} ${threadId}`);
+        return value;
+      });
+  return Layer.mergeAll(
+    Layer.mock(ThreadManagementService)({
+      getThreadShell: (id: ThreadId) =>
+        Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+      sendToThread: touch("send")({ delivery: "queued" } as ThreadManagementSendResult),
+      waitForThread: touch("wait")({ run: null, timedOut: false } as never),
+      interruptThread: touch("interrupt")({ type: "no_active_run" } as never),
+      dispatch: touch("dispatch")({ sequence: 0 } as never),
+      stopWorkflow: touch("stopWorkflow")(undefined),
+      forceStopThread: touch("forceStopThread")({} as never),
+      awaitBackgroundTasks: touch("awaitBackgroundTasks")({ matched: [], unmatched: [] }),
+      submitRunOutput: touch("submitRunOutput")({} as never),
+      settleAfterRun: touch("settleAfterRun")(undefined),
+      settleThread: touch("settleThread")({ sequence: 0 }),
+      stopDelegatedTasks: touch("stopDelegatedTasks")(undefined),
+      ensureLegacyTranscript: touch("ensureLegacyTranscript")(undefined),
+    } as never),
+    Layer.mock(OrchestratorV2)({}),
+  );
+};
+
+it.effect("ends every change to a thread a linked peer cannot reach before it touches it", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const touched: Array<string> = [];
+    const mocks = yield* Layer.build(recordingThreads(touched));
+    const [threads] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      Context.get(mocks, OrchestratorV2),
+      { listShells: () => Effect.succeed([]) },
+    );
+    const changes = (threadId: ThreadId) => {
+      const target = { threadId, projectId: scratch };
+      const commandId = CommandId.make("change");
+      return [
+        threads.sendToThread({
+          ...target,
+          commandId,
+          messageId: MessageId.make("hello"),
+          text: "Hello",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+        threads.waitForThread({ ...target, timeoutMs: 1 }),
+        threads.interruptThread({ ...target, commandId }),
+        threads.dispatch({ type: "thread.archive", commandId, threadId }),
+        threads.stopWorkflow({ threadId, subagentId: "workflow" as never }),
+        threads.forceStopThread({ threadId }),
+        threads.awaitBackgroundTasks({ threadId, taskIds: [], awaited: true }),
+        threads.submitRunOutput({ threadId, commandId, json: "{}" }),
+        threads.settleAfterRun({ ...target, runId: RunId.make("run") }),
+        threads.settleThread({ threadId, commandId, byOwnAgent: false }),
+        threads.stopDelegatedTasks({ threadId, commandId }),
+        threads.ensureLegacyTranscript(threadId),
+      ].map((change) =>
+        Effect.isSuccess(change as Effect.Effect<unknown, { readonly _tag: string }>),
+      );
+    };
+    const run = (scope: McpInvocationScope, threadId: ThreadId) =>
+      Effect.all(changes(threadId)).pipe(Effect.provideService(McpInvocationContext, scope));
+    // Denied: every change fails, and none reaches the thread service.
+    expect(yield* run(peerFrom(laptop, "full-access"), companyThread)).toEqual(
+      Array.from({ length: 12 }, () => false),
+    );
+    expect(yield* run(peerFrom(laptop, "approval-required"), companyThread)).toEqual(
+      Array.from({ length: 12 }, () => false),
+    );
+    expect(touched).toEqual([]);
+    // The link's own thread, and a granted one, go through.
+    expect((yield* run(peerFrom(laptop, "full-access"), peerThread)).every(Boolean)).toBe(true);
+    expect(touched).toContain(`stopWorkflow ${peerThread}`);
+    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    expect((yield* run(peerFrom(laptop, "full-access"), companyThread)).every(Boolean)).toBe(true);
+    expect(touched).toContain(`stopWorkflow ${companyThread}`);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+const StopToolkit = Toolkit.make(
+  Tool.make("t3_workflow_stop", {
+    parameters: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.Struct({}),
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [McpInvocationContext, ThreadManagementService],
+  }),
+);
+
+it.effect("answers a denied workflow stop with thread_not_found before the stop runs", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const touched: Array<string> = [];
+    const mocks = yield* Layer.build(recordingThreads(touched));
+    const [threads] = yield* makeAgentWorkspaceThreads(
+      Context.get(mocks, ThreadManagementService),
+      Context.get(mocks, OrchestratorV2),
+      { listShells: () => Effect.succeed([]) },
+    );
+    // As the orchestrator toolkit declares it: a write naming the thread it stops.
+    const handlers = McpToolAccess.toLayer(StopToolkit, {
+      t3_workflow_stop: McpToolAccess.writesThreads(
+        (input) => [input.threadId],
+        (input) =>
+          ThreadManagementService.pipe(
+            Effect.flatMap((service) =>
+              service.stopWorkflow({ threadId: input.threadId, subagentId: "workflow" as never }),
+            ),
+            Effect.as({}),
+            Effect.orDie,
+          ),
+      ),
+    });
+    const stop = (scope: McpInvocationScope, threadId: ThreadId) =>
+      StopToolkit.pipe(
+        Effect.flatMap((built) => built.handle("t3_workflow_stop", { threadId })),
+        Stream.unwrap,
+        Stream.run(Sink.last()),
+        Effect.flatMap(Effect.fromOption),
+        Effect.map(({ result }) => result),
+        Effect.provide(McpToolAccess.HandlersLayer.layer(handlers)),
+        Effect.provideService(McpInvocationContext, scope),
+        Effect.provideService(ThreadManagementService, threads),
+      );
+    expect(yield* stop(peerFrom(laptop, "full-access"), companyThread)).toMatchObject({
+      code: "thread_not_found",
+    });
+    expect(touched).toEqual([]);
+    // A thread that does not exist answers the same, and the stop never runs either.
+    expect(yield* stop(cli, ThreadId.make("missing"))).toMatchObject({ code: "thread_not_found" });
+    expect(touched).toEqual([]);
+    expect(yield* stop(peerFrom(laptop, "full-access"), peerThread)).toEqual({});
+    expect(touched).toEqual([`stopWorkflow ${peerThread}`]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

@@ -1,5 +1,7 @@
 import {
+  OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ServerCommand,
+  OrchestrationV2StopWorkflowError,
   type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
   type ThreadId,
@@ -13,9 +15,11 @@ import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocat
 import { OrchestratorProjectionError, OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  ThreadManagementBackgroundWaitError,
   ThreadManagementService,
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
@@ -302,6 +306,43 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         threads.interruptThread(input),
         notFoundInProject(input),
         "interrupt",
+      ),
+    // Every other change to a named thread passes the same check before it touches the thread.
+    stopWorkflow: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.stopWorkflow(input),
+        () => new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" }),
+        "command",
+      ),
+    forceStopThread: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.forceStopThread(input),
+        () => new OrchestrationV2ForceStopThreadError({ threadId: input.threadId }),
+        "command",
+      ),
+    awaitBackgroundTasks: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.awaitBackgroundTasks(input),
+        () =>
+          new ThreadManagementBackgroundWaitError({
+            threadId: input.threadId,
+            reason: "unmatched",
+          }),
+        "wait",
+      ),
+    submitRunOutput: (input) => checked(input.threadId, threads.submitRunOutput(input), "command"),
+    settleAfterRun: (input) => checked(input.threadId, threads.settleAfterRun(input), "command"),
+    settleThread: (input) => checked(input.threadId, threads.settleThread(input), "command"),
+    stopDelegatedTasks: (input) =>
+      checked(input.threadId, threads.stopDelegatedTasks(input), "command"),
+    ensureLegacyTranscript: (id) =>
+      checkedWith(
+        id,
+        threads.ensureLegacyTranscript(id),
+        () => new LegacyV1ThreadImportError({ operation: "import", threadId: id }),
       ),
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
       const caller = yield* scope;

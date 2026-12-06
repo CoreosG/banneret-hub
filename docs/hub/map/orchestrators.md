@@ -455,7 +455,8 @@ the same not-found result as discovery, and a grant that cannot be read grants n
 `Granted cross-workspace access` or `Denied cross-workspace access` (link, caller environment and thread, target
 thread and workspace, operation), including a below-Full link's by-ID denials. A peer below Full access reaches only
 its own link's threads, and a grant does not widen that. A context transfer shows only when the caller reaches both
-of its threads. **Agent decision.** "Outside the caller's workspace" for a linked peer means a thread its own link
+of its threads. A tool that changes a named thread the caller cannot reach (a workflow stop, a settle, a force stop
+and the rest) ends with thread_not_found before it touches the thread, as a thread that does not exist does. **Agent decision.** "Outside the caller's workspace" for a linked peer means a thread its own link
 did not start, the same line discovery draws; a linked grant does not widen discovery.
 
 **Link environment label.** The linking side names its environment in the redirect URI it registers when it links;
