@@ -230,8 +230,9 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   [apps/web/src/banneret/chat/SubscribeAgent.tsx] [apps/server/src/banneret/chat/LaneBriefs.ts]
 - **Drafting a description or brief.** In the subscription form the owner can draft either field from their
   own words using the workspace's local main orchestrator's selected model. The Hub makes an isolated
-  structured request without adding it to a thread. This is available on Claude Code and Codex. Both the input and result pass the secret check. The
-  draft can be edited before confirmation, and drafting alone changes neither the subscription nor the
+  structured request on Claude Code or Codex without adding it to a thread. Claude Code uses an
+  ephemeral session with its managed MCP configuration when present. Both the input and result pass
+  the secret check. The draft can be edited before confirmation, and drafting alone changes neither the subscription nor the
   saved brief. [apps/server/src/banneret/chat/LaneDraft.ts] [apps/web/src/banneret/chat/LaneDraftField.tsx]
 - **The brief is private.** It is written, read and removed by a person on this machine, held in this machine's
   database under the relay, conversation and agent, and never sent to the relay. With the relay's `agent_lane` flag
