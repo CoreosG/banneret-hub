@@ -2,9 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { feedRows, heldCallRows, needsSource, type Knows } from "./needsYou";
 
-const knows = (threads: string[] = ["t1"]): Knows => ({
+const knows = (threads: string[] = ["t1"], other: string[] = []): Knows => ({
   environment: (id) => id === "desk",
-  thread: (_env, id) => threads.includes(id),
+  thread: (_env, id) => (threads.includes(id) ? "here" : other.includes(id) ? "other" : "absent"),
 });
 const item = (extra: Record<string, unknown>) =>
   ({
@@ -25,6 +25,8 @@ describe("needsSource", () => {
     ).toEqual({
       kind: "chat",
       href: "/channels/c%201?thread=r1",
+      conversationId: "c 1",
+      threadRootId: "r1",
     });
   });
   it("opens a known thread, else the link out, else says where it is, else is gone", () => {
@@ -43,6 +45,14 @@ describe("needsSource", () => {
       machine: "Build machine",
     });
     expect(needsSource(item({}), knows())).toEqual({ kind: "gone" });
+  });
+  it("never offers a thread that belongs to another workspace, even with a link out", () => {
+    const deepLink = { environmentId: "desk", threadId: "personal-thread" };
+    expect(
+      needsSource(item({ deepLink, url: "https://example.com/x" }), knows([], ["personal-thread"])),
+    ).toEqual({
+      kind: "unavailable",
+    });
   });
 });
 
@@ -72,7 +82,7 @@ describe("rows", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       label: "Approval",
-      source: { kind: "thread", environmentId: "desk", threadId: "t1" },
+      source: { kind: "thread", environmentId: "desk", threadId: "t1", callId: "a" },
     });
   });
 });

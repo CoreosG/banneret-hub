@@ -23,11 +23,25 @@ import { useOrchestrators } from "../orchestratorStore";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { useOrchestratorSurfaceActions } from "./launcher";
 import { useOpenNeedsInOrchestrator } from "./openNeeds";
+import { openSetupFor } from "../OrchestratorSetup";
+import { useFeature } from "../featuresStore";
 import { useOrchestratorRole } from "./role";
 import { personKey, useSurfaceState } from "./surfaceState";
 import { main, thread } from "./surface.testkit";
 
 vi.mock("../../state/entities", { spy: true });
+vi.mock("../OrchestratorSetup", () => ({ openSetupFor: vi.fn() }));
+vi.mock("../featuresStore", async (original) => ({
+  ...(await original<typeof import("../featuresStore")>()),
+  useFeature: vi.fn(() => true),
+}));
+vi.mock("../threadMenu", () => ({
+  scopeOf: () => ({
+    workspaceId: "w1",
+    name: "Company workspace",
+    target: { environmentId: "desk", relayOrigin: "https://relay.test" },
+  }),
+}));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),
   useOrchestratorRole: vi.fn(),
@@ -155,10 +169,23 @@ it("opens Needs you in the main orchestrator's surface, on the Work tab, with no
   );
 });
 
-it("keeps the Needs you page for a workspace with no live main orchestrator", async () => {
+it("opens the setup card, not a Needs you page, when there is no live main orchestrator", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
+  vi.mocked(openSetupFor).mockClear();
+  const r = sidebarRouter();
+  await using _screen = await mount(null, r);
+  await page.getByRole("button", { name: "Needs you (surface)" }).click();
+  expect(openSetupFor).toHaveBeenCalledTimes(1);
+  expect(r.state.location.pathname).toBe("/");
+});
+
+it("keeps the Needs you page only where orchestrators are off for the workspace", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  vi.mocked(useFeature).mockReturnValue(false);
   const r = sidebarRouter();
   await using _screen = await mount(null, r);
   await expect.element(page.getByRole("button", { name: "Needs you (page)" })).toBeVisible();
+  vi.mocked(useFeature).mockReturnValue(true);
 });

@@ -5,15 +5,16 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
-import { readThreadShell, useQuietThreadShells } from "../../state/entities";
+import { useQuietThreadShells } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { callApprovalsFeed } from "../CallApprovals";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
 import { offersSection } from "../relayFeed.logic";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
+import { threadPlace } from "./inWorkspace";
 import { feedRows, heldCallRows, type NeedsRow } from "./needsYou";
-import { byNewestChange, isClosed, useOpenItems } from "./openItems";
+import { byNewestChange, useOpenItems } from "./openItems";
 import type { OrchestratorRole } from "./role";
 import { projectOrchestratorRow, pullRequestRows, workRows } from "./workModel";
 
@@ -39,16 +40,22 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
         relayKey({ environmentId: thread.environmentId, relayOrigin: role.relayOrigin })
       ],
   );
-  const { items, details, open, act } = useOpenItems(thread.environmentId, workspaceId);
+  const {
+    items,
+    closed: closedItems,
+    closedLoaded,
+    details,
+    open,
+    act,
+    loadClosed,
+  } = useOpenItems(thread.environmentId, workspaceId);
   const now = useNow();
 
+  // Personal is `null`; a held call, a question or a link of another workspace never shows here.
+  const here = workspaceId === "personal" ? null : workspaceId;
   const knows = {
     environment: (id: string) => connected.includes(id as EnvironmentId),
-    thread: (environmentId: string, threadId: string) =>
-      readThreadShell({
-        environmentId: environmentId as EnvironmentId,
-        threadId: threadId as ScopedThreadRef["threadId"],
-      }) !== null,
+    thread: (environmentId: string, threadId: string) => threadPlace(environmentId, threadId, here),
   };
   const fromRelay =
     role.relayOrigin !== "" &&
@@ -58,13 +65,19 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
     offersSection(enterprise.feed, "needs")
       ? feedRows(enterprise.feed.needs ?? [], knows)
       : [];
-  const calls = heldCallRows(thread.environmentId, held?._tag === "Success" ? held.value : []);
+  const calls = heldCallRows(
+    thread.environmentId,
+    (held?._tag === "Success" ? held.value : []).filter(
+      (call) => threadPlace(thread.environmentId, call.threadId, here) === "here",
+    ),
+  );
   const asking = shells
     .filter(
       (shell) =>
         shell.environmentId === thread.environmentId &&
         shell.lineage.parentThreadId === thread.threadId &&
         !shell.archivedAt &&
+        threadPlace(shell.environmentId, shell.id, here) === "here" &&
         (shell.hasPendingApprovals || shell.hasPendingUserInput || shell.pendingSubagentRequest),
     )
     .map((shell): NeedsRow => {
@@ -81,9 +94,8 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
     });
   const needs: NeedsRow[] = [...calls, ...asking, ...fromRelay];
 
-  const openItems = [...items].sort(byNewestChange);
-  const live = openItems.filter((item) => !isClosed(item));
-  const closed = openItems.filter((item) => isClosed(item));
+  const live = [...items].sort(byNewestChange);
+  const closed = [...closedItems].sort(byNewestChange);
   const agents = workRows(shells, thread, now);
   const prs = pullRequestRows(shells, thread);
   const projects =
@@ -109,5 +121,18 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
               .at(-1);
             return [projectOrchestratorRow(shell, projectId, shells, last ?? null)];
           });
-  return { needs, live, closed, agents, prs, projects, details, open, act, now };
+  return {
+    needs,
+    live,
+    closed,
+    closedLoaded,
+    agents,
+    prs,
+    projects,
+    details,
+    open,
+    act,
+    loadClosed,
+    now,
+  };
 }

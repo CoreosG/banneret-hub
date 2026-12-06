@@ -16,13 +16,16 @@ import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { personKey, useSurfaceState } from "./surfaceState";
-import { call, cleanUp, item, run, setUp, shell, thread } from "./surface.testkit";
+import { call, cleanUp, item, places, run, setUp, shell, thread } from "./surface.testkit";
 
 vi.mock("../../state/entities", { spy: true });
 vi.mock("../../state/environments", () => ({ useConnectedEnvironmentIds: () => ["desk"] }));
 vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed: vi.fn(() => null) }));
 vi.mock("../CallApprovals", async () => ({
   callApprovalsFeed: (await import("./surface.testkit")).heldAtom,
+}));
+vi.mock("./inWorkspace", async () => ({
+  threadPlace: (await import("./surface.testkit")).placeOf,
 }));
 vi.mock("../threadMenu", () => ({
   scopeOf: () => ({
@@ -210,4 +213,100 @@ it("remembers the tab and the folded sections for this person, and moves between
   await expect
     .element(page.getByRole("tab", { name: "Memory" }))
     .toHaveAttribute("aria-selected", "true");
+});
+
+it("leaves out held calls and questions of another workspace, in the rows and in the badge", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  places.set("t-personal", "other");
+  places.set("t-ask-other", "other");
+  setUp({
+    calls: [
+      call,
+      { ...call, id: "c-personal", threadId: "t-personal", threadTitle: "Personal chore" },
+    ],
+    shells: [
+      shell("t-ask-other", { hasPendingUserInput: true }),
+      shell("t-ask-here", { hasPendingUserInput: true }),
+    ],
+  });
+  await using screen = await mount();
+  const rows = screen.getByTestId("needs-row");
+  await expect.poll(() => rows.elements().length).toBe(2);
+  const listed = rows.elements().map((row) => row.textContent);
+  expect(listed.join(" ")).not.toContain("Personal chore");
+  expect(listed.join(" ")).not.toContain("Thread t-ask-other");
+  await expect.element(screen.getByTestId("needs-badge")).toHaveTextContent("2");
+});
+
+it("does not offer Open for a relay link to a thread of another workspace", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  places.set("t-personal", "other");
+  setUp({
+    needs: [
+      {
+        id: "n1",
+        kind: "thread_question",
+        title: "A question",
+        createdAt: "2026-12-06T09:00:00.000Z",
+        deepLink: { environmentId: "desk", threadId: "t-personal" },
+      },
+      {
+        id: "n2",
+        kind: "thread_question",
+        title: "Another",
+        createdAt: "2026-12-06T09:00:00.000Z",
+        deepLink: { environmentId: "desk", threadId: "t-release" },
+      },
+    ],
+  });
+  await using screen = await mount();
+  const rows = screen.getByTestId("needs-row");
+  await expect.poll(() => rows.elements().length).toBe(2);
+  await expect.poll(() => rows.nth(0).element().textContent).toContain("Not available here");
+  await expect.element(rows.nth(0).getByRole("button", { name: "Open" })).not.toBeInTheDocument();
+  await expect.element(rows.nth(1).getByRole("button", { name: "Open" })).toBeVisible();
+});
+
+it("opens the thread at the named card when two held calls share it", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  setUp({ calls: [call, { ...call, id: "c2" }] });
+  const r = router();
+  await using screen = await mount(r);
+  const rows = screen.getByTestId("needs-row");
+  await expect.poll(() => rows.elements().length).toBe(2);
+  await rows.nth(1).getByRole("button", { name: "Open" }).click();
+  await expect.poll(() => r.state.location.pathname).toBe("/desk/t-release");
+  expect(r.state.location.hash).toBe("held-call-c2");
+});
+
+it("takes a written answer for an item with no options to pick", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const { acted } = setUp({ items: [item({ options: [] })] });
+  await using _screen = await mount();
+  await page.getByRole("button", { name: /The retry test fails/ }).click();
+  const answer = page.getByRole("button", { name: "Answer", exact: true });
+  await expect.element(answer).toBeDisabled();
+  await page.getByRole("textbox", { name: "Your answer" }).fill("Change the test.");
+  await answer.click();
+  await expect
+    .poll(() => acted.at(-1))
+    .toMatchObject({ action: "answer", text: "Change the test." });
+});
+
+it("reads open items first and closed ones only when that group is opened", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const { listed } = setUp({
+    items: [item(), item({ id: ID2, title: "Old question", status: "dismissed", updated: false })],
+  });
+  await using _screen = await mount();
+  await expect.element(page.getByRole("button", { name: /The retry test fails/ })).toBeVisible();
+  expect(listed).toEqual(["open"]);
+  await page.getByText("Closed", { exact: true }).click();
+  await expect.element(page.getByRole("button", { name: /Old question/ })).toBeVisible();
+  expect(listed).toEqual(["open", "closed"]);
 });

@@ -30,6 +30,9 @@ vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed: vi.fn(() => null) })
 vi.mock("../CallApprovals", async () => ({
   callApprovalsFeed: (await import("./surface.testkit")).heldAtom,
 }));
+vi.mock("./inWorkspace", async () => ({
+  threadPlace: (await import("./surface.testkit")).placeOf,
+}));
 vi.mock("../threadMenu", () => ({
   scopeOf: () => ({
     workspaceId: "w1",

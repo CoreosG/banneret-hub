@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { fakeTimers, render } from "../../test/render";
 import { CallApprovalCard } from "./CallApprovals";
+import { heldCallHash } from "./heldCallHash";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
   ...(await original()),
   readPrimaryEnvironmentTarget: () => null,
@@ -149,4 +150,34 @@ it("shows why a call its Auto row let run failed, with nobody named", async () =
   await expect.element(page.getByText("Failed", { exact: true })).toBeVisible();
   await expect.element(page.getByRole("status")).toHaveTextContent(reason);
   expect(page.getByRole("status").element().textContent).toBe(reason);
+});
+
+it("outlines and scrolls to the one held call a Needs you row names, when several share a thread", async () => {
+  const call = (id: string) => ({
+    id,
+    threadTitle: "Builder",
+    turn: "run",
+    sensitive: false,
+    threadId: "thread",
+    source: "banneret",
+    name: "banneret_chat_post",
+    args: "{}",
+    allowAlways: false,
+    expiresAt: Date.parse("2100-01-01T00:00:00.000Z"),
+    state: "pending" as const,
+    actor: "",
+    reason: "",
+  });
+  const decide = vi.fn();
+  await using view = await render(
+    <>
+      <CallApprovalCard call={call("one")} decide={decide} />
+      <CallApprovalCard call={call("two")} decide={decide} />
+    </>,
+    { router: `/thread#${heldCallHash("two")}` },
+  );
+  const cards = view.container.querySelectorAll("[data-banneret-call-approval]");
+  expect(cards).toHaveLength(2);
+  expect(cards[0]?.getAttribute("data-focused")).toBeNull();
+  expect(cards[1]?.getAttribute("data-focused")).toBe("true");
 });

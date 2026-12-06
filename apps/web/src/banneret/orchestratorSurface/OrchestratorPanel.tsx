@@ -62,7 +62,10 @@ function Panel(props: {
     const next = event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : null;
     if (next === null) return;
     event.preventDefault();
-    setSurfaceTab(key, SURFACE_TABS[(next + SURFACE_TABS.length) % SURFACE_TABS.length] ?? "work");
+    const tab = SURFACE_TABS[(next + SURFACE_TABS.length) % SURFACE_TABS.length] ?? "work";
+    setSurfaceTab(key, tab);
+    // Focus follows the selected tab, so the next arrow key starts from it.
+    document.getElementById(`orchestrator-tab-${tab}`)?.focus();
   };
   return (
     <div data-testid="orchestrator-surface" className="flex min-h-0 flex-1 flex-col">

@@ -35,8 +35,11 @@ export function OpenItemCard(props: {
   const recommended = options.find((option) => option.recommended)?.id;
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [text, setText] = useState("");
   const chosen = picked ?? recommended ?? options[0]?.id ?? null;
   const closed = isClosed(item);
+  // With no options to pick, an answer is written; an approval needs none.
+  const needsText = detail !== undefined && options.length === 0 && item.kind !== "approve";
   const briefing = detail?.briefing ?? [];
   const done = briefing.flatMap((entry) => entry.done ?? []);
   const links = briefing.flatMap((entry) => entry.links ?? []);
@@ -44,7 +47,7 @@ export function OpenItemCard(props: {
     setError(
       cause instanceof Error && cause.message ? cause.message : "Could not send that. Try again.",
     );
-  const run = (action: OpenItemAction, extra?: { option?: string }) => {
+  const run = (action: OpenItemAction, extra?: { option?: string; text?: string }) => {
     setError("");
     props.act(item, action, extra).catch(fail);
   };
@@ -158,6 +161,20 @@ export function OpenItemCard(props: {
               </div>
             </>
           ) : null}
+          {needsText && !closed ? (
+            <>
+              <h4 className="mt-3 mb-1 font-semibold text-2xs text-muted-foreground uppercase tracking-wide">
+                Your answer
+              </h4>
+              <textarea
+                aria-label="Your answer"
+                rows={3}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                className="w-full resize-y rounded-md border bg-card px-2 py-1.5 text-sm"
+              />
+            </>
+          ) : null}
           {done.length > 0 ? (
             <>
               <h4 className="mt-3 mb-1 font-semibold text-2xs text-muted-foreground uppercase tracking-wide">
@@ -202,10 +219,11 @@ export function OpenItemCard(props: {
               <>
                 <Button
                   size="compact"
+                  disabled={needsText && text.trim() === ""}
                   onClick={() =>
                     run(
                       item.kind === "approve" ? "approve" : "answer",
-                      chosen ? { option: chosen } : undefined,
+                      needsText ? { text: text.trim() } : chosen ? { option: chosen } : undefined,
                     )
                   }
                 >

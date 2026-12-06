@@ -6,11 +6,14 @@ import { vi } from "vite-plus/test";
 
 import { readThreadShell, useQuietThreadShells } from "../../state/entities";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
-import { setOpenItemsClient, type OpenItem } from "./openItems";
+import { forgetOpenItems, setOpenItemsClient, type OpenItem } from "./openItems";
 import { useOrchestratorRole } from "./role";
 import { useSurfaceState } from "./surfaceState";
 
 export const held = { calls: [] as unknown[] };
+/** Where each thread is for the workspace under test; a thread not listed is the workspace's own. */
+export const places = new Map<string, "here" | "other" | "absent">();
+export const placeOf = (_environmentId: string, threadId: string) => places.get(threadId) ?? "here";
 export const heldAtom = () => Atom.make(AsyncResult.success(held.calls as never));
 
 export const thread = { environmentId: "desk", threadId: "orch" } as unknown as ScopedThreadRef;
@@ -105,14 +108,20 @@ export function setUp(options: {
       : null,
   );
   const acted: unknown[] = [];
+  const listed: string[] = [];
   const store = new Map((options.items ?? []).map((i) => [i.id, i]));
   setOpenItemsClient({
-    list: async () => [...store.values()].map(summary),
+    list: async (_environmentId, _workspaceId, show) => {
+      listed.push(show);
+      const closed = (i: OpenItem) => ["answered", "approved", "dismissed"].includes(i.status);
+      return [...store.values()].filter((i) => closed(i) === (show === "closed")).map(summary);
+    },
     act: async (input) => {
       acted.push({
         id: input.id,
         action: input.action,
         option: input.option,
+        text: input.text,
         revision: input.revision,
       });
       const current = store.get(input.id)!;
@@ -139,11 +148,13 @@ export function setUp(options: {
       return next;
     },
   });
-  return { acted, store };
+  return { acted, store, listed };
 }
 export const cleanUp = (): Disposable => ({
   [Symbol.dispose]: () => {
     setOpenItemsClient({ list: async () => [], act: () => Promise.reject(new Error("no client")) });
+    forgetOpenItems();
+    places.clear();
     vi.mocked(useOrchestratorRole).mockReset();
     vi.mocked(useQuietThreadShells).mockRestore();
     vi.mocked(readThreadShell).mockRestore();

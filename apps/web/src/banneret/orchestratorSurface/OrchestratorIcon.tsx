@@ -11,7 +11,7 @@ const TINTS = [
   "text-violet-600 dark:text-violet-400",
   "text-amber-600 dark:text-amber-400",
 ];
-export function projectTint(projectId: string | null | undefined) {
+function projectTint(projectId: string | null | undefined) {
   let sum = 0;
   for (const ch of projectId ?? "") sum = (sum + ch.charCodeAt(0)) % TINTS.length;
   return TINTS[sum] ?? TINTS[0];

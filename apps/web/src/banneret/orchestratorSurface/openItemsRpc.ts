@@ -17,14 +17,24 @@ const act = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: BANNERET_OPEN_ITEM_WS_METHODS.act,
 });
 
+const MAX_PAGES = 50;
+
 export const rpcOpenItemsClient: OpenItemsClient = {
-  list: async (environmentId, workspaceId) => {
-    const result = await runAtomCommand(appAtomRegistry, list, {
-      environmentId: environmentId as EnvironmentId,
-      input: { workspaceId, show: "all", limit: 100 },
-    });
-    if (result._tag === "Success") return result.value.items;
-    throw Cause.squash(result.cause);
+  // Every page, so a pending decision never falls off a first page of 100.
+  list: async (environmentId, workspaceId, show) => {
+    const items = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const result = await runAtomCommand(appAtomRegistry, list, {
+        environmentId: environmentId as EnvironmentId,
+        input: { workspaceId, show, limit: 100, ...(cursor ? { cursor } : {}) },
+      });
+      if (result._tag !== "Success") throw Cause.squash(result.cause);
+      items.push(...result.value.items);
+      if (result.value.nextCursor === null) break;
+      cursor = result.value.nextCursor;
+    }
+    return items;
   },
   act: async ({ environmentId, ...input }) => {
     const result = await runAtomCommand(appAtomRegistry, act, {

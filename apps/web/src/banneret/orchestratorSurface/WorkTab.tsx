@@ -16,6 +16,7 @@ import type { ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
+import { heldCallHash } from "../heldCallHash";
 import { OrchestratorIcon } from "./OrchestratorIcon";
 import { OpenItemCard } from "./OpenItemCard";
 import type { NeedsRow, NeedsSource } from "./needsYou";
@@ -114,6 +115,8 @@ export function WorkTab(props: {
         void navigate({
           to: "/$environmentId/$threadId",
           params: { environmentId: source.environmentId, threadId: source.threadId },
+          // Two held calls can share a thread: the thread opens at the one this row names.
+          ...(source.callId ? { hash: heldCallHash(source.callId) } : {}),
         });
         return;
       case "chat":
@@ -161,7 +164,9 @@ export function WorkTab(props: {
       ? `on ${row.source.machine}`
       : row.source.kind === "gone"
         ? "no longer there"
-        : null;
+        : row.source.kind === "unavailable"
+          ? "Not available here"
+          : null;
   return (
     <>
       {work.needs.length > 0 ? (
@@ -188,7 +193,9 @@ export function WorkTab(props: {
                 title={row.title}
                 meta={[row.meta, note].filter(Boolean).join(" · ")}
                 end={
-                  row.source.kind === "elsewhere" || row.source.kind === "gone" ? null : (
+                  row.source.kind === "elsewhere" ||
+                  row.source.kind === "gone" ||
+                  row.source.kind === "unavailable" ? null : (
                     <Button size="compact" variant="outline" onClick={() => open(row.source)}>
                       {row.source.kind === "link" ? <ExternalLinkIcon /> : null}
                       Open
@@ -225,10 +232,17 @@ export function WorkTab(props: {
               act={work.act}
             />
           ))}
-          {work.closed.length > 0 ? (
-            <details className="mt-1">
+          {
+            // Closed items are read when the group is first opened, not with every poll.
+            <details
+              className="mt-1"
+              onToggle={(event) => {
+                if (event.currentTarget.open && !work.closedLoaded) void work.loadClosed();
+              }}
+            >
               <summary className="cursor-pointer px-2 py-1 font-medium text-muted-foreground text-xs">
-                Closed · {work.closed.length}
+                Closed
+                {work.closedLoaded || work.closed.length > 0 ? ` · ${work.closed.length}` : ""}
               </summary>
               {work.closed.map((item) => (
                 <OpenItemCard
@@ -240,7 +254,7 @@ export function WorkTab(props: {
                 />
               ))}
             </details>
-          ) : null}
+          }
         </SurfaceSection>
       ) : null}
       {work.agents.length > 0 ? (
