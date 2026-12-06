@@ -164,7 +164,9 @@ const revokeButton = () => {
 
 describe("CrossWorkspaceAccess", () => {
   it("says how many paired devices wait for a confirmation, and where to confirm them", async () => {
-    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
+    );
     mocks.devices.mockResolvedValue(
       AsyncResult.success({ canConfirm: false, unconfirmed: 2, devices: [] }),
     );
@@ -182,14 +184,18 @@ describe("CrossWorkspaceAccess", () => {
   });
 
   it("says nothing when no device waits", async () => {
-    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
+    );
     await render();
     expect(mocks.devices).toHaveBeenCalledOnce();
     expect(container.textContent).not.toContain("aren't confirmed");
   });
 
   it("says nothing when the count cannot be read", async () => {
-    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
+    );
     mocks.devices.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("down"))));
     await render();
     expect(container.textContent).toContain("Fix the build");
@@ -197,7 +203,9 @@ describe("CrossWorkspaceAccess", () => {
   });
 
   it("does not ask without the access read scope", async () => {
-    mocks.list.mockResolvedValue(AsyncResult.success([grant]));
+    mocks.list.mockResolvedValue(
+      AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
+    );
     mocks.canSeeDevices = false;
     await render();
     expect(mocks.devices).not.toHaveBeenCalled();
