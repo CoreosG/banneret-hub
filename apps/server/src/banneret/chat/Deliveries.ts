@@ -38,6 +38,7 @@ import { reviewThreadId, answerMessageId } from "./AnswerTurn.ts";
 import { handleId, invalid } from "./AgentChat.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readAsks, readDeliveries } from "./lenient.ts";
+import { briefPreamble, makeLaneBriefs } from "./LaneBriefs.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
@@ -45,7 +46,12 @@ const decodeDeliveries = (body: unknown) => readDeliveries(body).pipe(Effect.map
 const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
 const decodeProgress = Schema.decodeUnknownEffect(ChatActiveProgress);
 
-function deliveryText(d: ChatDelivery) {
+function deliveryText(d: ChatDelivery, brief?: string) {
+  const text = plainDeliveryText(d);
+  return brief === undefined ? text : briefPreamble(brief) + text;
+}
+
+function plainDeliveryText(d: ChatDelivery) {
   const m = d.message,
     sender =
       m.author.kind === "person"
@@ -328,6 +334,7 @@ export const makeDeliveries = Effect.gen(function* () {
   );
   const lock = yield* Semaphore.make(1);
   const answers = yield* makeAnswerRuns;
+  const laneBriefs = yield* makeLaneBriefs;
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -498,6 +505,11 @@ export const makeDeliveries = Effect.gen(function* () {
         Date.parse(d.expiresAt) <= (yield* Clock.currentTimeMillis)
       )
         continue;
+      // The owner's private brief for this agent in this lane goes in front of what wakes it.
+      const brief =
+        d.message.lane === "agents"
+          ? yield* laneBriefs.get(relay.origin, d.message.conversationId, d.handleId)
+          : undefined;
       if (d.reason === "ask") {
         const ask = d.message.ask;
         if (!ask || ask.state !== "open" || ask.to.kind !== "agent" || ask.to.handle !== d.handleId)
@@ -510,7 +522,7 @@ export const makeDeliveries = Effect.gen(function* () {
               relay,
               t,
               ask,
-              { ...d, text: deliveryText(d) },
+              { ...d, text: deliveryText(d, brief) },
             );
             // With no turn the ask has ended, and the relay has closed its delivery.
             if (started) yield* call("POST", path + "/consume", body);
@@ -522,13 +534,21 @@ export const makeDeliveries = Effect.gen(function* () {
       }
       const key = chatDeliveryKey(relay.origin, row.handleId, row.id, d.reason === "dm");
       const commandId = CommandId.make(key);
-      const hold = pause.hold(key, t.id, t.projectId, deliveryText(d), d.fromOwner, relay.origin, {
-        id: d.id,
-        handle: d.handleId,
-        reason: d.reason,
-        feature,
-        expiresAt: Date.parse(d.expiresAt),
-      });
+      const hold = pause.hold(
+        key,
+        t.id,
+        t.projectId,
+        deliveryText(d, brief),
+        d.fromOwner,
+        relay.origin,
+        {
+          id: d.id,
+          handle: d.handleId,
+          reason: d.reason,
+          feature,
+          expiresAt: Date.parse(d.expiresAt),
+        },
+      );
       yield* pause.whenRunning(
         Effect.gen(function* () {
           const destination = yield* workspaceRelay(t.id).pipe(
@@ -546,7 +566,7 @@ export const makeDeliveries = Effect.gen(function* () {
               projectId: t.projectId,
               commandId,
               messageId: MessageId.make(key),
-              text: deliveryText(d),
+              text: deliveryText(d, brief),
               attachments: [],
               mode: "queue",
               createdBy: d.fromOwner ? "user" : "agent",

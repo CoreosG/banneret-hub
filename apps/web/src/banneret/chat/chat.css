@@ -335,3 +335,72 @@
   ):not(:focus-within) {
   visibility: hidden;
 }
+
+/* The agents lane: a side chat beside the people's column (PRD-ORCH-thread-header, part J). */
+[data-chat-lane] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-inline-start: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 70%, var(--background));
+}
+[data-chat-lane][style] {
+  flex: none;
+  min-width: 20rem;
+  max-width: 60%;
+}
+[data-chat-lane]:not([style]) {
+  flex: 1;
+  border-inline-start: 0;
+}
+[data-chat-lane] > [data-chat-scroll],
+[data-chat-lane] > [data-chat-composer] {
+  width: min(calc(100% - 1.5rem), 64ch);
+  margin-inline: auto;
+}
+[data-chat-lane-resizer] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -4px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+[data-chat-lane-resizer]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 3px;
+  width: 2px;
+  background: transparent;
+}
+[data-chat-lane-resizer]:hover::after,
+[data-chat-lane-resizer]:focus-visible::after {
+  background: var(--primary);
+}
+[data-chat-agent-post] {
+  border-inline-start: 3px solid color-mix(in srgb, var(--primary) 45%, transparent);
+}
+[data-chat-lane-mark] {
+  border-radius: 999px;
+  padding: 0 0.4rem;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+[data-chat-post-to] {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+[data-chat-post-to] legend {
+  float: left;
+  margin-inline-end: 0.5rem;
+}
+[data-chat-post-to] label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}

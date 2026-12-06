@@ -19,7 +19,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
-import { commands, page } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
@@ -53,7 +53,7 @@ import {
 const decodeConversation = Schema.decodeUnknownSync(ChatConversation);
 const decodeMessages = Schema.decodeUnknownSync(ChatMessages);
 const decodeConversations = Schema.decodeUnknownSync(ChatConversations);
-type ChatScenario = "messages" | "membership" | "direct" | "chats";
+type ChatScenario = "messages" | "membership" | "direct" | "chats" | "lane";
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     companyChat: {
@@ -84,6 +84,25 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 }));
 
 vi.mock("../../state/environments", { spy: true });
+/** The briefs this person wrote, which live on the machine and never come from the relay. */
+const briefs = vi.hoisted(() => ({
+  saved: [] as { conversationId: string; handleId: string; brief: string }[],
+}));
+vi.mock("./lane", async (original) => ({
+  ...(await original<typeof import("./lane")>()),
+  laneBriefs: async () => briefs.saved,
+  saveLaneBrief: async (
+    _target: unknown,
+    conversationId: string,
+    handleId: string,
+    brief: string,
+  ) => {
+    briefs.saved = briefs.saved.filter(
+      (b) => !(b.conversationId === conversationId && b.handleId === handleId),
+    );
+    if (brief) briefs.saved.push({ conversationId, handleId, brief });
+  },
+}));
 it("answers a named agent question from its Needs you row", async () => {
   await commands.companyChat("start");
   await using resources = new AsyncDisposableStack();
@@ -210,6 +229,7 @@ async function setupChannel(
             "others_agents",
             "agent_owner_dm_read",
             "agent_ask_policy_patch",
+            ...(scenario === "lane" ? ["agent_lane"] : []),
             ...(access.hiddenTask ? ["task_links"] : []),
             ...(access.systemLines ? ["search"] : []),
             ...(access.review ? ["reviews", "promote"] : []),
@@ -249,6 +269,8 @@ async function setupChannel(
         "notifications",
         "setDmSettings",
         "settings",
+        "subscribeLane",
+        "laneView",
       ].includes(action.kind)
     )
       emit(["chat"]);
@@ -1106,4 +1128,215 @@ forEachViewport("the secret refusal fits beside the composer", async (at) => {
   });
   expectClickable(input.element(), "the draft");
   await at.screenshot();
+});
+
+/** The lane in a rendered channel, opened from the sidebar. */
+async function openLaneChannel(
+  resources: AsyncDisposableStack,
+  size: { width: number; height: number } | null,
+) {
+  briefs.saved = [];
+  const setup = await setupChannel(resources, "lane", size);
+  const screen = await render(<RouterProvider router={setup.router} />, { router: false });
+  resources.use(screen);
+  await setup.show(["chat"]);
+  await screen.getByRole("button", { name: /^platform\b/ }).click();
+  await expect.element(screen.getByRole("textbox", { name: "Channel message" })).toBeVisible();
+  const channels = await setup.asLeo({ kind: "list" });
+  if (!channels.ok) throw new Error(channels.message);
+  const platform = decodeConversations(channels.value).items.find(
+    (c) => c.kind === "channel" && c.name === "platform",
+  )!;
+  return { ...setup, screen, channelId: platform.id };
+}
+
+forEachViewport(
+  "the agents lane sits beside the channel, or behind a People | Agents switch",
+  async (at) => {
+    await using resources = new AsyncDisposableStack();
+    const { screen } = await openLaneChannel(resources, null);
+    const find = (selector: string) => screen.container.querySelector(selector)!;
+    const lane = screen.getByRole("complementary", { name: "Agents lane" });
+    if (at.width >= 1180) {
+      // A side chat: its own header, the subscribed agents with their descriptions, its own composer.
+      await expect.element(lane).toBeVisible();
+      await expect
+        .element(screen.getByText("Reviews pull requests for the upload service."))
+        .toBeVisible();
+      await expect.element(screen.getByText(/Review of #214 finished/)).toBeVisible();
+      const laneInput = screen.getByRole("textbox", { name: "Agents lane message" });
+      await expect.element(laneInput).toBeVisible();
+      await vi.waitFor(() => {
+        const column = find("[data-chat-column]");
+        const aside = find("[data-chat-lane]");
+        expectNoOverlap({ "the people column": column, "the agents lane": aside });
+        expect(aside.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+          column.getBoundingClientRect().right - 2,
+        );
+        expectInside(aside, windowRect(), "the agents lane");
+        expectNoPageScroll();
+      });
+      expectClickable(laneInput.element(), "the lane composer");
+      expectUnclipped(find("[data-chat-lane] > [data-chat-composer]"), "the lane composer");
+      // The people lane keeps its own composer, and the lane's text is not in its column.
+      expect(find("[data-chat-column]").textContent).not.toContain("Review of #214");
+    } else {
+      // One column with a switch, People first. Agents shows the same lane in that column.
+      expect(lane.elements()).toHaveLength(0);
+      const group = screen.getByRole("group", { name: "Lane" });
+      await expect.element(group).toBeVisible();
+      await group.getByRole("button", { name: "Agents" }).click();
+      await expect.element(lane).toBeVisible();
+      await expect.element(screen.getByText(/Review of #214 finished/)).toBeVisible();
+      await vi.waitFor(() => {
+        expectInside(find("[data-chat-lane]"), windowRect(), "the agents lane");
+        expectNoPageScroll();
+      });
+      // The narrow case shows the lane as it will be used: the Agents side of the switch.
+      await at.screenshot();
+      await group.getByRole("button", { name: /People/ }).click();
+      await expect.element(screen.getByRole("textbox", { name: "Channel message" })).toBeVisible();
+    }
+    if (at.width >= 1180) await at.screenshot();
+  },
+);
+
+it("collapses the lane to a slim tab and keeps that on this device", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  const lane = screen.getByRole("complementary", { name: "Agents lane" });
+  await expect.element(lane).toBeVisible();
+  await screen.getByRole("button", { name: "Collapse the agents lane to a tab" }).click();
+  expect(lane.elements()).toHaveLength(0);
+  const tab = screen.getByRole("button", { name: "Show the agents lane" });
+  await expect.element(tab).toBeVisible();
+  expect(JSON.parse(localStorage.getItem("banneret:agent-lane-layout") ?? "{}")).toMatchObject({
+    collapsed: true,
+  });
+  await tab.click();
+  await expect.element(lane).toBeVisible();
+  expect(JSON.parse(localStorage.getItem("banneret:agent-lane-layout") ?? "{}")).toMatchObject({
+    collapsed: false,
+  });
+});
+
+it("resizes the split by the keyboard within its limits", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  const handle = screen.getByRole("separator", { name: "Resize the agents lane" });
+  await expect.element(handle).toBeVisible();
+  const lane = screen.container.querySelector("[data-chat-lane]")!;
+  const before = lane.getBoundingClientRect().width;
+  handle.element().focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await vi.waitFor(() => expect(lane.getBoundingClientRect().width).toBeGreaterThan(before));
+  for (let i = 0; i < 14; i++) await userEvent.keyboard("{ArrowRight}");
+  await vi.waitFor(() => expect(lane.getBoundingClientRect().width).toBeCloseTo(320, -1));
+});
+
+it("subscribes one of my agents with a public description and a private brief, kept apart", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, rpc, asLeo, channelId } = await openLaneChannel(resources, {
+    width: 1440,
+    height: 900,
+  });
+  const description = "Ada's builder: runs the upload tests when asked here.";
+  const secretWords = "Only run tests for the upload service. Never merge.";
+  await screen.getByRole("button", { name: "Subscribe my agent" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("Others see this")).toBeVisible();
+  await expect.element(dialog.getByText("Only this agent sees it")).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Confirm and subscribe" }))
+    .toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Agent" }).selectOptions("h_ada_builder");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill(description);
+  await dialog.getByRole("textbox", { name: "Private brief" }).fill(secretWords);
+  await proof("agent-lane-subscribe");
+  await dialog.getByRole("button", { name: "Confirm and subscribe" }).click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+      kind: "subscribeLane",
+      id: channelId,
+      agent: "h_ada_builder",
+      lane: { agentLane: true, description },
+    }),
+  );
+  await expect.element(screen.getByText(description)).toBeVisible();
+  expect(briefs.saved).toEqual([
+    { conversationId: channelId, handleId: "h_ada_builder", brief: secretWords },
+  ]);
+  // The brief is Ada's and stays on her machine: the relay and Leo, who share the channel, never get it.
+  const roster = JSON.stringify((await asLeo({ kind: "members", id: channelId })) as unknown);
+  expect(roster).toContain(description);
+  expect(roster).not.toContain("Never merge");
+  const messages = JSON.stringify(
+    (await asLeo({ kind: "messages", id: channelId, lane: "all" })) as unknown,
+  );
+  expect(messages).not.toContain("Never merge");
+  // Her own row has the brief, behind a disclosure; Leo's agent shows its description and no brief.
+  const inLane = screen.getByRole("complementary", { name: "Agents lane" });
+  const mine = inLane.getByRole("listitem").filter({ hasText: "builder" });
+  await expect.element(mine.getByText("Yours")).toBeVisible();
+  await mine.getByText("Your private brief").click();
+  await expect.element(mine.getByText(secretWords)).toBeVisible();
+  await proof("agent-lane-subscribed");
+  const others = inLane.getByRole("listitem").filter({ hasText: "reviewer" });
+  await expect
+    .element(others.getByText("Reviews pull requests for the upload service."))
+    .toBeVisible();
+  expect(others.getByText("Your private brief").elements()).toHaveLength(0);
+  // Unsubscribing takes the brief with it.
+  await mine.getByRole("button", { name: "Unsubscribe" }).click();
+  await vi.waitFor(() => expect(briefs.saved).toEqual([]));
+});
+
+it("shows one stream in the Combined view, marks agent posts, and posts to the lane only when told to", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, rpc, channelId } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  await screen
+    .getByRole("group", { name: "View" })
+    .getByRole("button", { name: "Combined" })
+    .click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(expect.anything(), {
+      kind: "laneView",
+      id: channelId,
+      view: "combined",
+    }),
+  );
+  await vi.waitFor(() => expect(screen.container.querySelector("[data-chat-lane]")).toBeNull(), {
+    timeout: 5_000,
+  });
+  await expect.element(screen.getByText(/Review of #214 finished/)).toBeVisible();
+  await vi.waitFor(
+    () =>
+      expect(
+        screen.container.querySelector("[data-chat-agent-post] [data-chat-lane-mark]"),
+      ).not.toBeNull(),
+    { timeout: 5_000 },
+  );
+  expect(screen.getByRole("complementary", { name: "Agents lane" }).elements()).toHaveLength(0);
+  await proof("agent-lane-combined");
+  const input = screen.getByRole("textbox", { name: "Channel message" });
+  await input.fill("People can read this.");
+  await screen.getByRole("button", { name: "Send message" }).click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "post", text: "People can read this." }),
+    ),
+  );
+  const people = rpc.mock.calls.findLast(([, a]) => a.kind === "post")![1];
+  expect(people).not.toHaveProperty("lane");
+  await screen.getByRole("radio", { name: "Agents lane" }).click();
+  const laneInput = screen.getByRole("textbox", { name: "Agents lane message" });
+  await laneInput.fill("Only agents read this.");
+  await screen.getByRole("button", { name: "Send message" }).click();
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: "post", text: "Only agents read this.", lane: "agents" }),
+    ),
+  );
 });

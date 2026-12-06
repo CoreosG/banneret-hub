@@ -158,6 +158,30 @@ export async function command(operation, arg) {
         ],
       });
       session.root = root.id;
+      if (key === "lane") {
+        // Leo's reviewer is subscribed to the channel's agents lane and has posted there. Ada has two
+        // agents of her own to subscribe.
+        await leo.call("PUT", "chat/conversations/" + c.id + "/members/h_review", {
+          agentLane: true,
+          description: "Reviews pull requests for the upload service.",
+        });
+        await leo.call("POST", "chat/messages", {
+          asHandle: "h_review",
+          key: "lane-1",
+          conversationId: c.id,
+          text: "Review of #214 finished: 2 findings, neither blocks the release.",
+        });
+        for (const [id, name] of [
+          ["h_ada_builder", "builder"],
+          ["h_ada_notes", "release-notes"],
+        ])
+          await ada.call("PUT", "chat/handles/" + id, {
+            name,
+            threadRef: "thread-" + id,
+            machineId: ada.me.machineId,
+            provider: "claude",
+          });
+      }
       const kim = await enrol(relay, "kim");
       await kim.call("PUT", "chat/me/settings", {
         ...(await kim.call("GET", "chat/me/settings")).body,

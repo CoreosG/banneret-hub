@@ -1,5 +1,9 @@
 export { makeScratchLaunch } from "./scratchCreation.ts";
-import { setupSyncMethod, type SetupSyncInput } from "@t3tools/contracts";
+import {
+  BANNERET_RELAY_FEED_WS_METHODS,
+  setupSyncMethod,
+  type SetupSyncInput,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -12,6 +16,7 @@ import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { isPersonSession, isVerifiedPersonSession } from "./personSession.ts";
+import { guardLaneChat, laneBriefRpcHandlers } from "./chat/LaneBriefs.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -49,7 +54,13 @@ export const handlers = Effect.fnUntraced(function* (
     ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
-    ...BanneretRelayFeed.sessionRpcHandlers(isVerifiedPersonSession(session, serverAuth)),
+    [BANNERET_RELAY_FEED_WS_METHODS.chat]: guardLaneChat(
+      isVerifiedPersonSession(session, serverAuth),
+      BanneretRelayFeed.sessionRpcHandlers(isVerifiedPersonSession(session, serverAuth))[
+        BANNERET_RELAY_FEED_WS_METHODS.chat
+      ],
+    ),
+    ...(yield* laneBriefRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),

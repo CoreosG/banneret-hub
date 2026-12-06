@@ -139,6 +139,7 @@ export async function history(
   pages: number,
   readSeq?: number,
   focus?: string,
+  lane?: "agents" | "all",
 ) {
   const items = [];
   let cursor: string | null = null;
@@ -160,8 +161,8 @@ export async function history(
         await chatRpc.run(
           target,
           focus
-            ? { kind: "around", id, message: focus, ...extra }
-            : { kind: "messages", id, ...extra },
+            ? { kind: "around", id, message: focus, ...extra, ...(lane ? { lane } : {}) }
+            : { kind: "messages", id, ...extra, ...(lane ? { lane } : {}) },
         ),
       );
       items.push(...page.items);
