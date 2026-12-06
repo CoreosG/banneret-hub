@@ -1,5 +1,5 @@
-// Banneret Hub: a thread the caller may see still names others, its parent, its subagents and the
-// threads that sent it messages. Ids the caller may not discover (agentWorkspaceThreads.ts) are
+// Banneret Hub: a thread the caller may see still names others, its parent, its subagents, the
+// threads that sent it messages and the thread its copied items came from. Ids the caller may not discover (agentWorkspaceThreads.ts) are
 // left out.
 import type { OrchestratorMcpThreadBackgroundTask, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -65,16 +65,17 @@ export const scopeRelatedThreads = (
       const read = yield* service.readThread(scope, input);
       const hidden = yield* hiddenAmong(scope, [
         ...idsOf(read.thread),
-        ...read.items.map((item) => item.senderThreadId),
+        ...read.items.flatMap((item) => [item.senderThreadId, item.sourceThreadId]),
       ]);
       return {
         ...read,
         thread: redact(hidden)(read.thread),
-        items: read.items.map(({ senderThreadId, ...item }) =>
-          senderThreadId === undefined || hidden.has(senderThreadId)
-            ? item
-            : { ...item, senderThreadId },
-        ),
+        // An item copied from a hidden fork source reads as the thread's own.
+        items: read.items.map(({ senderThreadId, sourceThreadId, ...item }) => ({
+          ...item,
+          sourceThreadId: hidden.has(sourceThreadId) ? read.thread.threadId : sourceThreadId,
+          ...(senderThreadId === undefined || hidden.has(senderThreadId) ? {} : { senderThreadId }),
+        })),
       };
     }),
   };

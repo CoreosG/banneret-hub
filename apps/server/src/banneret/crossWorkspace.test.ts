@@ -1086,7 +1086,11 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readThread: () =>
         Effect.succeed({
           thread: related(peerThread, companyThread),
-          items: [{ senderThreadId: companyThread }, { senderThreadId: peerThread }],
+          // Copied items name the thread they were forked from.
+          items: [
+            { senderThreadId: companyThread, sourceThreadId: companyThread },
+            { senderThreadId: peerThread, sourceThreadId: peerThread },
+          ],
         }),
     } as unknown as OrchestratorMcpService["Service"];
     expect(scopeRelatedThreads(upstream, Option.none())).toBe(upstream);
@@ -1101,6 +1105,7 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
           readParent: read.thread.parentThreadId,
           readChildren: read.thread.pendingBackgroundTasks?.map((task) => task.childThreadId),
           senders: read.items.map((item) => item.senderThreadId),
+          sources: read.items.map((item) => item.sourceThreadId),
         };
       });
     const redacted = {
@@ -1109,6 +1114,8 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readParent: null,
       readChildren: [undefined, peerThread],
       senders: [undefined, peerThread],
+      // A hidden fork source reads as the thread itself.
+      sources: [peerThread, peerThread],
     };
     const unchanged = {
       parents: [companyThread, remoteThread],
@@ -1116,6 +1123,7 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
       readParent: companyThread,
       readChildren: [companyThread, peerThread],
       senders: [companyThread, peerThread],
+      sources: [companyThread, peerThread],
     };
     expect(yield* shown(peer("full-access"))).toEqual(redacted);
     expect(yield* shown(orchestratorCaller)).toEqual(redacted);
