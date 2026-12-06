@@ -432,7 +432,22 @@ Two callers reach threads in **every workspace on this machine**, and the same w
   workspace.
 
 Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
-message.
+message. Hidden threads cannot use up the message results: when the first search's message hits are cut off, it
+looks further, within the server's own message-search limits.
+
+What an outside client finds without naming it follows the same rule [apps/server/src/banneret/scopedTasksAndWorkflows.ts;
+apps/server/src/banneret/scopedRelatedThreads.ts]:
+
+- A workflow run shows only when the caller may discover every thread it and its child runs name. A run with more
+  than 100 runs below it, or whose child runs cannot be read, does not show.
+- A scheduled task bound to a thread shows with that thread. One bound to no thread shows to the link that created
+  it, and to local callers in the workspace of the thread it was created from. **Agent decision.** A task with no
+  recorded creating thread (made in the app, or by a client without a thread) goes by the workspace of its project,
+  and a No project one counts as Personal, as an unowned No project thread does.
+- An item copied from a fork source the caller cannot discover names the reading thread as its source.
+- An agent in a thread a peer link started acts for that link: it discovers and reaches what the link may, never
+  its thread's workspace, and a local grant naming that thread does not widen it. **Agent decision.** A launch does
+  not record the linked thread that asked for it, so no link grant applies to such an agent.
 
 Peer links never pass either test: a linked client is never the local CLI, and a local grant names a local thread.
 **Agent decision.** An agent with shell access on this machine runs as the machine's account and can run the CLI
@@ -442,7 +457,9 @@ itself; the boundary is that agents get no MCP tool for it.
 approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link
 only). `thread cross-workspace grant --from <environmentId> <thread>` finds the one live link that said it comes
 from that environment and stores its link id; when several did, it refuses and asks for `--link <id>`, which names a
-link directly (also the way to grant a link paired before links recorded their environment). `revoke` takes the
+link directly. When no link records that environment, it fails and lists the live links (id, name, environment or
+"not recorded"): a link paired before links recorded their environment is granted only with `--link`, never by
+its name, and its environment is never recorded later. `revoke` takes the
 same flags, and `list` shows each grant's thread, link id, link name and environment, then the live links.
 Settings → Environments → Cross-workspace access shows the same with Revoke; the list and revoke calls need access
 read and write, revoke also needs a person's session at a device (a session the CLI issued is refused), and nothing

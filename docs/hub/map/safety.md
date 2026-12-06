@@ -217,7 +217,8 @@ plugins/approvals.ts; web banneret/BanneretSettings.tsx]
   rules.
 - Plugin rows appear only after an agent has listed that plugin's tools on this machine.
 - Mobile has no chip yet. Its threads follow the values saved on the machine.
-- Guest-shared threads always ask: a guest's message reaches the thread as the host's own.
+- Guest-shared threads always ask: a guest's message reaches the thread as the host's own. A turn holding a
+  guest's message keeps asking after the share ends.
 
 - The sending turn is kept in memory rather than on the message, so a restart makes such turns ask.
 - A relay's deprecated `featureLocks.workspaceRelayAllow` off locks the Relay row to Ask first.
