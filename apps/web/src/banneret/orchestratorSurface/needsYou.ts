@@ -20,6 +20,8 @@ export type NeedsSource =
       readonly href: string;
       readonly conversationId: string;
       readonly threadRootId?: string;
+      /** The read position the item names: in a thread, the message it points at. */
+      readonly seq?: number;
     }
   | { readonly kind: "unavailable" }
   | { readonly kind: "link"; readonly url: string }
@@ -51,6 +53,7 @@ export function needsSource(item: BanneretFeedNeedsItem, knows: Knows): NeedsSou
       href: chatHref(item.chatRead.conversationId, item.chatRead.threadRootId),
       conversationId: item.chatRead.conversationId,
       ...(item.chatRead.threadRootId ? { threadRootId: item.chatRead.threadRootId } : {}),
+      seq: item.chatRead.seq,
     };
   const environmentKnown = item.deepLink ? knows.environment(item.deepLink.environmentId) : false;
   const place =

@@ -18,29 +18,47 @@ import {
   conversations,
   conversationTitle,
   handles,
+  history,
   offersConversation,
   useChatRead,
 } from "../chat/client";
 import { chatsChanged, useChatEditRevision } from "../chat/useChats";
+import { useQuietThreadShell } from "../../state/entities";
 import { relayKey } from "../enrolmentStore";
 import { QuietLine } from "../ui/QuietLine";
 import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
+import { waitingCount } from "./companyChatModel";
+import { threadPlace } from "./inWorkspace";
 import { useOrchestratorRole, type OrchestratorRole } from "./role";
 
 export interface ChatTarget {
   readonly id: string;
   /** A thread inside the conversation. */
   readonly root?: string | undefined;
+  /** In a thread, the read position of the message a Needs you item points at. */
+  readonly seq?: number | undefined;
 }
 
-/** The company feed when this orchestrator's company offers chat; null for Personal and elsewhere. */
-export function useCompanyChat(role: OrchestratorRole | null): EnterpriseFeed | null {
+/**
+ * The company feed when company chat belongs in this thread: the thread is in that company's workspace now (the
+ * server's own record, not the saved designation, which a move leaves behind), and its relay offers chat. Null in
+ * Personal, in another workspace and elsewhere.
+ */
+export function useCompanyChat(
+  role: OrchestratorRole | null,
+  thread: ScopedThreadRef | null,
+): EnterpriseFeed | null {
   const enterprise = useEnterpriseFeed();
-  if (role === null || role.relayOrigin === "" || enterprise === null) return null;
+  // Follows the thread's own record, so a move shows at once.
+  useQuietThreadShell(thread);
+  if (role === null || role.relayOrigin === "" || enterprise === null || thread === null)
+    return null;
   if (
     enterprise.target.relayOrigin !== role.relayOrigin ||
     enterprise.environmentId !== role.environmentId
   )
+    return null;
+  if (threadPlace(thread.environmentId, thread.threadId, enterprise.workspace.id) !== "here")
     return null;
   const { feed } = enterprise;
   return feed.sectionsKnown && feed.sections.includes("chat") ? enterprise : null;
@@ -70,11 +88,7 @@ export function useCompanyChats(enterprise: EnterpriseFeed | null) {
       login,
     ),
   ];
-  const waiting = chats.reduce(
-    (sum, chat) => sum + (chat.kind === "dm" ? chat.me.unread : chat.me.mentions),
-    0,
-  );
-  return { chats, waiting, error: read.error, login };
+  return { chats, waiting: waitingCount(chats), error: read.error, login };
 }
 
 const SHOWN = 8;
@@ -128,11 +142,15 @@ export function CompanyChatList(props: {
   );
 }
 
-/** One conversation: the Chats screen's timeline and composer, under a bar with a way back. */
+/**
+ * One conversation: the Chats screen's timeline and composer, under a bar with a way back. A target with a
+ * thread opens that thread: replies go to it, and the message the target points at is outlined.
+ */
 export function CompanyChatView(props: {
   readonly enterprise: EnterpriseFeed;
   readonly target: ChatTarget;
-  readonly back: () => void;
+  /** Shows another conversation or thread, or the list for `null`. */
+  readonly show: (target: ChatTarget | null) => void;
 }) {
   const { enterprise, target } = props;
   const router = useRouter();
@@ -152,6 +170,18 @@ export function CompanyChatView(props: {
     () => (channel ? channelMembers(enterprise.target, target.id) : Promise.resolve([])),
     `${revision}:${channel?.id ?? ""}`,
   );
+  // A threaded item names a read position, not a message: the thread says which message that is.
+  const seeks = target.root !== undefined && target.seq !== undefined;
+  const anchor = useChatRead(
+    () =>
+      seeks
+        ? history(enterprise.target, target.id, target.root, 1).then(({ items }) => ({
+            id: items.find((message) => message.seq === target.seq)?.id,
+          }))
+        : Promise.resolve({ id: undefined }),
+    `${revision}:${target.id}:${target.root ?? ""}:${target.seq ?? ""}`,
+  );
+  const anchored = !seeks || anchor.value !== undefined || anchor.error !== undefined;
   const me = enterprise.enrolment.me;
   const people = [
     ...(roster.value?.filter((member) => member.kind === "person") ?? []),
@@ -162,38 +192,46 @@ export function CompanyChatView(props: {
     ),
   ];
   const title = channel ? conversationTitle(channel, me?.login) : "";
-  // Threads and settings live on the Chats screen; the surface shows the conversation itself.
-  const openOnPage = (root?: string) => void router.navigate({ href: chatHref(target.id, root) });
+  const openOnPage = () => void router.navigate({ href: chatHref(target.id, target.root) });
   return (
     <div data-testid="company-chat-view" className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label="Back to the list"
-          onClick={props.back}
+          aria-label={target.root ? "Back to the channel" : "Back to the list"}
+          onClick={() => props.show(target.root ? { id: target.id } : null)}
         >
           <ArrowLeftIcon />
         </Button>
         <span className="min-w-0 flex-1 truncate font-semibold text-sm">
-          {title || "Conversation"}
+          {target.root ? "Thread" : ""}
+          {target.root && title ? " · " : ""}
+          {title || (target.root ? "" : "Conversation")}
         </span>
-        <Button size="compact" variant="ghost-muted" onClick={() => openOnPage(target.root)}>
+        <Button size="compact" variant="ghost-muted" onClick={openOnPage}>
           <ExternalLinkIcon />
           Open in Chats
         </Button>
       </div>
-      {channel ? (
+      {channel && anchored ? (
         <section data-chat-column className="min-h-0 flex-1">
           <Timeline
-            key={channel.id}
+            // Everything the timeline holds, a draft included, belongs to one relay, person and place.
+            key={[
+              relayKey(enterprise.target),
+              me?.login ?? "",
+              channel.id,
+              target.root ?? "",
+              anchor.value?.id ?? "",
+            ].join("/")}
             enterprise={enterprise}
             channel={channel}
-            root={undefined}
-            focus={undefined}
+            root={target.root}
+            focus={anchor.value?.id}
             people={people}
             query=""
-            open={openOnPage}
+            open={(root) => props.show({ id: target.id, root })}
             tabId={undefined}
             membershipChanged={chatsChanged}
             missing={() => setGone(true)}
@@ -217,9 +255,7 @@ export function CompanyChatView(props: {
 /** Company chat as a surface of its own: the list, then one conversation. */
 export function CompanyChatSurface(props: { readonly threadRef: ScopedThreadRef }) {
   const role = useOrchestratorRole(props.threadRef);
-  const enterprise = useCompanyChat(role);
-  const { chats, login, error } = useCompanyChats(enterprise);
-  const [target, setTarget] = useState<ChatTarget | null>(null);
+  const enterprise = useCompanyChat(role, props.threadRef);
   if (enterprise === null)
     return (
       <p
@@ -229,8 +265,20 @@ export function CompanyChatSurface(props: { readonly threadRef: ScopedThreadRef 
         Company chat is not available here.
       </p>
     );
-  if (target)
-    return <CompanyChatView enterprise={enterprise} target={target} back={() => setTarget(null)} />;
+  // Keyed by relay and person: another company's list, selection, messages and draft never carry over.
+  return (
+    <CompanyChatBrowser
+      key={`${relayKey(enterprise.target)}/${enterprise.enrolment.me?.login ?? ""}`}
+      enterprise={enterprise}
+    />
+  );
+}
+
+function CompanyChatBrowser(props: { readonly enterprise: EnterpriseFeed }) {
+  const { enterprise } = props;
+  const { chats, login, error } = useCompanyChats(enterprise);
+  const [target, setTarget] = useState<ChatTarget | null>(null);
+  if (target) return <CompanyChatView enterprise={enterprise} target={target} show={setTarget} />;
   return (
     <div className={cn("min-h-0 flex-1 overflow-y-auto p-1.5")}>
       {chats.length === 0 ? (

@@ -126,7 +126,12 @@ export function WorkTab(props: {
         return;
       case "chat":
         // Inside the surface where company chat shows; the Chats page otherwise.
-        if (props.chat) props.chat.open({ id: source.conversationId, root: source.threadRootId });
+        if (props.chat)
+          props.chat.open({
+            id: source.conversationId,
+            root: source.threadRootId,
+            seq: source.threadRootId ? source.seq : undefined,
+          });
         else void navigate({ href: source.href });
         return;
       case "link":

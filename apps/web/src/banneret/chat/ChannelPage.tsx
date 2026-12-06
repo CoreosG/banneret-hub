@@ -690,7 +690,12 @@ export function Timeline({
               const group =
                 newDay || !prior || author(prior) !== author(m) || index === unreadIndex;
               return (
-                <article data-chat-row data-index={index} key={m.id}>
+                <article
+                  data-chat-row
+                  data-index={index}
+                  data-chat-focused={m.id === focus || undefined}
+                  key={m.id}
+                >
                   {newDay && <div data-chat-day>{day.format(date)}</div>}
                   {index === unreadIndex && <div data-chat-new>New messages</div>}
                   <div data-chat-message>

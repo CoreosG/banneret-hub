@@ -832,7 +832,7 @@ Besides "Moving a thread", what ships:
   threads, with Work, Memory and Setup tabs and collapsible sections that hide when empty. Work shows Needs you rows
   (each only Opens its source), open items (also cards in the orchestrator's own conversation), the agents and chats the orchestrator started, project orchestrators and
   pull requests; the sidebar's Needs you opens it on Work; a project orchestrator has its own icon. The tab and folded
-  sections are remembered per person on this device. In a company workspace that offers chat, the Work tab also lists the person's channels and direct messages, and one opens to read and reply in place (threads and settings stay on the Chats page); Company chat is also its own entry in the menu. Memory and Setup are empty frames, and agents and chats are the
+  sections are remembered per person on this device. In a company workspace that offers chat, the Work tab also lists the person's channels and direct messages, and one opens to read and reply in place, a thread too (channel settings stay on the Chats page); company chat shows only where the thread is in that company's workspace now; Company chat is also its own entry in the menu. Memory and Setup are empty frames, and agents and chats are the
   threads whose parent is the orchestrator, because a started-by link is not recorded for launched threads
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" R1 to R9, R11, R17 to R22.
 - Planned, not built: the Memory strip moving into the Memory tab, the mode screen,

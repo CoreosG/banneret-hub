@@ -14,7 +14,7 @@ export function useOrchestratorSurfaceActions() {
   const threadRef = use(FileMetadataThreadContext);
   const role = useOrchestratorRole(threadRef);
   // Company chat has its own entry, in company orchestrator threads where the relay offers chat.
-  const chat = useCompanyChat(role) !== null;
+  const chat = useCompanyChat(role, threadRef) !== null;
   if (!role || !threadRef) return [];
   return [
     {
