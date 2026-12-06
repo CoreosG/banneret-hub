@@ -20,12 +20,10 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 
 const memory = vi.hoisted(() => ({
   view: undefined as unknown as MemoryModelsView,
-  person: true,
   refuse: undefined as string | undefined,
   calls: [] as unknown[],
 }));
 vi.mock(import("./client"), async () => ({
-  useVerifiedPerson: () => memory.person,
   callModels: async (_environment: unknown, input: MemoryModelsRequest) => {
     memory.calls.push(input);
     if (input.kind === "read") return { ok: true as const, value: memory.view };
@@ -73,8 +71,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 
 const arrange = (change: Partial<MemoryModelsView> = {}, person = true) => {
-  memory.view = models(change);
-  memory.person = person;
+  memory.view = models({ ...change, person });
   memory.refuse = undefined;
   memory.calls = [];
 };
@@ -180,7 +177,10 @@ it("shows the list read-only to anyone who is not a verified person", async () =
   await expect.element(screen.getByRole("list", { name: "Memory models" })).toBeVisible();
   for (const name of [/Move .* up/, /Move .* down/, /Remove /, "Add model"])
     await expect.element(screen.getByRole("button", { name })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("switch", { name: "Same provider only" })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("switch", { name: "Same provider only" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByText("Off", { exact: true })).toBeVisible();
   await expect.element(screen.getByText(/Only a person can change this list/)).toBeVisible();
 });
 

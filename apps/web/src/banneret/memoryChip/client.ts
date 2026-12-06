@@ -13,7 +13,6 @@ import type {
 import * as Cause from "effect/Cause";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useCanChangeUsageGuard } from "../usageGuard/store";
 import { problemText } from "./logic";
 
 const budget = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -28,14 +27,6 @@ const roundup = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-chip:roundup",
   tag: "server.banneretMemoryRoundup",
 });
-
-/**
- * Whether this is a verified person's session. The server says so in the status feed it already
- * sends; anyone else reads values and sees no controls, and the server refuses their change anyway.
- */
-export function useVerifiedPerson(environmentId: EnvironmentId | null | undefined) {
-  return useCanChangeUsageGuard(environmentId);
-}
 
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }

@@ -18,7 +18,7 @@ import { useEnvironmentProviders } from "../../state/environments";
 import { formatFullTimestamp } from "../../timestampFormat";
 import { moveUp, removeAt } from "../usageGuard/logic";
 import { useChatRead } from "../chat/client";
-import { callModels, useVerifiedPerson } from "./client";
+import { callModels } from "./client";
 import { fallbackLine, inputs, MEMORY_WORK, moveDown, statusWord } from "./logic";
 
 const selectClass =
@@ -150,7 +150,6 @@ export function MemoryModelsSettings(props: {
   readonly label: string;
 }) {
   const { environmentId, label } = props;
-  const person = useVerifiedPerson(environmentId);
   const { view, failed, error, saving, save } = useModels(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
   if (failed)
@@ -160,6 +159,7 @@ export function MemoryModelsSettings(props: {
       </p>
     );
   if (!view) return null;
+  const { person } = view;
   const nameOf = (id: string) => view.entries.find((entry) => entry.id === id)?.model ?? id;
   const instanceName = (entry: MemoryModelEntry) =>
     providers.find((provider) => provider.instanceId === entry.instanceId)?.displayName ??
@@ -280,14 +280,20 @@ export function MemoryModelsSettings(props: {
               : "Off: every entry in the list may be used, so adding a model here is your permission to send chat text to its provider."
           }
           control={
-            <Switch
-              aria-label="Same provider only"
-              checked={view.sameProviderOnly}
-              disabled={!person || saving}
-              onCheckedChange={(next) =>
-                void save({ entries: view.entries, sameProviderOnly: next })
-              }
-            />
+            person ? (
+              <Switch
+                aria-label="Same provider only"
+                checked={view.sameProviderOnly}
+                disabled={saving}
+                onCheckedChange={(next) =>
+                  void save({ entries: view.entries, sameProviderOnly: next })
+                }
+              />
+            ) : (
+              <span className="text-muted-foreground text-sm">
+                {view.sameProviderOnly ? "On" : "Off"}
+              </span>
+            )
           }
         />
         {view.warning && (

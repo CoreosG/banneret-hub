@@ -1,12 +1,19 @@
 // Banneret Hub: the composer's memory chip. It says what memory adds to each turn of this chat, in tokens
 // and as a share of the chat's context window, and the popover says what is going in. Reading is open to
-// every session; there is nothing to change here. It adds to no badge and never interrupts
+// every session; only a verified person changes the limits. It adds to no badge and never interrupts
 // (docs/hub/prd/PRD-MEM-memory-parity.md, S27, S34).
-import type { MemoryBudgetResult, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  MemoryBudgetLimits,
+  type MemoryBudgetResult,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { AlertTriangleIcon, BookOpenIcon } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useState, type FormEvent } from "react";
 import { ComposerControl } from "../../components/chat/ComposerControl";
 import { useComposerMenuProps } from "../../components/chat/composerEventScope";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { cn } from "../../lib/utils";
 import { useChatRead } from "../chat/client";
@@ -47,7 +54,10 @@ function useBudget(thread: ScopedThreadRef, open: boolean) {
     return { key, result: reply.value };
   }, `${key}:${revision}:${open}`);
   // A failed read, or one for another chat, shows nothing and never an old number.
-  return read.value?.key === key && !read.error ? read.value.result : undefined;
+  return {
+    result: read.value?.key === key && !read.error ? read.value.result : undefined,
+    refresh: () => refresh((current) => current + 1),
+  };
 }
 
 function Bar(props: { result: MemoryBudgetResult }) {
@@ -72,22 +82,118 @@ function Bar(props: { result: MemoryBudgetResult }) {
           style={{ left: `${warnAt}%` }}
         />
       </div>
-      <div aria-hidden className="relative h-4 text-2xs text-muted-foreground">
-        <span className="absolute start-0">0%</span>
-        <span className="absolute -translate-x-1/2" style={{ left: `${warnAt}%` }}>
-          {`${limits.warnPercent}% warns`}
-        </span>
-        <span className="absolute end-0">{`${limits.indexOnlyPercent}% titles only`}</span>
+      <div className="grid grid-cols-3 gap-1 text-2xs text-muted-foreground">
+        <span>0%</span>
+        <span className="text-center">{limits.warnPercent}% warns</span>
+        <span className="text-end">{limits.indexOnlyPercent}% titles only</span>
       </div>
     </div>
   );
 }
 
-function BudgetPopover(props: { result: MemoryBudgetResult }) {
+const validLimits = Schema.is(MemoryBudgetLimits);
+
+function BudgetLimitsEditor({
+  thread,
+  result,
+  refresh,
+}: {
+  thread: ScopedThreadRef;
+  result: MemoryBudgetResult;
+  refresh: () => void;
+}) {
+  const [draft, setDraft] = useState<{ warn?: string; indexOnly?: string }>({});
+  const [status, setStatus] = useState<{ kind: "saving" } | { kind: "error"; message: string }>();
+  const warn = draft.warn ?? String(result.limits.warnPercent);
+  const indexOnly = draft.indexOnly ?? String(result.limits.indexOnlyPercent);
+  const next = { warnPercent: Number(warn), indexOnlyPercent: Number(indexOnly) };
+  const saving = status?.kind === "saving";
+  const valid = validLimits(next);
+  const changed =
+    next.warnPercent !== result.limits.warnPercent ||
+    next.indexOnlyPercent !== result.limits.indexOnlyPercent;
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!changed || !valid || saving) return;
+    setStatus({ kind: "saving" });
+    const reply = await callBudget(thread.environmentId, { kind: "setLimits", ...next });
+    if (!reply.ok) {
+      setStatus({ kind: "error", message: reply.message });
+      return;
+    }
+    setDraft({
+      warn: String(reply.value.limits.warnPercent),
+      indexOnly: String(reply.value.limits.indexOnlyPercent),
+    });
+    setStatus(undefined);
+    refresh();
+  }
+  return (
+    <form className="grid gap-2 border-t pt-2" onSubmit={(event) => void save(event)}>
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <label className="grid gap-1">
+          Warning (%)
+          <Input
+            size="sm"
+            type="number"
+            min="1"
+            max="100"
+            value={warn}
+            disabled={saving}
+            onChange={(event) => setDraft({ ...draft, warn: event.target.value })}
+          />
+        </label>
+        <label className="grid gap-1">
+          Titles only (%)
+          <Input
+            size="sm"
+            type="number"
+            min="1"
+            max="100"
+            value={indexOnly}
+            disabled={saving}
+            onChange={(event) => setDraft({ ...draft, indexOnly: event.target.value })}
+          />
+        </label>
+      </div>
+      {result.ceiling && (
+        <p className="text-muted-foreground text-xs">
+          Company limits: {result.ceiling.warnPercent}% warning, {result.ceiling.indexOnlyPercent}%
+          titles only.
+        </p>
+      )}
+      {!valid && (
+        <p className="text-xs">Enter whole percentages from 1 to 100. Warning must come first.</p>
+      )}
+      {status?.kind === "error" && (
+        <p role="alert" className="text-destructive-foreground text-xs">
+          {status.message}
+        </p>
+      )}
+      <Button
+        type="submit"
+        size="xs"
+        variant="outline"
+        className="justify-self-end"
+        disabled={!changed || !valid || saving}
+      >
+        Save limits
+      </Button>
+    </form>
+  );
+}
+
+function BudgetPopover(props: {
+  result: MemoryBudgetResult;
+  thread: ScopedThreadRef;
+  refresh: () => void;
+}) {
   const { budget, limits } = props.result;
+  const person = props.result.person;
   if (!budget) return null;
   return (
-    <div className="grid w-80 max-w-[calc(100vw-2rem)] gap-3 p-3 text-sm">
+    <div className="grid max-h-(--available-height) w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto p-3 text-sm">
       <h3 className="font-medium">What memory adds to each turn</h3>
       <p className="text-muted-foreground text-xs leading-4">
         {!budget.measured
@@ -119,6 +225,9 @@ function BudgetPopover(props: { result: MemoryBudgetResult }) {
           ))}
         </ul>
       )}
+      {person && (
+        <BudgetLimitsEditor thread={props.thread} result={props.result} refresh={props.refresh} />
+      )}
       <p className="text-muted-foreground text-xs leading-4">
         Token counts are an estimate. Memory is read, never pushed: nothing here notifies you.
       </p>
@@ -132,9 +241,9 @@ export const MemoryChip = memo(function MemoryChip(props: {
 }) {
   const [open, setOpen] = useState(false);
   const menuProps = useComposerMenuProps();
-  const result = useBudget(props.thread, open);
+  const { result, refresh } = useBudget(props.thread, open);
   const budget = result?.budget;
-  if (!result || !budget) return null;
+  if (!result || !budget || (budget.measured && budget.tokens === 0)) return null;
   const warned = budget.state !== "ok";
   const Icon = warned ? AlertTriangleIcon : BookOpenIcon;
   const label = budgetLabel(budget);
@@ -167,7 +276,12 @@ export const MemoryChip = memo(function MemoryChip(props: {
         padding="none"
         aria-label="Memory budget"
       >
-        <BudgetPopover result={result} />
+        <BudgetPopover
+          key={props.thread.environmentId}
+          result={result}
+          thread={props.thread}
+          refresh={refresh}
+        />
       </PopoverPopup>
     </Popover>
   );

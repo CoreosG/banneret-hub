@@ -16,7 +16,7 @@ import { useChatRead } from "../chat/client";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
 import { showOrchestratorMemory } from "../orchestratorSurface/surface";
-import { callRoundup, useVerifiedPerson } from "./client";
+import { callRoundup } from "./client";
 import { boxLabel, ROUNDUP_CHOICES, roundupModeText, waitingLine } from "./logic";
 
 export function MemoryRoundupSetting(props: {
@@ -24,16 +24,16 @@ export function MemoryRoundupSetting(props: {
   readonly label: string;
 }) {
   const { environmentId, label } = props;
-  const person = useVerifiedPerson(environmentId);
   const [saved, setSaved] = useState<MemoryRoundupMode>();
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const read = useChatRead(async () => {
     const reply = await callRoundup(environmentId, { kind: "read", opening: false });
     if (!reply.ok) throw new Error(reply.message);
-    return reply.value.mode;
+    return reply.value;
   }, environmentId);
-  const mode = saved ?? read.value;
+  const mode = saved ?? read.value?.mode;
+  const person = read.value?.person === true && !read.error;
   async function choose(next: MemoryRoundupMode) {
     setSaving(true);
     const reply = await callRoundup(environmentId, { kind: "set", mode: next });
@@ -135,11 +135,10 @@ export function MemoryRoundupCard({ thread }: { thread: ScopedThreadRef }) {
       )?.[0]
       .slice(prefix.length),
   );
-  const person = useVerifiedPerson(relayOrigin !== undefined ? thread.environmentId : null);
   const key = `${thread.environmentId}:${thread.threadId}`;
   const read = useChatRead(
     async () => {
-      if (relayOrigin === undefined || !person) return null;
+      if (relayOrigin === undefined) return null;
       const reply = await callRoundup(thread.environmentId, {
         kind: "read",
         threadId: thread.threadId,
@@ -147,9 +146,10 @@ export function MemoryRoundupCard({ thread }: { thread: ScopedThreadRef }) {
       });
       return { key, view: reply.ok ? reply.value : null };
     },
-    JSON.stringify([key, relayOrigin, person]),
+    JSON.stringify([key, relayOrigin]),
   );
   const view = read.value?.key === key ? read.value.view : null;
-  if (relayOrigin === undefined || !person || !view?.due || view.items.length === 0) return null;
+  if (relayOrigin === undefined || !view?.person || !view.due || view.items.length === 0)
+    return null;
   return <Roundup key={key} thread={thread} view={view} relayOrigin={relayOrigin} />;
 }

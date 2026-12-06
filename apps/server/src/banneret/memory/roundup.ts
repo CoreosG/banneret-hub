@@ -98,23 +98,36 @@ export const inWorkspace = Effect.fn("BanneretMemory.roundup.inWorkspace")(funct
 export const readRoundup = Effect.fn("BanneretMemory.roundup.read")(function* (input: {
   readonly threadId?: ThreadId | undefined;
   readonly opening: boolean;
+  readonly includeItems: boolean;
 }) {
   const stored = yield* read;
   // Settings asks without a chat: only the mode, and nothing is due.
   if (input.threadId === undefined)
-    return { mode: stored.mode, due: false, count: 0, items: [] } satisfies MemoryRoundupView;
+    return { mode: stored.mode, due: false, count: 0, items: [] } satisfies Omit<
+      MemoryRoundupView,
+      "person"
+    >;
   const threadId = input.threadId;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   // To review is the main orchestrator's queue; no other chat has a roundup.
   const access = yield* memoryAccess(threadId, environment);
-  const waiting = access.main
-    ? yield* leaseHandlers["memory.list"]({ threadId, pendingOnly: true })
-    : [];
-  const proposals = yield* inWorkspace(
-    waiting.filter((note) => note.trust === "proposed"),
-    access.storeId,
-    (thread) => Effect.map(memoryAccess(thread, environment), (origin) => origin.storeId),
-  );
+  const scoped = <N extends Waiting>(notes: ReadonlyArray<N>) =>
+    inWorkspace(notes, access.storeId, (thread) =>
+      Effect.map(memoryAccess(thread, environment), (origin) => origin.storeId),
+    );
+  if (!access.main) return { mode: stored.mode, due: false, count: 0, items: [] };
+  if (!input.includeItems) {
+    const shared = yield* access.open((store) => store.roundupOrigins());
+    const personal = yield* access.openPersonal(
+      (store) => store.roundupOrigins(),
+      undefined,
+      false,
+    );
+    const count = (yield* scoped([...shared, ...personal])).length;
+    return { mode: stored.mode, due: false, count, items: [] };
+  }
+  const waiting = yield* leaseHandlers["memory.list"]({ threadId, pendingOnly: true });
+  const proposals = yield* scoped(waiting.filter((note) => note.trust === "proposed"));
   const due = roundupDue({
     mode: stored.mode,
     count: proposals.length,

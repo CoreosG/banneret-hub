@@ -23,6 +23,7 @@ export const budget = (change: Partial<MemoryBudgetView> = {}): MemoryBudgetView
 });
 
 export const budgetResult = (change: Partial<MemoryBudgetResult> = {}): MemoryBudgetResult => ({
+  person: true,
   budget: budget(),
   limits: LIMITS,
   ceiling: null,
@@ -44,6 +45,7 @@ export const entry = (
 });
 
 export const models = (change: Partial<MemoryModelsView> = {}): MemoryModelsView => ({
+  person: true,
   entries: [
     entry("claude-a", "claude-haiku-5-5", {
       status: "unavailable",
@@ -65,6 +67,7 @@ export const models = (change: Partial<MemoryModelsView> = {}): MemoryModelsView
 });
 
 export const roundup = (change: Partial<MemoryRoundupView> = {}): MemoryRoundupView => ({
+  person: true,
   mode: "daily",
   due: true,
   count: 2,

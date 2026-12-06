@@ -24,12 +24,10 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 
 const memory = vi.hoisted(() => ({
   view: undefined as unknown as MemoryRoundupView,
-  person: true,
   refuse: undefined as string | undefined,
   calls: [] as unknown[],
 }));
 vi.mock(import("./client"), async () => ({
-  useVerifiedPerson: (environment: unknown) => (environment ? memory.person : false),
   callRoundup: async (_environment: unknown, input: MemoryRoundupRequest) => {
     memory.calls.push(input);
     if (input.kind === "set") {
@@ -43,8 +41,7 @@ vi.mock(import("./client"), async () => ({
 }));
 
 const arrange = (change: Partial<MemoryRoundupView> = {}, person = true) => {
-  memory.view = roundup(change);
-  memory.person = person;
+  memory.view = roundup({ ...change, person });
   memory.refuse = undefined;
   memory.calls = [];
 };
@@ -137,7 +134,7 @@ it("shows no card when it is not due, in any chat but the main one, or to anyone
   );
   arrange({}, false);
   await none(<MemoryRoundupCard thread={thread} />);
-  expect(memory.calls).toEqual([]);
+  expect(memory.calls).toEqual([{ kind: "read", threadId: "main-orchestrator", opening: true }]);
 });
 
 it("lets a person choose the roundup and keeps the choice the server gave", async () => {
