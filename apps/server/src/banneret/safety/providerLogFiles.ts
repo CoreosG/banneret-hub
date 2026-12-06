@@ -29,6 +29,8 @@ import {
 import { providerLogPath, resolveThreadSegment } from "./providerLogPaths.ts";
 import { builtInSecrets } from "./secretScan.ts";
 
+export { rotatingSink } from "./providerLogSink.ts";
+
 // Keep archive paths stable while the scrub reads them. Earlier numbered rotations
 // retain their order, with .1 the newest among those files.
 let nextArchive = 0;
