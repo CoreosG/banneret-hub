@@ -37,6 +37,7 @@ import { useUsageGuard } from "../usageGuard/store";
 import { useRecipeProjects } from "./recipeProjects";
 import { deleteRecipe, saveRecipe } from "./recipes";
 
+const decodeSettings = Schema.decodeUnknownSync(ChatSettings);
 const PRESET_LABEL: Record<(typeof RECIPE_CHECK_PRESETS)[number], string> = {
   changes_code: "It changes code",
   touches_area: "It touches an area I did not name",
@@ -90,7 +91,7 @@ export function RecipeForm({
       handles(target),
     ]);
     const names = new Map(agents.map((h) => [h.id, h.login]));
-    return Schema.decodeUnknownSync(ChatSettings)(settings).agentAsks.auto.flatMap(
+    return decodeSettings(settings).agentAsks.auto.flatMap(
       (rule): RequesterChoice[] =>
         "person" in rule.from
           ? [{ requester: "person:" + rule.from.person.id, label: rule.from.person.login }]

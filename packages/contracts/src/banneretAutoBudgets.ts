@@ -13,8 +13,8 @@ export const BANNERET_AUTO_BUDGET_WS_METHODS = {
 } as const;
 
 export const AUTO_BUDGET_MAX_ENTRIES = 12;
-export const AUTO_BUDGET_MAX_OVERRIDES = 20;
-export const AUTO_BUDGET_MAX_DAILY = 1000;
+const AUTO_BUDGET_MAX_OVERRIDES = 20;
+const AUTO_BUDGET_MAX_DAILY = 1000;
 
 /** One provider account of the usage guard, on or off, usable "only while under N%". */
 export const BudgetEntry = Schema.Struct({
@@ -80,7 +80,7 @@ export const BanneretAutoBudgetSetInput = Schema.Union([
 export type BanneretAutoBudgetSetInput = typeof BanneretAutoBudgetSetInput.Type;
 
 /** Why a question that matched a rule still waits for its owner's click. Read from this machine only. */
-export const AUTO_WAIT_REASONS = [
+const AUTO_WAIT_REASONS = [
   "no_account_on",
   "no_account_under_limit",
   "unreadable",
