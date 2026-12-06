@@ -2427,16 +2427,17 @@ export const rpcHandlers = {
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.task(input.relayOrigin, input.taskId)),
 };
 
-/** Whether an action is the person's own to take: where a hand-off goes, and deciding or routing an ask. */
+/** Whether a channel action needs a verified person session. */
 const personOnlyAction = (action: ChannelAction) =>
   (action.kind === "acceptHandoff" && action.choice !== undefined) ||
   action.kind === "askDecision" ||
   action.kind === "askChoose" ||
-  action.kind === "askAddAgent";
+  action.kind === "askAddAgent" ||
+  action.kind === "addMember";
 
 /**
- * Where a hand-off goes, and approving an ask, changing its route or adding its agent to the channel, are
- * the person's: another kind of session is refused before anything is forwarded under their enrolment.
+ * Hand-off choices, ask decisions, ask routing and channel membership changes belong to the person.
+ * Other sessions are refused before the action can be forwarded under their enrolment.
  */
 export const sessionRpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: (input: {

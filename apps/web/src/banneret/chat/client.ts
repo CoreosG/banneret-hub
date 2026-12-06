@@ -234,6 +234,8 @@ export async function handles(target: RelayTarget) {
         login: h.owner.login + "/" + (h.shortName ?? h.claimName),
         owner: h.owner.login,
         machineId: h.machine.id,
+        paused: h.paused,
+        lanes: h.lanes ?? [],
       })),
     );
     cursor = page.nextCursor;

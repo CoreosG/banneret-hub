@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ChatConversation, ChatMember } from "@t3tools/contracts";
 import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import type { RelayTarget } from "../enrolmentStore";
-import { chatRpc, useChatRead } from "./client";
+import { chatRpc, useChatRead, type handles } from "./client";
 import { AddMyAgents } from "./AddMyAgents";
 import { decodeMessagesPage } from "./lenient";
 
@@ -30,7 +30,7 @@ export function ChannelMembers({
   enterprise: EnterpriseFeed;
   channel: ChatConversation;
   members: readonly ChatMember[];
-  agents: readonly { id: string; login: string; owner: string }[];
+  agents: Readonly<Awaited<ReturnType<typeof handles>>>;
   changed: () => void;
 }) {
   const [search, setSearch] = useState("");
@@ -59,9 +59,17 @@ export function ChannelMembers({
   // Any member adds their own agents, whether or not they may invite people.
   const myAgents =
     channel.kind === "channel" && channel.me.member && !channel.archived && channel.agents !== "off"
-      ? agents.filter(
-          (h) => h.owner === enterprise.enrolment.me?.login && !members.some((m) => m.id === h.id),
-        )
+      ? agents
+          .filter(
+            (h) =>
+              h.owner === enterprise.enrolment.me?.login && !members.some((m) => m.id === h.id),
+          )
+          .map((agent) => ({
+            ...agent,
+            description:
+              agent.lanes.find((lane) => lane.conversationId === channel.id)?.description ??
+              agent.lanes.find((lane) => lane.description)?.description,
+          }))
       : [];
   const candidate = candidates.find((p) => p.id === selected);
   const count = useChatRead(
