@@ -134,15 +134,41 @@ type ScratchProject = Pick<Project, "isScratch" | "legacyScratch">;
 export const isWorkspaceScratch = (project: ScratchProject) =>
   project.isScratch === true || project.legacyScratch === true;
 
+/** What each thread's two owner sources said when last looked at, and which of them changed last. */
+const ownerSightings = new Map<
+  string,
+  { owner: string | undefined; hint: string | undefined; fresher: "owner" | "hint" }
+>();
+
 /**
- * A scratch thread's workspace: the ownership map once it names the thread, else the shell's own hint.
- * The server records a named owner before it creates the thread, so a shell can arrive first.
- * An owner nobody knows yet shows in Personal: the person's own UI never hides their thread.
+ * A scratch thread's workspace: the ownership map or the shell's hint, whichever changed last when
+ * they disagree (the map wins when first seen). An owner nobody knows yet shows in Personal.
  */
 const scratchOwnerOf = (thread: ScratchThread, owners: Readonly<Record<string, ScratchOwners>>) => {
-  const owner =
-    owners[thread.environmentId]?.[thread.id as ThreadId] ?? thread.source?.scratchWorkspaceId;
-  return owner === "personal" || owner === undefined ? null : owner;
+  const owner = owners[thread.environmentId]?.[thread.id as ThreadId];
+  const hint = thread.source?.scratchWorkspaceId ?? undefined;
+  let chosen = owner ?? hint;
+  if (owner !== undefined && hint !== undefined) {
+    const key = `${thread.environmentId}:${thread.id}`;
+    const seen = ownerSightings.get(key);
+    const fresher =
+      seen === undefined
+        ? "owner"
+        : seen.hint !== hint && seen.owner === owner
+          ? "hint"
+          : seen.owner !== owner
+            ? "owner"
+            : seen.fresher;
+    ownerSightings.set(key, { owner, hint, fresher });
+    chosen = owner === hint || fresher === "owner" ? owner : hint;
+  } else if (owner !== undefined || hint !== undefined) {
+    ownerSightings.set(`${thread.environmentId}:${thread.id}`, {
+      owner,
+      hint,
+      fresher: owner === undefined ? "hint" : "owner",
+    });
+  }
+  return chosen === "personal" || chosen === undefined ? null : chosen;
 };
 
 export function workspaceIdForThread(

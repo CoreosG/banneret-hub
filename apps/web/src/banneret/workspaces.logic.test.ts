@@ -229,6 +229,28 @@ describe("filterThreadsForWorkspace", () => {
     ).toEqual([moved]);
   });
 
+  it("follows whichever of the ownership map and the shell's hint changed last", () => {
+    const other = workspace({ id: "other", name: "Other" });
+    const workspaces = [client, other];
+    const id = ThreadId.make("racing");
+    const listed = (hint: string, owner: string) => {
+      const racing = { ...thread(id, "scratch"), source: { scratchWorkspaceId: hint } };
+      const ids = (activeId: string) =>
+        filterThreadsForWorkspace([racing], [scratch], workspaces, activeId, {
+          local: { [id]: owner },
+        }).length;
+      return [ids(client.id), ids(other.id)];
+    };
+    // Settled in the first workspace: both sources agree.
+    expect(listed(client.id, client.id)).toEqual([1, 0]);
+    // The project update arrives first: its hint names the second workspace, the cached owner lags.
+    expect(listed(other.id, client.id)).toEqual([0, 1]);
+    // The ownership map catches up.
+    expect(listed(other.id, other.id)).toEqual([0, 1]);
+    // A move that only changes the owner sends no new shell: the stale hint loses to the map.
+    expect(listed(other.id, client.id)).toEqual([1, 0]);
+  });
+
   it("lists a new company thread only in its workspace; an unlisted owner is Personal", () => {
     const owners = { local: {} };
     const company = { ...thread("new", "scratch"), source: { scratchWorkspaceId: client.id } };

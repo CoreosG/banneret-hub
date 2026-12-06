@@ -3,14 +3,13 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isManagedDriverAllowed,
   type ManagedPolicySummary,
-  ProviderDriverKind,
-  resolveProviderInstanceEnabled,
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
-  fallbackTextGenerationModelSelection,
-  isModelSelectionProviderEnabled,
-} from "@t3tools/shared/serverSettings";
+  type DriverAllowed,
+  textGenerationRuns,
+  textGenerationFallback,
+} from "@t3tools/shared/textGenerationDefault";
 import * as Equal from "effect/Equal";
 
 import {
@@ -21,38 +20,13 @@ import { useOptionalSettingsScope } from "../components/settings/SettingsScopeCo
 
 const key = "textGenerationModelSelection";
 
-type DriverAllowed = (driver: ProviderDriverKind) => boolean;
 const anyDriver: DriverAllowed = () => true;
 /** The administrator's driver limits each stand-in copy of the settings was made under. */
 const limitsOf = new WeakMap<ServerSettings, DriverAllowed>();
 
-/**
- * The server's own test (serverSettings.ts, resolveTextGenerationProvider): the built-in model
- * runs only while its provider is enabled and its driver is allowed by the managed policy.
- */
-function builtInRuns(settings: ServerSettings, isDriverAllowed: DriverAllowed) {
-  const builtIn = DEFAULT_SERVER_SETTINGS[key];
-  return (
-    isModelSelectionProviderEnabled(settings, builtIn) &&
-    isDriverAllowed(
-      settings.providerInstances[builtIn.instanceId]?.driver ??
-        ProviderDriverKind.make(builtIn.instanceId),
-    )
-  );
-}
-
-/** The model the server falls back to (serverSettings.ts, fallbackTextGenerationProvider). */
-function standIn(settings: ServerSettings, isDriverAllowed: DriverAllowed) {
-  return fallbackTextGenerationModelSelection(
-    settings.providerInstances,
-    (instanceId, driver) =>
-      isDriverAllowed(settings.providerInstances[instanceId]?.driver ?? driver) &&
-      resolveProviderInstanceEnabled(
-        settings.providerInstances[instanceId] ?? { driver, config: {} },
-      ),
-    { defaultModelSelection: settings.defaultModelSelection },
-  );
-}
+/** The server's own test, shared with it: the built-in model runs while it can run at all. */
+const builtInRuns = (settings: ServerSettings, isDriverAllowed: DriverAllowed) =>
+  textGenerationRuns(settings, DEFAULT_SERVER_SETTINGS[key], isDriverAllowed);
 
 /**
  * When the built-in text generation model cannot run, the server hands out the model it falls
@@ -67,7 +41,7 @@ export function withDefaultStandIn(
   const limited = policy?.limits?.providers?.allowedDrivers !== undefined;
   const fallback = builtInRuns(settings, isDriverAllowed)
     ? null
-    : standIn(settings, isDriverAllowed);
+    : textGenerationFallback(settings, isDriverAllowed);
   const stoodIn = fallback !== null && Equal.equals(settings[key], fallback);
   if (!stoodIn && !limited) return settings;
   const result = stoodIn ? { ...settings, [key]: DEFAULT_SERVER_SETTINGS[key] } : { ...settings };
@@ -86,7 +60,7 @@ export function builtInDefault<K extends keyof ServerSettings>(
   const builtIn = DEFAULT_SERVER_SETTINGS[name];
   const isDriverAllowed = limitsOf.get(settings) ?? anyDriver;
   if (name !== key || builtInRuns(settings, isDriverAllowed)) return builtIn;
-  return (standIn(settings, isDriverAllowed) ?? builtIn) as ServerSettings[K];
+  return (textGenerationFallback(settings, isDriverAllowed) ?? builtIn) as ServerSettings[K];
 }
 
 /**

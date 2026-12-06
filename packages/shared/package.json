@@ -15,6 +15,7 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./textGenerationDefault": "./src/textGenerationDefault.ts",
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
