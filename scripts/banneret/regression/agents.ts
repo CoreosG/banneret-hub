@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
 
 const out = process.argv[2];
+const recipe = process.argv[3] === undefined ? undefined : JSON.parse(process.argv[3]);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const say = (sessionId, text) => send({ method: "session/update", params: { sessionId,
   update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
@@ -81,7 +82,17 @@ for await (const line of createInterface({ input: process.stdin })) {
     } else if (method === "session/prompt") {
       const text = params.prompt.map((part) => part.text ?? "").join("\n");
       const call = /CALL (\S+) (\{[^\n]*\})/.exec(text);
-      if (call) {
+      if (recipe !== undefined) {
+        const mcp = mcpBySession.get(params.sessionId);
+        await callTool(mcp, "banneret_chat_post", {
+          conversation: recipe.conversation, text: "Write held by the regression test", key: "held-write",
+        });
+        const submitted = await callTool(mcp, "t3_submit_output", {
+          json: JSON.stringify({ result: recipe.result, keep: false }),
+        });
+        if (submitted.error || submitted.isError) throw new Error(JSON.stringify(submitted));
+        say(params.sessionId, "Returned the recipe result.");
+      } else if (call) {
         const result = await callTool(mcpBySession.get(params.sessionId), call[1], JSON.parse(call[2]));
         writeFileSync(out + ".calls", JSON.stringify(result) + "\n", { flag: "a" });
         say(params.sessionId, "Called " + call[1] + ".");
