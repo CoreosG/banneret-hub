@@ -1,6 +1,7 @@
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. A person runs these on this machine;
-// no MCP tool grants or revokes, so an agent cannot widen its own reach. `--from` names a linked
-// environment, for a thread there that calls this machine through its link.
+// no MCP tool grants or revokes, so an agent cannot widen its own reach. A linked thread's grant
+// names the link session here it calls through: `--link` names it, `--from` finds it by the
+// environment it said it comes from when it was paired.
 import { type AuthSessionId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +20,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { type LinkSession, linkSessions } from "./peerLinkEnvironment.ts";
 
 /**
  * A local CLI session lives five minutes (EnvironmentAuth's `localCli` issue). The command moves
@@ -59,12 +61,19 @@ const fromFlag = Flag.String("from").pipe(
   Flag.withDescription("The linked environment the thread is on. Leave out for a thread here."),
   Flag.optional,
 );
+const linkFlag = Flag.String("link").pipe(
+  Flag.withDescription(
+    "The link session here the thread calls through, when --from is not enough.",
+  ),
+  Flag.optional,
+);
 
 const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
   function* <A>(
     flags: { readonly baseDir: Option.Option<string> },
     run: (
       grants: Effect.Success<typeof crossWorkspaceGrants>,
+      links: Effect.Success<typeof linkSessions>,
     ) => Effect.Effect<A, CrossWorkspaceError | SqlError.SqlError>,
   ) {
     const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
@@ -73,7 +82,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
     return yield* Effect.gen(function* () {
       const grants = yield* crossWorkspaceGrants;
       yield* grants.ready;
-      return yield* run(grants);
+      return yield* run(grants, yield* linkSessions);
     }).pipe(
       Effect.provide(
         SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
@@ -107,27 +116,70 @@ const decodeFrom = (from: Option.Option<string>) =>
         ),
       ),
   });
-const named = (threadId: ThreadId, from: EnvironmentId | undefined) =>
-  from === undefined ? threadId : `${threadId} on ${from}`;
+const describeLink = (link: LinkSession) =>
+  [link.linkId, link.label ?? "(no name)", link.environmentId ?? "(environment not recorded)"].join(
+    "  ",
+  );
+
+/**
+ * The link session a linked thread's grant names. `--link` names one live session; `--from` finds
+ * the one live link that said it comes from that environment, and refuses when several did.
+ */
+const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
+  links: Effect.Success<typeof linkSessions>,
+  flags: { readonly from: Option.Option<string>; readonly link: Option.Option<string> },
+) {
+  const from = yield* decodeFrom(flags.from);
+  if (Option.isSome(flags.link)) {
+    const link = yield* links.live(flags.link.value.trim());
+    if (link === undefined)
+      return yield* new CrossWorkspaceError({
+        detail: `No live link session ${flags.link.value} here. List them with: t3 thread cross-workspace list`,
+      });
+    if (from !== undefined && link.environmentId !== from)
+      return yield* new CrossWorkspaceError({
+        detail: `Link ${link.linkId} did not come from ${from}.`,
+      });
+    return link;
+  }
+  if (from === undefined) return undefined;
+  const matching = yield* links.from(from);
+  if (matching.length === 1) return matching[0];
+  const candidates = matching.length > 0 ? matching : yield* links.all;
+  return yield* new CrossWorkspaceError({
+    detail: [
+      matching.length > 0
+        ? `Several links here came from ${from}. Name one with --link <id>:`
+        : `No live link here came from ${from}. Link that environment again, or name a link with --link <id>:`,
+      ...candidates.map(describeLink),
+    ].join("\n"),
+  });
+});
+
+const named = (threadId: ThreadId, link: LinkSession | undefined) =>
+  link === undefined
+    ? threadId
+    : `${threadId} through link ${link.linkId} (${link.label ?? "no name"})`;
 
 const grantCommand = Command.make("grant", {
   ...projectLocationFlags,
   from: fromFlag,
+  link: linkFlag,
   thread: threadArgument,
 }).pipe(
   Command.withDescription(
     "Let one thread list, read, message and wait on threads in every workspace on this machine.",
   ),
   Command.withHandler((flags) =>
-    withGrants(flags, (grants) =>
+    withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
-        const from = yield* decodeFrom(flags.from);
-        yield* grants.grant(threadId, from);
+        const link = yield* resolveLink(links, flags);
+        yield* grants.grant(threadId, link?.linkId);
         yield* Console.log(
-          from === undefined
+          link === undefined
             ? `${threadId} can now reach threads in every workspace here.`
-            : `${named(threadId, from)} can reach threads by id in every workspace here. This release only logs the check.`,
+            : `${named(threadId, link)} can now reach threads by id in every workspace here.`,
         );
       }),
     ),
@@ -137,41 +189,61 @@ const grantCommand = Command.make("grant", {
 const revokeCommand = Command.make("revoke", {
   ...projectLocationFlags,
   from: fromFlag,
+  link: linkFlag,
   thread: threadArgument,
 }).pipe(
   Command.withDescription("Return a thread to its own workspace."),
   Command.withHandler((flags) =>
-    withGrants(flags, (grants) =>
+    withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const threadId = yield* decodeThreadId(flags.thread);
-        const from = yield* decodeFrom(flags.from);
-        yield* grants.revoke(threadId, from);
-        yield* Console.log(`${named(threadId, from)} now reaches only its own workspace.`);
+        // A link that ended can still hold a grant; `--link` revokes it whether or not it is live.
+        const link = Option.isSome(flags.link)
+          ? { linkId: flags.link.value.trim(), label: null, environmentId: null }
+          : yield* resolveLink(links, flags);
+        yield* grants.revoke(threadId, link?.linkId);
+        yield* Console.log(`${named(threadId, link)} now reaches only its own workspace.`);
       }),
     ),
   ),
 );
 
 const listCommand = Command.make("list", projectLocationFlags).pipe(
-  Command.withDescription("List the threads that reach every workspace here."),
+  Command.withDescription("List the threads that reach every workspace here, and the live links."),
   Command.withHandler((flags) =>
-    withGrants(flags, (grants) =>
+    withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const local = yield* grants.list;
-        const peers = yield* grants.listPeers;
-        if (local.length + peers.length === 0)
-          return yield* Console.log("No thread reaches other workspaces.");
+        const linked = yield* grants.listLinks;
+        const labels = yield* links.labels(linked.map((grant) => grant.linkId));
+        if (local.length + linked.length === 0)
+          yield* Console.log("No thread reaches other workspaces.");
         yield* Effect.forEach(local, (id) => Console.log(id), { discard: true });
         yield* Effect.forEach(
-          peers,
-          (peer) =>
-            Console.log(
-              [`${peer.threadId} from ${peer.environmentId}`, peer.title]
+          linked,
+          (grant) => {
+            const link = labels.get(grant.linkId);
+            return Console.log(
+              [
+                grant.threadId,
+                `link ${grant.linkId}`,
+                link?.label ?? "(ended)",
+                link?.environmentId ?? "(environment not recorded)",
+                grant.title,
+              ]
                 .filter((part) => part !== null)
                 .join("  "),
-            ),
+            );
+          },
           { discard: true },
         );
+        const live = yield* links.all;
+        if (live.length > 0) {
+          yield* Console.log("\nLive links here (id, name, environment):");
+          yield* Effect.forEach(live, (link) => Console.log(describeLink(link)), {
+            discard: true,
+          });
+        }
       }),
     ),
   ),

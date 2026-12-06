@@ -12,8 +12,13 @@ export const CROSS_WORKSPACE_WS_METHODS = {
 } as const;
 
 export const BanneretPeerGrant = Schema.Struct({
-  environmentId: EnvironmentId,
-  /** The linked environment's name, when this machine links to it too. */
+  /** The link session here the thread calls through, which a person approved at pairing. */
+  linkId: Schema.String,
+  /** The link's name in Connections; null once the session is gone. */
+  linkLabel: Schema.NullOr(Schema.String),
+  /** The environment the link said it comes from when it was paired; a label only. */
+  environmentId: Schema.NullOr(EnvironmentId),
+  /** That environment's name, when this machine links to it too. */
   environmentLabel: Schema.NullOr(Schema.String),
   threadId: ThreadId,
   /** The title the thread last called with; null until it calls. */
@@ -22,7 +27,7 @@ export const BanneretPeerGrant = Schema.Struct({
 export type BanneretPeerGrant = typeof BanneretPeerGrant.Type;
 
 export const BanneretPeerGrantRevokeInput = Schema.Struct({
-  environmentId: EnvironmentId,
+  linkId: Schema.String,
   threadId: ThreadId,
 });
 export type BanneretPeerGrantRevokeInput = typeof BanneretPeerGrantRevokeInput.Type;
