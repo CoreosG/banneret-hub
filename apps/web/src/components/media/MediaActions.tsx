@@ -35,6 +35,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { saveThroughTransfer } from "../../banneret/fileDownload";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -101,6 +102,7 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
+    if (source.asset && saveThroughTransfer(source.asset)) return;
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
   const copyImage = async () => {

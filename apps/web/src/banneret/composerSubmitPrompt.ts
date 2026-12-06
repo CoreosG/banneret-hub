@@ -30,7 +30,7 @@ function syncComposerPromptForSubmit(
     textChanged: boolean,
   ) => void,
 ): void {
-  editor?.flushPendingInput();
+  editor?.flushPendingInput?.();
   const snapshot = editor?.readSnapshot();
   if (snapshot && snapshot.value !== prompt.current) {
     onChange(

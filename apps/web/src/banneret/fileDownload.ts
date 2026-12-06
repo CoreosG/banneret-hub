@@ -3,14 +3,20 @@
 // checks at signing and at use. The person's own switch hides them. A company's lock applies only
 // on a machine the company provides, and that machine refuses at signing and at use.
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  type AssetResource,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 
 import { downloadEntry } from "~/components/files/workspaceFileTransfers";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { readProject, readThreadShell } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 
-import { useOwnTransferSwitch } from "./transferSwitch";
+import { readOwnTransferSwitch, useOwnTransferSwitch } from "./transferSwitch";
 
 const isAbsolute = (path: string) => path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
 const trimSlashes = (path: string) => path.replace(/[\\/]+$/, "");
@@ -42,11 +48,73 @@ export function useTransferDownload(
       const relativePath = workspaceRelativePath(cwd, await filePath);
       if (relativePath === null) throw new Error("This file is outside the workspace.");
       await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false });
-    })().catch((cause: unknown) =>
-      toastManager.add({
-        type: "error",
-        title: "Could not download file",
-        description: thrownErrorMessage(cause, m) ?? "Please try again.",
-      }),
-    );
+    })().catch(reportFailure);
+}
+
+const reportFailure = (cause: unknown) =>
+  toastManager.add({
+    type: "error",
+    title: "Could not download file",
+    description: thrownErrorMessage(cause, m) ?? "Please try again.",
+  });
+
+/** The folder a thread works in: its checkout, else its project's folder. */
+const threadFolder = (environmentId: EnvironmentId, threadId: ScopedThreadRef["threadId"]) => {
+  const shell = readThreadShell({ environmentId, threadId });
+  if (shell === null) return null;
+  return (
+    shell.worktreePath ??
+    readProject({ environmentId, projectId: shell.projectId })?.workspaceRoot ??
+    null
+  );
+};
+
+/** What the preview's own Save buttons hold: a resource, or a large file's thread and path. */
+type SaveTarget = { readonly environmentId: EnvironmentId } & (
+  | { readonly resource: AssetResource }
+  | {
+      readonly threadRef: ScopedThreadRef;
+      readonly draftCwd: string | null;
+      readonly absolutePath: string;
+    }
+);
+
+/**
+ * A preview's or media viewer's Save of a workspace file goes through the transfer too, so the
+ * same checks apply at signing and at use. True when it took the save; a chat attachment is not a
+ * workspace file and keeps upstream's path. Viewing is unchanged.
+ */
+export function saveThroughTransfer(target: SaveTarget): boolean {
+  const { environmentId } = target;
+  const file =
+    "resource" in target
+      ? target.resource
+      : target.draftCwd === null
+        ? {
+            _tag: "media-file" as const,
+            threadId: target.threadRef.threadId,
+            path: target.absolutePath,
+          }
+        : {
+            _tag: "draft-workspace-file" as const,
+            cwd: target.draftCwd,
+            path: target.absolutePath,
+          };
+  if (
+    file._tag !== "media-file" &&
+    file._tag !== "workspace-file" &&
+    file._tag !== "draft-workspace-file"
+  )
+    return false;
+  void (async () => {
+    if (!readOwnTransferSwitch(environmentId))
+      throw new Error("Workspace file transfer is off in this workspace.");
+    const cwd =
+      file._tag === "draft-workspace-file" ? file.cwd : threadFolder(environmentId, file.threadId);
+    const relativePath = cwd === null ? null : workspaceRelativePath(cwd, file.path);
+    if (cwd === null || relativePath === null)
+      throw new Error("This file is outside the workspace.");
+    await downloadEntry({ environmentId, cwd, relativePath, isDirectory: false });
+  })().catch(reportFailure);
+  return true;
 }

@@ -1,6 +1,7 @@
 import * as Layer from "effect/Layer";
 import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as ToolFailures from "../../mcp/ToolFailures.ts";
+import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../OrchestratorThreadList.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
@@ -21,7 +22,9 @@ export const withAgentTools =
     transport(
       Layer.mergeAll(
         registrations.pipe(
-          Layer.provide(Layer.mergeAll(scopedScheduledTasks, scopedWorkflows, scopedMilestoneHub)),
+          Layer.provide(
+            Layer.mergeAll(scopedScheduledTasks, scopedWorkflows, scopedMilestoneHub, importLayer),
+          ),
         ),
         layer(register).pipe(Layer.provide(ToolFailures.layer)),
       ),

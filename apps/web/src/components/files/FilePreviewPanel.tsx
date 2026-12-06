@@ -88,6 +88,7 @@ import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
+import { saveThroughTransfer } from "../../banneret/fileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -399,6 +400,7 @@ function WorkspacePdfSaveAction(props: {
       label={saving ? gt`Preparing file…` : gt`Save file`}
       disabled={saving}
       onPress={() => {
+        if (saveThroughTransfer(props)) return;
         setSaving(true);
         void (async () => {
           const url = await refreshAssetUrl();
@@ -2158,6 +2160,7 @@ function LargeFileActions(props: {
         label={saving ? gt`Preparing file…` : gt`Save file`}
         disabled={saving}
         onPress={() => {
+          if (saveThroughTransfer(props)) return;
           setSaving(true);
           void (async () => {
             const url = await refreshAssetUrl();

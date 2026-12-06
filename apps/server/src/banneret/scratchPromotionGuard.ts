@@ -10,7 +10,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ThreadWorkspaceError, ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
-import { clearScratchOwner } from "./ScratchOwnership.ts";
+import { clearScratchOwner, recordScratchOwner } from "./ScratchOwnership.ts";
 import { authorizeWorkspaceTransfer } from "./workspaceThreadMove.ts";
 import { readForMemory } from "./Workspaces.ts";
 
@@ -61,18 +61,32 @@ const guard = Effect.fn("Banneret.guardScratchPromotion")(function* (
 
 /**
  * Upstream's Move to project, under the Hub's thread-move rules: no lease on the thread, and no
- * move across workspaces (a person moves those with Banneret's own thread move, which asks).
+ * move across workspaces (a person moves those with Banneret's own thread move, which asks). A
+ * company thread moved to No project stays the company's; a folder repair also needs every thread
+ * rooted in the project free of a lease. Returns the workspace a No project move keeps.
  */
 const guardMove = Effect.fn("Banneret.guardWorkspaceMove")(function* (
   input: Parameters<ThreadWorkspaceService["Service"]["moveWorkspace"]>[0],
 ) {
-  const thread = yield* (yield* ThreadManagementService).getThreadShell(input.threadId);
-  if (!thread) return;
+  const threads = yield* ThreadManagementService;
+  const thread = yield* threads.getThreadShell(input.threadId);
+  if (!thread) return undefined;
   yield* requireNoThreadLease(input.threadId);
-  yield* authorizeWorkspaceTransfer(thread, {
+  if (input.target.type === "project-directory") {
+    const snapshot = yield* threads.getShellSnapshot({ projectId: thread.projectId });
+    for (const sibling of [...snapshot.threads, ...snapshot.archivedThreads])
+      if (sibling.worktreePath === null) yield* requireNoThreadLease(sibling.id);
+  }
+  const { source } = yield* authorizeWorkspaceTransfer(thread, {
     threadId: input.threadId,
     projectId: input.target.type === "project" ? input.target.projectId : null,
   });
+  // A folder may belong to any workspace; a company thread moves into one with Banneret's move.
+  if (source.owner && input.target.type === "directory")
+    return yield* new BanneretThreadMoveError({
+      message: `Move this ${source.owner.name} thread with Move to workspace.`,
+    });
+  return input.target.type === "scratch" ? source.owner?.id : undefined;
 });
 
 export const layer = Layer.effect(
@@ -84,6 +98,7 @@ export const layer = Layer.effect(
         Effect.Services<
           | ReturnType<typeof guard>
           | ReturnType<typeof guardMove>
+          | ReturnType<typeof recordScratchOwner>
           | ReturnType<typeof clearScratchOwner>
         >
       >();
@@ -91,7 +106,9 @@ export const layer = Layer.effect(
       ...promotion,
       moveWorkspace: Effect.fn("Banneret.moveThreadWorkspace")(
         function* (input) {
-          yield* guardMove(input);
+          const keep = yield* guardMove(input);
+          // Recorded first, so the thread never reads as Personal on the way.
+          if (keep !== undefined) yield* recordScratchOwner(input.threadId, keep);
           return yield* promotion.moveWorkspace(input);
         },
         (effect) =>

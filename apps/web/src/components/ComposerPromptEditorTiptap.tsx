@@ -172,7 +172,7 @@ export interface ComposerPromptEditorHandle {
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
-  flushPendingInput: () => void;
+  flushPendingInput?: () => void;
   readSnapshot: () => {
     value: string;
     cursor: number;

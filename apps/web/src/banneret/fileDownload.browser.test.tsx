@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { useFileDownload } from "../components/files/useFileDownload";
 import { useFileOps } from "../components/files/useWorkspaceFileOperations";
 import { render } from "../../test/render";
-import { workspaceRelativePath } from "./fileDownload";
+import { saveThroughTransfer, workspaceRelativePath } from "./fileDownload";
 import { readOwnTransferSwitch } from "./transferSwitch";
 
+const CWD_FOR_MOCKS = vi.hoisted(() => "/home/me/repo");
 const state = vi.hoisted(() => ({
   /** The person's own switch (Personal's choice). */
   transfer: true,
@@ -49,6 +50,11 @@ vi.mock(import("~/components/files/workspaceFileTransfers"), async (original) =>
 vi.mock(import("~/state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: () => state.createUrl,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readThreadShell: () => ({ worktreePath: null, projectId: "project-1" }) as never,
+  readProject: () => ({ workspaceRoot: CWD_FOR_MOCKS }) as never,
 }));
 vi.mock(import("~/components/ui/toast"), async (original) => ({
   ...(await original()),
@@ -152,6 +158,77 @@ describe("Files panel menu", () => {
     expect((await menuLabels(true)).filter((label) => /download|save/i.test(label))).toEqual([
       "Download as .zip",
     ]);
+  });
+});
+
+describe("the preview's and the media viewer's own Save", () => {
+  const draft = (path: string) =>
+    ({
+      environmentId: ENVIRONMENT,
+      resource: { _tag: "draft-workspace-file", cwd: CWD, path },
+    }) as const;
+  const thread = (path: string) =>
+    ({
+      environmentId: ENVIRONMENT,
+      resource: { _tag: "media-file", threadId: "thread-1", path },
+    }) as never;
+
+  it("saves a workspace file through the signed transfer, never the asset URL", async () => {
+    reset();
+    expect(saveThroughTransfer(draft(`${CWD}/docs/a.pdf`))).toBe(true);
+    await vi.waitFor(() => expect(state.downloadEntry).toHaveBeenCalledTimes(1));
+    expect(state.downloadEntry).toHaveBeenCalledWith({
+      environmentId: ENVIRONMENT,
+      cwd: CWD,
+      relativePath: "docs/a.pdf",
+      isDirectory: false,
+    });
+    expect(state.createUrl).not.toHaveBeenCalled();
+  });
+
+  it("saves a thread's media file from the thread's own folder", async () => {
+    reset();
+    expect(saveThroughTransfer(thread(`${CWD}/shot.png`))).toBe(true);
+    await vi.waitFor(() => expect(state.downloadEntry).toHaveBeenCalledTimes(1));
+    expect(state.downloadEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ cwd: CWD, relativePath: "shot.png" }),
+    );
+  });
+
+  it("saves a large file the preview holds, by its thread and path", async () => {
+    reset();
+    const target = {
+      environmentId: ENVIRONMENT,
+      threadRef: { environmentId: ENVIRONMENT, threadId: "thread-1" },
+      draftCwd: null,
+      absolutePath: `${CWD}/big.log`,
+    } as never;
+    expect(saveThroughTransfer(target)).toBe(true);
+    await vi.waitFor(() =>
+      expect(state.downloadEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: CWD, relativePath: "big.log" }),
+      ),
+    );
+  });
+
+  it("refuses when the person's own switch is off, and when the file is outside the folder", async () => {
+    reset({ transfer: false });
+    expect(saveThroughTransfer(draft(`${CWD}/a.pdf`))).toBe(true);
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+    reset();
+    expect(saveThroughTransfer(draft("/etc/passwd"))).toBe(true);
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+    expect(state.downloadEntry).not.toHaveBeenCalled();
+  });
+
+  it("leaves a chat attachment, which is not a workspace file, to upstream", () => {
+    reset();
+    const attachment = {
+      environmentId: ENVIRONMENT,
+      resource: { _tag: "attachment", attachmentId: "a1" },
+    } as never;
+    expect(saveThroughTransfer(attachment)).toBe(false);
+    expect(state.downloadEntry).not.toHaveBeenCalled();
   });
 });
 

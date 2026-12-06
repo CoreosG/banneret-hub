@@ -344,7 +344,6 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
     Effect.map((ready) => !ready),
   );
   const pruneOverflowBackups = Effect.gen(function* () {
-    if (options.rotateFile) return;
     for (const entry of yield* fs.readDirectory(directory)) {
       if (!entry.startsWith(`${basename}.`)) continue;
       const suffixText = entry.slice(basename.length + 1);
