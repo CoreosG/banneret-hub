@@ -18,7 +18,9 @@ import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { within } from "../test/viewports";
 import { TABS_STORAGE_KEY } from "./tabs.logic";
+import { WORKSPACE_TABS_STORAGE_KEY } from "./workspaceTabs.logic";
 import { __reloadTabsForTests, useTabsStore } from "./tabsStore";
+import { __reloadWorkspaceTabsForTests } from "./workspaceTabsStore";
 
 // App imports start primary discovery, so its HTTP fixture must already be installed.
 await vi.hoisted(async () => {
@@ -68,8 +70,14 @@ const tabTitles = () =>
 
 const SEEDED = DraftId.make("draft-saved-last-run");
 
-/** What a quit leaves saved: one kept tab for a draft. */
+/**
+ * What a quit leaves saved: one kept tab for a draft, with the tabs showing Chats. Browser storage
+ * is shared by every file in the run, and a saved Workspaces setting keeps the chats tabs from
+ * following the route, so this file sets the one it needs.
+ */
 function saveDraftTab() {
+  localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
+  __reloadWorkspaceTabsForTests();
   localStorage.setItem(
     TABS_STORAGE_KEY,
     JSON.stringify({

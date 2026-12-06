@@ -49,9 +49,14 @@ import {
   EMPTY_WORKSPACE_TABS,
   RETIRED_WORKSPACE_TABS_STORAGE_KEY,
   WORKSPACE_TABS_STORAGE_KEY,
+  type WorkspaceRoute,
 } from "./workspaceTabs.logic";
-import { selectWorkspaceTab, showChatTabs, showWorkspaceTabs } from "./workspaceTabsActions";
-import { __reloadWorkspaceTabsForTests, useWorkspaceTabsStore } from "./workspaceTabsStore";
+import { selectWorkspaceTab, showWorkspaceTabs } from "./workspaceTabsActions";
+import {
+  __reloadWorkspaceTabsForTests,
+  remember,
+  useWorkspaceTabsStore,
+} from "./workspaceTabsStore";
 import { fakeArchive } from "./fakeArchive.testkit";
 import { PREVIOUS_RELEASE_WORKSPACE_TABS } from "./workspaceTabs.testkit";
 
@@ -128,22 +133,22 @@ answerRpc("banneretRelay.status", () => Effect.succeed({ enrolments: COMPANIES.m
 
 const archive = await fakeArchive();
 
-// Each layout test gives browser storage back as this file found it. They come last in the file, so
-// the next file's stores load none of what the app here saved.
-const asFound = keepBrowserStorage();
-localStorage.removeItem(TABS_STORAGE_KEY);
-localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
-// The device last ran 0.1.1307 with a tab per project.
-localStorage.setItem(RETIRED_WORKSPACE_TABS_STORAGE_KEY, PREVIOUS_RELEASE_WORKSPACE_TABS);
-__reloadTabsForTests();
-__reloadWorkspaceTabsForTests();
 await page.viewport(1400, 900);
 __setClientSettingsForTests({
   ...DEFAULT_CLIENT_SETTINGS,
   onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
 });
-setActiveWorkspace(APP.id);
-useWorkspacesStore.setState({ byEnvironment: {}, local: [] });
+
+const apiDraft = "/draft/draft-api";
+const chatRoute = (threadId: ThreadId): WorkspaceRoute => ({
+  href: `/${ENVIRONMENT_ID}/${threadId}`,
+  threadRef: { environmentId: ENVIRONMENT_ID, threadId },
+});
+const draftRoute = (project: string): WorkspaceRoute => ({
+  href: `/draft/draft-${project}`,
+  threadRef: { environmentId: ENVIRONMENT_ID, threadId: `draft-${project}` },
+});
+const boardRoute: WorkspaceRoute = { href: "/board", threadRef: null };
 
 /** An unsent chat with text, which the sidebar lists. */
 function draftIn(project: string, text = `Plan the ${project} work`) {
@@ -190,8 +195,77 @@ const companyRows = () =>
     .map((button) => button.textContent ?? "")
     .filter((text) => COMPANY_ROWS.includes(text));
 
-let app: Awaited<ReturnType<typeof mountApp>> = await mountApp(threadPath(THREAD.id));
-let router: AppRouter = app.router;
+let app!: Awaited<ReturnType<typeof mountApp>>;
+let router!: AppRouter;
+
+/** Drops every unsent chat. */
+function discardDrafts() {
+  const store = useComposerDraftStore.getState();
+  for (const id of Object.keys(store.draftThreadsByThreadKey)) {
+    store.clearDraftThread(DraftId.make(id));
+  }
+}
+
+interface Start {
+  readonly mode: "chats" | "workspaces";
+  /** Saved from the previous release, which the app reads as Chats and removes. */
+  readonly previousRelease?: boolean;
+  /** Workspaces on this device besides Personal and the companies. */
+  readonly extra?: ReadonlyArray<BanneretWorkspace>;
+  /** Where Banneret App last was, with Workspaces tabs; its chat when left out. */
+  readonly appRoute?: WorkspaceRoute;
+}
+
+/**
+ * The app on a company's chat, started from the same saved state whatever ran before: no tabs, the
+ * two drafts the tests use, and Chats or Workspaces tabs. Each test starts its own, so one that
+ * fails leaves nothing for the next. Disposing unmounts it and puts storage back as it was.
+ */
+async function start({ mode, previousRelease = false, extra = [], appRoute }: Start) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(keepBrowserStorage());
+  localStorage.removeItem(TABS_STORAGE_KEY);
+  localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
+  if (previousRelease) {
+    localStorage.setItem(RETIRED_WORKSPACE_TABS_STORAGE_KEY, PREVIOUS_RELEASE_WORKSPACE_TABS);
+  }
+  __reloadTabsForTests();
+  __reloadWorkspaceTabsForTests();
+  useWorkspacesStore.setState({ byEnvironment: {}, local: extra });
+  storeEnrolmentView(ENVIRONMENT_ID, joined(APP));
+  setActiveWorkspace(APP.id);
+  discardDrafts();
+  draftIn("api");
+  draftIn("web");
+  app = await mountApp(threadPath(THREAD.id));
+  router = app.router;
+  stack.defer(async () => {
+    await app.screen[Symbol.asyncDispose]();
+    discardDrafts();
+    await act(() => {
+      useWorkspaceTabsStore.setState({ ...EMPTY_WORKSPACE_TABS, selecting: null });
+      useTabsStore.setState({ tabs: [], activeId: null });
+      useWorkspacesStore.setState({ local: [] });
+      setActiveWorkspace(null);
+    });
+  });
+  await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());
+  if (mode === "workspaces") {
+    await act(() => showWorkspaceTabs());
+    await vi.waitFor(() => expect(tabTitles()).toHaveLength(3 + extra.length));
+    await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
+    // Each company and Personal return to a chat of their own: what the tests click through to.
+    await act(() => {
+      remember(null, draftRoute("api"));
+      remember(OSS.id, draftRoute("web"));
+      remember(APP.id, appRoute ?? chatRoute(THREAD.id));
+    });
+  }
+  return stack.move();
+}
+
+// The first start loads the app's lazy parts. Doing it here keeps that out of the first test's time.
+await (await start({ mode: "chats" }))[Symbol.asyncDispose]();
 
 /** The app starts again on the address in front, as after a reload or a restart. */
 async function reloadApp() {
@@ -246,11 +320,9 @@ async function chooseTabsShow(label: "Chats" | "Workspaces") {
   await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
 }
 
-const apiDraft = draftIn("api");
-
 describe("Tabs show", () => {
   it("reads Chats after the previous release's per-project tabs, and removes them", async () => {
-    await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());
+    await using _app = await start({ mode: "chats", previousRelease: true });
     expect(tablist("Workspace tabs")).toBeNull();
     expect(localStorage.getItem(RETIRED_WORKSPACE_TABS_STORAGE_KEY)).toBeNull();
     await go("/settings/appearance");
@@ -272,9 +344,8 @@ describe("Tabs show", () => {
     await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
   });
 
-  it("switches to Workspaces with Personal and the companies, moving nothing", async () => {
-    // Crossing workspaces from an open chat asks first in Chats mode too.
-    await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
+  it("asks before crossing workspaces from an open chat in Chats mode too", async () => {
+    await using _app = await start({ mode: "chats" });
     await userEvent.dblClick(tabNamed(THREAD.title));
     await go(apiDraft);
     await confirmWorkspaceSwitch("Personal");
@@ -283,6 +354,11 @@ describe("Tabs show", () => {
     await go(threadPath(THREAD.id));
     await confirmWorkspaceSwitch("Banneret App");
     await vi.waitFor(() => expect(useWorkspacesStore.getState().activeId).toBe(APP.id));
+  });
+
+  it("switches to Workspaces with Personal and the companies, moving nothing", async () => {
+    await using _app = await start({ mode: "chats" });
+    await userEvent.dblClick(tabNamed(THREAD.title));
     const before = useTabsStore.getState();
 
     await chooseTabsShow("Workspaces");
@@ -304,10 +380,10 @@ describe("Tabs show", () => {
     expect(after.activeId).toBe(before.activeId);
     expect(path()).toBe(threadPath(THREAD.id));
     expect(activeTitle()).toBe(THREAD.title);
-    await chooseTabsShow("Workspaces");
   });
 
   it("offers no way to close, move or group tabs", async () => {
+    await using _app = await start({ mode: "workspaces" });
     expect(document.querySelector('[role="tab"] button')).toBeNull();
     expect(page.getByRole("button", { name: "Workspaces" }).query()).toBeNull();
     await userEvent.click(tabNamed("Banneret App"), { button: "right" });
@@ -320,6 +396,7 @@ describe("Tabs show", () => {
 
 describe("Workspaces tabs", () => {
   it("switch the switcher, the company rows and the thread list with the tab", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Banneret App", threadPath(THREAD.id));
     await vi.waitFor(() => expect(switcher().element().textContent).toContain("Banneret App"));
     await vi.waitFor(() => expect(companyRows()).toEqual(COMPANY_ROWS));
@@ -337,6 +414,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("follow the switcher", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await pickInSwitcher("OSS Project");
     await vi.waitFor(() => expect(activeTitle()).toBe("OSS Project"));
     await pickInSwitcher("Personal");
@@ -344,6 +422,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("return each workspace to the chat last open in it", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Banneret App", threadPath(THREAD.id));
     await go(threadPath(OTHER.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(OTHER.id)));
@@ -353,6 +432,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("asks before switching to another company and keeps Personal's last chat", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     const webDraft = draftIn("web");
     await go(webDraft);
@@ -367,6 +447,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("return to a company page with its filters", async () => {
+    await using _app = await start({ mode: "workspaces", appRoute: chatRoute(OTHER.id) });
     await selectTab("Banneret App", threadPath(OTHER.id));
     await go("/board?q=tabs");
     await vi.waitFor(() => expect(lastRoute(APP.id)).toContain("/board?"));
@@ -382,6 +463,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("keep each company's own chat when the switcher changes under an open page", async () => {
+    await using _app = await start({ mode: "workspaces", appRoute: boardRoute });
     await selectTab("OSS Project", "/draft/draft-web");
     await selectTab("Banneret App", "/board");
     await go("/channels/abc");
@@ -428,6 +510,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("ignore a click for a workspace being deleted", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     const drafts = () => Object.keys(useComposerDraftStore.getState().draftThreadsByThreadKey);
     const before = drafts();
@@ -443,6 +526,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("keep each workspace's route when tabs are clicked faster than they open", async () => {
+    await using _app = await start({ mode: "workspaces", appRoute: boardRoute });
     await selectTab("Banneret App", "/board");
     const before = useWorkspaceTabsStore.getState().lastRoutes;
     tabNamed("OSS Project").click();
@@ -456,6 +540,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("open a chat the shell no longer lists while it is still there", async () => {
+    await using _app = await start({ mode: "workspaces", appRoute: boardRoute });
     await selectTab("Banneret App", "/board");
     await go(threadPath(SETTLED.id));
     await act(() =>
@@ -477,6 +562,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("open Today when the last chat was archived", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await go(threadPath(ARCHIVED.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(ARCHIVED.id)));
     await selectTab("Personal", apiDraft);
@@ -495,6 +581,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("open Today when the last chat's machine is not connected", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     await act(() =>
       useWorkspaceTabsStore.setState((state) => ({
@@ -511,6 +598,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("open the newest chat of a company with no Today, else a new draft", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     await act(() => {
       useWorkspaceTabsStore.setState({ lastRoutes: {} });
@@ -552,7 +640,9 @@ describe("Workspaces tabs", () => {
     expect(activeTitle()).toBe("Personal");
   });
 
-  it("keep the setting and the last routes across a reload", () => {
+  it("keep the setting and the last routes across a reload", async () => {
+    await using _app = await start({ mode: "workspaces" });
+    await selectTab("Personal", apiDraft);
     const { mode, lastRoutes } = useWorkspaceTabsStore.getState();
     __reloadWorkspaceTabsForTests();
     expect(useWorkspaceTabsStore.getState()).toMatchObject({ mode, lastRoutes, selecting: null });
@@ -560,7 +650,8 @@ describe("Workspaces tabs", () => {
   });
 
   it("move along the bar with the arrow keys and open with Enter", async () => {
-    await go(apiDraft);
+    await using _app = await start({ mode: "workspaces" });
+    await selectTab("Personal", apiDraft);
     await vi.waitFor(() => expect(lastRoute(null)).toBe(apiDraft));
     tabNamed("Personal").focus();
     await userEvent.keyboard("{ArrowRight}");
@@ -571,6 +662,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("leave the header's switcher to change workspace in a window too narrow for the bar", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     await page.viewport(700, 900);
     try {
@@ -587,6 +679,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("keep the page under a tab click still deciding from taking input", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     const body = () => document.querySelector<HTMLElement>("[data-banneret-tabs-body]")!;
     expect(body().inert).toBe(false);
@@ -601,6 +694,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("end the wait when the person opens a chat from the sidebar meanwhile", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     // A chat the shell does not list and whose load never answers: the click waits the full 5 s.
     const stuck = ThreadId.make("thread-never-loads");
@@ -629,6 +723,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("end the wait when the click's own navigation fails", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await selectTab("Personal", apiDraft);
     await act(() =>
       useWorkspaceTabsStore.setState((state) => ({
@@ -656,6 +751,7 @@ describe("Workspaces tabs", () => {
   });
 
   it("put the cursor in the composer when a tab click lands on a chat", async () => {
+    await using _app = await start({ mode: "workspaces" });
     await act(() => setActiveWorkspace(APP.id));
     await go(threadPath(THREAD.id));
     await vi.waitFor(() => expect(lastRoute(APP.id)).toBe(threadPath(THREAD.id)));
@@ -670,73 +766,13 @@ describe("Workspaces tabs", () => {
     });
   });
 
-  // Keep last: it also leaves this browser storage as the next test file expects it.
   it("leaves the chats tabs when switched back to Chats", async () => {
-    await act(() => setActiveWorkspace(APP.id));
-    await go(threadPath(THREAD.id));
+    await using _app = await start({ mode: "workspaces" });
     await chooseTabsShow("Chats");
     await vi.waitFor(() => expect(tablist("Open tabs")).not.toBeNull());
     expect(activeTitle()).toBe(THREAD.title);
-    await discardDrafts();
-    await act(() => setActiveWorkspace(null));
-    asFound[Symbol.dispose]();
   });
 });
-
-/** Drops every unsent chat. */
-async function discardDrafts() {
-  await act(() => setActiveWorkspace(APP.id));
-  await go(threadPath(THREAD.id));
-  await act(() => {
-    const store = useComposerDraftStore.getState();
-    for (const id of Object.keys(store.draftThreadsByThreadKey)) {
-      store.clearDraftThread(DraftId.make(id));
-    }
-  });
-}
-
-/** No tab of either kind and no extra workspace, as on a first start. */
-const forgetTabs = () =>
-  act(() => {
-    useWorkspaceTabsStore.setState({ ...EMPTY_WORKSPACE_TABS, selecting: null });
-    useTabsStore.setState({ tabs: [], activeId: null });
-    useWorkspacesStore.setState({ local: [] });
-  });
-
-/** One layout test's own tabs and chats: it leaves none behind, in memory or saved. */
-function ownTabs(): AsyncDisposable {
-  return {
-    async [Symbol.asyncDispose]() {
-      try {
-        await act(() => showChatTabs());
-        await discardDrafts();
-        await forgetTabs();
-        await act(() => setActiveWorkspace(null));
-      } finally {
-        asFound[Symbol.dispose]();
-      }
-    },
-  };
-}
-
-/** Workspaces tabs on a company's thread, for one layout test: CI runs those without the rest. */
-async function workspacesFixture(extra: ReadonlyArray<BanneretWorkspace> = []) {
-  const own = ownTabs();
-  try {
-    await act(() => setActiveWorkspace(APP.id));
-    await go(threadPath(THREAD.id));
-    await forgetTabs();
-    await act(() => useWorkspacesStore.setState({ local: extra }));
-    await act(() => showWorkspaceTabs());
-    await vi.waitFor(() => expect(tabTitles()).toHaveLength(3 + extra.length));
-    await act(() => setActiveWorkspace(APP.id));
-    await vi.waitFor(() => expect(activeTitle()).toBe("Banneret App"));
-  } catch (error) {
-    await own[Symbol.asyncDispose]();
-    throw error;
-  }
-  return own;
-}
 
 /** The bar fits, and the selected tab stays in view. */
 function expectBarLayout() {
@@ -754,7 +790,7 @@ function expectBarLayout() {
 }
 
 forEachViewport("workspace tabs and the company sidebar fit", async (at) => {
-  await using _fixture = await workspacesFixture();
+  await using _app = await start({ mode: "workspaces" });
   await expect.element(page.getByText(`Answer 3 for ${THREAD.id}.`)).toBeInTheDocument();
   await vi.waitFor(() => {
     expectBarLayout();
@@ -772,15 +808,16 @@ const LONG_NAMES = Array.from(
 );
 
 forEachViewport("workspace tabs with a shared start show the part that differs", async (at) => {
-  await using _fixture = await workspacesFixture(
-    LONG_NAMES.map((name, index) => ({
+  await using _app = await start({
+    mode: "workspaces",
+    extra: LONG_NAMES.map((name, index) => ({
       id: `ws-long-${index}`,
       name,
       kind: "solo" as const,
       projectKeys: [],
       updatedAt: "2026-11-26T10:00:00.000Z",
     })),
-  );
+  });
   const alike = () => tabs().filter((tab) => LONG_NAMES.includes(tab.textContent));
   await vi.waitFor(() => expect(alike()).toHaveLength(LONG_NAMES.length));
   await act(() => setActiveWorkspace("ws-long-8"));
@@ -791,21 +828,9 @@ forEachViewport("workspace tabs with a shared start show the part that differs",
   await expectTabsToldApart(alike(), { closable: false });
 });
 
-/** Appearance settings for one test. Leaving closes them, pass or fail, before the next size. */
-async function appearanceSettings(): Promise<AsyncDisposable> {
-  await go("/settings/appearance");
-  return {
-    async [Symbol.asyncDispose]() {
-      await act(() => setActiveWorkspace(APP.id));
-      await go(threadPath(THREAD.id));
-      await expect.element(page.getByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
-    },
-  };
-}
-
 forEachViewport("the Tabs show setting fits Appearance settings", async (at) => {
-  await using _tabs = ownTabs();
-  await using _settings = await appearanceSettings();
+  await using _app = await start({ mode: "chats" });
+  await go("/settings/appearance");
   const select = page.getByRole("combobox", { name: "Tabs show" });
   await expect.element(select).toBeVisible();
   select.element().scrollIntoView({ block: "center" });
