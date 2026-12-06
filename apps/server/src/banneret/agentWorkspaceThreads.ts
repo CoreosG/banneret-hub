@@ -198,22 +198,25 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (link !== undefined) return items.map((item) => item.creator?.linkId === link.sessionId);
     const parent = yield* callerShell(caller);
     if (parent?.deletedAt) return items.map(() => false);
-    return yield* Effect.forEach(items, (item) =>
+    const subjects = yield* Effect.forEach(items, (item) =>
       Effect.gen(function* () {
         const creatorId = item.creator?.threadId;
         const creator = creatorId
           ? yield* threads.getThreadShell(creatorId).pipe(Effect.orElseSucceed(() => null))
           : null;
-        const subject = creator ?? {
-          id: ThreadId.make(`scheduled-task:${item.id}`),
-          projectId: item.projectId,
+        // Each its own object, so one creator of several tasks is checked for each.
+        return {
+          id: creator?.id ?? ThreadId.make(`scheduled-task:${item.id}`),
+          projectId: creator?.projectId ?? item.projectId,
         };
-        const shown = yield* filter(projects, caller.environmentId, parent, [subject]).pipe(
-          Effect.orElseSucceed(() => []),
-        );
-        return shown.length > 0;
       }),
     );
+    const shown = new Set(
+      yield* filter(projects, caller.environmentId, parent, subjects).pipe(
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    return subjects.map((subject) => shown.has(subject));
   });
 
   /** Who creates a scheduled task, for `discoverableUnbound`. */
@@ -464,8 +467,6 @@ export class ThreadDiscovery extends Context.Service<
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
-/** How many message hits upstream's `searchThreads` keeps, before this wrapper filters them. */
-const UPSTREAM_MESSAGE_HITS = 50;
 const SUPPLEMENT_BATCH = 50;
 
 /**
@@ -539,10 +540,10 @@ const scopedThreadSearch = (
       const kept = visible.filter((match) => match.source !== "title");
       // Message hits fill a fifth of the slots, or every slot titles leave.
       const wanted = Math.max(Math.floor(limit / 5), limit - titles.length) - kept.length;
-      const cut =
-        matches.filter((match) => match.source !== "title").length >= UPSTREAM_MESSAGE_HITS;
+      // Upstream cut its message hits before this filter, so a hidden hit may hold a visible one's place.
+      const crowded = matches.filter((match) => match.source !== "title").length > kept.length;
       const messages =
-        cut && wanted > 0
+        crowded && wanted > 0
           ? [
               ...kept,
               ...(yield* moreMessageHits(

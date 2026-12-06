@@ -271,6 +271,7 @@ it.effect("searches only threads the caller can reach", () =>
                   hit(companyThread, "user"),
                 ],
               }),
+            search: () => Effect.succeed({ matches: [] }),
           }),
         ),
       ),
@@ -363,6 +364,27 @@ it.effect("finds visible message hits that hidden threads crowd out of the first
     expect(matches.map((match) => [match.threadId, match.source, match.title])).toEqual([
       [personalThread, "user", personalThread],
     ]);
+    // Upstream drops archived threads' hits after its cut, so it can return fewer than it kept.
+    const fewer = Context.get(
+      yield* Layer.build(
+        scopedThreads.pipe(
+          Layer.provide(threadMocks),
+          Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+          Layer.provide(
+            Layer.mock(ThreadSearch)({
+              searchThreads: () => Effect.succeed({ matches: [searchHit(companyThread, "user")] }),
+              search: () =>
+                Effect.succeed({ matches: [companyThread, personalThread].map(searchMatch) }),
+            }),
+          ),
+        ),
+      ),
+      ThreadSearch,
+    );
+    const few = yield* fewer
+      .searchThreads({ query: "work", projectId: scratch, limit: 10 })
+      .pipe(Effect.provideService(McpInvocationContext, orchestratorCaller));
+    expect(few.matches.map((match) => match.threadId)).toEqual([personalThread]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
