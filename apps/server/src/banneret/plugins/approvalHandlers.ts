@@ -3,27 +3,32 @@ import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { approvalMachine } from "./approvals.ts";
+import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import type { Choice } from "./approvalStore.ts";
 const machine = Effect.gen(function* () {
   return yield* approvalMachine(yield* (yield* ServerEnvironment).getEnvironmentId);
 });
 // These fields are safe to send to the approval card. The saved MCP transport stays on the server.
-function card({
-  id,
-  threadId,
-  threadTitle,
-  turn,
-  source,
-  name,
-  args,
-  sensitive,
-  allowAlways,
-  expiresAt,
-  state,
-  actor,
-  reason,
-}: CallApproval): CallApproval {
+function card(
+  {
+    id,
+    threadId,
+    threadTitle,
+    turn,
+    source,
+    name,
+    args,
+    sensitive,
+    allowAlways,
+    expiresAt,
+    state,
+    actor,
+    reason,
+  }: CallApproval,
+  environmentId: string,
+): CallApproval {
   return {
+    locator: callApprovalLocator(environmentId, { id, threadId }),
     id,
     threadId,
     threadTitle,
@@ -39,6 +44,10 @@ function card({
     reason,
   };
 }
+const environmentId = Effect.flatMap(
+  ServerEnvironment,
+  (environment) => environment.getEnvironmentId,
+);
 const failure = (e: Error) => new TaskLeaseError({ reason: "failed", detail: e.message });
 export const approvalHandlers = (actor: Effect.Effect<string>) => ({
   "plugins.approvals": ({ threadId }: { threadId?: ThreadId | undefined }) =>
@@ -46,7 +55,11 @@ export const approvalHandlers = (actor: Effect.Effect<string>) => ({
       machine.pipe(
         Effect.map((m) =>
           m.updates.pipe(
-            Stream.mapEffect(() => m.list(threadId).pipe(Effect.map((rows) => rows.map(card)))),
+            Stream.mapEffect(() =>
+              Effect.zipWith(m.list(threadId), environmentId, (rows, env) =>
+                rows.map((row) => card(row, env)),
+              ),
+            ),
           ),
         ),
       ),
@@ -60,6 +73,9 @@ export const approvalHandlers = (actor: Effect.Effect<string>) => ({
     choice: Choice;
     reason: string;
   }) {
-    return card(yield* (yield* machine).decide(id, choice, yield* actor, reason));
+    return card(
+      yield* (yield* machine).decide(id, choice, yield* actor, reason),
+      yield* environmentId,
+    );
   }, Effect.mapError(failure)),
 });

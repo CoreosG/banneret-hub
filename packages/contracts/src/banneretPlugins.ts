@@ -4,6 +4,7 @@ import { AuthEnvironmentMaintainScope, EnvironmentAuthorizationError } from "./a
 import { TaskLeaseError } from "./taskLeases.ts";
 
 import { ThreadId } from "./baseSchemas.ts";
+import { NeedsLocator } from "./banneretNeedsLocator.ts";
 export const ToolLevel = Schema.Literals(["none", "read", "read_write"]);
 export type ToolLevel = typeof ToolLevel.Type;
 const thread = { threadId: ThreadId };
@@ -39,6 +40,8 @@ export const CallApproval = Schema.Struct({
   state: Schema.Literals(["pending", "running", "ran", "failed", "refused", "expired", "unknown"]),
   actor: Schema.String,
   reason: Schema.String,
+  /** Where its card opens. The server sets it. */
+  locator: Schema.optionalKey(NeedsLocator),
 });
 export type CallApproval = typeof CallApproval.Type;
 /**

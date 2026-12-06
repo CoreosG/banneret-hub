@@ -61,6 +61,7 @@ import {
   type ElsewhereOwners,
   elsewhereOwners,
 } from "@t3tools/contracts";
+import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
 import { BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -373,7 +374,13 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
   if (kind === APPROVAL_REQUEST_NEEDS_KIND) {
     const createdAt = text(source?.createdAt, 64);
     return id !== undefined && isApprovalFingerprint(id) && createdAt !== undefined
-      ? { id, kind, createdAt, title: APPROVAL_REQUEST_NEEDS_TITLE }
+      ? {
+          id,
+          kind,
+          createdAt,
+          title: APPROVAL_REQUEST_NEEDS_TITLE,
+          locator: { kind: "approvalRequest", fingerprint: id },
+        }
       : undefined;
   }
   const title = text(source?.title, 300);
@@ -381,7 +388,7 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
   if (id === undefined || kind === undefined || title === undefined || createdAt === undefined) {
     return undefined;
   }
-  return {
+  const item = {
     id,
     kind,
     title,
@@ -389,6 +396,7 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
     ...(typeof source?.count === "number" &&
       Number.isInteger(source.count) &&
       source.count > 0 && { count: source.count }),
+    ...optional("askId", text(source?.askId, 64)),
     ...optional("handoffId", text(source?.handoffId, 64)),
     ...optional("personaRequestId", text(source?.personaRequestId, 64)),
     ...(source?.step === "waiting_release" || source?.step === "waiting_take"
@@ -403,7 +411,8 @@ const needsItem = (value: unknown, labelFor: LabelFor): BanneretFeedNeedsItem | 
     ...optional("from", person(source?.from)),
     ...optional("url", text(source?.url, 2048)),
     ...optional("deepLink", deepLink(source?.deepLink, labelFor)),
-  };
+  } satisfies Omit<BanneretFeedNeedsItem, "locator">;
+  return { ...item, locator: locatorForNeedsItem(item) };
 };
 
 const notMeasured = (value: unknown): BanneretFeedNotMeasured | undefined => {

@@ -2,6 +2,7 @@ import { ApprovalRequestAction, ApprovalRequestResult } from "./banneretApproval
 import { PersonaFeature, PersonaHubAction, PersonaHubResult } from "./banneretPersonasHub.ts";
 import { TaskLeaseTakeoverNotice } from "./taskLeases.ts";
 import { RoleRef, Admission } from "./banneretChat.ts";
+import { NeedsLocator } from "./banneretNeedsLocator.ts";
 // Banneret Hub: Today, Needs you, the board, the map, the feed and one task from the company relay
 // (docs/banneret/relay-v1). The server makes every relay call and reshapes the answers into the
 // views below; clients never see the token or key. Relay failures are data, not errors, so a screen
@@ -80,6 +81,8 @@ export const BanneretFeedNeedsItem = Schema.Struct({
   from: Schema.optional(BanneretFeedPerson),
   url: Schema.optional(Schema.String),
   deepLink: Schema.optional(BanneretFeedDeepLink),
+  /** Where the item opens. The server sets it on every item it reshapes. */
+  locator: Schema.optional(NeedsLocator),
   createdAt: Schema.String,
 });
 export type BanneretFeedNeedsItem = typeof BanneretFeedNeedsItem.Type;

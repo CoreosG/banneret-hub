@@ -56,6 +56,8 @@ export const banneretRpcScopes = {
   // The handlers also refuse any session that is not a person's.
   "server.banneretOpenItems": AuthOrchestrationReadScope,
   "server.banneretOpenItemAct": AuthOrchestrationOperateScope,
+  // The handler also refuses any session that is not a person's.
+  "server.banneretNeedsResolve": AuthOrchestrationReadScope,
   // Who may reach threads here is access, as approving a client is.
   [CROSS_WORKSPACE_WS_METHODS.list]: AuthAccessReadScope,
   [CROSS_WORKSPACE_WS_METHODS.revoke]: AuthAccessWriteScope,

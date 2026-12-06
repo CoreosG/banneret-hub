@@ -2173,8 +2173,10 @@ describe("BanneretRelayFeed team from the snapshot", () => {
           }
           return body;
         };
-        expect(yield* feed.needs(relay.origin, undefined)).toHaveProperty("value.items", items);
-        expect(yield* feed.today(relay.origin)).toHaveProperty("value.needsYou.items", items);
+        // Nothing here names a source, so each row opens as itself.
+        const shown = items.map((item) => ({ ...item, locator: { kind: "inline" } }));
+        expect(yield* feed.needs(relay.origin, undefined)).toHaveProperty("value.items", shown);
+        expect(yield* feed.today(relay.origin)).toHaveProperty("value.needsYou.items", shown);
         for (const feature of ["reviewRequests", "handoffs", "tasksAndLeases"] as const)
           yield* switches.set({ workspaceId: joined.workspaceId!, feature, enabled: false });
 

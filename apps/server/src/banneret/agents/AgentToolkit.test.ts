@@ -31,7 +31,7 @@ import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-fac
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
 import { refreshHandoffs } from "./SandboxHandoff.ts";
-import type { PoolConfig } from "@t3tools/contracts";
+import type { NeedsLocator, PoolConfig } from "@t3tools/contracts";
 import {
   RelayClient,
   generateMachineKey,
@@ -153,6 +153,10 @@ import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
 import * as BanneretRpc from "../rpc.ts";
+import { needsResolveRpcHandlers } from "../NeedsLocators.ts";
+import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { callApprovalLocator } from "../NeedsLocatorOf.ts";
+import { approvalHandlers } from "../plugins/approvalHandlers.ts";
 import type { MemoryBoxes } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
@@ -904,6 +908,37 @@ describe("agent toolkit listing", () => {
               rpc["server.banneretOpenItemAct"](input),
             ),
           ),
+        /** The Needs you resolve call as a person's (or, with `person` false, another) session makes it. */
+        resolveNeeds: (
+          workspaceId: string,
+          locator: NeedsLocator,
+          options: {
+            readonly person?: boolean;
+            readonly chat?: unknown;
+            readonly links?: {
+              readonly enabled: Effect.Effect<boolean>;
+              readonly get: (environmentId: string) => Effect.Effect<Option.Option<never>>;
+            };
+          } = {},
+        ) =>
+          asPerson(
+            Effect.flatMap(needsResolveRpcHandlers(Effect.succeed(options.person ?? true)), (rpc) =>
+              rpc["server.banneretNeedsResolve"]({ workspaceId, locator }),
+            ).pipe(
+              options.chat === undefined
+                ? (effect) => effect
+                : Effect.provideService(RelayFeed.BanneretRelayFeed, {
+                    ...RelayFeed.BanneretRelayFeed.defaultValue(),
+                    chat: options.chat as never,
+                  }),
+              options.links === undefined
+                ? (effect) => effect
+                : Effect.provideService(PeerLinks, options.links as never),
+            ),
+          ),
+        approvalCards: asPerson(
+          Stream.runHead(approvalHandlers(Effect.succeed("Desk"))["plugins.approvals"]({})),
+        ),
         setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("ent-company", state).pipe(Effect.provide(local)),
         setStaleDesignations: (main: ThreadId) =>
@@ -2045,6 +2080,388 @@ describe("agent toolkit listing", () => {
             expect(sandboxNotices).toEqual([expect.stringContaining("Go ahead.")]);
           }),
         ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+  });
+
+  describe("Needs you sources", () => {
+    const env = ENVIRONMENT;
+    const RAISED = "2026-12-06T10:00:00.000Z";
+    /** Every thread exists, except `gone-thread`, and has the request waiting that the map names. */
+    const needsThreads = (waiting: Map<string, { id: string; createdAt: string }>) => {
+      const shell = (id: ThreadId) =>
+        id === "gone-thread"
+          ? null
+          : {
+              ...liveThreadShell(id),
+              projectId: ProjectId.make(THREAD_PROJECTS.get(id) ?? "scratch"),
+              pendingRuntimeRequest: waiting.has(id)
+                ? {
+                    id: waiting.get(id)!.id,
+                    kind: "user_input",
+                    createdAt: DateTime.makeUnsafe(waiting.get(id)!.createdAt),
+                  }
+                : null,
+            };
+      const reads = {
+        getThreadShell: (id: ThreadId) => Effect.succeed(shell(id) as never),
+        getThreadRecords: (id: ThreadId) =>
+          Effect.succeed(idleThreadProjection(liveThreadShell(id))),
+      };
+      return Layer.merge(
+        Layer.mock(Orchestrator.OrchestratorV2)(reads),
+        Layer.mock(ThreadManagementService.ThreadManagementService)(reads),
+      );
+    };
+    const waitingSince = (...threads: Array<string>) =>
+      new Map(threads.map((id) => [id, { id: "rq1", createdAt: RAISED }]));
+    const question = (
+      threadId: string,
+      environmentId: string = env,
+      questionId = "n1",
+    ): NeedsLocator => ({
+      kind: "threadQuestion",
+      environmentId,
+      threadId,
+      questionId,
+      at: RAISED,
+    });
+    const notAvailable = { state: "unavailable", reason: "not_available" } as const;
+
+    it.live("opens a thread at its question, in the workspace that owns it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({
+            threadServices: needsThreads(waitingSince("scratch-main", "scratch-solo")),
+          });
+          expect(yield* resolveNeeds("ent-company", question("scratch-main"))).toMatchObject({
+            state: "available",
+            local: true,
+            title: "scratch-main",
+          });
+          expect(yield* resolveNeeds("personal", question("scratch-solo"))).toMatchObject({
+            state: "available",
+          });
+          // The same thread as an approval card, a workflow review or a bare thread.
+          const thread = { environmentId: env, threadId: "scratch-main" } as const;
+          for (const locator of [
+            { kind: "approval", scope: "thread", approvalId: "n1", at: RAISED, ...thread },
+            { kind: "workflowReview", ...thread },
+            { kind: "thread", ...thread },
+          ] as const)
+            expect(yield* resolveNeeds("ent-company", locator)).toMatchObject({
+              state: "available",
+              local: true,
+            });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("answers the same for a thread that is missing, another workspace's or unknown", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({
+            threadServices: needsThreads(waitingSince("scratch-main", "scratch-solo")),
+          });
+          const asked = [
+            yield* resolveNeeds("ent-company", question("gone-thread")),
+            // Personal's thread asked about in the company, and the company's asked about in Personal.
+            yield* resolveNeeds("ent-company", question("scratch-solo")),
+            yield* resolveNeeds("personal", question("scratch-main")),
+            // A workspace this machine does not know.
+            yield* resolveNeeds("ent-unknown", question("scratch-main")),
+          ];
+          for (const answer of asked) expect(answer).toEqual(asked[0]);
+          expect(asked[0]).toMatchObject(notAvailable);
+          expect(asked[0]).not.toHaveProperty("title");
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("opens a thread on another machine only when this person linked it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({ threadServices: needsThreads(new Map()) });
+          const far = question("t", "far-env");
+          const linkedTo = (...environments: Array<string>) => ({
+            links: {
+              enabled: Effect.succeed(true),
+              get: (environmentId: string) =>
+                Effect.succeed(
+                  environments.includes(environmentId) ? Option.some({} as never) : Option.none(),
+                ),
+            },
+          });
+          // No link, or Linked environments off: the machine is not reachable from here.
+          expect(yield* resolveNeeds("ent-company", far)).toMatchObject(notAvailable);
+          expect(
+            yield* resolveNeeds("ent-company", far, {
+              links: { enabled: Effect.succeed(false), get: () => Effect.succeedNone },
+            }),
+          ).toMatchObject(notAvailable);
+          expect(yield* resolveNeeds("ent-company", far, linkedTo("other-env"))).toMatchObject(
+            notAvailable,
+          );
+          expect(yield* resolveNeeds("ent-company", far, linkedTo("far-env"))).toMatchObject({
+            state: "available",
+            local: false,
+          });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("matches the question the item names, not any request waiting in the thread", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const raisedLater = (id: string, createdAt: string) =>
+            needsThreads(new Map([["scratch-main", { id, createdAt }]]));
+          const thread = { environmentId: env, threadId: "scratch-main" } as const;
+          const asApproval: NeedsLocator = {
+            kind: "approval",
+            scope: "thread",
+            approvalId: "n1",
+            at: RAISED,
+            ...thread,
+          };
+          // Nothing waiting: answered.
+          const none = yield* serveAgents({ threadServices: needsThreads(new Map()) });
+          for (const locator of [question("scratch-main"), asApproval])
+            expect(yield* none.resolveNeeds("ent-company", locator)).toMatchObject({
+              state: "unavailable",
+              reason: "question_answered",
+            });
+          // A request raised before the item, or with the item's own id, is the one it names.
+          const older = yield* serveAgents({
+            threadServices: raisedLater("rq9", "2026-12-06T09:59:00.000Z"),
+          });
+          expect(yield* older.resolveNeeds("ent-company", question("scratch-main"))).toMatchObject({
+            state: "available",
+          });
+          // A newer request replaced it: the old question is answered.
+          const newer = yield* serveAgents({
+            threadServices: raisedLater("rq9", "2026-12-06T10:30:00.000Z"),
+          });
+          for (const locator of [question("scratch-main"), asApproval])
+            expect(yield* newer.resolveNeeds("ent-company", locator)).toMatchObject({
+              state: "unavailable",
+              reason: "question_answered",
+            });
+          expect(
+            yield* newer.resolveNeeds("ent-company", question("scratch-main", env, "rq9")),
+          ).toMatchObject({ state: "available" });
+          // A thread with nothing to answer still opens as a thread.
+          expect(
+            yield* none.resolveNeeds("ent-company", { kind: "thread", ...thread }),
+          ).toMatchObject({ state: "available" });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("opens a held exact call at its approval card until it is decided", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds, approvalCards } = yield* serveAgents({
+            threadServices: turnStartedBy("user", "web"),
+          });
+          const personal = yield* (yield* mcpSessions)("scratch-solo");
+          const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+          const held = yield* clearCall(personal);
+          const row = yield* firstHeld(approvals);
+          const locator = callApprovalLocator(env, { id: row.id, threadId: "scratch-solo" });
+          expect(yield* resolveNeeds("personal", locator)).toMatchObject({
+            state: "available",
+            local: true,
+          });
+          // The card the Needs page lists carries the same locator.
+          const [card] = Option.getOrThrow(yield* approvalCards);
+          expect(card!.locator).toEqual(locator);
+          yield* approvals.decide(row.id, "once", "Desk", "");
+          yield* Fiber.join(held);
+          expect(yield* resolveNeeds("personal", locator)).toMatchObject({
+            state: "unavailable",
+            reason: "approval_decided",
+          });
+          expect(
+            yield* resolveNeeds("personal", { ...locator, approvalId: "never-held" }),
+          ).toMatchObject({ state: "unavailable", reason: "approval_gone" });
+          // Asked about from a workspace that does not own the thread, whether it was decided or never
+          // held, the answer is the same one: its state is not said before its thread is authorized.
+          const elsewhere = [
+            yield* resolveNeeds("ent-company", locator),
+            yield* resolveNeeds("ent-company", { ...locator, approvalId: "never-held" }),
+            yield* resolveNeeds("ent-company", { ...locator, threadId: "gone-thread" }),
+          ];
+          for (const answer of elsewhere) expect(answer).toMatchObject(notAvailable);
+          expect(elsewhere[0]).toEqual(elsewhere[1]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("opens a channel at a message that is still there, with its id", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({});
+          const message = (id: string, seq: number, deleted = false) => ({
+            id,
+            seq,
+            deleted,
+            conversationId: "c1",
+          });
+          const page = (
+            items: ReadonlyArray<ReturnType<typeof message>>,
+            nextCursor: string | null,
+            root?: ReturnType<typeof message>,
+          ) => Effect.succeed({ ok: true as const, value: { items, nextCursor, root } });
+          // Newest page first: seq 4 is on the second page; seq 9 was deleted; seq 6 never existed.
+          const channel = {
+            chat: (_origin: string, action: { readonly kind: string; readonly cursor?: string }) =>
+              action.kind === "messages" && action.cursor === undefined
+                ? page([message("m9", 9, true), message("m8", 8)], "older")
+                : action.kind === "messages"
+                  ? page([message("m4", 4), message("m3", 3)], null)
+                  : action.kind === "thread"
+                    ? page([message("r2", 12), message("r3", 13, true)], null, message("m7", 7))
+                    : Effect.succeed({ ok: false as const, message: "no" }),
+          };
+          const at = (seq: number | undefined, threadRootId?: string): NeedsLocator => ({
+            kind: "message",
+            conversationId: "c1",
+            ...(seq === undefined ? {} : { seq }),
+            ...(threadRootId === undefined ? {} : { threadRootId }),
+          });
+          expect(yield* resolveNeeds("ent-company", at(4), channel)).toMatchObject({
+            state: "available",
+            local: false,
+            messageId: "m4",
+          });
+          expect(yield* resolveNeeds("ent-company", at(8), channel)).toMatchObject({
+            messageId: "m8",
+          });
+          // A deleted message, one that never existed and one older than the pages read are all gone.
+          for (const seq of [9, 6, 1])
+            expect(yield* resolveNeeds("ent-company", at(seq), channel)).toMatchObject(
+              notAvailable,
+            );
+          // A reply is found under its root; a deleted reply, or one under a deleted root, is gone.
+          expect(yield* resolveNeeds("ent-company", at(12, "m7"), channel)).toMatchObject({
+            state: "available",
+            messageId: "r2",
+          });
+          expect(yield* resolveNeeds("ent-company", at(13, "m7"), channel)).toMatchObject(
+            notAvailable,
+          );
+          const deletedRoot = {
+            chat: () => page([message("r2", 12)], null, message("m7", 7, true)),
+          };
+          expect(yield* resolveNeeds("ent-company", at(12, "m7"), deletedRoot)).toMatchObject(
+            notAvailable,
+          );
+          // A conversation the person cannot read, and Personal, which holds no company chat.
+          expect(
+            yield* resolveNeeds("ent-company", at(undefined), {
+              chat: () => Effect.succeed({ ok: false as const, message: "no", code: "forbidden" }),
+            }),
+          ).toMatchObject(notAvailable);
+          expect(yield* resolveNeeds("personal", at(4), channel)).toMatchObject(notAvailable);
+          // A review, an ask or a hand-off lives on the company relay, which answers when it is opened.
+          for (const locator of [
+            { kind: "ask", askId: "a1" },
+            { kind: "approvalRequest", fingerprint: "f".repeat(64) },
+            { kind: "handoff", handoffId: "h1" },
+            { kind: "personaRequest", requestId: "p1" },
+            { kind: "joinRequests", conversationId: "c1" },
+            { kind: "agentInbox", handleId: "h1" },
+          ] as const) {
+            expect(yield* resolveNeeds("ent-company", locator)).toMatchObject({
+              state: "available",
+            });
+            expect(yield* resolveNeeds("personal", locator)).toMatchObject(notAvailable);
+          }
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live(
+      "opens an open item in its own workspace only, and says nothing more when it is not",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { resolveNeeds, setPersonalDesignations } = yield* serveAgents({});
+            yield* setPersonalDesignations({ main: ThreadId.make("scratch-solo"), projects: {} });
+            const sessions = yield* mcpSessions;
+            const raise = (session: string) =>
+              sessions(session).pipe(
+                Effect.flatMap((s) =>
+                  s.call("banneret_open_item", {
+                    action: "create",
+                    title: "Red build",
+                    kind: "answer",
+                    happened: "A finding.",
+                  }),
+                ),
+                Effect.map((reply) =>
+                  String((reply.result?.structuredContent as { id?: string } | undefined)?.id),
+                ),
+              );
+            const item = (workspaceId: string, itemId: string): NeedsLocator => ({
+              kind: "openItem",
+              workspaceId,
+              itemId,
+            });
+            const company = yield* raise("scratch-main");
+            expect(yield* resolveNeeds("ent-company", item("ent-company", company))).toMatchObject({
+              state: "available",
+              title: "Red build",
+            });
+            // Another workspace's panel, a wrong claim in the locator and a missing item all read alike.
+            const missing = yield* resolveNeeds("ent-company", item("ent-company", "oi_0"));
+            for (const answer of [
+              yield* resolveNeeds("personal", item("ent-company", company)),
+              yield* resolveNeeds("personal", item("personal", company)),
+              yield* resolveNeeds("ent-company", item("personal", company)),
+              missing,
+            ])
+              expect(answer).toEqual(missing);
+            expect(missing).toMatchObject(notAvailable);
+            const personal = yield* raise("scratch-solo");
+            expect(yield* resolveNeeds("personal", item("personal", personal))).toMatchObject({
+              state: "available",
+            });
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("opens a link only when it is a web link, and an inline row as itself", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({});
+          for (const locator of [
+            { kind: "link", url: "https://example.com/a" },
+            { kind: "pullRequest", url: "https://github.com/acme/app/pull/9" },
+          ] as const)
+            expect(yield* resolveNeeds("personal", locator)).toMatchObject({ state: "available" });
+          for (const url of ["javascript:alert(1)", "file:///etc/passwd", "not a url"])
+            expect(yield* resolveNeeds("personal", { kind: "link", url })).toMatchObject({
+              state: "unavailable",
+              reason: "no_source",
+            });
+          expect(yield* resolveNeeds("personal", { kind: "inline" })).toMatchObject({
+            state: "available",
+          });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("answers only a person's session", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { resolveNeeds } = yield* serveAgents({});
+          expect(
+            yield* resolveNeeds("personal", { kind: "inline" }, { person: false }).pipe(
+              Effect.flip,
+            ),
+          ).toMatchObject({ code: "not_person" });
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
     );
   });
 

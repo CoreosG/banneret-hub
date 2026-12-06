@@ -265,6 +265,45 @@ The filters are All, Questions, Mentions and Reviews. Relays and workspaces that
 [apps/web/src/banneret/NeedsPage.tsx]. Asks, hand-offs and join requests render as their own cards when the
 relay's chat flags offer them.
 
+**Source locator.** Every item carries a typed `locator` that names its source, so a client opens the source and
+never a Needs you page ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md), part C). The server derives it from
+the fields the item holds [apps/server/src/banneret/NeedsLocatorOf.ts]:
+
+| Item                                                               | Locator                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Mention, message, direct message (has `chatRead`)                  | `message`: conversation, thread root, `seq` (scroll and highlight) |
+| `thread_question`                                                  | `threadQuestion`: environment, thread, question id                 |
+| `thread_approval`                                                  | `approval` (scope `thread`)                                        |
+| Held exact call on this machine                                    | `approval` (scope `call`), also on the approval card               |
+| `review_request`, `chat_ask`                                       | `ask`                                                              |
+| `pull_request`, `pr_approval`, `waiting_for_approver`, `promotion` | `pullRequest` (its link)                                           |
+| `review_question`                                                  | `personaRequest`                                                   |
+| Workflow review                                                    | `workflowReview`: environment, thread                              |
+| `approval_request`                                                 | `approvalRequest`: fingerprint                                     |
+| Hand-off, join requests, agent inbox                               | `handoff`, `joinRequests`, `agentInbox`                            |
+| Open item                                                          | `openItem`: workspace, item id                                     |
+| Any other item in a thread, then any with a link                   | `thread`, then `link`                                              |
+| Nothing to open                                                    | `inline`: the row is its own place                                 |
+
+`server.banneretNeedsResolve` takes a workspace and a locator, for a person's session only, and answers `available`
+(with whether the source is `local` to this machine, a title, and for a message its id so the client can scroll to it and
+highlight it) or `unavailable`. The client then says the source is gone and offers **Dismiss**.
+
+- **Authority is the target's.** The server reads the target's own workspace and checks it against the one asked about.
+  A source that is missing, belongs to another workspace, or is not one this person may open here gets the same
+  `not_available` answer with no title, so the call cannot be used to find out what exists elsewhere. A state is said
+  only after that check: `question_answered`, `approval_decided` and `approval_gone` for a thread or held call the
+  person may open, and `no_source` for a link that is not a web link.
+- **Which question.** A thread question or approval is the one the item names only if the thread's waiting request has
+  that id, or was raised no later than the item (with a minute for clock skew). A newer request means the old one was
+  answered. The relay's item id is its own, so the locator carries the item's time.
+- **Another machine.** A thread there is `available` (not `local`) only when this person linked that machine and
+  Linked environments is on.
+- **Messages.** The conversation is read for the message at the locator's `seq` (under its thread root for a reply). A
+  deleted message, a deleted root and a message not found within the pages read are `not_available`.
+- **Company relay sources** (asks, hand-offs, approval requests, join requests, agent inbox) are `available` in a
+  company workspace and `not_available` elsewhere; the relay answers when the client opens them.
+
 **Sidebar count.** Use the relay's count from the last `needs.changed` event when available. Otherwise count the
 loaded, visible items and add "+" when more pages wait. Counts above 99 read "99+". A count of zero has no badge
 [apps/web/src/banneret/relayFeed.logic.ts:141-150] [apps/web/src/banneret/useEnterpriseFeed.ts].
