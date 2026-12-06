@@ -562,6 +562,11 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   orchestrator's review. The approved direction sends proposals from subagents and ordinary chats to their
   orchestrator as candidates, triaged there, with one **To review** queue at the main orchestrator and no
   interruptions. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
+- Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
+  index only past about 10%), learning from idle chats, settable fade times, matching of notes against
+  providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New
+  notes go to" picker is removed. See
+  [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. The most specific note wins when notes conflict (chat, then project, then workspace, then personal), and
   the conflict is flagged in every thread. Today the reminder watcher flags contradictions, only in orchestrator
   threads with it on.

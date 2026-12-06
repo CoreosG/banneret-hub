@@ -84,8 +84,8 @@ Memory boxes
 
   The person ticks any combination per thread. No box ticked is Off.
 - S2. The screen says "Workspace" where it says "global" today, and the word "global" is retired. "Personal" is a
-  new layer, not a rename. In these documents "the Personal box" or "Personal notes" means the layer and "the
-  Personal workspace" means the Solo workspace.
+  new layer, not a rename. Layers are labelled **Workspace · <name>** and **Personal · all your workspaces**, so
+  the Personal box is never mistaken for the Personal workspace (the Solo workspace).
 - S3. Standing rules (confirmed, undisputed notes of kind `user` or `feedback`) are kept in Personal. They reach
   every thread that has Personal ticked and no other thread.
 - S4. What a thread reads, which memory tools it gets and which stored skills it sees all follow the ticked
@@ -184,6 +184,56 @@ The proposal funnel
   shows its own correction proposals. When this ships, review happens only at the main orchestrator, and an
   ordinary thread shows none. MEM-02 is amended in the pull request that ships it.
 
+Design basis
+
+Learned from how Claude Code and Codex handle memory. The differences stay: the person confirms every note (S30),
+and memory works across providers and machines.
+
+- S33. **Rules in full, other notes as an index.** Standing rules are delivered in full. Every other note is sent
+  as an index of titles, and the agent opens a note with a memory tool when it needs it.
+- S34. **A memory budget per chat.** What memory adds to a turn (rules, index, chat summary and path-scoped
+  notes) is measured against the chat's context window. At about 5% the chat warns. Past about 10% only the
+  index is sent. The person may change both limits. A company may lower them and may not raise them. The chat
+  shows the cost, for example "Memory: 7.8k tokens/turn (4%)". The existing index size limits (R3) stay.
+- S35. **Path-scoped notes.** A note may carry path globs, for example "only when touching `migrations/**`",
+  that the person sets and edits on the note. A note with globs is delivered the first time the thread touches a
+  matching path (R5).
+- S36. **Learning from idle chats.** After a chat has been idle for a set time, a memory model reads it and
+  raises candidates (S24), which go through the funnel. This is skipped when the usage guard says the remaining
+  allowance is low.
+- S37. **Unused notes fade.** A note not used for N days is flagged stale, then archived. N is a setting for each
+  step, with the existing values as shipped defaults. Memory models find the stale notes (S15).
+- S38. **Delivered again after compaction and a provider switch** (R1), and the budget is measured again then.
+
+Cross-provider without double loading
+
+- S39. A note that already exists in a provider's own memory or instruction files (found by memory models
+  matching against `CLAUDE.md`, Claude auto memory, `AGENTS.md` and Codex memories) is still delivered to the
+  other providers and is skipped for the provider that has it. A provider's file counts only when that provider
+  loads it in the session: instruction files always, learned memory only when the workspace is in Layered mode.
+  In Banneret-only mode a provider's learned memory is off, so its notes are delivered to it.
+- S40. Each note records where it also exists and where it is sent, for example "also in: Claude
+  (`CLAUDE.md`:14)" and "sent to: Codex only". The match is checked again when those files change. The person
+  can choose **Send anyway** for a provider on a note.
+- S41. Importing a provider's notes links each one to its source instead of copying it. Memory only reads
+  provider files and never writes them.
+- S42. Banneret-only mode switches off only the providers' learned memory: Claude auto memory
+  (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, `autoMemoryEnabled`) and Codex memories (`memories.use_memories`,
+  `memories.generate_memories`). `CLAUDE.md`, `AGENTS.md` and rules files are instructions and always stay
+  ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md)).
+
+Screens
+
+- S43. The thread's memory control holds the four boxes and nothing else. The "New notes go to" picker is
+  removed. The target layer is set on each proposal, shown as "Saves into Project · Change" (S23).
+- S44. A **Memory page** lets the person manage notes by hand, one list per layer (S20). A **+ New note** button
+  on the main orchestrator's panel and on the page makes a note from a layer, text, kind and optional paths. The
+  person can edit a note, mark it pinned, delete it with **Undo**, and search the notes. A note the person makes is
+  confirmed at once and shows "added by you". The company cannot stop the person making a Personal note.
+- S45. This adds a memory page, which [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
+  rejected for reviewing proposals. The page is for managing notes. Review still happens only in **To review**
+  (S26). MEM-02 is amended in the pull request that ships it.
+
 ### Acceptance criteria
 
 8. A person ticks Project only: the thread reads project notes, not the chat summary, not workspace notes, not
@@ -238,12 +288,33 @@ The proposal funnel
     proposal a note.
 29. With no main orchestrator designated, a candidate waits in the thread's own Review popover, as proposals do
     today.
+30. A chat with 40 notes receives its standing rules in full and a title index for the rest. An agent opens one
+    note by its title, and the note's text arrives in that turn.
+31. A chat whose memory costs 5% of its context window shows a warning, and one past 10% sends only the index.
+    The chat shows "Memory: N tokens/turn (P%)" with the right figures. A company lowers the limits to 3% and 6%.
+    The person cannot set them higher than that.
+32. A note with the path `migrations/**` reaches the agent the first time it touches a file there, not before.
+    The person can add and remove the path on the note's own screen.
+33. A chat idle past the set time yields candidates from a memory model. With the usage guard reporting low
+    allowance, nothing is read and nothing is raised.
+34. A note unused past its stale limit is flagged stale. Past its archive limit it is archived. Changing N
+    changes when this happens.
+35. A rule exists in `CLAUDE.md` line 14 and as a note. A Claude session in Layered mode does not receive the
+    note, and a Codex session does. The note shows "also in: Claude (`CLAUDE.md`:14)" and "sent to: Codex only".
+    Editing line 14 makes the match run again. **Send anyway** for Claude delivers it to Claude.
+36. The same rule exists only in Claude auto memory. In Banneret-only mode, a Claude session has auto memory
+    off, and the note is delivered to it. No provider file is changed by memory.
+37. Importing a provider's notes creates notes that link to their source, and the files are unchanged.
+38. A chat's memory control shows four boxes and no "New notes go to" picker. A proposal reads "Saves into
+    Project · Change". The Memory page lists notes by layer, searchable, headed "Workspace · <name>" and
+    "Personal · all your workspaces". **+ New note** makes a confirmed note with "added by you". Deleting shows
+    **Undo**, and Undo brings the note back.
 
 ### Mechanism vs default
 
 The four boxes, the layering rule, the memory option on agent-made threads and the model list with its fallback
 are mechanisms. The rule that Personal notes stay off every relay and company copy (S8) is a safety limit: it is
-always on. The proposal funnel is a mechanism. Role defaults (S7) are shipped defaults, and so are the roundup (off) and the keep time for
+always on. The proposal funnel, the budget, the index with on-demand notes, the matching against provider files and the Memory page are mechanisms. The budget limits (5% and 10%), the idle time and the fade times are shipped defaults. Role defaults (S7) are shipped defaults, and so are the roundup (off) and the keep time for
 dropped candidates. Allowed boxes are the company's own configuration. The
 model list ships with one entry: the thread's own provider's small text model, with **Same provider only** on.
 This keeps today's behaviour and sends no chat text to another provider until the person changes it. The
@@ -261,12 +332,18 @@ Each recommendation is an agent decision.
 | Is the model list set per machine or per workspace?                                       | Per machine. Sign-ins and local models belong to a machine.                                                 |
 | May a company limit which providers memory models can use?                                | Not in this change. Add it when a company asks.                                                             |
 | What happens to the confirmed `user` and `feedback` notes already in a workspace store?   | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
-| Is the Personal box labelled "Personal" when the Solo workspace is also "Personal"?         | Yes, as approved. The documents say "Personal box" and "Personal workspace" to keep them apart.             |
 | Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
 | What does the source link do when the message is no longer on this machine?              | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace. |
 | How long do dropped candidates stay visible?                                              | Seven days, then they are removed. A person or company may change the time.                                 |
 | What if a thread has no orchestrator above it and no main orchestrator is designated?     | The candidate waits in that thread's own Review popover, as proposals do today.                             |
 | May the orchestrator change a candidate's target layer?                                   | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.         |
+| What happens to standing rules past the 10% limit, when only the index is sent?            | Their titles stay in the index, marked as rules to open before acting. The cost is small and the rule is not lost. |
+| What is the budget when the model's context window size is not given?                              | Show tokens only, and keep the existing index size limits (R3).                                            |
+| How long is a chat idle before a memory model learns from it?                              | Thirty minutes. A person or company may change it.                                                         |
+| Is the usage guard defined here?                                                           | No. It is defined elsewhere. This section only uses its signal that allowance is low.                       |
+| Does the provider-file matching follow the same-provider-only rule (S17)?                  | Yes. A provider's file text goes to another provider's memory model only when the person allowed it.       |
+| How long does **Undo** last after a delete?                                                | Five seconds, as for confirming a grouped proposal.                                                         |
+| Where is the Memory page reached from?                                                     | The main orchestrator's panel and Settings › Memory.                                                       |
 | Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
 
 ## Folds into
