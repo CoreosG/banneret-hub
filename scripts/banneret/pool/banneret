@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 sys.dont_write_bytecode = True
 
 from facts import collect, quota_rows
-from provision import HOMES, IMAGE, checked_seat_policy, filesystem, mounted, provision, run
+from provision import HOMES, IMAGE, checked_seat_policy, filesystem, filesystem_uuid, mounted, provision, run
 from cryptography.exceptions import InvalidSignature
 from sandbox import Bookings, Podman
 from relay import join, pool_post, post, save, utc
@@ -24,6 +24,7 @@ def main():
     commands = pool.add_subparsers(dest="command", required=True)
     fs = commands.add_parser("filesystem")
     fs.add_argument("size")
+    fs.add_argument("--yes-format", action="store_true", help="confirm formatting a new pool backing image")
     commands.add_parser("join")
     agent = commands.add_parser("agent")
     agent.add_argument("--once", action="store_true")
@@ -59,7 +60,7 @@ def main():
     with (directory / ("agent.lock" if args.command in ("agent", "cleanup") else "admin.lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.command == "filesystem":
-            return filesystem(root, args.size)
+            return filesystem(root, args.size, filesystem_uuid(root), yes_format=args.yes_format)
         with (root / "etc/banneret-pool.json").open() as host_file:
             config = json.load(host_file)
             info = os.fstat(host_file.fileno())

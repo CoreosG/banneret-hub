@@ -6,12 +6,13 @@ Use this checklist on a dedicated Linux fixture machine. The setup command uses 
 
 - [ ] Use a Debian or Ubuntu host booted with systemd and cgroup v2. Mount a dedicated ext4 data volume at `/srv/banneret-data`. Budget space for the XFS image, the expanded fixture graph and a temporary copy of the archive. Keep spare space on the data volume.
 - [ ] Have Python 3, `python3-cryptography` and `util-linux` installed for the Pool kit. Make `podman`, `conmon`, `runsc`, `fuse-overlayfs`, `uidmap`, `slirp4netns`, `netavark`, `nftables`, `iproute2`, `xfsprogs` and `acl` available through your host's signed package sources. For `runsc`, use the official gVisor APT repository if your distro needs it. [gVisor installation](https://gvisor.dev/docs/user_guide/install/)
+- [ ] Set `filesystemUuid` in the root-controlled `/etc/banneret-pool.json`. For a new volume, generate a unique UUID and keep it with the pool configuration. For an existing volume, confirm the image belongs to this pool before recording its XFS UUID. A mismatched image is refused before mounting.
 - [ ] Obtain an approved, single-platform OCI archive tagged with the fully qualified fixture repository. Record the image manifest SHA-256 and the archive SHA-256 separately. Use an image with the Banneret Hub executable, Node with `node:sqlite` support and an empty Hub data directory. Build the image without credentials or private data. The unpacked fixture's files are readable by local accounts. [Podman storage configuration](https://github.com/containers/storage/blob/main/storage.conf)
 
 ## Set up the host
 
 1. In an administrator shell, set `POOL_SIZE` to the required GiB size, such as `64G`, `POOL_IMAGE` to `registry/repository@sha256:…`, `POOL_ARCHIVE` to the local archive path and `POOL_ARCHIVE_SHA` to its approved SHA-256.
-2. Run the first command to see the plan. Run the second when ready to change the fixture host. A subsequent `--check` is read-only and returns 1 for missing prerequisites. A repeated `--apply` reuses a matching mount and existing verified store.
+2. Run the first command to see the plan. Run the second when ready to change the fixture host. A subsequent `--check` is read-only and returns 1 for missing prerequisites. A repeated `--apply` reuses a matching mount and existing verified store. For a fresh backing image, type `FORMAT` at the prompt. For unattended setup, `--yes-format` is the explicit format confirmation.
 
    ```sh
    scripts/banneret/pool/host-setup --size "$POOL_SIZE" --image "$POOL_IMAGE"
@@ -20,7 +21,7 @@ Use this checklist on a dedicated Linux fixture machine. The setup command uses 
    sudo scripts/banneret/pool/host-setup --size "$POOL_SIZE" --image "$POOL_IMAGE" --check
    ```
 
-3. Use the boot mount entry in the [Pool host guide](../../../docs/banneret/pool-host.md#join-a-linux-pool-host) when the machine will reboot into service. Check the live backing file and that XFS reports project accounting and enforcement enabled.
+3. Use the UUID-checking boot command in the [Pool host guide](../../../docs/banneret/pool-host.md#join-a-linux-pool-host) when the machine will reboot into service. Check the live backing file and that XFS reports project accounting and enforcement enabled.
 
    ```sh
    findmnt -M /srv/banneret-homes -o SOURCE,FSTYPE,OPTIONS
@@ -45,39 +46,35 @@ Use this checklist on a dedicated Linux fixture machine. The setup command uses 
 
 ## Run the attended integration test
 
-**Personal acceptance criteria 2 and 8 need real host.** Run this after the setup check passes, with a Hub, relay and runner that include the [personal host runner](https://github.com/CoreosG/banneret-hub/pull/477), [personal host registration](https://github.com/CoreosG/banneret-hub/pull/481) and [outside booking runner](https://github.com/CoreosG/banneret-hub/pull/478). The test observes the live host and the booking owner supplies the terminal relay receipt. CI skips this test. In the examples, `POOL_FIXTURE_RELAY` is the fixture origin without a trailing slash.
+**Personal acceptance criteria 2 and 8 need real host.** Run this with a Hub, relay and runner that include the [personal host runner](https://github.com/CoreosG/banneret-hub/pull/477), [personal host registration](https://github.com/CoreosG/banneret-hub/pull/481) and [outside booking runner](https://github.com/CoreosG/banneret-hub/pull/478). CI skips this test. Each run first requires a passing setup check, then signs in a temporary fixture device, creates its own tagged bookings and reads their receipts. The device key and token stay in memory.
 
-1. Create a fixture company, a confirmed fixture person and a fresh Hub profile. Use a fixture relay reachable from the containers, with HTTPS and a trusted certificate. A relay listening on host loopback is reachable from a container only when the test network routes it there. If a personal host's fixture relay is on a private range, use `runner.network_allow` to allow that fixture relay's address explicitly. Use an empty sign-in map throughout.
-2. Enable `pool.personal` on the fixture relay. As the confirmed person, register the Linux machine using the personal-host registration on the originating fixture Hub. Run the personal agent as that Linux owner with its private host file. Request a booking using `banneret_sandbox_request` on the originating Hub, then pair and enrol the sandbox as the same fixture person using the [sandbox runner pairing steps](../../../docs/banneret/pool-host.md#sandbox-runner). Confirm that the running receipt names the enrolled sandbox machine. Give startup time for enrolment within the offered limit.
-3. Run the personal test as the fixture Linux owner while each booking is live. Use three fresh bookings and distinct cases. Configure generous idle and time limits for `cancel`. For `time`, use a run limit longer than setup and enrolment but shorter than idle. For `idle`, leave the booking unused and set the idle limit shorter than the run limit. Start the observer before triggering each case. `--timeout` overrides the per-transition wait in seconds.
+1. Create a dedicated fixture company, a confirmed fixture person and a fresh Hub profile. Use a fixture relay reachable from the containers, with HTTPS and a trusted certificate. If a personal host's fixture relay is on a private range, use `runner.network_allow` to allow that fixture relay's address explicitly. Use an empty sign-in map throughout. Set `POOL_FIXTURE_RELAY` to the origin, `POOL_SANDBOX_SIZE` to an offered size and `POOL_HUB_VERSION` to the installed Hub version. Use the same `POOL_SIZE` and `POOL_IMAGE` from setup.
+2. Enable `pool.personal` and sandbox control on the fixture relay. As the confirmed person, register the Linux machine using personal-host registration on the originating fixture Hub. Run the personal agent as that Linux owner with its private host file. Set `POOL_PERSONAL_HOST` to the registered host ID. Give the fixture OS owner access to `sudo` for the setup check.
+3. Run these commands as the fixture Linux owner. Confirm the test device as the same fixture person when prompted. On a relay fake with manual approval, use the [fake pairing fixture](../../../docs/banneret/relay-v1/FAKE.md#control-surface-tests-only) for that person. The test prints each new booking ID. Use the [sandbox runner pairing steps](../../../docs/banneret/pool-host.md#sandbox-runner) to enrol its sandbox as the same person within the startup window. For `time`, use a run limit longer than setup and enrolment, and an idle limit longer than that. For `idle`, leave the booking unused and set the idle limit shorter than the run limit. Use generous limits for `cancel`. `--timeout` overrides the per-transition wait in seconds.
 
    ```sh
    scripts/banneret/pool/host-integration --run --origin "$POOL_FIXTURE_RELAY" \
-     --case cancel --booking "$CANCEL_BOOKING"
-   scripts/banneret/pool/host-integration --run --origin "$POOL_FIXTURE_RELAY" \
-     --case time --booking "$TIME_BOOKING" --timeout 900
-   scripts/banneret/pool/host-integration --run --origin "$POOL_FIXTURE_RELAY" \
-     --case idle --booking "$IDLE_BOOKING" --timeout 900
+     --host "$POOL_PERSONAL_HOST" --sandbox-size "$POOL_SANDBOX_SIZE" --size "$POOL_SIZE" \
+     --image "$POOL_IMAGE" --hub-version "$POOL_HUB_VERSION" --case cancel
    ```
 
-   The test checks the registered personal host, the actual rootless Podman store under the fixture owner's home, and the container running under gVisor. It waits for the host to release the booking, then checks the terminal receipt and confirms Podman has removed both the labeled container and the exact container ID. At the prompt use `banneret_sandbox_status` from the originating Hub. Paste only the `id`, `state` and `reason` fields as one line of JSON.
+   Repeat with `--case time --timeout 900` and `--case idle --timeout 900`. The test checks the registered personal host, the actual rootless Podman store under the fixture owner's home, and the container running under gVisor. It verifies the relay's terminal receipt for the selected case, and confirms Podman removed both the labeled container and the exact container ID.
 
-4. On the shared fixture host, enable outside control and no-seat bookings in both the relay and `runner`. Provide two free slots, a dedicated throwaway UID and sub-ID range, a per-size task limit and the fixture image-store path from setup. Use long limits during the manual steps. Request and enrol two outside bookings with no seat or `runner.accounts` mapping. The accounts use `nologin`. To pair from the fixture administrator shell, select the `login` and `uid` for the pending fixture booking from the private `bookings.json` file. Set `POOL_FIXTURE_STORE` to the setup output. Use the same command prefix for `podman port` and `podman exec CONTAINER banneret pair` as in the pairing guide.
+4. On the shared fixture host, enable outside control and no-seat bookings in both the relay and `runner`. Provide two free slots, a dedicated throwaway UID and sub-ID range, a per-size task limit and the fixture image-store path from setup. Use long limits during the manual steps. Confirm the temporary device as a fixture person with no seat or `runner.accounts` mapping. The test creates two bookings and later creates a third. The accounts use `nologin`. To pair from the fixture administrator shell, select the `login` and `uid` for a pending test booking from the private `bookings.json` file. Set `POOL_FIXTURE_STORE` to the setup output. Use the same command prefix for `podman port` and `podman exec CONTAINER banneret pair` as in the pairing guide.
 
    ```sh
    sudo systemd-run --user --machine "$login@.host" --quiet --pipe --wait --collect -- \
      /usr/bin/podman --root "/srv/banneret-homes/$login/containers" \
      --runroot "/run/user/$uid/containers" --storage-opt "overlay.additionalimagestore=$POOL_FIXTURE_STORE" \
-     ps --filter "label=banneret.sandbox=$FIRST_BOOKING"
+     ps --filter "label=banneret.sandbox=$FIXTURE_BOOKING"
    ```
-
-   Run the observer as fixture administrator, then cancel each booking when prompted. After they end, request and enrol a third booking to check that the allocations were retired.
 
    ```sh
    sudo scripts/banneret/pool/host-integration --run --origin "$POOL_FIXTURE_RELAY" \
-     --case throwaway --booking "$FIRST_BOOKING" --booking "$SECOND_BOOKING" --timeout 900
+     --host "$POOL_SHARED_HOST" --sandbox-size "$POOL_SANDBOX_SIZE" --size "$POOL_SIZE" \
+     --image "$POOL_IMAGE" --hub-version "$POOL_HUB_VERSION" --case throwaway --timeout 900
    ```
 
-   Check the same relay receipt at each prompt. The observer checks rootless isolation between accounts and verifies that the homes, mounts, processes, groups, user runtime directories, subordinate ID assignments and owned files are removed. It checks that a later booking gets a fresh UID and sub-ID range. The runner retains its original UID reservation ledger.
+   The test checks rootless isolation between accounts and verifies that the homes, mounts, processes, groups, user runtime directories, subordinate ID assignments and owned files are removed. A later booking must get a fresh UID and sub-ID range. The runner retains its original UID reservation ledger.
 
-5. If a check fails, keep the fixture's booking ID and returned state for diagnosis. Cancel outstanding fixture bookings through the originating Hub and use the Pool kit's documented cleanup flow for any quarantined slot.
+5. On exit, the test attempts cancellation for every booking tagged with its run ID. If it reports manual cleanup, use that booking ID or run ID to find remaining fixture bookings in the originating Hub. Cancel any active fixture booking and use the Pool kit's cleanup command for a quarantined slot.

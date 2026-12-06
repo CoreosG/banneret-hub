@@ -217,6 +217,7 @@ account. It verifies the container ID, image, mount destination, read-only flag,
 inode before launch and during recovery. A mismatch ends the booking. When the relay advertises `missing_sign_ins`, the host returns provider IDs
 at the running acknowledgement and the booking person sees the names on the Booking card.
 An empty mount map mounts nothing. See the [host guide](../../banneret/pool-host.md#sandbox-runner).
+The host setup command verifies the backing image’s XFS UUID against `filesystemUuid` in the root-controlled host configuration before mounting it. Formatting a new image requires a separate confirmation.
 Use the [Linux host setup and attended integration checklist](../../../scripts/banneret/pool/HOST-SETUP.md)
 for the runtime packages, quota filesystem, fixture image store and real-host validation.
 

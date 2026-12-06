@@ -33,7 +33,7 @@ REFERENCE = re.compile(r'[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9_./-]*@s
 
 def command(*args, optional=False, env=None):
     result = subprocess.run(args, text=True, stdout=subprocess.PIPE, check=False, env=env)
-    if result.returncode and not (optional and result.returncode == 1):
+    if result.returncode and not (optional and result.returncode in (1, 2)):
         raise RuntimeError(f'{args[0]} failed ({result.returncode})')
     return result.stdout.strip()
 
@@ -54,23 +54,21 @@ def data_filesystem():
     return True
 
 
-def mount_ready(size):
-    from provision import mounted
+def mount_ready(size, identity):
+    from provision import mounted, verify_image
 
     if BACKING.is_symlink() or HOMES.is_symlink():
         raise ValueError('Pool filesystem paths must be real paths')
     if BACKING.exists():
-        info = BACKING.stat()
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-            raise ValueError(f'Expected a root-controlled image file at {BACKING}')
-        if info.st_size != int(size[:-1]) * 1024**3:
-            raise ValueError('Existing XFS image differs from the requested size')
+        verify_image(command, BACKING, size, identity)
     if HOMES.exists():
         trusted_directory(HOMES)
     if not mounted(command, BACKING, HOMES):
         if HOMES.exists() and any(HOMES.iterdir()):
             raise ValueError(f'Refusing to cover existing files at {HOMES}')
         return False
+    if not BACKING.exists():
+        raise ValueError('The mounted pool image has no verified backing file')
     options = command('findmnt', '-rn', '-M', HOMES, '-o', 'OPTIONS').split(',')
     if not {'nodev', 'nosuid'}.issubset(options):
         raise ValueError(f'{HOMES} needs nodev and nosuid mount options')
@@ -173,12 +171,17 @@ def missing_packages():
 
 
 def report(args, store):
+    from provision import filesystem_uuid
+
+    config = Path("/etc/banneret-pool.json")
+    identity = filesystem_uuid(Path("/")) if config.exists() else None
     missing = missing_packages()
     present = {
         'Runtime packages': not missing,
         'systemd and cgroup v2 controllers': cgroups_ready(),
         f'Ext4 mount at {DATA}': data_filesystem(),
-        f'XFS project quotas at {HOMES}': mount_ready(args.size),
+        'Pool filesystem UUID configured': identity is not None,
+        f'XFS project quotas at {HOMES}': identity is not None and mount_ready(args.size, identity),
         f'Fixture image store at {store}': image_store_ready(store, args.image),
     }
     for label, ready in present.items():
@@ -193,7 +196,7 @@ def report(args, store):
 
 
 def apply(args, store):
-    from provision import filesystem
+    from provision import confirm_format, filesystem, filesystem_uuid
 
     if os.geteuid() != 0:
         raise ValueError('Use a root administrator shell for --apply')
@@ -203,10 +206,13 @@ def apply(args, store):
     directory = os.open(DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        mounted = mount_ready(args.size)
+        identity = filesystem_uuid(Path("/"))
+        mounted = mount_ready(args.size, identity)
         loaded = image_store_ready(store, args.image)
         if not loaded and (args.archive is None or not args.archive.is_file()):
             raise ValueError('Provide the approved fixture archive and its checksum for a new image store')
+        if not BACKING.exists():
+            confirm_format(BACKING, args.yes_format)
         missing = missing_packages()
         if missing:
             # Resolve packages using only the host's configured APT repositories.
@@ -215,7 +221,7 @@ def apply(args, store):
         if missing_packages():
             raise ValueError('Some runtime commands are still missing after package installation')
         if not mounted:
-            filesystem(Path('/'), args.size)
+            filesystem(Path('/'), args.size, identity, yes_format=True)
         if not loaded:
             publish_store(store, args.image, args.archive, args.archive_sha256)
     finally:
@@ -227,11 +233,14 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--check', action='store_true', help='check without writing, exit 1 if incomplete')
     modes.add_argument('--apply', action='store_true', help='install missing packages, mount and load the fixture')
+    parser.add_argument('--yes-format', action='store_true', help='confirm formatting a new pool backing image')
     parser.add_argument('--size', required=True, help='quota image size in GiB, for example 64G')
     parser.add_argument('--image', required=True, help='approved fixture image reference (registry/repo@sha256:…)')
     parser.add_argument('--archive', type=Path, help='local, tagged OCI fixture archive')
     parser.add_argument('--archive-sha256', help='SHA-256 of the approved archive')
     args = parser.parse_args()
+    if args.yes_format and not args.apply:
+        parser.error('--yes-format requires --apply')
     if not re.fullmatch(r'[1-9][0-9]{0,5}G', args.size) or not REFERENCE.fullmatch(args.image):
         parser.error('specify a positive GiB size and a fully qualified, digest-pinned image')
     if (args.archive is None) != (args.archive_sha256 is None) or (
