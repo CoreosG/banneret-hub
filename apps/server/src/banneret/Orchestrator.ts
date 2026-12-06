@@ -279,8 +279,13 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   const owners = yield* readScratchOwners;
   const workspaces = yield* readForMemory;
   const inside = Effect.fn(function* (projectId: ProjectId, threadId: ThreadId) {
-    if (yield* folders.isScratchProject(projectId))
-      return (scratchThreadWorkspaceId(owners, threadId, workspaces) ?? PERSONAL_KEY) === scope.key;
+    if (yield* folders.isScratchProject(projectId)) {
+      const owner = scratchThreadWorkspaceId(owners, threadId, workspaces);
+      // A thread whose owner was lost is inside no workspace's scope.
+      return typeof owner === "object" && owner !== null
+        ? false
+        : (owner ?? PERSONAL_KEY) === scope.key;
+    }
     const project = projects.find((candidate) => candidate.id === projectId);
     return project !== undefined && scope.contains(project);
   });

@@ -1,16 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off - a synchronous hash fingerprints the previewed file.
+// @effect-diagnostics nodeBuiltinImport:off - a synchronous hash fingerprints the previewed file; a random id names each temp file.
 import * as NodeCrypto from "node:crypto";
 import {
   BANNERET_WORKSPACES_WS_METHODS,
   ScratchOwners,
   ScratchOwnersRepairError,
+  type ScratchOwnersRepairInput,
   type ScratchOwnersRepairResult,
   ThreadId,
+  UNASSIGNED_SCRATCH_OWNER,
   scratchThreadWorkspaceId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -19,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { readDesignations } from "./OrchestratorState.ts";
+import { scratchRepairListing, type ScratchRepairListing } from "./scratchRepairListing.ts";
 import { readForMemory, workspacesFilePath } from "./Workspaces.ts";
 
 const json = Schema.fromJsonString(ScratchOwners);
@@ -41,8 +45,13 @@ const write = Effect.fn(function* (owners: ScratchOwners) {
   const { dir, file } = yield* location;
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(dir, { recursive: true });
-  yield* fs.writeFileString(file + ".new", yield* Schema.encodeEffect(json)(owners));
-  yield* fs.rename(file + ".new", file);
+  // A temp name of its own, so no two writers share one.
+  const temp = `${file}.${NodeCrypto.randomUUID()}.new`;
+  const text = yield* Schema.encodeEffect(json)(owners);
+  yield* fs.writeFileString(temp, text).pipe(
+    Effect.andThen(fs.rename(temp, file)),
+    Effect.tapError(() => Effect.ignore(fs.remove(temp))),
+  );
   cache.set(file, owners);
   for (const queue of subscribers.get(file) ?? []) Queue.offerUnsafe(queue, undefined);
 }, Effect.uninterruptible);
@@ -97,8 +106,29 @@ const readOrSeed = Effect.gen(function* () {
 });
 
 export const readScratchOwners = lock.withPermits(1)(readOrSeed);
+/** The threads whose owner was lost. Reading failure counts as none: an unreadable store hides threads elsewhere. */
+export const unassignedScratchIds = readScratchOwners.pipe(
+  Effect.map(
+    (owners) =>
+      new Set(
+        Object.entries(owners)
+          .filter(([, owner]) => owner === UNASSIGNED_SCRATCH_OWNER)
+          .map(([id]) => id),
+      ),
+  ),
+  Effect.orElseSucceed(() => new Set<string>()),
+);
+/** The thread's owner was lost: nothing but the person's own devices may place it in a workspace. */
+export class ScratchOwnerUnassigned extends Schema.TaggedError<ScratchOwnerUnassigned>()(
+  "ScratchOwnerUnassigned",
+  { threadId: Schema.String },
+) {}
 export const readScratchWorkspaceId = Effect.fn(function* (threadId: ThreadId) {
-  return scratchThreadWorkspaceId(yield* readScratchOwners, threadId, yield* readForMemory);
+  const owner = scratchThreadWorkspaceId(yield* readScratchOwners, threadId, yield* readForMemory);
+  // The unassigned marker is no string, so it is never read as Personal.
+  if (typeof owner === "object" && owner !== null)
+    return yield* new ScratchOwnerUnassigned({ threadId });
+  return owner;
 });
 
 /** The reservation precedes creation, so a failed start can safely retry with the same id. */
@@ -138,91 +168,146 @@ export const clearScratchOwner = (threadId: ThreadId) =>
   );
 
 const isThreadId = Schema.is(ThreadId);
-const usable = (entry: [string, unknown]): entry is [ThreadId, string] =>
-  isThreadId(entry[0]) && typeof entry[1] === "string" && entry[1].trim() !== "";
-// Quoted "key": "value" pairs, for a file that is no longer JSON at all.
-const PAIR = /"((?:[^"\\\n]|\\.)*)"\s*:\s*"((?:[^"\\\n]|\\.)*)"/g;
-const unquote = (text: string) => {
-  try {
-    return JSON.parse(`"${text}"`) as string;
-  } catch {
-    return "";
-  }
-};
 
-/** What an unreadable file still holds: its valid entries, and how many it holds that are not. */
-export function recoverScratchOwners(text: string) {
+/**
+ * What an unreadable file still names: each entry whose thread id is valid and whose owner is Personal
+ * or a workspace this machine has a record of (a deleted one included, which reads as Personal by
+ * design). Any other value is a lost entry. A file that is not a JSON object yields nothing.
+ */
+export function recoverScratchOwners(text: string, known: (workspaceId: string) => boolean) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     parsed = undefined;
   }
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    const entries = Object.entries(parsed);
-    const kept = entries.filter(usable);
-    return { owners: Object.fromEntries(kept), dropped: entries.length - kept.length };
-  }
-  const pairs = [...text.matchAll(PAIR)].map(([, key, value]): [string, unknown] => [
-    unquote(key ?? ""),
-    unquote(value ?? ""),
-  ]);
-  return { owners: Object.fromEntries(pairs.filter(usable)), dropped: null };
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    return { owners: {} as ScratchOwners, dropped: null };
+  const entries = Object.entries(parsed);
+  const kept = entries.filter(
+    (entry): entry is [ThreadId, string] =>
+      isThreadId(entry[0]) && typeof entry[1] === "string" && known(entry[1]),
+  );
+  return {
+    owners: Object.fromEntries(kept) as ScratchOwners,
+    dropped: entries.length - kept.length,
+  };
 }
 
 const repairError = (message: string) => new ScratchOwnersRepairError({ message });
-const readable = (fingerprint: string): ScratchOwnersRepairResult => ({
-  state: "readable",
-  kept: 0,
-  dropped: 0,
-  seeded: 0,
-  fingerprint,
-});
 
 /**
- * Previews, or with the previewed fingerprint applies, the repair of an unreadable store. The file
- * is copied next to itself first and never deleted. Threads with no recovered owner go to Personal.
+ * Previews, or with the previewed fingerprint applies, the repair of an unreadable store, and the
+ * assignment of threads whose owner was lost. A thread nothing durable names an owner for is
+ * recorded as unassigned, hidden from every agent and peer, until a person chooses where it goes:
+ * absence from the file never reads as Personal here. The unreadable file is copied beside itself
+ * first (mode 0600) and never deleted. The listing is read before the lock is taken.
  */
-export const repairScratchOwners = (confirm?: string) =>
-  lock.withPermits(1)(
-    Effect.gen(function* () {
-      const { file } = yield* location;
-      const fs = yield* FileSystem.FileSystem;
-      if (cache.has(file)) return readable("");
-      const bytes = yield* fs.readFile(file).pipe(
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        Effect.mapError(() => repairError(`Could not read ${file}.`)),
-      );
-      if (bytes === undefined) return readable("");
-      const fingerprint = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-      const text = new TextDecoder().decode(bytes);
-      if (text.trim() === "" || Schema.decodeOption(json)(text)._tag === "Some")
-        return readable(fingerprint);
-      const recovered = recoverScratchOwners(text);
-      const designated = yield* designatedOwners;
-      const seededIds = Object.keys(designated).filter(
-        (id) => !Object.hasOwn(recovered.owners, id),
-      );
-      const preview: ScratchOwnersRepairResult = {
-        state: "preview",
-        kept: Object.keys(recovered.owners).length,
-        dropped: recovered.dropped,
-        seeded: seededIds.length,
-        fingerprint,
-      };
-      if (confirm === undefined) return preview;
-      if (confirm !== fingerprint)
-        return yield* repairError("The file changed since the preview. Review the repair again.");
-      const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-");
-      const backup = `${file}.${stamp}.bak`;
-      yield* fs
-        .writeFile(backup, bytes, { flag: "wx" })
-        .pipe(Effect.mapError(() => repairError(`Could not back the file up to ${backup}.`)));
-      yield* write({ ...designated, ...recovered.owners }).pipe(
-        Effect.mapError(() => repairError(`Could not write ${file}. The backup is ${backup}.`)),
-      );
-      return { ...preview, state: "repaired" as const, backup };
-    }),
+export const repairScratchOwners = (
+  input: ScratchOwnersRepairInput,
+  listingEffect: Effect.Effect<
+    ScratchRepairListing,
+    ScratchOwnersRepairError,
+    Effect.Services<typeof readForMemory>
+  > = scratchRepairListing,
+) =>
+  Effect.flatMap(listingEffect, (listing) =>
+    lock.withPermits(1)(
+      Effect.gen(function* () {
+        const { file } = yield* location;
+        const fs = yield* FileSystem.FileSystem;
+        const bytes = yield* fs.readFile(file).pipe(
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+          Effect.mapError(() => repairError(`Could not read ${file}.`)),
+        );
+        const fingerprint =
+          bytes === undefined ? "" : NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+        const text = bytes === undefined ? "" : new TextDecoder().decode(bytes);
+        const workspaces = yield* readForMemory.pipe(
+          Effect.mapError(() => repairError("Could not read this machine's workspaces.")),
+        );
+        const titles = new Map(listing.threads.map((thread) => [thread.threadId, thread.title]));
+        const decoded = text.trim() === "" ? Option.some({}) : Schema.decodeOption(json)(text);
+        const damaged = Option.isNone(decoded);
+        let owners: ScratchOwners = Option.getOrElse(decoded, () => ({}));
+        let kept = 0;
+        let dropped: number | null = 0;
+        let seeded = 0;
+        if (damaged) {
+          const recovered = recoverScratchOwners(
+            text,
+            (id) => id === "personal" || workspaces.some((workspace) => workspace.id === id),
+          );
+          const designated = yield* designatedOwners;
+          const fromDesignations = Object.entries(designated).filter(
+            ([id]) => !Object.hasOwn(recovered.owners, id),
+          );
+          kept = Object.keys(recovered.owners).length;
+          dropped = recovered.dropped;
+          seeded = fromDesignations.length;
+          owners = { ...Object.fromEntries(fromDesignations), ...recovered.owners };
+        }
+        // A thread nothing above names an owner for is not Personal until a person says so.
+        const open: ReadonlyArray<ThreadId> = damaged
+          ? listing.threads
+              .map((thread) => thread.threadId)
+              .filter((id) => !Object.hasOwn(owners, id))
+          : (Object.keys(owners) as ThreadId[]).filter(
+              (id) => owners[id] === UNASSIGNED_SCRATCH_OWNER,
+            );
+        const unassigned = (ids: ReadonlyArray<ThreadId>) =>
+          ids.map((threadId) => ({ threadId, title: titles.get(threadId) ?? "" }));
+        const result = (
+          state: ScratchOwnersRepairResult["state"],
+          left: ReadonlyArray<ThreadId>,
+        ): ScratchOwnersRepairResult => ({
+          state,
+          kept,
+          dropped,
+          seeded,
+          fingerprint,
+          unassigned: unassigned(left),
+          targets: listing.targets,
+        });
+        if (!damaged && open.length === 0) return result("readable", []);
+        if (input.confirm === undefined && input.assign === undefined)
+          return result("preview", open);
+        if (input.confirm !== fingerprint)
+          return yield* repairError("The file changed since the preview. Review the repair again.");
+        const assign = input.assign ?? {};
+        const targets = new Set(listing.targets.map((target) => target.id));
+        for (const [threadId, owner] of Object.entries(assign))
+          if (!open.includes(threadId as ThreadId) || !targets.has(owner))
+            return yield* repairError("That choice is not available. Review the repair again.");
+        const next: ScratchOwners = {
+          ...owners,
+          ...Object.fromEntries(open.map((id) => [id, assign[id] ?? UNASSIGNED_SCRATCH_OWNER])),
+        };
+        let backup: string | undefined;
+        if (damaged && bytes !== undefined) {
+          const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-");
+          backup = `${file}.${stamp}.bak`;
+          const target = backup;
+          yield* fs
+            .writeFile(target, bytes, { flag: "wx", mode: 0o600 })
+            .pipe(Effect.mapError(() => repairError(`Could not back the file up to ${target}.`)));
+        }
+        yield* write(next).pipe(
+          Effect.mapError(() =>
+            repairError(
+              `Could not write ${file}.${backup === undefined ? "" : ` The backup is ${backup}.`}`,
+            ),
+          ),
+        );
+        return {
+          ...result(
+            "repaired",
+            open.filter((id) => assign[id] === undefined),
+          ),
+          ...(backup === undefined ? {} : { backup }),
+        };
+      }),
+    ),
   );
 
 // A repair from the CLI or by hand happens outside this process; recheck while unreadable.
@@ -267,16 +352,15 @@ const ownershipChanges = Stream.unwrap(
 );
 
 /** `personSession`: whether the calling session is a person's; only a person repairs the store. */
-export const scratchOwnershipRpcHandlers = (personSession: Effect.Effect<boolean>) => ({
+export const scratchOwnershipRpcHandlers = (
+  personSession: Effect.Effect<boolean>,
+  listing?: Parameters<typeof repairScratchOwners>[1],
+) => ({
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]: () => ownershipChanges,
-  [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: ({
-    confirm,
-  }: {
-    readonly confirm?: string | undefined;
-  }) =>
+  [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: (input: ScratchOwnersRepairInput) =>
     Effect.flatMap(personSession, (person) =>
       person
-        ? repairScratchOwners(confirm)
+        ? repairScratchOwners(input, listing)
         : Effect.fail(repairError("Only a person can repair this, from the Hub or the t3 CLI.")),
     ),
 });

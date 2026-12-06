@@ -30,7 +30,7 @@ import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { banneretThreadCommands, keepLocalCliSessionAlive } from "../banneret/crossWorkspaceCli.ts";
+import { banneretThreadCommands, keepLocalCliSessionAlive } from "../banneret/threadCommands.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";

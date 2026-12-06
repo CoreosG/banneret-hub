@@ -23,6 +23,7 @@ import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1Th
 import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
+import { unassignedScratchIds } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { makeThreadWorkspace, makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
@@ -53,6 +54,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
+  const ownership = yield* Effect.context<Effect.Services<typeof unassignedScratchIds>>();
+  // Reaching every workspace never reaches a thread whose owner was lost: only a person assigns it.
+  const unassigned = unassignedScratchIds.pipe(Effect.provideContext(ownership));
+  const assigned = <T extends { readonly id: ThreadId }>(targets: ReadonlyArray<T>) =>
+    Effect.map(unassigned, (hidden) => targets.filter((target) => !hidden.has(target.id)));
   const peerReach = yield* makePeerReach;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
@@ -90,7 +96,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     T extends ThreadShell,
   >(caller: McpInvocationScope, targets: ReadonlyArray<T>) {
     const live = targets.filter((target) => target.deletedAt === null);
-    if (live.length === 0 || (yield* reachesEveryWorkspace(caller))) return live;
+    if (live.length === 0) return live;
+    if (yield* reachesEveryWorkspace(caller)) return yield* assigned(live);
     const link = linkOf(caller);
     const within = (parent: ThreadShell | null | undefined, shown: ReadonlyArray<T>) =>
       filter(projects, caller.environmentId, parent, shown).pipe(Effect.orElseSucceed(() => []));
@@ -176,7 +183,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     items: ReadonlyArray<ReadonlyArray<ThreadId>>,
   ) {
     caller = yield* actingFor(caller);
-    if (yield* reachesEveryWorkspace(caller)) return items.map(() => true);
+    if (yield* reachesEveryWorkspace(caller)) {
+      const hidden = yield* unassigned;
+      return items.map((ids) => ids.every((id) => !hidden.has(id)));
+    }
     const ids = yield* discoverableIds(caller, items.flat());
     return items.map((threads) =>
       threads.length === 0 ? linkOf(caller) === undefined : threads.every((id) => ids.has(id)),
@@ -415,7 +425,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       const scoped = yield* scope;
       const caller = scoped && (yield* actingFor(scoped));
       const listed = yield* threads.listProjectThreads(input);
-      if (caller === undefined || (yield* reachesEveryWorkspace(caller))) return listed;
+      if (caller === undefined) return listed;
+      if (yield* reachesEveryWorkspace(caller)) return yield* assigned(listed);
       if (linkOf(caller)) {
         const ids = yield* discoverableIds(
           caller,

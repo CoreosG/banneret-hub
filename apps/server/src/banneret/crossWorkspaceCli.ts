@@ -21,7 +21,6 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { type LinkSession, linkSessions } from "./peerLinkEnvironment.ts";
-import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
 
 /**
  * A local CLI session lives five minutes (EnvironmentAuth's `localCli` issue). The command moves
@@ -258,6 +257,3 @@ export const crossWorkspaceCommand = Command.make("cross-workspace").pipe(
   ),
   Command.withSubcommands([grantCommand, revokeCommand, listCommand]),
 );
-
-/** The Banneret subcommands of `t3 thread`. */
-export const banneretThreadCommands = [crossWorkspaceCommand, scratchOwnersCommand] as const;

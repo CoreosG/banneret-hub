@@ -31,6 +31,8 @@ export function resolveThreadWorkspace(
   // A No project thread belongs to its recorded owner whether or not its project shell is listed.
   if (scratch) {
     const id = scratchThreadWorkspaceId(scratchOwners, threadId, workspaces);
+    // A thread whose owner was lost is nobody's: unknown, like an unreadable store.
+    if (typeof id === "object" && id !== null) return null;
     return workspaces.find((workspace) => workspace.id === id);
   }
   return project ? ownerOf(owners, project, environment) : null;
