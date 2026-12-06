@@ -8,6 +8,7 @@ import { useWorkspaceFeatures } from "./featuresStore";
 import { changePause, pauseKey, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { openSetupFor } from "./OrchestratorSetup";
+import { useNoProjectRows } from "./newThreadPickerRows";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { relayKey } from "./enrolmentStore";
 import { scopeOf } from "./threadMenu";
@@ -270,5 +271,11 @@ export function useBanneretPaletteItems(
   ];
 }
 
-export { useNoProjectRows } from "./newThreadPickerRows";
+/** The project rows with the shortcut numbers the root search copies, then the No project rows. */
+export function useProjectRows(
+  items: ReadonlyArray<CommandPaletteActionItem>,
+  numbered: ReadonlyMap<string, CommandPaletteActionItem>,
+) {
+  return useNoProjectRows(items.map((item) => numbered.get(item.value) ?? item));
+}
 export { machineSwitch } from "./newThreadPickerGrouping";

@@ -346,6 +346,9 @@ renamed. While a window is catching up, saves to its workspace coalesce into one
 While the main is active the row reads **Orchestrator**, with the thread's title in its tooltip and its status
 (Working, Waiting or Needs you) at the end, and the sidebar's thread list leaves that thread out while the row
 shows it [apps/web/src/banneret/sidebarOrchestrators.ts]. The command palette still finds it.
+A project's orchestrator is shown the same way, once, as an **Orchestrator** row under its project's folder header
+while the folder is open [apps/web/src/banneret/ProjectOrchestratorRow.tsx]; with the folder closed, or without
+folders, it stays in the list with its tag.
 An empty slot shows **Orchestrator** before the first answer and **Set up orchestrator** after deferring,
 declining, or clearing a main. If a window sees that the main was settled, archived or deleted, it refreshes
 the designation without waiting for a click. Clicking the row reads the designation and opens the thread or

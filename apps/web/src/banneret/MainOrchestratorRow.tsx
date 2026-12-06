@@ -21,7 +21,7 @@ import { scopeOf } from "./threadMenu";
 type Shell = NonNullable<ReturnType<typeof useQuietThreadShell>>;
 
 /** Working, Waiting or Needs you, with the dot the thread list uses for the same state. */
-function orchestratorStatus(shell: Shell): { label: string; dotClass: string } {
+export function orchestratorStatus(shell: Shell): { label: string; dotClass: string } {
   const pill = resolveThreadStatusPill({ thread: shell });
   const needsYou =
     shell.hasPendingApprovals ||
