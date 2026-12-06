@@ -139,6 +139,15 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
 
 type Set = Extract<OrchestratorSelection, { action: "set" }>;
 
+/** Only the person's click on the offer card designates a project orchestrator (R36), whatever the agent's tool access. */
+export const agentDesignationRefusal = (input: {
+  readonly action: string;
+  readonly projectId?: unknown;
+}) =>
+  input.action === "set" && input.projectId
+    ? "Only your person designates a project orchestrator. Raise an offer with banneret_project_orchestrator."
+    : undefined;
+
 export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler")(function* (
   caller: ThreadId,
   input: {
@@ -176,6 +185,8 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
         "They said they don't want one; they can set one up from the Set up orchestrator row.",
       );
   });
+  const refused = agentDesignationRefusal(input);
+  if (refused !== undefined) return yield* invalid(refused);
   if (input.action === "create") {
     yield* declined();
     return yield* selection(

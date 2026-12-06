@@ -55,7 +55,7 @@ personal sessions are not built; [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md
 | Designation cleaner                  | app server, `OrchestratorState.ts`                        | Clears every role a thread holds when it is settled, archived or deleted [apps/server/src/banneret/Orchestrator.ts:49-50, 67-83] [apps/server/src/banneret/OrchestratorState.ts:42-60]                                                                                          |
 | Settlement skip                      | app server, `ThreadSettlementService.ts`                  | T3's sweep leaves every designated thread out of its candidates [apps/server/src/orchestration-v2/ThreadSettlementService.ts:361, 384-389] [apps/server/src/banneret/OrchestratorState.ts:79-100]                                                                               |
 | Thread move service                  | app server, `ThreadMove.ts`                               | `plan`, `move` and `copy`, and their three WS calls [apps/server/src/banneret/ThreadMove.ts:141-300] [packages/contracts/src/banneretThreadMove.ts:8-60]                                                                                                                        |
-| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts`  | `banneret_thread_move`, `banneret_orchestrator` and `banneret_open_item`, offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts]                                |
+| Agent tools                          | app server, `agents/threadTools.ts`, `threadHandlers.ts`  | `banneret_thread_move`, `banneret_orchestrator`, `banneret_open_item` and `banneret_project_orchestrator` (refused outside the main orchestrator), offered to every thread; each acts in its own workspace and No project [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/mcp.ts]                                |
 | Task sender                          | app server, `Orchestrator.ts`                             | Sends a taken or handed-off task to the right orchestrator thread [apps/server/src/banneret/Orchestrator.ts:201-260]                                                                                                                                                            |
 | Thread-list marker                   | app server, `OrchestratorThreadList.ts`                   | Adds `projectOrchestratorFor: <relay origin>` to designated threads in the upstream thread list tools [apps/server/src/banneret/OrchestratorThreadList.ts:28-50]                                                                                                                |
 | Company-thread check                 | app server, `agents/AgentRelays.ts`                       | Treats a designated No project main as a thread of that company [apps/server/src/banneret/agents/AgentRelays.ts:113-123]                                                                                                                                                        |
@@ -818,12 +818,21 @@ Besides "Moving a thread", what ships:
   A mention from another owner never starts a wake. A thread that loses its role loses its settings. Personal reads
   no check yet; company checks come from the relay feed
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R12 to R16.
+- Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
+  `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
+  2 agents over 2 days, or 2 chats with watched pull requests) and refuses a light project, one that has an
+  orchestrator, one the person said Never to, a second open offer, and a project declined with Not now until it
+  grows heavier. Only the person's session answers (Use an existing chat, Create one, Not now, Never; the project's
+  thread menu turns offers back on), and that click is the only designation; an agent's `set` of a project slot is
+  refused. The main's list gives each project orchestrator's status, running agents and last report, and suggests
+  Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
+  orchestrator raised, tagged with its project
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
 - Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
   Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
   directly, the mode screen, and open items with
   accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
-  each workspace's projects to a fallback by usage percent, an offer of a project orchestrator for heavy projects, with
-  project reports as tagged open items and a distinct project orchestrator icon, and asks that name a person, routed
+  each workspace's projects to a fallback by usage percent, a distinct project orchestrator icon, and asks that name a person, routed
   by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 

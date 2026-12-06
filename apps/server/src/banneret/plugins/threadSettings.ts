@@ -138,6 +138,7 @@ const plainNames: Record<string, string> = {
   banneret_needs: "Change Needs you",
   banneret_orchestrator: "Change orchestrators",
   banneret_pause: "Pause or resume work",
+  banneret_project_orchestrator: "Offer a project orchestrator",
   banneret_sandbox_cancel: "Cancel a sandbox",
   banneret_sandbox_request: "Request a sandbox",
   banneret_skills_propose: "Propose a skill",

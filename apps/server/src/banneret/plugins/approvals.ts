@@ -144,6 +144,12 @@ export function holdWrite(registration: Registration): Registration["handle"] {
       options.handle,
       "Open items are not available while answering another agent's question.",
     );
+  // An offer only leaves a card; the person's click is the approval, and its own rules check the caller.
+  if (tool.name === "banneret_project_orchestrator")
+    return refusedInAnswers(
+      options.handle,
+      "Project orchestrator offers are not available while answering another agent's question.",
+    );
   const normallyHeld = tool.name.startsWith("banneret_") && classify(tool) !== "read";
   if (normallyHeld) registerBuiltinTool(tool.name, classify(tool) === "sensitive");
   return (args) => {

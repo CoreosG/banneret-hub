@@ -1267,6 +1267,7 @@ describe("agent toolkit listing", () => {
           expect(listed).toEqual([
             "banneret_open_item",
             "banneret_orchestrator",
+            "banneret_project_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_thread_move",
@@ -2185,6 +2186,7 @@ describe("agent toolkit listing", () => {
             "banneret_needs",
             "banneret_open_item",
             "banneret_orchestrator",
+            "banneret_project_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
@@ -2238,6 +2240,7 @@ describe("agent toolkit listing", () => {
             "banneret_needs",
             "banneret_open_item",
             "banneret_orchestrator",
+            "banneret_project_orchestrator",
             "banneret_task",
             "banneret_team",
             "banneret_thread_move",
@@ -2345,6 +2348,7 @@ describe("agent toolkit listing", () => {
             "banneret_needs",
             "banneret_open_item",
             "banneret_orchestrator",
+            "banneret_project_orchestrator",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
@@ -3058,7 +3062,12 @@ describe("agent toolkit listing", () => {
             const offered = ["broken", "unjoined"].includes(token) ? [] : skillNames;
             const tools =
               token === "broken"
-                ? ["banneret_open_item", "banneret_orchestrator", "upstream_tool"]
+                ? [
+                    "banneret_open_item",
+                    "banneret_orchestrator",
+                    "banneret_project_orchestrator",
+                    "upstream_tool",
+                  ]
                 : [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort();
             expect(yield* other.tools).toEqual(tools);
             expect(yield* other.prompts).toEqual([]);
