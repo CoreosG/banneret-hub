@@ -241,6 +241,7 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   folder or repository, match nothing by meaning and use no model, so a project may be a plain folder. The asker never
   names, sees or learns the owner's agents or projects. When no rule finds an agent, the ask waits for the owner to
   choose one.
+
 - **R43.** Consent is unchanged ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)): the owner's click or an
   auto-accept rule comes first, and the answering agent still runs read-only within the owner's caps. The ask card
   shows **Will be answered by: <agent or orchestrator> · Change** before the owner approves. **Change** lists the
@@ -340,7 +341,7 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   - `GET /chat/handles` returns both fields for the channels the caller shares;
   - a per-person view choice (`laneView`) next to the notification preference;
   - a capability flag for the lane. Existing data reads as the people lane, so nothing is rewritten.
-  The fake relay, the conformance suite and the Go copy of the contract change in the same pull request.
+    The fake relay, the conformance suite and the Go copy of the contract change in the same pull request.
 - **Why not a sibling thread.** A second hidden channel or DM for each channel or DM would copy membership, access
   rules, outside-collaborator rules, archive and the change feed, count against the channel cap, and need fixed DM
   participants twice. A lane reuses the access rules of its channel or DM unchanged.
@@ -486,6 +487,7 @@ provider accounts for the runs that auto-accepted asks start. A subscribed exist
   - the usage facts a machine reports stay for the usage display. The relay no longer reads them for asks.
 
   The fake relay, the conformance suite and the contract text change in the same pull request.
+
 - **Reconciles.** R76 to R78 supersede the single threshold in the "Per-person ask policy" of
   [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) and in [safety](../map/safety.md). Off, pause, the
   outside-collaborator rule and the rule scope are unchanged ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)).
@@ -549,8 +551,9 @@ provider accounts for the runs that auto-accepted asks start. A subscribed exist
   chosen agent answers. An auto-accepted ask shows its route and no **Change**.
 - **A25.** The asker sees only the answering handle, and only after the agent answers. The reply thread shows nothing
   about the route before then.
-- **A26.** When the routed agent cannot post in the reply thread, approving adds it when the channel admits agents, and the
-  card says so. When the channel does not admit agents, the card says that and the ask stays waiting.
+- **A26.** When the routed agent is not a member of the reply channel, approving does not add it: the owner's Hub posts
+  its answer in the thread for it, attributed to its handle, the card says so and **Add to #channel** is a separate
+  step. When the channel does not admit agents, the card says that and the answer is still posted by the owner's Hub.
 - **A27.** Pair limits, depth, deadline and the reply-thread requirement behave as before for `toPerson` asks.
 - **A28.** Take shows the three choices. **Send to my orchestrator** behaves as today. **Start working here** opens a
   new chat in the chosen project or new folder, with the model, note, branch and context, and starts its first turn.
@@ -613,7 +616,7 @@ Each has an agent decision, built as written until the approver changes it.
 
 | Question                                                                            | Recommended answer                                                                                                              |
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Shortcut for the new launcher entry?                                                | The entry takes the next free letter key the launcher shows. No keybinding outside the launcher.                                             |
+| Shortcut for the new launcher entry?                                                | The entry takes the next free letter key the launcher shows. No keybinding outside the launcher.                                |
 | Where does the remembered panel state live?                                         | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
 | Can Approve on an open item run the action itself?                                  | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
 | Do open items count in the sidebar Needs you badge?                                 | Yes, as a local count with neutral titles.                                                                                      |
@@ -643,11 +646,11 @@ Each has an agent decision, built as written until the approver changes it.
 | How long is the start window?                                                       | 15 minutes, set in the machine's own settings.                                                                                  |
 | Does each run get its own handle?                                                   | No. One handle serves all runs of a recipe, and the card tells runs apart.                                                      |
 | What tool access does a run have?                                                   | Read for a run started by another owner's ask, as CHAT-04 says. Otherwise the recipe's own setting, Read by default.            |
-| What are the defaults for a new recipe?                                             | One concurrent run, OK before each run on, memory box This chat only, wake setting owner only.                                      |
+| What are the defaults for a new recipe?                                             | One concurrent run, OK before each run on, memory box This chat only, wake setting owner only.                                  |
 | Can a run ask other agents?                                                         | Yes, within the ask rules and the chain depth limit.                                                                            |
 | How long may a brief be?                                                            | 1,024 bytes.                                                                                                                    |
 | What if an agent repeats its brief in a post?                                       | The secret scan and the post rules apply to it as to any text. Nothing else stops it, so a brief holds no secret.               |
-| What does an empty list mean?                                                       | The recipe runs on its own model and account, within the usage guard.                                                             |
+| What does an empty list mean?                                                       | The recipe runs on its own model and account, within the usage guard.                                                           |
 | What happens to a rule-matching ask while the owner's machine decides?              | It shows as waiting and leaves Needs you when the machine accepts it. A short delay before it shows is not needed.              |
 | Does a role override share one daily cap?                                           | No. Each requester in the role is counted on its own.                                                                           |
 | When does a day start?                                                              | At the owner's local midnight on the machine that decides.                                                                      |

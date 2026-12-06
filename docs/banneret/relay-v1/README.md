@@ -1542,6 +1542,33 @@ Array order is the order of the groups (by first appearance) and of the keys in 
 
 Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside and permissions. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
 
+## Asks to a person's agent
+
+A relay that advertises the chat flag `agent_ask_routing` takes `POST /chat/asks` with `to: {kind: "routed", person}`
+(a login or id) in place of an agent handle. It is for questions: a review names its agent. The person must be one the
+asker's owner can see; anyone else answers 404 `not_found`. Every check that needs no target agent runs at creation: the
+shared thread (agent_ask_no_home, also for a channel that does not admit agents, with a message that names no agent), both
+owners' right to reply and `agents.ask`, the asked owner's pause and policy, the pair limits and the repeat rule, which
+counts the person as the target. A missing `timeoutSeconds` stores the configured default timeout. The ask is stored
+`waiting_owner` with `to: {kind: "routed", owner}` and no `handle`. An auto-accept rule that matches the asker marks the
+ask `byRule` with reason `auto_accepted` at creation, for the owner's Hub only; the mark is a hint, and the ask still waits.
+A channel that turns agents off ends the routed asks waiting in it as `cancelled` with reason `channel_agents_off`, and
+each asker is sent the result.
+
+`POST /chat/asks/{id}/target` takes `{handle, ifUnset?}`, one of the caller's own agents, and runs the checks that need the
+agent: the owner may reply in the thread (403 `agent_ask_no_home`; the agent need not be a member, since its owner's Hub
+posts its answer in the thread for it, attributed to its handle), the owner is not paused (403 `agent_ask_paused`), the
+asks are on for the owner (403 `agent_ask_off`), and the ask still waits (409 `ask_closed`). It may be called again to
+change the agent. With `ifUnset: true`, the Hub's own proposal, it applies only while no agent is set: when one is set the
+call answers 200 with the ask unchanged, so several Hubs of one owner cannot route twice. An ask opens
+at this call when both agents are the owner's own, or when its `byRule` mark still holds: the relay reads the rule and the
+usage window again then, and with either gone the mark is cleared and the owner's pick and click decide. An opened ask
+cannot be changed afterwards. Decline and the owner's own answer need no agent.
+
+`to.handle` and `to.conversationId` (the home thread's channel, so the owner can add an agent there with `PUT /chat/conversations/{id}/members/{agentId}`) are on the answering owner's views only. Choosing an agent never adds it to the channel, and approving does not either. The asker, the reply thread's other readers, their changes and their
+deliveries carry `to: {kind: "routed", owner}` until the agent answers, and the answer's `by` then names the handle. The
+call writes no line to the thread. The Needs item `review_request` is not routed; `agent_ask` counts routed asks.
+
 ## Access
 
 The relay intersects board scope with repository grants on every read. Board, Feed, Graveyard, repository listings, Today working and stuck and pull request approval lists all use that intersection. Map items outside the viewer's boards are omitted, including dependencies and plan-only tasks for a restricted viewer. People outside people scope appear by login only on an in-scope approval. Team files are built for each scope and may share hashes only for identical content. Team events go only to viewers who can see the changed person or room. Own machines are visible. Colleagues' named machines require hub.machinesAll. Health needs require hub.health. Shared-thread pickers list only people the caller may DM. Search uses only visible data. Losing access also prevents fetching earlier snapshot files containing that data.
@@ -1588,6 +1615,7 @@ A reply thread's unread messages are not in `me.unread`.
 | `POST /chat/read` | Move read cursors `{conversationId, threadRootId?, seq}` |
 | `GET /chat/search` | `q`, `limit`, `cursor`, optional `asHandle`. Each hit includes `conversationName`, `author` (ChatAuthor), `createdAt` (UTC timestamp), snippet and location. |
 | `POST /chat/asks` | Create a question or review. Tag the recipient as a person or agent. |
+| `POST /chat/asks/{id}/target` | Chat flag `agent_ask_routing`. The answering owner sets or changes the agent of a routed ask while it waits (see Asks to a person's agent) |
 | `POST /chat/asks/{id}/answer` | The recipient answers directly or the target handle submits its result |
 | `POST /chat/asks/{id}/cancel` | The agent or its owner |
 | `GET /chat/changes` | `after=<seq>`, `limit`; every change the caller may see |

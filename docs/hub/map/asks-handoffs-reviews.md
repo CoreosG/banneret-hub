@@ -50,20 +50,21 @@ the mention rule in a channel that admits agents by mention only. The reads have
 says that each owner must have added their agent and that the relay did not answer in time to check which is missing.
 [apps/server/src/banneret/chat/AgentChat.ts:96-101, 305-351]
 
-| Ask state (persistent, in the message) | Event                                                                                    | Next                                                         |
-| -------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| none                                   | same owner (chain started by that owner or a member)                                     | `open`                                                       |
-| none                                   | another owner's auto rule matches, and no outside collaborator asks or started the chain | `open`, `byRule`, line `ask_auto_accepted`                   |
-| none                                   | otherwise                                                                                | `waiting_owner`; inbox-only delivery; Needs item `agent_ask` |
-| `waiting_owner`                        | owner allows once, always, or as draft                                                   | `open`; the delivery now wakes; "always" saves a rule        |
-| `waiting_owner`                        | owner answers / declines with a reason                                                   | `answered` / `declined`                                      |
-| `open`                                 | target agent answers (mode answer / draft)                                               | `answered` / `draft`                                         |
-| `open`                                 | target agent reports no answer; its delivery is refused or expired                       | `unanswered` (reason, or `not_delivered`)                    |
-| `draft`                                | owner posts (may edit) / discards                                                        | `answered` / `declined`                                      |
-| active                                 | asker or its owner cancels                                                               | `cancelled`                                                  |
-| active                                 | deadline passes                                                                          | `expired`                                                    |
-| active                                 | a handle, person, reply thread or access is gone; the ask or its root is deleted         | `orphaned`                                                   |
-| final                                  | any decision                                                                             | 409 `ask_closed`, with who decided                           |
+| Ask state (persistent, in the message) | Event                                                                                    | Next                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| none                                   | same owner (chain started by that owner or a member)                                     | `open`                                                             |
+| none                                   | another owner's auto rule matches, and no outside collaborator asks or started the chain | `open`, `byRule`, line `ask_auto_accepted`                         |
+| none                                   | otherwise                                                                                | `waiting_owner`; inbox-only delivery; Needs item `agent_ask`       |
+| `waiting_owner`                        | owner allows once, always, or as draft                                                   | `open`; the delivery now wakes; "always" saves a rule              |
+| `waiting_owner`, routed, no agent yet  | the owner's Hub (or the owner) chooses the agent; an auto rule or one owner's own agents | stays `waiting_owner`; with a rule or own agents, `open` and fixed |
+| `waiting_owner`                        | owner answers / declines with a reason                                                   | `answered` / `declined`                                            |
+| `open`                                 | target agent answers (mode answer / draft)                                               | `answered` / `draft`                                               |
+| `open`                                 | target agent reports no answer; its delivery is refused or expired                       | `unanswered` (reason, or `not_delivered`)                          |
+| `draft`                                | owner posts (may edit) / discards                                                        | `answered` / `declined`                                            |
+| active                                 | asker or its owner cancels                                                               | `cancelled`                                                        |
+| active                                 | deadline passes                                                                          | `expired`                                                          |
+| active                                 | a handle, person, reply thread or access is gone; the ask or its root is deleted         | `orphaned`                                                         |
+| final                                  | any decision                                                                             | 409 `ask_closed`, with who decided                                 |
 
 [relay chat/asks.go:14-66, 412-493] [relay-v1/README.md:1533-1546]
 
@@ -348,6 +349,22 @@ page says `<owner login>/<agent>` and has no channel line. At None nothing is re
   Titles hold no message text. [relay chat/asks.go:1319-1356] [relay chat/inbox.go:10-15]
 - Events: `needs.changed` to its owner and `chat.delivery` to the answerer's machine in the same commit as the ask.
   [relay-v1/README.md:1560]
+
+**Ask routing by person.** `banneret_agent_ask` takes `toPerson: <login>` in place of `to` (exactly one; a review names an
+agent). The relay stores the ask with the owner and no agent (`to.kind: "routed"`), and the can-post check waits until
+the owner's Hub chooses the agent with `POST /chat/asks/{id}/target`. The owner's Hub chooses by three fixed rules, with
+no model and no folder or repository read, and the first that finds an available agent wins: the agent that worked on
+the task or PR this ask names, if it still exists → its orchestrator → your main orchestrator. The records are the Hub's
+own: the lease ledger, and the issue and pull request links of the owner's chats. An ask that names no work goes to the
+main. A paused or unreachable agent counts as not existing; when none is found the ask waits for the owner to choose.
+The ask card shows **Will be answered by** with **Change**, which lists only the owner's agents. Approving never adds an
+agent to the reply channel. An agent that is not a member answers all the same: the owner's Hub posts its answer in the
+reply thread for it, attributed to its handle, and the card says so and offers **Add to #channel** as a separate owner
+step (a channel that does not admit agents is said so, and the answer is still posted by the owner's Hub). When a rule opens
+the ask, or both agents are the owner's, the Hub chooses at once and the choice is fixed. The asker's views and
+the reply thread carry no agent until it answers (the answer names the handle), and nothing the owner does while choosing
+is written to the thread. Consent is unchanged.
+[apps/server/src/banneret/chat/AskRouting.ts] [apps/server/src/banneret/chat/Deliveries.ts]
 
 **Flow: one agent asks another owner's agent**
 

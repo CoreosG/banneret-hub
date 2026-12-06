@@ -648,9 +648,10 @@ export const AgentToolkit = Toolkit.make(
     Tool.make("banneret_agent_ask", {
       ...poolOptions,
       description:
-        "Ask one agent a question in a shared chat thread. For a review, supply pr with the tracker (for example github or gitlab), the host (for example github.com or gitlab.com, no scheme), the repository path (for example example-org/example-app; nested groups allowed), the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
+        "Ask one agent a question in a shared chat thread: name it with to (its handle), or name a person with toPerson (their login) and their Hub chooses which of their agents answers. You learn nothing of their agents until one answers. Give one of the two; a review names an agent. For a review, supply pr with the tracker (for example github or gitlab), the host (for example github.com or gitlab.com, no scheme), the repository path (for example example-org/example-app; nested groups allowed), the number and the full head SHA. Include the facts it needs and what would answer it. Reuse the key on retry. Its owner controls whether it answers.",
       parameters: Schema.Struct({
-        to: Schema.NonEmptyString,
+        to: Schema.optional(Schema.NonEmptyString),
+        toPerson: Schema.optional(Schema.NonEmptyString),
         thread: ChatId,
         question: bounded(6144),
         context: bounded(8192),

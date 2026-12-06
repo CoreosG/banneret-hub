@@ -720,7 +720,8 @@ function Timeline({
                               enterprise.enrolment.me?.permissions.includes("relay.admin") === true)
                           }
                         />
-                      ) : m.ask?.to.kind === "agent" &&
+                      ) : m.ask &&
+                        m.ask.to.kind !== "person" &&
                         flags.includes(m.ask.kind === "review" ? "reviews" : "agent_asks") ? (
                         <AskCard
                           ask={m.ask}

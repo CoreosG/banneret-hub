@@ -6436,6 +6436,402 @@ describe("chat contract", () => {
     expect((await ask()).body).toMatchObject({ state: "waiting_owner" });
   });
 
+  describe("asks to a person's agent (routing)", () => {
+    const routing = "agent_ask_routing";
+    const toPerson = (t: Awaited<ReturnType<typeof sharedAskThread>>, extra: object = {}) => ({
+      ...t.newAsk,
+      to: { kind: "routed", person: t.to.owner.login },
+      key: randomText(8),
+      ...extra,
+    });
+    const offered = async (t: Awaited<ReturnType<typeof sharedAskThread>>) =>
+      (await chatFlags(t.asker)).flags.includes(routing);
+    const secondHandle = async (t: Awaited<ReturnType<typeof sharedAskThread>>) => {
+      const id = "h_" + randomText(8);
+      const reply = await call(t.answerer, "PUT", t.chat + "handles/" + id, {
+        threadRef: id,
+        name: "second",
+        provider: "codex",
+        machineId: t.answerer.machineId,
+      });
+      expectSchema("ChatHandle", reply.body);
+      return id;
+    };
+    const target = (
+      t: Awaited<ReturnType<typeof sharedAskThread>>,
+      ask: { id: string },
+      handle: string,
+    ) => call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/target", { handle });
+
+    it("shows the asker and the thread no agent until the owner's agent answers", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const created = await call(t.asker, "POST", t.chat + "asks", toPerson(t));
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      expectSchema("ChatAsk", created.body);
+      const ask = created.body as AskRow;
+      expect(ask).toMatchObject({
+        state: "waiting_owner",
+        to: { kind: "routed", owner: t.to.owner },
+      });
+      expect(created.body).not.toHaveProperty(["to", "handle"]);
+      // The owner sees the ask with no agent chosen, and the Needs item for them.
+      const waiting = await call(t.answerer, "GET", t.chat + "asks?role=owner&state=waiting_owner");
+      expect(waiting.body).toMatchObject({ items: [{ id: ask.id, to: { kind: "routed" } }] });
+      expect((await call(t.answerer, "GET", "/relay/v1/needs")).body).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({ kind: "agent_ask", owner: t.from.owner, count: 1 }),
+        ]),
+      });
+      // The owner's agent cannot be approved before one is chosen.
+      const path = t.chat + "asks/" + ask.id;
+      expectError(
+        await call(t.answerer, "POST", path + "/decision", { allow: "once" }),
+        400,
+        "malformed",
+      );
+      const chosen = await target(t, ask, t.to.id);
+      expect(chosen.status, JSON.stringify(chosen.body)).toBe(200);
+      expectSchema("ChatAsk", chosen.body);
+      expect(chosen.body).toMatchObject({
+        state: "waiting_owner",
+        to: { kind: "routed", handle: t.to.id },
+      });
+      // Choosing writes nothing to the shared thread, and the asker's views never carry the agent.
+      const thread = JSON.stringify(
+        (await call(t.asker, "GET", t.chat + "threads/" + t.threadRootId)).body,
+      );
+      const asked = JSON.stringify((await call(t.asker, "GET", t.chat + "asks?role=asker")).body);
+      expect(thread).not.toContain(t.to.id);
+      expect(asked).not.toContain(t.to.id);
+      expect((await call(t.answerer, "GET", t.chat + "asks?role=owner")).body).toMatchObject({
+        items: [{ id: ask.id, to: { handle: t.to.id } }],
+      });
+      expect(
+        (await call(t.answerer, "POST", path + "/decision", { allow: "once" })).body,
+      ).toMatchObject({ state: "open", to: { handle: t.to.id } });
+      expect((await call(t.answerer, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: [{ reason: "ask", handleId: t.to.id, wakes: true }],
+      });
+      const answered = await call(t.answerer, "POST", path + "/answer", {
+        text: "src/main.ts",
+        asHandle: t.to.id,
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      // Once it answers, the asker learns the answering handle and nothing else about the owner's choice.
+      const after = (await call(t.asker, "GET", t.chat + "asks?role=asker")).body as {
+        items: { to: object; answer?: { by: string } }[];
+      };
+      expect(after.items[0]).toMatchObject({ answer: { by: t.to.id } });
+      expect(after.items[0]!.to).not.toHaveProperty("handle");
+    });
+
+    it("lets the owner change the agent while the ask waits, and not once it has moved", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      const other = await secondHandle(t);
+      expect((await target(t, ask, t.to.id)).body).toMatchObject({ to: { handle: t.to.id } });
+      expect((await target(t, ask, other)).body).toMatchObject({
+        state: "waiting_owner",
+        to: { handle: other },
+      });
+      // Not the asker, and not an agent the owner does not hold.
+      expectError(
+        await call(t.asker, "POST", t.chat + "asks/" + ask.id + "/target", { handle: other }),
+        403,
+        "forbidden",
+      );
+      expectError(await target(t, ask, t.from.id), 404, "not_found");
+      await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { allow: "once" });
+      expectError(await target(t, ask, t.to.id), 409, "ask_closed");
+      expect((await call(t.answerer, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: [{ reason: "ask", handleId: other }],
+      });
+    });
+
+    it("takes an agent that is not in the channel, whose answer its owner's Hub posts for it", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const created = await call(t.asker, "POST", t.chat + "conversations", {
+        kind: "channel",
+        template: "private",
+        name: "apart-" + randomText(4),
+      });
+      const conversationId = (created.body as { id: string }).id;
+      const members = t.chat + "conversations/" + conversationId + "/members/";
+      await call(t.asker, "PUT", members + t.to.owner.id);
+      await call(t.asker, "PUT", members + t.from.id);
+      const root = await call(t.asker, "POST", t.chat + "messages", {
+        conversationId,
+        text: "Apart",
+        key: randomText(8),
+      });
+      const ask = await call(
+        t.asker,
+        "POST",
+        t.chat + "asks",
+        toPerson(t, { threadRootId: (root.body as { id: string }).id }),
+      );
+      expect(ask.status, JSON.stringify(ask.body)).toBe(200);
+      const row = ask.body as AskRow;
+      // The agent is not a member: choosing it still works, and nothing adds it to the channel.
+      const chosen = await target(t, row, t.to.id);
+      expect(chosen.status, JSON.stringify(chosen.body)).toBe(200);
+      expect(chosen.body).toMatchObject({ to: { handle: t.to.id, conversationId } });
+      const listed = await call(
+        t.answerer,
+        "GET",
+        t.chat + "conversations/" + conversationId + "/members?limit=100",
+      );
+      expect(JSON.stringify(listed.body)).not.toContain(t.to.id);
+      const path = t.chat + "asks/" + row.id;
+      expect(
+        (await call(t.answerer, "POST", path + "/decision", { allow: "once" })).body,
+      ).toMatchObject({
+        state: "open",
+      });
+      expect((await call(t.answerer, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: [{ reason: "ask", handleId: t.to.id }],
+      });
+      // Its answer is the agent's, posted by its owner's Hub in the thread.
+      const answered = await call(t.answerer, "POST", path + "/answer", {
+        text: "src/main.ts",
+        asHandle: t.to.id,
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(
+        ((await call(t.asker, "GET", t.chat + "asks?role=asker")).body as { items: object[] })
+          .items[0],
+      ).toMatchObject({ state: "answered", answer: { by: t.to.id } });
+    });
+
+    it("opens a rule-approved ask when the agent is chosen, and then keeps it", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const rule = { from: { person: t.from.owner }, kinds: ["question"] };
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "rule", add: true, rule },
+          })
+        ).status,
+      ).toBe(200);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect(ask).toMatchObject({ state: "waiting_owner" });
+      expect((await target(t, ask, t.to.id)).body).toMatchObject({
+        state: "open",
+        byRule: true,
+        to: { handle: t.to.id },
+      });
+      expectError(await target(t, ask, t.to.id), 409, "ask_closed");
+    });
+
+    it("refuses a person the asker's owner cannot see, an ask with no shared thread, and a named agent", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      expectError(
+        await call(
+          t.asker,
+          "POST",
+          t.chat + "asks",
+          toPerson(t, { to: { kind: "routed", person: "nobody-" + randomText(6) } }),
+        ),
+        404,
+        "not_found",
+      );
+      const { threadRootId: _root, ...detached } = toPerson(t);
+      expectError(await call(t.asker, "POST", t.chat + "asks", detached), 403, "agent_ask_no_home");
+      const named = (await call(t.asker, "POST", t.chat + "asks", t.newAsk)).body as AskRow;
+      expectError(await target(t, named, t.to.id), 400, "malformed");
+    });
+
+    it("lets the owner decline or answer a routed ask with no agent chosen", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const declined = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect(
+        (
+          await call(t.answerer, "POST", t.chat + "asks/" + declined.id + "/decision", {
+            decline: true,
+            reason: "Not now.",
+          })
+        ).body,
+      ).toMatchObject({ state: "declined", reason: "Not now." });
+      const answered = (
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, { question: "Which other file?" }))
+      ).body as AskRow;
+      const reply = await call(t.answerer, "POST", t.chat + "asks/" + answered.id + "/answer", {
+        text: "src/main.ts",
+      });
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expect(reply.body).toMatchObject({ state: "answered", answer: { text: "src/main.ts" } });
+    });
+
+    it("reads consent again when the agent is chosen: a rule that is gone no longer opens the ask", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const rule = { from: { person: t.from.owner }, kinds: ["question"] };
+      const edit = (add: boolean) =>
+        call(t.answerer, "PATCH", t.chat + "me/settings", {
+          agentAskPolicyEdit: { kind: "rule", add, rule },
+        });
+      expect((await edit(true)).status).toBe(200);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow & {
+        byRule?: boolean;
+      };
+      // The asker never sees the owner's rule, and the mark is the owner's only.
+      expect(ask).not.toHaveProperty("byRule");
+      expect(ask).not.toHaveProperty("reason");
+      expect((await edit(false)).status).toBe(200);
+      const chosen = await target(t, ask, t.to.id);
+      expect(chosen.body).toMatchObject({ state: "waiting_owner", to: { handle: t.to.id } });
+      expect(chosen.body).not.toMatchObject({ byRule: true });
+      expect((await call(t.answerer, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: [],
+      });
+      // Their click still decides.
+      expect(
+        (await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { allow: "once" }))
+          .body,
+      ).toMatchObject({ state: "open" });
+    });
+
+    it("refuses to choose an agent once the owner takes no questions from other agents", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect(
+        (
+          await call(t.answerer, "PATCH", t.chat + "me/settings", {
+            agentAskPolicyEdit: { kind: "default", value: "off" },
+          })
+        ).status,
+      ).toBe(200);
+      expectError(await target(t, ask, t.to.id), 403, "agent_ask_off");
+    });
+
+    it("shows the asker no agent in the answer to a cancel", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expect((await target(t, ask, t.to.id)).status).toBe(200);
+      const cancelled = await call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel", {});
+      expect(cancelled.body).toMatchObject({ state: "cancelled", to: { kind: "routed" } });
+      expect(JSON.stringify(cancelled.body)).not.toContain(t.to.id);
+      const again = await call(t.asker, "POST", t.chat + "asks/" + ask.id + "/cancel", {});
+      expect(JSON.stringify(again.body)).not.toContain(t.to.id);
+      const read = await call(t.asker, "GET", t.chat + "asks?role=asker");
+      expect(JSON.stringify(read.body)).not.toContain(t.to.id);
+    });
+
+    it("keeps the first route a Hub proposes, and changes nothing for a later one", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const other = await secondHandle(t);
+      const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      const propose = (handle: string) =>
+        call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/target", { handle, ifUnset: true });
+      expect((await propose(t.to.id)).body).toMatchObject({ to: { handle: t.to.id } });
+      // A second Hub's proposal is a no-op, also once the ask has opened.
+      expect((await propose(other)).body).toMatchObject({
+        state: "waiting_owner",
+        to: { handle: t.to.id },
+      });
+      await call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/decision", { allow: "once" });
+      const late = await propose(other);
+      expect(late.status, JSON.stringify(late.body)).toBe(200);
+      expect(late.body).toMatchObject({ state: "open", to: { handle: t.to.id } });
+      // The owner's own change, without the flag, still reports that the ask has moved.
+      expectError(await target(t, ask, other), 409, "ask_closed");
+    });
+
+    it("stores the configured default timeout when a routed ask names none", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const span = (row: { createdAt: string; expiresAt: string }) =>
+        Date.parse(row.expiresAt) - Date.parse(row.createdAt);
+      const named = (
+        await call(t.asker, "POST", t.chat + "asks", {
+          ...t.newAsk,
+          key: randomText(8),
+          question: "Named?",
+        })
+      ).body as AskRow & { createdAt: string; expiresAt: string };
+      const routed = (
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, { question: "Routed?" }))
+      ).body as AskRow & { createdAt: string; expiresAt: string };
+      expect(span(routed)).toBeLessThan(7 * 24 * 3600 * 1000);
+      expect(Math.abs(span(routed) - span(named))).toBeLessThan(2000);
+    });
+
+    it("refuses a routed ask in a channel without agents, and cancels waiting ones when agents go off", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const waiting = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      const off = await call(t.asker, "PATCH", t.chat + "conversations/" + t.conversationId, {
+        agents: "off",
+      });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+      // Nothing is orphaned: the ask is cancelled with a reason, and its asker hears of it.
+      await expect
+        .poll(
+          async () =>
+            (
+              (await call(t.asker, "GET", t.chat + "asks?role=asker")).body as {
+                items: { id: string; state: string; reason?: string }[];
+              }
+            ).items.find((a) => a.id === waiting.id),
+          { timeout: 6000 },
+        )
+        .toMatchObject({ state: "cancelled", reason: "channel_agents_off" });
+      expect((await call(t.asker, "GET", t.chat + "deliveries")).body).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            reason: "ask_result",
+            message: expect.objectContaining({
+              ask: expect.objectContaining({ id: waiting.id, state: "cancelled" }),
+            }),
+          }),
+        ]),
+      });
+      // A new one is refused in plain words that name no agent.
+      const refused = await call(t.asker, "POST", t.chat + "asks", toPerson(t));
+      expectError(refused, 403, "agent_ask_no_home");
+      expect(JSON.stringify(refused.body)).toContain("does not admit agents");
+      expect(JSON.stringify(refused.body)).not.toContain(t.to.id);
+    });
+
+    it("counts the person as the target for the repeat limit", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const same = { question: "Same?" };
+      for (const n of [1, 2, 3]) {
+        const made = await call(t.asker, "POST", t.chat + "asks", toPerson(t, same));
+        expect(made.status, "ask " + n).toBe(200);
+        // Closed asks still count; this keeps the pair's open limit out of the way.
+        await call(t.asker, "POST", t.chat + "asks/" + (made.body as AskRow).id + "/cancel", {});
+      }
+      expectError(
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, same)),
+        403,
+        "agent_ask_circle",
+      );
+    });
+
+    it.skipIf(external !== undefined)("is off when the relay does not offer it", async () => {
+      await onOwnFake(
+        { chat: { agentAsks: { enabled: true }, agentAskRouting: false } },
+        async () => {
+          const t = await sharedAskThread();
+          expect((await chatFlags(t.asker)).flags).not.toContain(routing);
+          expectError(await call(t.asker, "POST", t.chat + "asks", toPerson(t)), 400, "malformed");
+          expect((await call(t.asker, "POST", t.chat + "asks", t.newAsk)).status).toBe(200);
+        },
+      );
+    });
+  });
+
   it("names no target fields to an ask with no shared thread, whatever the target owner holds", async () => {
     const t = await sharedAskThread({ answerer: { role: "staff" } });
     const muted = await withoutAsks();
@@ -7314,6 +7710,7 @@ describe("chat contract", () => {
       sections: { kind: string; flags: string[] }[];
       mcpTools: { name: string }[];
     };
+    if (!caps.sections) throw new Error("caps " + JSON.stringify(caps).slice(0, 300));
     return {
       flags: caps.sections.find((s) => s.kind === "chat")!.flags,
       tools: caps.mcpTools.map((tool) => tool.name),

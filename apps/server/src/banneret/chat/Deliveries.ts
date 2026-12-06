@@ -4,6 +4,10 @@ import {
   ChatDelivery,
   ChatHandles,
   ChatActiveProgress,
+  ChatConversations,
+  ChatMembers,
+  askHandle,
+  type AskRouteView,
   CommandId,
   MessageId,
   hasProviderIntegration,
@@ -35,6 +39,22 @@ import { ReviewHosts } from "./ReviewHosts.ts";
 import { reviewCheckout, reviewSource } from "./ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
 import { reviewThreadId, answerMessageId } from "./AnswerTurn.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../../config.ts";
+import * as Workspaces from "../Workspaces.ts";
+import { readDesignations } from "../OrchestratorState.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
+import { threadsHolding } from "../lease/ThreadLeaseOwnership.ts";
+import {
+  askNaming,
+  askRouteChangeable,
+  handleLabel,
+  routeAsk,
+  samePullRequest,
+  type AskNaming,
+  type RouteFacts,
+} from "./AskRouting.ts";
 import { handleId, invalid } from "./AgentChat.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readAsks, readDeliveries } from "./lenient.ts";
@@ -44,6 +64,15 @@ const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
 const decodeDeliveries = (body: unknown) => readDeliveries(body).pipe(Effect.map((r) => r.page));
 const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
 const decodeProgress = Schema.decodeUnknownEffect(ChatActiveProgress);
+const decodeConversations = Schema.decodeUnknownEffect(ChatConversations);
+const decodeMembers = Schema.decodeUnknownEffect(ChatMembers);
+
+/** A board task's tracker key, as the lease ledger holds it. The relay feed reads it from the board. */
+export type TaskKey = (
+  taskId: string,
+) => Effect.Effect<
+  { readonly host: string; readonly scope: string; readonly key: string } | undefined
+>;
 
 function deliveryText(d: ChatDelivery) {
   const m = d.message,
@@ -178,12 +207,12 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
 ) {
   // A held turn is not started and its delivery is not consumed, so it comes again later.
   if ((yield* heldByGuard(t)) !== undefined) return false;
+  const handle = askHandle(ask);
   if (
-    ask.to.kind !== "agent" ||
+    handle === undefined ||
     !(yield* featureEnabled(ask.kind === "review" ? "reviewRequests" : "asks", relay.origin))
   )
     return false;
-  const handle = ask.to.handle;
   const driver = providers.find((p) => p.instanceId === t.providerInstanceId)?.driver;
   if (!hasProviderIntegration(driver))
     return yield* noAnswer(relay, ask, handle, "provider_supervision_unavailable");
@@ -258,13 +287,7 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
   let started = 0;
   for (const d of items) {
     const ask = d.message.ask;
-    if (
-      d.reason !== "ask" ||
-      ask?.state !== "open" ||
-      ask.to.kind !== "agent" ||
-      ask.to.handle !== handleId(t.id)
-    )
-      continue;
+    if (d.reason !== "ask" || ask?.state !== "open" || askHandle(ask) !== handleId(t.id)) continue;
     if (!(yield* mayStartReview(ask))) continue;
     const turn = yield* (
       paused || (yield* heldByGuard(t)) !== undefined
@@ -377,6 +400,293 @@ export const makeDeliveries = Effect.gen(function* () {
     );
     if (!started) return yield* invalid("Could not start the review.");
     return reviewThreadId(relay.origin, ask.id);
+  });
+  // The files the routing records live in: the workspaces, designations and lease ledger.
+  const routingContext = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
+  >();
+  /** The owner's asks in one state, in full: the owner's own views carry the chosen agent. */
+  const ownerAsks = (relay: RelayEnrolment, state: "waiting_owner" | "open") =>
+    pages((q) =>
+      relay.signedChat("GET", "asks" + q + "&role=owner&state=" + state).pipe(
+        Effect.flatMap((r) => readAsks(r.body)),
+        Effect.map((r) => r.page),
+      ),
+    );
+  const routedAsk = Effect.fn("Chat.routedAsk")(function* (relay: RelayEnrolment, id: string) {
+    const found: ReadonlyArray<ChatAsk> = [
+      ...(yield* ownerAsks(relay, "waiting_owner")),
+      ...(yield* ownerAsks(relay, "open")),
+    ];
+    const ask = found.find((row) => row.id === id);
+    if (!ask || ask.to.kind !== "routed") return yield* invalid("This question is unavailable.");
+    return ask;
+  });
+  /** What the three rules read for one workspace's company, from the Hub's own records. */
+  const routingFacts = Effect.fn("Chat.routingFacts")(function* (
+    relay: RelayEnrolment,
+    taskKey: TaskKey,
+  ) {
+    const { me } = yield* relay.status;
+    if (!me) return yield* invalid("Join the company to route questions.");
+    const handles = (yield* pages((q) =>
+      relay.signedChat("GET", "handles" + q).pipe(Effect.flatMap((r) => decodeHandles(r.body))),
+    )).filter((h) => h.owner.id === me.id);
+    const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(routingContext));
+    const designations = yield* readDesignations.pipe(Effect.provideContext(routingContext));
+    // The company's workspace holds its orchestrators; the first of its workspaces that has any is used.
+    const state = workspaces
+      .filter((w) => !w.deleted && w.kind === "enterprise" && w.relay?.origin === relay.origin)
+      .map((w) => designations[w.id])
+      .find((designation) => designation !== undefined);
+    const personalMain = designations[PERSONAL_KEY]?.main;
+    const handleOf = (id: ThreadId) => handles.find((h) => h.id === handleId(id));
+    // A chat that never used chat has no handle yet. It still exists, and choosing it registers it.
+    const available = Effect.fn("Chat.routeAvailable")(function* (id: ThreadId) {
+      const handle = handleOf(id);
+      if (handle && (!handle.reachable || handle.paused)) return false;
+      return !!(yield* target(relay, id));
+    });
+    const worked = Effect.fn("Chat.routeWorked")(function* (named: AskNaming) {
+      const ids: ThreadId[] = [];
+      const key = named.taskRef ? yield* taskKey(named.taskRef) : undefined;
+      // The lease ledger forgets a task once it is released, the thread's issue link does not.
+      if (key) ids.push(...(yield* threadsHolding({ relayOrigin: relay.origin, ...key })));
+      if (key || named.pullRequests.length) {
+        const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+        for (const t of snapshot.threads)
+          if (
+            (key &&
+              (t.issues ?? []).some(
+                (link) =>
+                  link.host.trim().toLowerCase() === key.host.trim().toLowerCase() &&
+                  link.scope.trim().toLowerCase() === key.scope.trim().toLowerCase() &&
+                  link.key.trim() === key.key.trim(),
+              )) ||
+            (t.pullRequests ?? []).some((link) =>
+              named.pullRequests.some((p) =>
+                samePullRequest(p, { host: link.host, repo: link.repository, number: link.number }),
+              ),
+            )
+          )
+            ids.push(t.id);
+      }
+      return [...new Set(ids)];
+    });
+    const projectOrchestrator = Effect.fn("Chat.routeProject")(function* (id: ThreadId) {
+      const shell = yield* threads.getThreadShell(id);
+      const holder = shell && state?.projects[shell.projectId];
+      if (!holder || holder === personalMain) return undefined;
+      const holderShell = yield* threads.getThreadShell(holder);
+      return holderShell &&
+        !holderShell.archivedAt &&
+        !holderShell.deletedAt &&
+        holderShell.projectId === shell.projectId
+        ? holder
+        : undefined;
+    });
+    // A record that cannot be read counts as no record: the next rule applies.
+    const facts: RouteFacts = {
+      worked: (named) =>
+        worked(named).pipe(
+          Effect.provideContext(routingContext),
+          Effect.orElseSucceed(() => [] as ThreadId[]),
+        ),
+      available: (id) => available(id).pipe(Effect.orElseSucceed(() => false)),
+      projectOrchestrator: (id) =>
+        projectOrchestrator(id).pipe(Effect.orElseSucceed(() => undefined)),
+      main: Effect.succeed(state?.main ?? undefined),
+    };
+    return { facts, handles, state, me };
+  });
+  const routeView = Effect.fn("Chat.askRoute")(function* (
+    relay: RelayEnrolment,
+    id: string,
+    pick: string | undefined,
+    taskKey: TaskKey,
+  ) {
+    const ask = yield* routedAsk(relay, id);
+    if (ask.to.kind !== "routed") return yield* invalid("This question is unavailable.");
+    const { facts, handles, state, me } = yield* routingFacts(relay, taskKey);
+    const route = yield* routeAsk(askNaming(ask), facts);
+    const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+    // The home channel: whether it admits agents, and which of the owner's agents are in it.
+    const home = ask.to.conversationId;
+    const channel = home
+      ? yield* pages((q) =>
+          relay
+            .signedChat("GET", "conversations" + q)
+            .pipe(Effect.flatMap((r) => decodeConversations(r.body))),
+        ).pipe(
+          Effect.map((all) => all.find((c) => c.id === home)),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const inChannel = home
+      ? yield* pages((q) =>
+          relay
+            .signedChat("GET", "conversations/" + encodeURIComponent(home) + "/members" + q)
+            .pipe(Effect.flatMap((r) => decodeMembers(r.body))),
+        ).pipe(
+          Effect.map((all) => new Set(all.flatMap((m) => (m.kind === "agent" ? [m.id] : [])))),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const needsAdding = (handle: string) => inChannel !== undefined && !inChannel.has(handle);
+    const roleOf = (thread: ThreadId) =>
+      state?.main === thread
+        ? ("main" as const)
+        : Object.values(state?.projects ?? {}).includes(thread)
+          ? ("project" as const)
+          : ("chat" as const);
+    const labelOf = (thread: ThreadId, title: string) => {
+      const h = handles.find((row) => row.id === handleId(thread));
+      return h ? handleLabel(h) : me.login + "/" + title;
+    };
+    const shellTitle = (thread: ThreadId) =>
+      snapshot.threads.find((t) => t.id === thread)?.title ?? "agent";
+    // The owner's pick, kept by the card until they approve, then what the relay holds, then the rules.
+    const handle = pick ?? ask.to.handle;
+    const picked = handle ? snapshot.threads.find((t) => handleId(t.id) === handle) : undefined;
+    const current = picked
+      ? {
+          handle: handleId(picked.id),
+          label: labelOf(picked.id, picked.title),
+          why:
+            route && route.thread === picked.id && pick === undefined && ask.to.handle !== undefined
+              ? route.rule
+              : ("chosen" as const),
+          needsAdding: needsAdding(handleId(picked.id)),
+        }
+      : route
+        ? {
+            handle: handleId(route.thread),
+            label: labelOf(route.thread, shellTitle(route.thread)),
+            why: route.rule,
+            needsAdding: needsAdding(handleId(route.thread)),
+          }
+        : null;
+    const candidates: AskRouteView["candidates"][number][] = [];
+    for (const t of snapshot.threads) {
+      if (!(yield* target(relay, t.id))) continue;
+      const h = handles.find((row) => row.id === handleId(t.id));
+      candidates.push({
+        handle: handleId(t.id),
+        label: labelOf(t.id, t.title),
+        title: t.title,
+        role: roleOf(t.id),
+        needsAdding: needsAdding(handleId(t.id)),
+        ...(h?.paused
+          ? { unavailable: "paused" as const }
+          : h && !h.reachable
+            ? { unavailable: "unreachable" as const }
+            : {}),
+      });
+    }
+    const view: AskRouteView = {
+      ...(channel?.kind === "channel" && {
+        channel: { name: channel.name, admitsAgents: channel.agents !== "off" },
+      }),
+      current,
+      changeable: askRouteChangeable(ask, current !== null),
+      candidates: candidates.slice(0, 100),
+    };
+    return view;
+  });
+  /** The owner's own chat, registered as an agent with the relay: what Add my agents does for it. */
+  const registerHandle = Effect.fn("Chat.registerHandle")(function* (
+    relay: RelayEnrolment,
+    handle: string,
+  ) {
+    const own = yield* pages((q) =>
+      relay.signedChat("GET", "handles" + q).pipe(Effect.flatMap((r) => decodeHandles(r.body))),
+    );
+    const { me, machineId } = yield* relay.status;
+    if (!me || !machineId || own.some((h) => h.id === handle && h.owner.id === me.id)) return;
+    const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+    const thread = snapshot.threads.find((t) => handleId(t.id) === handle);
+    if (!thread || !(yield* target(relay, thread.id)))
+      return yield* invalid("Choose one of your agents.");
+    const provider =
+      (yield* providers.getProviders).find((p) => p.instanceId === thread.providerInstanceId)
+        ?.driver ?? "agent";
+    yield* relay.signedChat("PUT", "handles/" + handle, {
+      threadRef: thread.id,
+      provider: provider === "claudeAgent" ? "claude" : provider,
+      machineId,
+    });
+  });
+  /**
+   * Sets the agent that answers a routed ask. The relay checks then that the agent can post in the home
+   * thread. This never adds the agent to the channel: when it cannot post, the answer is `set: false` and the
+   * owner takes the separate step of adding it. Returns whether the relay holds the choice.
+   */
+  const chooseAgent = Effect.fn("Chat.askChoose")(function* (
+    relay: RelayEnrolment,
+    id: string,
+    handle: string,
+    ifUnset = false,
+  ) {
+    yield* registerHandle(relay, handle);
+    const set = yield* relay
+      .signedChat("POST", "asks/" + encodeURIComponent(id) + "/target", {
+        handle,
+        ...(ifUnset && { ifUnset: true }),
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (e) => e.code === "agent_ask_no_home",
+          () => Effect.succeed(false),
+        ),
+        Effect.catch((e) =>
+          e.code === "agent_ask_paused" ? invalid("Automatic work is paused.") : invalid(e.message),
+        ),
+      );
+    return { set };
+  });
+  /** The owner's own step: add one of their agents to the ask's home channel, as Add my agents does. */
+  const addAgent = Effect.fn("Chat.askAddAgent")(function* (
+    relay: RelayEnrolment,
+    id: string,
+    handle: string,
+  ) {
+    const ask = yield* routedAsk(relay, id);
+    const home = ask.to.kind === "routed" ? ask.to.conversationId : undefined;
+    if (!home) return yield* invalid("This question's channel is unavailable.");
+    yield* registerHandle(relay, handle);
+    yield* relay
+      .signedChat(
+        "PUT",
+        "conversations/" + encodeURIComponent(home) + "/members/" + encodeURIComponent(handle),
+      )
+      .pipe(Effect.catch((e) => invalid(e.message)));
+    return { added: true };
+  });
+  /** What is waiting and needs no click: a rule opened it, or both agents are the owner's own. */
+  const routeWithoutClick = Effect.fn("Chat.routeWithoutClick")(function* (
+    relay: RelayEnrolment,
+    taskKey: TaskKey,
+  ) {
+    if (!(yield* featureEnabled("asks", relay.origin))) return;
+    const { me } = yield* relay.status;
+    if (!me) return;
+    const waiting = (yield* ownerAsks(relay, "waiting_owner")).filter(
+      (ask) =>
+        ask.to.kind === "routed" &&
+        ask.to.handle === undefined &&
+        (ask.byRule === true || ask.from.owner.id === me.id),
+    );
+    if (!waiting.length) return;
+    const { facts, state } = yield* routingFacts(relay, taskKey);
+    // Only the Hub that holds the workspace's main orchestrator routes on its own. The relay also keeps the first
+    // route it is given (`ifUnset`), so two Hubs cannot route one ask twice.
+    if (!state?.main || !(yield* target(relay, state.main))) return;
+    for (const ask of waiting) {
+      const route = yield* routeAsk(askNaming(ask), facts);
+      if (route)
+        yield* chooseAgent(relay, ask.id, handleId(route.thread), true).pipe(Effect.ignore);
+    }
   });
   const selfCheck = Effect.fn(function* (
     relay: RelayEnrolment,
@@ -500,8 +810,7 @@ export const makeDeliveries = Effect.gen(function* () {
         continue;
       if (d.reason === "ask") {
         const ask = d.message.ask;
-        if (!ask || ask.state !== "open" || ask.to.kind !== "agent" || ask.to.handle !== d.handleId)
-          continue;
+        if (!ask || ask.state !== "open" || askHandle(ask) !== d.handleId) continue;
         if (!(yield* mayStartReview(ask))) continue;
         yield* pause.whenRunning(
           Effect.gen(function* () {
@@ -568,7 +877,10 @@ export const makeDeliveries = Effect.gen(function* () {
       yield* call("POST", path + "/consume", body);
     }
   });
-  const reconcile = Effect.fn("Chat.reconcile")(function* (relay: RelayEnrolment) {
+  const reconcile = Effect.fn("Chat.reconcile")(function* (
+    relay: RelayEnrolment,
+    taskKey?: TaskKey,
+  ) {
     if (!(yield* featureEnabled("teamChat", relay.origin))) return;
     const rows = yield* pages((q) =>
       relay.signedChat("GET", "progress" + q).pipe(Effect.flatMap((r) => decodeProgress(r.body))),
@@ -587,6 +899,8 @@ export const makeDeliveries = Effect.gen(function* () {
     if ((yield* featureEnabled("asks", relay.origin)) && (yield* answers.rows(relay)).length) {
       yield* answers.reconcile(relay, true);
     }
+    // Asks that name a person are routed only on a relay that takes them.
+    if (taskKey) yield* routeWithoutClick(relay, taskKey);
     yield* drain(relay);
   });
   const settings = Effect.fn("Chat.threadSettings")(function* (
@@ -627,6 +941,35 @@ export const makeDeliveries = Effect.gen(function* () {
             onFailure: (e) => ({ ok: false as const, message: e.message }),
           }),
         ),
+    askRoute: (
+      relay: RelayEnrolment,
+      action: Extract<ChannelAction, { kind: "askRoute" }>,
+      taskKey: TaskKey,
+    ) =>
+      routeView(relay, action.id, action.pick, taskKey).pipe(
+        Effect.match({
+          onSuccess: (value) => ({ ok: true as const, value }),
+          onFailure: () => ({ ok: false as const, message: "This question is unavailable." }),
+        }),
+      ),
+    askChoose: (relay: RelayEnrolment, action: Extract<ChannelAction, { kind: "askChoose" }>) =>
+      lock
+        .withPermits(1)(chooseAgent(relay, action.id, action.handle))
+        .pipe(
+          Effect.match({
+            onSuccess: (value) => ({ ok: true as const, value }),
+            onFailure: (e) => ({ ok: false as const, message: e.message }),
+          }),
+        ),
+    askAddAgent: (relay: RelayEnrolment, action: Extract<ChannelAction, { kind: "askAddAgent" }>) =>
+      lock
+        .withPermits(1)(addAgent(relay, action.id, action.handle))
+        .pipe(
+          Effect.match({
+            onSuccess: (value) => ({ ok: true as const, value }),
+            onFailure: (e) => ({ ok: false as const, message: e.message }),
+          }),
+        ),
     selfCheck: (relay: RelayEnrolment, action: Extract<ChannelAction, { kind: "selfCheck" }>) =>
       lock
         .withPermits(1)(
@@ -641,13 +984,17 @@ export const makeDeliveries = Effect.gen(function* () {
             onFailure: (e) => ({ ok: false as const, message: e.message }),
           }),
         ),
-    changed: (relay: RelayEnrolment) =>
+    changed: (relay: RelayEnrolment, taskKey?: TaskKey) =>
       lock
-        .withPermits(1)(answers.reconcile(relay, true))
+        .withPermits(1)(
+          answers
+            .reconcile(relay, true)
+            .pipe(Effect.andThen(taskKey ? routeWithoutClick(relay, taskKey) : Effect.void)),
+        )
         .pipe(Effect.catchCause((c) => Effect.logWarning("Could not read changed asks", c))),
-    reconcile: (relay: RelayEnrolment) =>
+    reconcile: (relay: RelayEnrolment, taskKey?: TaskKey) =>
       lock
-        .withPermits(1)(reconcile(relay))
+        .withPermits(1)(reconcile(relay, taskKey))
         .pipe(Effect.catchCause((c) => Effect.logWarning("Chat reconciliation failed", c))),
     settings: (relay: RelayEnrolment, action: typeof ThreadChatAction.Type) =>
       lock

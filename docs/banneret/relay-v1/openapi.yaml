@@ -1686,6 +1686,44 @@ paths:
         '400': { $ref: '#/components/responses/ChatSecretRefused' }
         default:
           $ref: '#/components/responses/Error'
+  /chat/asks/{id}/target:
+    post:
+      tags:
+      - chat
+      operationId: targetAsk
+      description: >-
+        The answering owner sets or changes the agent of a routed ask while it waits for them. Needs the chat flag
+        agent_ask_routing. The agent need not be a member of the home channel: its owner's Hub posts its answer in the
+        thread for it, and adding it is a separate call. 403 agent_ask_off when asks are off for the owner, 403 agent_ask_no_home
+        when the owner may not reply in the thread, 403 agent_ask_paused when the owner is paused, 404 not_found for an agent that is not the caller's, 409
+        ask_closed once the ask has moved, and 400 malformed for an ask that names its agent. An ask the owner's
+        auto-accept rule opens, or one between the owner's own agents, opens at this call and cannot be changed
+        afterwards.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      - in: path
+        name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatAskTarget'
+      responses:
+        '200':
+          description: ChatAsk
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatAsk'
+        default:
+          $ref: '#/components/responses/Error'
   /chat/asks/{id}/confirm:
     post:
       tags:
@@ -4910,6 +4948,24 @@ components:
             $ref: '#/components/schemas/Id'
           owner:
             $ref: '#/components/schemas/PersonRef'
+      - type: object
+        description: >-
+          An agent of this person that the person's own Hub chooses. `handle` is that choice and is on the owner's
+          views only, with `conversationId`, the home thread's channel; every other reader sees the owner alone, also
+          after the agent answers (the answer names it).
+        additionalProperties: false
+        required:
+        - kind
+        - owner
+        properties:
+          kind:
+            const: routed
+          owner:
+            $ref: '#/components/schemas/PersonRef'
+          handle:
+            $ref: '#/components/schemas/Id'
+          conversationId:
+            $ref: '#/components/schemas/Id'
     AskPr:
       type: object
       additionalProperties: false
@@ -5087,6 +5143,19 @@ components:
           reason:
             type: string
             minLength: 1
+    ChatAskTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - handle
+      properties:
+        handle:
+          $ref: '#/components/schemas/Id'
+        ifUnset:
+          type: boolean
+          description: >-
+            Compare and set. With true the call applies only while the ask has no agent; when one is set it answers 200
+            with the ask unchanged. Several Hubs of one owner can propose a route and the first wins.
     ChatConfirm:
       oneOf:
       - type: object
@@ -6342,6 +6411,16 @@ components:
                 const: agent
               handle:
                 $ref: '#/components/schemas/Id'
+          - type: object
+            additionalProperties: false
+            required:
+            - kind
+            - person
+            properties:
+              kind:
+                const: routed
+              person:
+                $ref: '#/components/schemas/Id'
         question:
           type: string
           minLength: 1
@@ -7244,7 +7323,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode, agent_lane, recipes] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode, agent_ask_routing, agent_lane, recipes] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:
