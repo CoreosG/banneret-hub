@@ -85,7 +85,14 @@ it("cancels the import offer without saving or importing", async () => {
   const mode = screen.getByRole("combobox", { name: "Memory mode" });
   await expect.element(mode).toBeEnabled();
   (mode.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}{ArrowDown}{Enter}");
+  // An ArrowDown before the popup highlights the selected item leaves Layered picked.
+  await userEvent.keyboard("{Enter}");
+  const layered = page.getByRole("option", { name: "Layered" });
+  await expect.element(layered).toHaveAttribute("data-highlighted");
+  const banneretOnly = page.getByRole("option", { name: "Banneret-only" });
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(banneretOnly).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Enter}");
   const dialog = page.getByRole("dialog", { name: "Import learned memory?" });
   await expect.element(dialog.getByRole("button", { name: "Choose files…" })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();

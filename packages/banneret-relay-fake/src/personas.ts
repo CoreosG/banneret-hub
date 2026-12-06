@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - Node-only relay conformance fixture.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import type { PersonaCommand, PersonaResult } from "@t3tools/contracts";
 
 type Input<K extends PersonaCommand["op"]> = Extract<PersonaCommand, { op: K }>;
@@ -66,8 +66,8 @@ interface Persona {
   grants: Map<string, { view: Grant; proof: Proof }>;
 }
 
-const id = () => randomBytes(32).toString("hex");
-const digest = (secret: string) => createHash("sha256").update(secret).digest();
+const id = () => NodeCrypto.randomBytes(32).toString("hex");
+const digest = (secret: string) => NodeCrypto.createHash("sha256").update(secret).digest();
 const iso = (ms: number) => new Date(ms).toISOString();
 const canonical = (value: unknown): string => {
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -390,7 +390,9 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
         return { op, config: p.config };
       case "put_bundle": {
         access.scan(input.bundle);
-        const bundleHash = createHash("sha256").update(canonical(input.bundle)).digest("hex");
+        const bundleHash = NodeCrypto.createHash("sha256")
+          .update(canonical(input.bundle))
+          .digest("hex");
         p.bundles.set(bundleHash, input.bundle);
         record();
         return { op: "bundle", bundleHash };
@@ -514,7 +516,7 @@ export function createPersonas(options: FakePersonaOptions, access: Access) {
           view.agentSessionId !== input.agentProof.sessionId ||
           credential?.id !== view.agentSessionId ||
           credential.machineId !== machineId ||
-          !timingSafeEqual(credential.secretDigest, digest(input.agentProof.secret)) ||
+          !NodeCrypto.timingSafeEqual(credential.secretDigest, digest(input.agentProof.secret)) ||
           view.permission !== input.permission ||
           canonical(view.scope) !== canonical(input.scope) ||
           !access.canUseAgent(
