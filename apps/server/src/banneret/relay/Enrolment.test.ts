@@ -3070,8 +3070,15 @@ describe("signed capabilities rollout", () => {
         relay.requests.length = 0;
         yield* Effect.gen(function* () {
           expect(yield* status).toMatchObject({ state: "configured", health: "refused" });
-          const seen = yield* requestsDuring(relay, 400);
-          expect(seen.every((r) => r.method === "GET" && r.url === CAPABILITIES_PATH)).toBe(true);
+          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- proving silence needs a window; no event marks "no request was sent".
+          yield* Effect.sleep(400);
+          // Everything since the restart, start-up included.
+          for (const request of relay.requests)
+            expect({ method: request.method, url: request.url, body: request.body }).toEqual({
+              method: "GET",
+              url: CAPABILITIES_PATH,
+              body: "",
+            });
           relay.intercept = undefined;
           yield* waitFor(status, (view) => view.health === "healthy");
           expect(JSON.parse(yield* stateFileText)).not.toHaveProperty("refused");
@@ -3098,8 +3105,12 @@ describe("signed capabilities rollout", () => {
           (count) => count >= 4,
           10_000,
         );
+        // Each hold is a floor however slow the runner is; flapping kept every gap near one interval.
         const gaps = refusedAt.slice(1, 4).map((at, index) => at - refusedAt[index]!);
-        expect(gaps[2]!).toBeGreaterThan(gaps[0]! * 2);
+        const interval = FAST.healthIntervalMs!;
+        gaps.forEach((gap, index) =>
+          expect(gap).toBeGreaterThanOrEqual(interval * 2 ** index - 10),
+        );
         relay.intercept = undefined;
         yield* waitFor(status, (view) => view.health === "healthy", 10_000);
       }).pipe(onFreshHub()),
