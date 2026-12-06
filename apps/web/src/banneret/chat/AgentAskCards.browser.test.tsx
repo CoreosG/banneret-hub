@@ -846,6 +846,7 @@ it("shows the owner's route on a question a rule let through as a draft", async 
             auto: [],
             maxTokens: 1000,
             maxSeconds: 60,
+            autoDecision: "relay",
           },
         };
       case "handles":

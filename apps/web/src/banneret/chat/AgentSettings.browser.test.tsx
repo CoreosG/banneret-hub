@@ -104,7 +104,13 @@ it("offers no outside collaborator or their agent as an auto-accept rule", async
   await using screen = await render(
     <AskSettings
       enterprise={enterprise}
-      policy={{ default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 }}
+      policy={{
+        default: "approve",
+        auto: [],
+        maxTokens: 200000,
+        maxSeconds: 900,
+        autoDecision: "relay",
+      }}
       save={() => {}}
     />,
   );
@@ -120,7 +126,13 @@ const agentSettings = (): typeof ChatSettingsView.Type => ({
   agentWakeDefault: "everyone",
   agentsPaused: false,
   preferencesEditable: true,
-  agentAsks: { default: "approve", auto: [], maxTokens: 200000, maxSeconds: 900 },
+  agentAsks: {
+    default: "approve",
+    auto: [],
+    maxTokens: 200000,
+    maxSeconds: 900,
+    autoDecision: "relay",
+  },
 });
 const settingsFeed = (scoped = true) => {
   const env = EnvironmentId.make("desk");

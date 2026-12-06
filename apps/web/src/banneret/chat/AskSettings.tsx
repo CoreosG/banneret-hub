@@ -43,21 +43,16 @@ export function AskSettings({
         </select>
       </label>
       <form
-        key={[policy.maxTokens, policy.maxSeconds, policy.usageWindowBelowPercent].join(":")}
+        key={[policy.maxTokens, policy.maxSeconds].join(":")}
         className="grid gap-1"
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
-          const usage = data.get("usage");
           const maxTokens = Number(data.get("tokens"));
           const maxSeconds = Number(data.get("seconds"));
-          const usageWindowBelowPercent = usage ? Number(usage) : null;
           const limits = {
             ...(maxTokens !== policy.maxTokens && { maxTokens }),
             ...(maxSeconds !== policy.maxSeconds && { maxSeconds }),
-            ...(usageWindowBelowPercent !== (policy.usageWindowBelowPercent ?? null) && {
-              usageWindowBelowPercent,
-            }),
           };
           if (Object.keys(limits).length) save({ kind: "limits", ...limits });
         }}
@@ -69,16 +64,6 @@ export function AskSettings({
         <label>
           Maximum seconds{" "}
           <input name="seconds" type="number" min={1} required defaultValue={policy.maxSeconds} />
-        </label>
-        <label>
-          Auto-accept only below usage (%){" "}
-          <input
-            name="usage"
-            type="number"
-            min={0}
-            max={100}
-            defaultValue={policy.usageWindowBelowPercent}
-          />
         </label>
         <button>Save limits</button>
       </form>

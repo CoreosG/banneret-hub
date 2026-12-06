@@ -164,6 +164,8 @@ export const ChatAskTarget = Schema.Struct({
   handle: Schema.String,
   /** A route a Hub proposes on its own: it applies only while no agent is set, and then the first wins. */
   ifUnset: Schema.optionalKey(Schema.Boolean),
+  /** The owner's machine accepts a `ruleMatch` ask by rule while it routes it. */
+  byRule: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ChatAskTarget = typeof ChatAskTarget.Type;
 
@@ -245,6 +247,10 @@ const AgentAskRule = Schema.Union([
 ]);
 export type AgentAskRule = typeof AgentAskRule.Type;
 
+/** Who accepts an ask that matches an auto rule: the relay at once, or the owner's machine through a signed request. */
+export const AutoDecision = Schema.Literals(["relay", "owner_machine"]);
+export type AutoDecision = typeof AutoDecision.Type;
+
 export const AgentAskPolicy = Schema.Struct({
   answerMode: Schema.optionalKey(ChatAnswerMode),
   effectiveAnswerMode: Schema.optionalKey(EffectiveChatAnswerMode),
@@ -252,9 +258,11 @@ export const AgentAskPolicy = Schema.Struct({
   auto: Schema.Array(AgentAskRule),
   maxTokens: PositiveInt,
   maxSeconds: PositiveInt,
-  usageWindowBelowPercent: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-  ),
+  /**
+   * `relay` until the owner's machine takes the decision (a usage guard, a recipe's list or a daily cap). The relay
+   * always sends it; the Hub reads a missing one as `relay`, so a relay that predates the field still decodes.
+   */
+  autoDecision: Schema.optionalKey(AutoDecision),
 });
 export type AgentAskPolicy = typeof AgentAskPolicy.Type;
 
@@ -272,18 +280,16 @@ const AgentAskPolicyEdit = Schema.Union([
     answerMode: Schema.optionalKey(ChatAnswerMode),
     maxTokens: Schema.optionalKey(PositiveInt),
     maxSeconds: Schema.optionalKey(PositiveInt),
-    usageWindowBelowPercent: Schema.optionalKey(
-      Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
-    ),
   }).check(
     Schema.makeFilter(
-      ({ answerMode, maxTokens, maxSeconds, usageWindowBelowPercent }) =>
-        answerMode !== undefined ||
-        maxTokens !== undefined ||
-        maxSeconds !== undefined ||
-        usageWindowBelowPercent !== undefined,
+      ({ answerMode, maxTokens, maxSeconds }) =>
+        answerMode !== undefined || maxTokens !== undefined || maxSeconds !== undefined,
     ),
   ),
+  Schema.Struct({
+    kind: Schema.Literal("autoDecision"),
+    value: AutoDecision,
+  }),
   Schema.Struct({
     kind: Schema.Literal("rule"),
     add: Schema.Boolean,
@@ -323,6 +329,11 @@ export const ChatAsk = Schema.Struct({
   mode: Schema.optionalKey(Schema.Literals(["answer", "draft"])),
   decidedBy: Schema.optionalKey(ChatPerson),
   byRule: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `autoDecision: "owner_machine"`, an auto rule matched when the ask was made, and the ask waits for the
+   * owner's machine to accept it by rule. On the answering owner's views only.
+   */
+  ruleMatch: Schema.optionalKey(Schema.Literal(true)),
   reason: Schema.optionalKey(Schema.String),
   answer: Schema.optionalKey(
     Schema.Struct({
@@ -355,6 +366,8 @@ export const ChatDecision = Schema.Union([
     decline: Schema.Literal(true),
     reason: Schema.String,
   }),
+  /** The owner's machine accepts a `ruleMatch` ask by rule. The relay checks the rule and the owner's state again. */
+  Schema.Struct({ byRule: Schema.Literal(true) }),
 ]);
 export type ChatDecision = typeof ChatDecision.Type;
 

@@ -328,13 +328,13 @@ for applying the wake setting to existing agents uses its own operation.
 
 Shape `AgentAskPolicy` [packages/contracts/src/banneretChat.ts:137-166; relay-v1/examples/agent-policy.json]:
 
-| Field                     | Values                                                                       | Meaning                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `default`                 | `off`, `approve`                                                             | refuse asks from other owners' agents, or wait for the person's click   |
-| `auto[]`                  | `{from: {person}, kinds}`, `{from: {agent}, kinds}`, `{from: {role}, kinds}` | auto-accept rules                                                       |
-| `kinds`                   | `question`, `review`, `handoff`                                              | person rules may list all three; agent and role rules only `question`   |
-| `maxTokens`, `maxSeconds` | positive integers                                                            | caps for each answer turn                                               |
-| `usageWindowBelowPercent` | 0–100, optional                                                              | accept automatically only while the person's usage window is below this |
+| Field                     | Values                                                                       | Meaning                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `default`                 | `off`, `approve`                                                             | refuse asks from other owners' agents, or wait for the person's click     |
+| `auto[]`                  | `{from: {person}, kinds}`, `{from: {agent}, kinds}`, `{from: {role}, kinds}` | auto-accept rules                                                         |
+| `kinds`                   | `question`, `review`, `handoff`                                              | person rules may list all three; agent and role rules only `question`     |
+| `maxTokens`, `maxSeconds` | positive integers                                                            | caps for each answer turn                                                 |
+| `autoDecision`            | `relay`, `owner_machine`                                                     | who accepts an ask that matches a rule: the relay, or the owner's machine |
 
 Rules [relay-v1/README.md:1552-1554; relay internal/hub/enrolment/chat_asks.go:41-62 (kinds); chat/asks.go:990,
 1006 (outside collaborators)]:

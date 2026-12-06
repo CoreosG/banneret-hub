@@ -35,5 +35,6 @@
     }
   ],
   "maxTokens": 200000,
-  "maxSeconds": 900
+  "maxSeconds": 900,
+  "autoDecision": "relay"
 }

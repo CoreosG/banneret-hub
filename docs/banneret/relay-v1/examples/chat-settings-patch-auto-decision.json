@@ -1,0 +1,6 @@
+{
+  "agentAskPolicyEdit": {
+    "kind": "autoDecision",
+    "value": "owner_machine"
+  }
+}
