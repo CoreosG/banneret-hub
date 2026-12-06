@@ -30,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
@@ -1283,6 +1284,10 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       yield* link("link-laptop", "T3 Code · Laptop", "laptop");
       yield* link("link-desk-1", "T3 Code · Desk", "desk");
       yield* link("link-desk-2", "T3 Code · Desk again", "desk");
+      // Paired before environments were recorded: listed by its name only.
+      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        issued_at, expires_at) VALUES ('link-old', 'mcp-client', '', 'bearer-access-token',
+        'T3 Code · Old', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
     });
     yield* seeded.pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
@@ -1305,8 +1310,26 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
     );
     expect(mismatched.message).toContain("did not come from laptop");
-    const missing = yield* Effect.flip(run("grant", "--from", "nowhere", "remote-orchestrator"));
-    expect(missing.message).toContain("No live link here came from nowhere");
+    // No link records the environment: the command fails, names the way out and lists the links.
+    const unrecorded = yield* Effect.exit(run("grant", "--from", "old", "remote-orchestrator"));
+    const exitCodes: Array<number> = [];
+    Runtime.defaultTeardown(unrecorded, (code) => exitCodes.push(code));
+    expect(exitCodes).toEqual([1]);
+    const missing = yield* Effect.flip(run("grant", "--from", "old", "remote-orchestrator"));
+    expect(missing.message.split("\n")).toEqual(
+      expect.arrayContaining([
+        "No link on this machine records environment old. Re-pair that machine to record it, or grant with --link <id> from this list:",
+        "link-old  T3 Code · Old  not recorded",
+        "link-laptop  T3 Code · Laptop  laptop",
+      ]),
+    );
+    // A link's name never stands in for the environment it did not record.
+    const byName = yield* Effect.flip(
+      run("grant", "--from", "T3 Code · Old", "remote-orchestrator"),
+    );
+    expect(byName.message).toContain("No link on this machine records environment T3 Code · Old");
+    yield* run("grant", "--link", "link-old", "remote-orchestrator");
+    yield* run("revoke", "--link", "link-old", "remote-orchestrator");
     yield* run("revoke", "--from", "laptop", "remote-orchestrator");
     yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
     const revoked = (yield* TestConsole.logLines).length;
