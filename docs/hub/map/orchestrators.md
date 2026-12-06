@@ -828,11 +828,16 @@ Besides "Moving a thread", what ships:
   Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
   orchestrator raised, tagged with its project
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
-- Planned, not built: an orchestrator panel (one Orchestrator entry in the "Open a surface" menu with Work, Memory and Setup tabs, the
-  Memory strip moving into its Memory tab, company chat inside a surface), Needs you items that open their source
-  directly, the mode screen, and open items with
-  accumulating briefings and their orchestrator tools, a usage guard for each provider account that warns, stops new work or switches
-  each workspace's projects to a fallback by usage percent, a distinct project orchestrator icon, and asks that name a person, routed
+- Orchestrator surface (web): one Orchestrator entry in the "Open a surface" menu, offered only in orchestrator
+  threads, with Work, Memory and Setup tabs and collapsible sections that hide when empty. Work shows Needs you rows
+  (each only Opens its source), open items (also cards in the orchestrator's own conversation), the agents and chats the orchestrator started, project orchestrators and
+  pull requests; the sidebar's Needs you opens it on Work; a project orchestrator has its own icon. The tab and folded
+  sections are remembered per person on this device. Memory and Setup are empty frames, and agents and chats are the
+  threads whose parent is the orchestrator, because a started-by link is not recorded for launched threads
+  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" R1 to R9, R11, R17 to R22.
+- Planned, not built: the Memory strip moving into the Memory tab, company chat inside a surface, the mode screen,
+  the project orchestrator offer card and reports on the surface, a usage guard for each provider account that warns,
+  stops new work or switches each workspace's projects to a fallback by usage percent, and asks that name a person, routed
   by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 

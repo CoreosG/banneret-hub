@@ -2,7 +2,6 @@
 // orchestrator's row, and the project's thread list leaves that thread out while the row shows it.
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { WorkflowIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../components/ui/sidebar";
@@ -16,6 +15,7 @@ import { orchestratorStatus } from "./MainOrchestratorRow";
 import { isInactiveDesignation } from "./OrchestratorMarker";
 import { useOrchestrators } from "./orchestratorStore";
 import { designationOf, SEPARATOR } from "./projectOrchestrators";
+import { OrchestratorIcon } from "./orchestratorSurface/OrchestratorIcon";
 import { useShowsOrchestrator } from "./sidebarOrchestrators";
 
 export function ProjectOrchestratorRow({ group }: { readonly group: SidebarProjectSnapshot }) {
@@ -43,7 +43,7 @@ export function ProjectOrchestratorRow({ group }: { readonly group: SidebarProje
         });
       }}
     >
-      <WorkflowIcon />
+      <OrchestratorIcon project={{ id: group.memberProjects[0]?.id ?? null }} />
       <span className="min-w-0 flex-1 truncate font-medium text-foreground">Orchestrator</span>
       <span
         data-testid="orchestrator-status"

@@ -60,6 +60,13 @@ orchestrator's menu reopens the card with its current values. Personal has the s
 setting. Mobile does not have the card. Once set, the row stays at the top of the sidebar with the thread's
 status (Working, Waiting or Needs you) and its title in the tooltip; the thread list below leaves that thread out.
 
+In an orchestrator thread, the right panel's **+** menu has an **Orchestrator** entry (shortcut R). It opens one tab with
+Work, Memory and Setup. Work lists what needs you (each row has only **Open**, which goes to the message, question,
+approval or review itself), the orchestrator's open items, the agents and chats it started with their status, its
+project orchestrators and their pull requests. Sections with nothing in them are hidden. The sidebar's **Needs you**
+opens this tab on Work. A project orchestrator wears the orchestrator mark with a folder badge in the project's colour.
+The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
+
 T3's automatic settlement never settles a thread that holds an orchestrator role. Archiving or settling it by hand
 ends the role.
 

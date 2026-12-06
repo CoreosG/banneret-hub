@@ -23,19 +23,14 @@ import {
   pinnedChats,
   rowBadge,
 } from "./chats.logic";
-import { chatsHref } from "./chatLinks";
+import { chatHref, chatsHref } from "./chatLinks";
 import { useFeature } from "../featuresStore";
 import { ChatIcon, CountPill, pinShortcut } from "./chatParts";
 import { conversationTitle, offersConversation } from "./client";
 import { relayOffline, useChatActions, useChatList } from "./useChats";
 import "./chat.css";
 
-export const chatHref = (id: string, root?: string, message?: string) => {
-  const query = new URLSearchParams();
-  if (root) query.set("thread", root);
-  if (message) query.set("message", message);
-  return "/channels/" + encodeURIComponent(id) + (query.size ? "?" + query : "");
-};
+export { chatHref };
 
 const NOTE = "shrink-0 px-2 py-1 text-sidebar-muted-foreground text-xs";
 
