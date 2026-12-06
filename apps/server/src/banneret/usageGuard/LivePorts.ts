@@ -18,6 +18,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { loadScopes } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
+import { isOwnThread } from "./ownership.ts";
 import type { PortProject, SwitchPorts } from "./switching.ts";
 
 export const makeLivePorts = Effect.gen(function* () {
@@ -66,15 +67,35 @@ export const makeLivePorts = Effect.gen(function* () {
         ),
       );
       const snapshot = yield* threads.getShellSnapshot({ location: "active" });
-      return snapshot.threads
-        .filter((thread) => inWorkspace.has(thread.projectId) || orchestrators.has(thread.id))
-        .map((thread) => ({
-          id: String(thread.id),
-          title: thread.title,
-          modelSelection: thread.modelSelection,
-          running: thread.activeRunId !== null && thread.activeRunId !== undefined,
-          orchestrator: orchestrators.has(thread.id),
-        }));
+      const candidates = snapshot.threads.filter(
+        (thread) =>
+          (inWorkspace.has(thread.projectId) || orchestrators.has(thread.id)) &&
+          // Only chats this workspace owns move: never one another machine's agent started, one
+          // delegated from elsewhere, or one a guest shares.
+          isOwnThread(thread),
+      );
+      const owned = yield* Effect.forEach(
+        candidates,
+        (thread) =>
+          threads.getThreadRecords(thread.id, []).pipe(
+            Effect.map(({ thread: record }) => (isOwnThread(thread, record) ? thread : undefined)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        { concurrency: 8 },
+      );
+      return owned.flatMap((thread) =>
+        thread === undefined
+          ? []
+          : [
+              {
+                id: String(thread.id),
+                title: thread.title,
+                modelSelection: thread.modelSelection,
+                running: thread.activeRunId !== null && thread.activeRunId !== undefined,
+                orchestrator: orchestrators.has(thread.id),
+              },
+            ],
+      );
     },
     Effect.orElseSucceed(() => []),
   );

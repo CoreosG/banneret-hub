@@ -81,7 +81,16 @@ export const UsageSwitchTool = Tool.make("banneret_usage_switch", {
   }),
   success: Schema.Struct({
     accountKey: Schema.String,
-    status: Schema.Literals(["none", "awaiting", "applied", "declined", "unavailable", "undone"]),
+    status: Schema.Literals([
+      "none",
+      "awaiting",
+      "applying",
+      "applied",
+      "undoing",
+      "undone",
+      "declined",
+      "unavailable",
+    ]),
     preview: Schema.optional(UsageSwitchPreview),
   }),
   failure,

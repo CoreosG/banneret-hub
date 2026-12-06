@@ -45,13 +45,15 @@ import {
   type Evaluation,
   type GuardData,
   type GuardInputs,
+  type Moved,
   type SwitchRecord,
 } from "./evaluate.ts";
 import {
-  applyPreview,
+  plannedMoves,
   previewFor,
+  runMoves,
   settlePending,
-  undoMoved,
+  undoMoves,
   type SwitchPorts,
 } from "./switching.ts";
 import { isEmptyPlan } from "./switchPlan.ts";
@@ -73,20 +75,36 @@ const Marks = Schema.Struct({
   stop: Schema.optionalKey(Mark),
   switch: Schema.optionalKey(Mark),
 });
+const UndoState = Schema.Literals(["restored", "kept", "failed"]);
 const MovedRecord = Schema.Struct({
   projects: Schema.Array(
-    Schema.Struct({ projectId: Schema.String, previous: Schema.NullOr(ModelSelection) }),
+    Schema.Struct({
+      projectId: Schema.String,
+      previous: Schema.NullOr(ModelSelection),
+      state: Schema.Literals(["planned", "done", "failed"]),
+      undo: Schema.optionalKey(UndoState),
+    }),
   ),
   chats: Schema.Array(
     Schema.Struct({
       threadId: Schema.String,
       previous: ModelSelection,
-      state: Schema.Literals(["switched", "pending"]),
+      state: Schema.Literals(["planned", "switched", "pending", "skipped", "failed"]),
+      reason: Schema.optionalKey(Schema.String),
+      undo: Schema.optionalKey(UndoState),
     }),
   ),
 });
 const SwitchRecordSchema = Schema.Struct({
-  status: Schema.Literals(["awaiting", "applied", "declined", "unavailable"]),
+  status: Schema.Literals([
+    "awaiting",
+    "applying",
+    "applied",
+    "undoing",
+    "undone",
+    "declined",
+    "unavailable",
+  ]),
   windowEndsAt: Schema.optionalKey(Schema.String),
   target: Schema.optionalKey(ModelSelection),
   preview: Schema.optionalKey(UsageSwitchPreview),
@@ -115,6 +133,13 @@ export interface GuardStorage {
 
 const MAX_EVENTS = 50;
 const RUN_ENDED = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
+
+/** A restore or a move that did not land: the record stays so the person can see it. */
+const hasFailed = (moved: Moved | undefined) =>
+  moved !== undefined &&
+  [...moved.projects, ...moved.chats].some(
+    (entry) => entry.state === "failed" || entry.undo === "failed",
+  );
 
 const failWith = (code: UsageGuardError["code"], message: string) =>
   new UsageGuardError({ code, message });
@@ -221,38 +246,70 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
   const switchKey = (accountKey: string, workspaceId: string, record?: SwitchRecord) =>
     `usage-guard:${accountKey}:${workspaceId}:${record?.windowEndsAt ?? "open"}`;
 
-  /** Moves the workspace's projects and chats now. Callers hold the lock. */
-  const applySwitch = Effect.fn("UsageGuard.applySwitch")(function* (
-    evaluation: Evaluation,
+  /** Writes one record, or removes it. Callers hold the lock. */
+  const writeRecord = (accountKey: string, workspaceId: string, record: SwitchRecord | undefined) =>
+    commit((data) => putRecord(data, accountKey, workspaceId, record));
+
+  /** Does the moves still planned, writing each down, then finishes at applied. Callers hold the lock. */
+  const continueApply = Effect.fn("UsageGuard.continueApply")(function* (
     accountKey: string,
     workspaceId: string,
+  ) {
+    const record = recordOf(yield* Ref.get(held), accountKey, workspaceId);
+    if (record?.status !== "applying" || !record.moved || !record.target) return;
+    const target = record.target;
+    const moved = yield* runMoves({
+      ports,
+      workspaceId,
+      moved: record.moved,
+      target,
+      key: switchKey(accountKey, workspaceId, record),
+      checkpoint: (next) => writeRecord(accountKey, workspaceId, { ...record, moved: next }),
+    });
+    yield* writeRecord(accountKey, workspaceId, { ...record, status: "applied", moved });
+  });
+
+  /** Writes the plan down first, then moves. Callers hold the lock. */
+  const applySwitch = Effect.fn("UsageGuard.applySwitch")(function* (
+    accountKey: string,
+    workspaceId: string,
+    plan: UsageSwitchPreview,
     windowEndsAt: string | undefined,
   ) {
-    const data = yield* Ref.get(held);
-    const plan = yield* preview(evaluation, data, accountKey, workspaceId);
     if (plan.target === null)
       return yield* failWith(
         "no_fallback",
         "No fallback in this workspace's list can take the work.",
       );
-    const record: SwitchRecord = { status: "applied", ...(windowEndsAt ? { windowEndsAt } : {}) };
-    const moved = yield* applyPreview({
-      ports,
-      workspaceId,
+    const moved = yield* plannedMoves({ ports, workspaceId, preview: plan });
+    yield* writeRecord(accountKey, workspaceId, {
+      status: "applying",
+      ...(windowEndsAt ? { windowEndsAt } : {}),
+      target: plan.target,
       preview: plan,
-      key: switchKey(accountKey, workspaceId, record),
+      moved,
     });
-    yield* commit((current) =>
-      putRecord(current, accountKey, workspaceId, {
-        ...record,
-        target: plan.target!,
-        preview: plan,
-        moved,
-      }),
-    );
+    yield* continueApply(accountKey, workspaceId);
   });
 
-  /** Puts back what the switch moved, and forgets it. Callers hold the lock. */
+  /** Restores what moved, one at a time, and keeps the record with any restore that failed. */
+  const continueUndo = Effect.fn("UsageGuard.continueUndo")(function* (
+    accountKey: string,
+    workspaceId: string,
+  ) {
+    const record = recordOf(yield* Ref.get(held), accountKey, workspaceId);
+    if (record?.status !== "undoing" || !record.moved || !record.target) return;
+    const moved = yield* undoMoves({
+      ports,
+      workspaceId,
+      moved: record.moved,
+      target: record.target,
+      key: switchKey(accountKey, workspaceId, record) + ":undo",
+      checkpoint: (next) => writeRecord(accountKey, workspaceId, { ...record, moved: next }),
+    });
+    yield* writeRecord(accountKey, workspaceId, { ...record, status: "undone", moved });
+  });
+
   const undoSwitch = Effect.fn("UsageGuard.undoSwitch")(function* (
     accountKey: string,
     workspaceId: string,
@@ -260,17 +317,11 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     const record = recordOf(yield* Ref.get(held), accountKey, workspaceId);
     if (record?.status !== "applied" || !record.moved || !record.target)
       return yield* failWith("no_switch", "There is no switch to undo here.");
-    yield* undoMoved({
-      ports,
-      workspaceId,
-      moved: record.moved,
-      target: record.target,
-      key: switchKey(accountKey, workspaceId, record) + ":undo",
-    });
-    yield* commit((current) => putRecord(current, accountKey, workspaceId, undefined));
+    yield* writeRecord(accountKey, workspaceId, { ...record, status: "undoing" });
+    yield* continueUndo(accountKey, workspaceId);
   });
 
-  /** A running chat's turn has ended: it switches now. Callers hold the lock. */
+  /** A running chat's turn has ended: it switches now, unless it moved or was changed. */
   const settleOne = Effect.fn("UsageGuard.settleOne")(function* (
     accountKey: string,
     workspaceId: string,
@@ -280,45 +331,56 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     if (record?.status !== "applied" || !record.moved || !record.target) return;
     const moved = yield* settlePending({
       ports,
+      workspaceId,
       moved: record.moved,
       target: record.target,
       threadId,
       key: switchKey(accountKey, workspaceId, record),
     });
-    yield* commit((current) => putRecord(current, accountKey, workspaceId, { ...record, moved }));
+    yield* writeRecord(accountKey, workspaceId, { ...record, moved });
+  });
+
+  /** After a restart: a switch that was applying or undoing carries on from its last written move. */
+  const resumeInterrupted = Effect.fn("UsageGuard.resumeInterrupted")(function* () {
+    for (const [accountKey, byWorkspace] of Object.entries((yield* Ref.get(held)).switches))
+      for (const [workspaceId, record] of Object.entries(byWorkspace)) {
+        if (record.status === "applying")
+          yield* Effect.ignore(continueApply(accountKey, workspaceId));
+        else if (record.status === "undoing")
+          yield* Effect.ignore(continueUndo(accountKey, workspaceId));
+      }
   });
 
   /** After a pass: new switches are proposed or applied; ended windows clear or switch back. */
   const afterPass = Effect.fn("UsageGuard.afterPass")(function* (next: Evaluation, nowMs: number) {
+    yield* resumeInterrupted();
     for (const fire of next.fired) {
       if (fire.kind !== "switch") continue;
       for (const workspaceId of fire.workspaceIds) {
         const data = yield* Ref.get(held);
-        // An earlier switch that is still applied stands; its projects are already off the account.
-        if (recordOf(data, fire.accountKey, workspaceId)?.status === "applied") continue;
+        const status = recordOf(data, fire.accountKey, workspaceId)?.status;
+        // Anything already in hand for this account stands: a waiting card, a declined switch (for
+        // its whole usage window, whatever else crosses), or one being applied or undone, or applied.
+        if (status !== undefined && status !== "undone" && status !== "unavailable") continue;
         const plan = yield* preview(next, data, fire.accountKey, workspaceId);
         if (isEmptyPlan(plan)) continue;
         const windowEndsAt = fire.resetsAt;
         const base = windowEndsAt === undefined ? {} : { windowEndsAt };
         if (plan.target === null) {
-          yield* commit((current) =>
-            putRecord(current, fire.accountKey, workspaceId, {
-              status: "unavailable",
-              ...base,
-              preview: plan,
-            }),
-          );
+          yield* writeRecord(fire.accountKey, workspaceId, {
+            status: "unavailable",
+            ...base,
+            preview: plan,
+          });
         } else if (settingsOf(data, workspaceId).options.withoutAsking) {
-          yield* Effect.ignore(applySwitch(next, fire.accountKey, workspaceId, windowEndsAt));
+          yield* Effect.ignore(applySwitch(fire.accountKey, workspaceId, plan, windowEndsAt));
         } else {
-          yield* commit((current) =>
-            putRecord(current, fire.accountKey, workspaceId, {
-              status: "awaiting",
-              ...base,
-              target: plan.target!,
-              preview: plan,
-            }),
-          );
+          yield* writeRecord(fire.accountKey, workspaceId, {
+            status: "awaiting",
+            ...base,
+            target: plan.target,
+            preview: plan,
+          });
         }
       }
     }
@@ -346,10 +408,16 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
             : account.reading.kind === "percent" &&
               (threshold === undefined || account.reading.percent < threshold);
         if (!ended) continue;
-        if (record.status !== "applied")
-          yield* commit((current) => putRecord(current, accountKey, workspaceId, undefined));
-        else if (settingsOf(data, workspaceId).options.switchBack)
+        if (record.status === "applied" && settingsOf(data, workspaceId).options.switchBack)
           yield* Effect.ignore(undoSwitch(accountKey, workspaceId));
+        // A record that kept a failed restore stays until the person has seen it.
+        else if (
+          record.status === "awaiting" ||
+          record.status === "declined" ||
+          record.status === "unavailable" ||
+          (record.status === "undone" && !hasFailed(record.moved))
+        )
+          yield* writeRecord(accountKey, workspaceId, undefined);
       }
     }
   });
@@ -374,10 +442,15 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
             ...(record.moved
               ? {
                   moved: {
-                    projects: record.moved.projects.length,
-                    chats: record.moved.chats.filter((chat) => chat.state === "switched").length,
-                    pendingChats: record.moved.chats.filter((chat) => chat.state === "pending")
+                    projects: record.moved.projects.filter((entry) => entry.state === "done")
                       .length,
+                    chats: record.moved.chats.filter((entry) => entry.state === "switched").length,
+                    pendingChats: record.moved.chats.filter((entry) => entry.state === "pending")
+                      .length,
+                    skipped: record.moved.chats.filter((entry) => entry.state === "skipped").length,
+                    failed: [...record.moved.projects, ...record.moved.chats].filter(
+                      (entry) => entry.state === "failed" || entry.undo === "failed",
+                    ).length,
                   },
                 }
               : {}),
@@ -496,18 +569,27 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
       Effect.gen(function* () {
         const record = recordOf(yield* Ref.get(held), accountKey, workspaceId);
         if (input.action === "undo") return yield* undoSwitch(accountKey, workspaceId);
-        if (record === undefined || record.status === "unavailable")
+        if (record === undefined || record.status === "unavailable" || record.status === "undone")
           return yield* failWith("no_switch", "No switch is waiting here.");
-        if (record.status === "applied") return;
         if (input.action === "decline") {
-          return yield* commit((data) =>
-            putRecord(data, accountKey, workspaceId, { ...record, status: "declined" }),
-          );
+          if (record.status !== "awaiting") return;
+          return yield* writeRecord(accountKey, workspaceId, { ...record, status: "declined" });
         }
         // "Don't switch" stays declined for the rest of the usage window.
         if (record.status === "declined")
           return yield* failWith("declined", "This switch was declined for this usage window.");
-        return yield* applySwitch(evaluation, accountKey, workspaceId, record.windowEndsAt);
+        if (record.status !== "awaiting" || !record.preview) return;
+        // An approval applies the preview that was reviewed, and no other.
+        const fresh = yield* preview(evaluation, yield* Ref.get(held), accountKey, workspaceId);
+        if (fresh.id !== record.preview.id || (input.previewId ?? fresh.id) !== fresh.id) {
+          yield* writeRecord(accountKey, workspaceId, {
+            ...record,
+            preview: fresh,
+            ...(fresh.target ? { target: fresh.target } : {}),
+          });
+          return yield* failWith("preview_changed", "Preview changed, review again.");
+        }
+        return yield* applySwitch(accountKey, workspaceId, record.preview, record.windowEndsAt);
       }),
     );
     yield* run;
@@ -711,15 +793,41 @@ export const layer = Layer.effect(
   }),
 );
 
-export const rpcHandlers = {
-  "server.banneretUsageGuardWorkspaceSet": (input: UsageGuardWorkspaceSettings) =>
-    Effect.flatMap(UsageGuard, (guard) => guard.setWorkspace(input)),
-  "server.banneretUsageGuardSwitch": (input: UsageSwitchActionInput) =>
-    Effect.flatMap(UsageGuard, (guard) => guard.act(input)),
-  "server.banneretUsageGuardWatch": () =>
-    Stream.unwrap(Effect.map(UsageGuard, (guard) => guard.watch)),
-  "server.banneretUsageGuardSet": (input: UsageGuardSetInput) =>
-    Effect.flatMap(UsageGuard, (guard) => guard.set(input)),
-  "server.banneretUsageGuardResume": (input: UsageGuardResumeInput) =>
-    Effect.flatMap(UsageGuard, (guard) => guard.resume(input)),
+/**
+ * The guard's RPCs. Every change is a person's: a session an agent can start never changes
+ * thresholds, fallbacks, Without asking, or approves, declines or undoes a switch.
+ */
+export const rpcHandlers = (personSession: Effect.Effect<boolean>) => {
+  const person = Effect.flatMap(personSession, (isPerson) =>
+    isPerson
+      ? Effect.void
+      : Effect.fail(
+          failWith("not_person", "Only a person can change the usage guard, from the Hub."),
+        ),
+  );
+  const guard = <A, E>(use: (service: UsageGuardService) => Effect.Effect<A, E>) =>
+    Effect.flatMap(UsageGuard, use);
+  return {
+    "server.banneretUsageGuardWatch": () => Stream.unwrap(Effect.map(UsageGuard, (g) => g.watch)),
+    "server.banneretUsageGuardSet": (input: UsageGuardSetInput) =>
+      Effect.andThen(
+        person,
+        guard((g) => g.set(input)),
+      ),
+    "server.banneretUsageGuardWorkspaceSet": (input: UsageGuardWorkspaceSettings) =>
+      Effect.andThen(
+        person,
+        guard((g) => g.setWorkspace(input)),
+      ),
+    "server.banneretUsageGuardSwitch": (input: UsageSwitchActionInput) =>
+      Effect.andThen(
+        person,
+        guard((g) => g.act(input)),
+      ),
+    "server.banneretUsageGuardResume": (input: UsageGuardResumeInput) =>
+      Effect.andThen(
+        person,
+        guard((g) => g.resume(input)),
+      ),
+  };
 };

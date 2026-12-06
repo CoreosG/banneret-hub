@@ -86,6 +86,8 @@ export type UsageGuardWorkspaceSettings = typeof UsageGuardWorkspaceSettings.Typ
 
 /** What a switch would move: the projects, and the chats with when each moves. */
 export const UsageSwitchPreview = Schema.Struct({
+  /** Names what the preview lists. An approval applies only the preview with this id. */
+  id: Schema.String,
   /** The first usable fallback, or null when none in the list can take the work. */
   target: Schema.NullOr(ModelSelection),
   projects: Schema.Array(Schema.Struct({ projectId: Schema.String, title: Schema.String })),
@@ -108,11 +110,26 @@ export const UsageSwitchPreview = Schema.Struct({
 export type UsageSwitchPreview = typeof UsageSwitchPreview.Type;
 
 export const UsageSwitchView = Schema.Struct({
-  status: Schema.Literals(["awaiting", "applied", "declined", "unavailable"]),
+  status: Schema.Literals([
+    "awaiting",
+    "applying",
+    "applied",
+    "undoing",
+    "undone",
+    "declined",
+    "unavailable",
+  ]),
   preview: Schema.optionalKey(UsageSwitchPreview),
   /** What an applied switch moved. Undo restores exactly these. */
   moved: Schema.optionalKey(
-    Schema.Struct({ projects: Schema.Number, chats: Schema.Number, pendingChats: Schema.Number }),
+    Schema.Struct({
+      projects: Schema.Number,
+      chats: Schema.Number,
+      pendingChats: Schema.Number,
+      /** Moves that did not land, chats left alone because they changed, and restores that failed. */
+      skipped: Schema.Number,
+      failed: Schema.Number,
+    }),
   ),
 });
 export type UsageSwitchView = typeof UsageSwitchView.Type;
@@ -178,6 +195,8 @@ export const UsageSwitchActionInput = Schema.Struct({
   accountKey: Schema.String,
   workspaceId: Schema.String,
   action: Schema.Literals(["approve", "decline", "undo"]),
+  /** The preview the person reviewed. An approval of another preview is refused. */
+  previewId: Schema.optionalKey(Schema.String),
 });
 export type UsageSwitchActionInput = typeof UsageSwitchActionInput.Type;
 
@@ -190,6 +209,8 @@ export class UsageGuardError extends Schema.TaggedError<UsageGuardError>()("Usag
     "no_switch",
     "declined",
     "no_fallback",
+    "not_person",
+    "preview_changed",
   ]),
   message: Schema.String,
 }) {}

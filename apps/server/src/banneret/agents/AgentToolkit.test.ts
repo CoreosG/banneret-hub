@@ -1069,6 +1069,7 @@ describe("agent toolkit listing", () => {
   );
 
   const switchPreview = {
+    id: "preview-1",
     target: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
     projects: [{ projectId: "p1", title: "One" }],
     chats: [],
@@ -1401,6 +1402,35 @@ describe("agent toolkit listing", () => {
         expect(yield* approvals.list("scratch-solo")).toHaveLength(1);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live.each(["switch", "undo"] as const)(
+    "a usage %s still raises a card when its tool row is on Auto",
+    (action) => {
+      const calls: string[] = [];
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const { setSetting } = yield* serveAgents({
+            threadServices: turnStartedBy("user", "web"),
+          });
+          const personal = yield* (yield* mcpSessions)("scratch-solo");
+          const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+          yield* setSetting("scratch-solo", "banneret_usage_switch", "auto");
+          // Auto lets a preview through, and a preview changes nothing.
+          yield* personal.call("banneret_usage_switch", { action: "preview" });
+          expect(yield* approvals.list()).toEqual([]);
+          const held = yield* personal
+            .call("banneret_usage_switch", { action })
+            .pipe(Effect.forkScoped);
+          const row = yield* firstHeld(approvals);
+          expect(row).toMatchObject({ name: "banneret_usage_switch", state: "pending" });
+          expect(calls.filter((entry) => !entry.startsWith("preview"))).toEqual([]);
+          yield* approvals.decide(row.id, "once", "Desk", "");
+          yield* Fiber.join(held);
+          expect(calls.at(-1)).toBe(`${action === "switch" ? "approve" : "undo"} claude`);
+        }).pipe(Effect.provideService(UsageGuard, usageSwitchGuard(calls))),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest));
+    },
   );
 
   it.live("an Always allow rule does not run a call once a guest shares the thread", () =>

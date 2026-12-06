@@ -34,23 +34,37 @@ export interface Stop extends WindowScope {
 }
 type ByWindow<T> = Readonly<Record<string, T>>;
 
-/** What a switch moved, so Undo restores exactly that and nothing else. */
+/** What a switch moved, so Undo restores exactly that and nothing else. Each move is written down. */
 export interface Moved {
   readonly projects: ReadonlyArray<{
     readonly projectId: string;
     /** The project's own default before; null when it inherited the machine's. */
     readonly previous: ModelSelection | null;
+    readonly state: "planned" | "done" | "failed";
+    readonly undo?: "restored" | "kept" | "failed";
   }>;
   readonly chats: ReadonlyArray<{
     readonly threadId: string;
     readonly previous: ModelSelection;
-    /** A running chat waits for its turn to end. */
-    readonly state: "switched" | "pending";
+    /** A running chat waits for its turn to end; one that moved away or was changed is skipped. */
+    readonly state: "planned" | "switched" | "pending" | "skipped" | "failed";
+    readonly reason?: string;
+    readonly undo?: "restored" | "kept" | "failed";
   }>;
 }
-/** One account's switch in one workspace. `windowEndsAt` ends "Don't switch" and a switch-back wait. */
+/**
+ * One account's switch in one workspace. `windowEndsAt` ends "Don't switch" and a switch-back wait.
+ * awaiting -> applying -> applied -> undoing -> undone; awaiting -> declined.
+ */
 export interface SwitchRecord {
-  readonly status: "awaiting" | "applied" | "declined" | "unavailable";
+  readonly status:
+    | "awaiting"
+    | "applying"
+    | "applied"
+    | "undoing"
+    | "undone"
+    | "declined"
+    | "unavailable";
   readonly windowEndsAt?: string;
   readonly target?: ModelSelection;
   readonly preview?: UsageSwitchPreview;
