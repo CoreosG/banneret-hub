@@ -553,10 +553,12 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
-- Planned, not built. The Memory row is a ladder, and the approved direction replaces it with three boxes (This
-  chat, Project, Personal) ticked in any combination, with allowed boxes per role from the company. See
+- Planned, not built. The Memory row is a ladder, and the approved direction replaces it with four boxes (This
+  chat, Project, Workspace, Personal) ticked in any combination, with allowed boxes per role from the company.
+  "Workspace" is today's "global" store renamed. "Personal" is a new store for the person's own taste and rules
+  across all their workspaces; it stays off every relay and company copy and holds the standing rules. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
-- Planned, not built. The most specific note wins when notes conflict (chat, then project, then personal), and
+- Planned, not built. The most specific note wins when notes conflict (chat, then project, then workspace, then personal), and
   the conflict is flagged in every thread. Today the reminder watcher flags contradictions, only in orchestrator
   threads with it on.
 - Planned, not built. `t3_thread_launch`, `delegate_task` and `create_threads` take no memory option today. The

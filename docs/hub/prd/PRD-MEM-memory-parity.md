@@ -74,85 +74,105 @@ Banneret-only mode ([PRD-MEM-banneret-only-mode](PRD-MEM-banneret-only-mode.md))
 
 Memory boxes
 
-- S1. Memory access is a set of boxes, not a ladder. Each thread has three boxes: **This chat** (the chat
-  summary), **Project** (the project's notes) and **Personal** (the workspace's personal notes). The person
-  ticks any combination. Examples: Project only; This chat and Personal; all three. No box ticked is Off.
-- S2. The screen says "Personal", never "Global". These notes belong to one workspace, not to every workspace.
-- S3. Standing rules (confirmed, undisputed personal notes of kind `user` or `feedback`) reach any thread that has
-  Project or Personal ticked.
+- S1. Memory access is a set of boxes, not a ladder. Each thread has four boxes, each a layer of notes:
+  - **This chat**: the running chat summary.
+  - **Project**: notes for that one project.
+  - **Workspace**: notes for everything in this workspace, across its projects. It is today's "global" store,
+    renamed.
+  - **Personal**: the person's own taste and rules, which follow them across all their workspaces (for example
+    "plain language" or "small PRs").
+
+  The person ticks any combination per thread. No box ticked is Off.
+- S2. The screen says "Workspace" where it says "global" today, and the word "global" is retired. "Personal" is a
+  new layer, not a rename. In these documents "the Personal box" or "Personal notes" means the layer and "the
+  Personal workspace" means the Solo workspace.
+- S3. Standing rules (confirmed, undisputed notes of kind `user` or `feedback`) are kept in Personal. They reach
+  every thread that has Personal ticked and no other thread.
 - S4. What a thread reads, which memory tools it gets and which stored skills it sees all follow the ticked
   boxes. A box that cannot apply is shown but cannot be ticked: Project in a chat with no project.
-- S5. A proposal may go only to a ticked note box (Project, Personal or both). The agent names one box. Memory
-  refuses a proposal for any box that is not ticked, and the agent sees why. With one note box ticked, that box
-  is used.
-- S6. A company sets the **allowed boxes** for each role instead of a ceiling. The person ticks within them. A
-  box the company does not allow shows "Not allowed by <company>". A policy that cannot be read allows This chat
-  only.
-- S7. Role defaults when nothing else is set: ordinary chat gets This chat; project orchestrator gets This chat
-  and Project; main orchestrator gets This chat and Personal.
+- S5. A proposal may go only to a ticked note box (Project, Workspace or Personal). The agent names one box.
+  Memory refuses a proposal for any box that is not ticked, and the agent sees why. With one note box ticked,
+  that box is used. A proposal for Personal says "applies in all your workspaces" on its card, so the person
+  sees the reach before confirming.
+- S6. A company sets the **allowed boxes** for each role, in that company's workspace, instead of a ceiling. The
+  person ticks within them. A box the company does not allow shows "Not allowed by <company>". A policy that
+  cannot be read allows This chat only. A company may disallow Personal in its own chats. A company never reads,
+  copies or edits Personal notes.
+- S7. Role defaults when nothing else is set: ordinary chat gets This chat; project orchestrator gets This chat,
+  Project and Personal; main orchestrator gets This chat, Workspace and Personal.
+- S8. Personal notes are never stored on a relay and never go into a relay copy or any company copy. They live
+  on the person's own machines. They sync between those machines only through the person's own memory copy (the
+  Git copy). A Personal note is never written into a workspace's own store.
 
 Layering
 
-- S8. When notes in different boxes disagree, the most specific wins by default: chat, then project, then
-  personal.
-- S9. Every such conflict is flagged to the person, who settles it with the existing contradiction card. This
+- S9. When notes in different boxes disagree, the most specific wins by default: chat, then project, then
+  workspace, then personal.
+- S10. Every such conflict is flagged to the person, who settles it with the existing contradiction card. This
   holds in every thread, not only in orchestrator threads with the reminder watcher on. The person's choice
   overrides the default.
 
 Memory in agent-made threads
 
-- S10. `t3_thread_launch`, `delegate_task` and `create_threads` each take a memory option: the boxes for the new
+- S11. `t3_thread_launch`, `delegate_task` and `create_threads` each take a memory option: the boxes for the new
   thread, chosen when it is made or delegated.
-- S11. The new thread's boxes are capped at the creator's own boxes and the company's allowed boxes. A box above
+- S12. The new thread's boxes are capped at the creator's own boxes and the company's allowed boxes. A box above
   the cap is dropped, and the tool result lists the boxes the thread got. An omitted option keeps today's rule:
   the thread starts at its role's built-in boxes.
-- S12. Example: a project orchestrator starts one review with no boxes (unbiased) and one with Project (biased).
+- S13. Example: a project orchestrator starts one review with no boxes (unbiased) and one with Project (biased).
 
 Memory models
 
-- S13. **Settings › Memory** holds an ordered list of memory models: each entry is a provider and a model,
+- S14. **Settings › Memory** holds an ordered list of memory models: each entry is a provider and a model,
   including a local model. The list runs top to bottom. When an entry cannot answer, the next one is used,
   across providers (for example a small Claude model, then a small Codex model, then a local model).
-- S14. Memory models do the memory work: write chat summaries, run rule reminders and contradiction checks,
+- S15. Memory models do the memory work: write chat summaries, run rule reminders and contradiction checks,
   triage and dedupe proposals, find stale notes and raise memory warnings. The main agent's model is not used
   for this work.
-- S15. Settings shows which entry is active and when and why the list last fell back.
-- S16. Privacy: chat text goes to a memory model of another provider only if the person allows it. The list has
+- S16. Settings shows which entry is active and when and why the list last fell back.
+- S17. Privacy: chat text goes to a memory model of another provider only if the person allows it. The list has
   a **Same provider only** option. When it is on, only entries of the thread's own provider are used. When it is
   off, every entry in the list may be used, so adding a provider to the list is the person's permission for it.
-- S17. The list replaces two settings. The per-orchestrator text generator for reminders and the rule that the
+- S18. The list replaces two settings. The per-orchestrator text generator for reminders and the rule that the
   chat's own provider writes its summary are removed, with no old behaviour kept. The machine memory switch still gates all of
   this work (R6).
-- S18. When no entry can answer, the memory work is skipped and a memory warning says so. The main agent's model
+- S19. When no entry can answer, the memory work is skipped and a memory warning says so. The main agent's model
   is never the fallback.
 
 ### Acceptance criteria
 
-8. A person ticks Project only: the thread reads project notes and standing rules, not the chat summary and
-   not personal notes. Ticking This chat and Personal reads the chat summary and personal notes. Ticking
-   nothing delivers nothing.
+8. A person ticks Project only: the thread reads project notes, not the chat summary, not workspace notes, not
+   Personal notes and not standing rules. Ticking This chat and Workspace reads the chat summary and workspace
+   notes. Ticking Personal delivers the standing rules. Ticking nothing delivers nothing.
 9. In a thread with Project ticked and Personal not ticked, a proposal for Personal is refused with a reason, and
-   one for Project is accepted as a proposal.
+   one for Project is accepted as a proposal. A Personal proposal's card says "applies in all your
+   workspaces" before the person confirms it.
 10. A company allows only This chat and Project for ordinary chats. Personal cannot be ticked there and shows
-    "Not allowed by <company>".
-11. A project note and a personal note disagree. The thread follows the project note, and the person sees one
-    contradiction card in that thread with the two notes. Settling it changes the winner.
-12. A project orchestrator with This chat and Project starts a review thread with no boxes and another with
-    Project. The first receives no notes; the second receives project notes. A request for Personal is dropped
-    and the tool result says so.
-13. With three memory models listed and the first one unavailable, the next one writes the chat summary, and
+    "Not allowed by <company>". Personal notes the person made elsewhere are not read, copied or changed by the
+    company, and the person's own Personal notes still reach their chats in other workspaces.
+11. A project note, a workspace note and a Personal note disagree. The thread follows the project note, and the
+    person sees one contradiction card in that thread with the notes. Settling it changes the winner. With the
+    project note absent, the workspace note wins over the Personal note.
+12. A project orchestrator with This chat, Project and Personal starts a review thread with no boxes and
+    another with Project. The first receives no notes; the second receives project notes. A request for
+    Workspace is dropped, because the creator does not have it, and the tool result says so.
+13. A Personal note confirmed on one machine appears on another of the person's machines only after their own
+    memory copy syncs. It is absent from the relay's copy and from any company copy, and no workspace's store
+    holds it.
+14. With three memory models listed and the first one unavailable, the next one writes the chat summary, and
     Settings shows the second as active with the time of the fallback.
-14. With Same provider only on, a Claude chat never sends its text to a Codex or local entry. With it off and
+15. With Same provider only on, a Claude chat never sends its text to a Codex or local entry. With it off and
     the first entry failing, the next entry is used.
-15. With every entry unavailable, no summary is written, no reminder fires, a memory warning appears and no
+16. With every entry unavailable, no summary is written, no reminder fires, a memory warning appears and no
     request goes to the main agent's model.
-16. After the change there is no per-orchestrator text generator choice and no rule that the chat's own provider
+17. After the change there is no per-orchestrator text generator choice and no rule that the chat's own provider
     writes the summary.
 
 ### Mechanism vs default
 
-The boxes, the layering rule, the memory option on agent-made threads and the model list with its fallback are
-mechanisms. Role defaults (S7) are shipped defaults. Allowed boxes are the company's own configuration. The
+The four boxes, the layering rule, the memory option on agent-made threads and the model list with its fallback
+are mechanisms. The rule that Personal notes stay off every relay and company copy (S8) is a safety limit: it is
+always on. Role defaults (S7) are shipped defaults. Allowed boxes are the company's own configuration. The
 model list ships with one entry: the thread's own provider's small text model, with **Same provider only** on.
 This keeps today's behaviour and sends no chat text to another provider until the person changes it. The
 default is an agent decision. A person or company may change it.
@@ -168,9 +188,13 @@ Each recommendation is an agent decision.
 | Where does the conflict card show in an ordinary thread, which has no Memory strip?       | In that thread as a card, and in the main orchestrator's review. MEM-02 then needs an edit when this ships. |
 | Is the model list set per machine or per workspace?                                       | Per machine. Sign-ins and local models belong to a machine.                                                 |
 | May a company limit which providers memory models can use?                                | Not in this change. Add it when a company asks.                                                             |
+| What happens to the confirmed `user` and `feedback` notes already in a workspace store?   | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
+| Is the Personal box labelled "Personal" when the Solo workspace is also "Personal"?         | Yes, as approved. The documents say "Personal box" and "Personal workspace" to keep them apart.             |
+| Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
 | Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
 
 ## Folds into
 
-[map/memory.md](../map/memory.md), [map/orchestrators.md](../map/orchestrators.md) (memory option on agent-made
-threads) and the glossary.
+[map/memory.md](../map/memory.md), [map/memory-copies-and-knowledge.md](../map/memory-copies-and-knowledge.md)
+(Personal notes stay out of relay and company copies), [map/orchestrators.md](../map/orchestrators.md) (memory
+option on agent-made threads) and the glossary.
