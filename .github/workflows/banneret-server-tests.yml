@@ -25,6 +25,7 @@ on:
       - scripts/tsconfig.json
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
+      - .github/scripts/report-main-typecheck*
       - .github/actions/setup-ci-deps/**
   push:
     branches: [main]
@@ -45,6 +46,7 @@ on:
       - scripts/tsconfig.json
       - pnpm-lock.yaml
       - .github/workflows/banneret-server-tests.yml
+      - .github/scripts/report-main-typecheck*
       - .github/actions/setup-ci-deps/**
 
 concurrency:
@@ -59,6 +61,9 @@ jobs:
     name: Server tests and typechecks
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      server-typecheck: ${{ steps.server-typecheck.outcome }}
+      contracts-typecheck: ${{ steps.contracts-typecheck.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -67,6 +72,9 @@ jobs:
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Test main typecheck reporting
+        run: node --test .github/scripts/report-main-typecheck.test.cjs
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -80,6 +88,7 @@ jobs:
       # Use the Effect-patched TypeScript compiler. TSRS missed type errors in
       # the workflow store and TanStack Source adapter on the same tsconfig.
       - name: Server typecheck
+        id: server-typecheck
         working-directory: apps/server
         # A single checker shares the server's large Effect type graph across files.
         run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false --checkers 1 -p tsconfig.json
@@ -93,6 +102,7 @@ jobs:
         run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
       - name: Contracts typecheck
+        id: contracts-typecheck
         working-directory: packages/contracts
         run: ../../node_modules/.bin/effect-tsgo tsc --noEmit --pretty false -p tsconfig.json
 
@@ -134,3 +144,26 @@ jobs:
       - name: Web fork-owned unit tests
         working-directory: apps/web
         run: vp test run --project unit src/banneret/
+
+  report-main-typecheck:
+    name: Report main typecheck failure
+    needs: server-tests
+    if: >-
+      ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && (needs.server-tests.outputs.server-typecheck == 'failure'
+              || needs.server-tests.outputs.contracts-typecheck == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const report = require('./.github/scripts/report-main-typecheck.cjs');
+            await report(github, context);
