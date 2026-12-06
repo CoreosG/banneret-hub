@@ -111,8 +111,8 @@ Rules:
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
   within that machine. New No project threads take the workspace of their draft. The first read records any
-  unambiguous main orchestrator designation for an existing thread. A thread with no known owner, or whose
-  workspace has been deleted, belongs to Personal. Ownership leaves the thread and its folder in place.
+  unambiguous main orchestrator designation for an existing thread. A thread with no entry, or whose
+  workspace has been deleted, belongs to Personal; a thread whose owner was lost belongs to no workspace. Ownership leaves the thread and its folder in place.
   An unreadable file blocks No project create and move until a person repairs it, from the switcher's
   warning or with `t3 thread scratch-owners repair`, which asks the running server. The repair previews
   what it recovers, backs the old file up beside it (mode 0600) and, after a confirm, keeps the entries

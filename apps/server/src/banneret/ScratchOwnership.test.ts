@@ -271,11 +271,18 @@ it.effect("writes the file through a temp name of its own", () =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const file = yield* writeOwnersFile("{}");
+    // The name an earlier build used for every write: a writer that still used it would fail here.
+    yield* fs.makeDirectory(`${file}.new`);
     yield* recordScratchOwner(companyThread, company.id);
     yield* recordScratchOwner(personalThread, company.id);
-    const names = yield* fs.readDirectory(path.dirname(file));
-    expect(names.filter((name) => name.endsWith(".new"))).toEqual([]);
-    expect(names).toContain("scratch-owners.json");
+    expect(JSON.parse(yield* fs.readFileString(file))).toEqual({
+      [companyThread]: company.id,
+      [personalThread]: company.id,
+    });
+    const left = (yield* fs.readDirectory(path.dirname(file))).filter((name) =>
+      name.endsWith(".new"),
+    );
+    expect(left).toEqual(["scratch-owners.json.new"]);
   }).pipe(Effect.provide(testLayer)),
 );
 

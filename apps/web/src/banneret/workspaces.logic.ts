@@ -7,6 +7,7 @@ import {
   workspaceOwnersByKey,
   type ScratchOwners,
   type ThreadId,
+  UNASSIGNED_SCRATCH_OWNER,
   repositoryGroupingKeyOf,
   type BanneretWorkspace,
   type EnvironmentId,
@@ -137,7 +138,8 @@ export const isWorkspaceScratch = (project: ScratchProject) =>
 /**
  * A scratch thread's workspace: the ownership map once it names the thread, else the shell's own hint.
  * The server records a named owner before it creates the thread, so a shell can arrive first.
- * An owner nobody knows yet shows in Personal: the person's own UI never hides their thread.
+ * An owner nobody knows yet shows in Personal. A thread whose owner was lost shows in no workspace:
+ * the switcher lists it for the person to assign.
  */
 const scratchOwnerOf = (thread: ScratchThread, owners: Readonly<Record<string, ScratchOwners>>) => {
   const owner =
@@ -152,7 +154,8 @@ export function workspaceIdForThread(
   owners: Readonly<Record<string, ScratchOwners>>,
 ): ActiveWorkspaceId | undefined {
   if (!isWorkspaceScratch(project)) return workspaceIdForProject(project, workspaces);
-  return effectiveWorkspaceId(scratchOwnerOf(thread, owners), workspaces);
+  const owner = scratchOwnerOf(thread, owners);
+  return owner === UNASSIGNED_SCRATCH_OWNER ? undefined : effectiveWorkspaceId(owner, workspaces);
 }
 
 /** Every workspace can start a thread at each machine's scratch project. */
@@ -189,9 +192,10 @@ export function filterThreadsForWorkspace<
   const available = threads.filter((thread) => {
     const owner = scratchOwnerOf(thread, owners);
     return (
-      owner === null ||
-      Object.hasOwn(loadedWorkspaces, thread.environmentId) ||
-      workspaces.some((workspace) => workspace.id === owner)
+      owner !== UNASSIGNED_SCRATCH_OWNER &&
+      (owner === null ||
+        Object.hasOwn(loadedWorkspaces, thread.environmentId) ||
+        workspaces.some((workspace) => workspace.id === owner))
     );
   });
   if (workspaces.length === 0) return available.length === threads.length ? threads : available;

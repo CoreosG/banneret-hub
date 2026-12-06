@@ -1,7 +1,7 @@
 // Banneret Hub: `thread scratch-owners repair`. A person runs it on this machine when the No project
 // ownership file cannot be read, or when threads wait for an owner. It asks the running server, which
-// stays the one writer of the file, as the person's local CLI; no MCP tool exists for it, so an agent
-// never decides where threads go.
+// stays the one writer of the file, as the local CLI: the same trust as `thread cross-workspace`.
+// No MCP tool exists for it, so an agent's own tools cannot place threads.
 import {
   describeScratchOwnersRepair,
   ScratchOwnersRepairResult,
