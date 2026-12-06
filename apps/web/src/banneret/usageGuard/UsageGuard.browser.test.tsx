@@ -65,7 +65,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 
 const arrange = (change: { canChange?: boolean; status?: ReturnType<typeof status> } = {}) => {
-  guard.status = change.status ?? status();
+  guard.status = { ...(change.status ?? status()), person: change.canChange ?? true };
   guard.canChange = change.canChange ?? true;
   guard.result = { ok: true };
   for (const fn of [
@@ -85,6 +85,7 @@ const claudeCompany = () => status().accounts[0]!.workspaces[1]!;
 const card = (canChange = true) => (
   <SwitchCard
     environmentId={ENVIRONMENT}
+    threadId="orch"
     account={status().accounts[0]!}
     view={canChange ? claudeCompany() : claudeCompany()}
   />
@@ -108,24 +109,37 @@ it("keeps a company-provided account read-only and says unreadable usage plainly
   await using screen = await render(settings());
   const seat = screen.getByRole("region", { name: "Claude · Company seat" });
   await expect.element(seat.getByText(/Thresholds are read-only/)).toBeVisible();
-  await expect.element(seat.getByLabelText("Guard on for Claude · Company seat")).toBeDisabled();
-  await expect.element(seat.getByLabelText(/Stop at/)).toBeDisabled();
+  // The company's values in force are shown as text, with the locked cap line; no control is drawn.
+  await expect
+    .element(seat.getByLabelText("Thresholds for Claude · Company seat"))
+    .toHaveTextContent("Stop 90%");
+  await expect
+    .element(seat.getByText(/Company workspace sets a stricter cap · stop at 90%/))
+    .toBeVisible();
+  await expect.element(seat.getByLabelText("Stop at · Claude")).not.toBeInTheDocument();
+  await expect
+    .element(seat.getByLabelText("Guard on for Claude · Company seat"))
+    .not.toBeInTheDocument();
   const cursor = screen.getByRole("region", { name: "Cursor · person-a" });
-  await expect.element(cursor.getByText(/Usage can't be read/)).toBeVisible();
-  await expect.element(cursor.getByLabelText(/Warn at/)).toBeDisabled();
+  await expect
+    .element(cursor.getByText(/Usage can't be read, so the guard does nothing/))
+    .toBeVisible();
+  // Unreadable usage is said in words: no meter with a value that would read as zero.
+  await expect.element(cursor.getByRole("meter")).not.toBeInTheDocument();
+  await expect.element(cursor.getByText(/usage can't be read right now/)).toBeVisible();
 });
 
 it("saves a changed threshold and the guard switch for the account", async () => {
   arrange();
   await using screen = await render(settings());
   const codex = screen.getByRole("region", { name: "Codex · person-a" });
-  await codex.getByLabelText(/Stop at/).selectOptions("90");
+  await codex.getByLabelText("Stop at · Codex").selectOptions("90");
   expect(guard.saveAccount).toHaveBeenCalledWith(ENVIRONMENT, {
     accountKey: "codex:person-a",
     enabled: true,
     thresholds: { warn: 75, switch: 85, stop: 90 },
   });
-  await codex.getByLabelText(/Switch at/).selectOptions("");
+  await codex.getByLabelText("Switch at · Codex").selectOptions("");
   expect(guard.saveAccount).toHaveBeenLastCalledWith(ENVIRONMENT, {
     accountKey: "codex:person-a",
     enabled: true,
@@ -169,11 +183,19 @@ it("edits a workspace's fallback list and options", async () => {
   );
 });
 
-it("hides the controls a session cannot use, and says so", async () => {
+it("shows values, not controls, to a session that is not a verified person's", async () => {
   arrange({ canChange: false });
   await using screen = await render(settings());
   await expect.element(screen.getByText(/Only you can change the usage guard/)).toBeVisible();
-  await expect.element(screen.getByLabelText("Guard on for Codex · person-a")).toBeDisabled();
+  const codex = screen.getByRole("region", { name: "Codex · person-a" });
+  await expect
+    .element(codex.getByLabelText("Thresholds for Codex · person-a"))
+    .toHaveTextContent("Warn 75% · Switch 85% · Stop 95%");
+  await expect.element(codex.getByText("Guard on")).toBeVisible();
+  await expect
+    .element(screen.getByLabelText("Guard on for Codex · person-a"))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByLabelText("Stop at · Codex")).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("button", { name: "Add a fallback" }))
     .not.toBeInTheDocument();
@@ -215,6 +237,7 @@ it("asks for the person's OK with a preview, and approves exactly that preview",
     accountKey: "claude:person-a",
     workspaceId: COMPANY,
     action: "approve",
+    threadId: "orch",
     previewId: "preview-1",
   });
 });
@@ -240,7 +263,12 @@ it("reports a switch with Undo, and no buttons for a session that cannot decide"
   arrange({ status: done });
   {
     await using screen = await render(
-      <SwitchCard environmentId={ENVIRONMENT} account={done.accounts[0]!} view={switched} />,
+      <SwitchCard
+        environmentId={ENVIRONMENT}
+        threadId="orch"
+        account={done.accounts[0]!}
+        view={switched}
+      />,
     );
     await expect.element(screen.getByText(/Usage guard · Switched/)).toBeVisible();
     await expect.element(screen.getByText(/switch after their current turn/)).toBeVisible();
@@ -252,7 +280,12 @@ it("reports a switch with Undo, and no buttons for a session that cannot decide"
   }
   arrange({ status: done, canChange: false });
   await using screen = await render(
-    <SwitchCard environmentId={ENVIRONMENT} account={done.accounts[0]!} view={switched} />,
+    <SwitchCard
+      environmentId={ENVIRONMENT}
+      threadId="orch"
+      account={done.accounts[0]!}
+      view={switched}
+    />,
   );
   await expect.element(screen.getByRole("button", { name: "Undo" })).not.toBeInTheDocument();
 });
@@ -292,4 +325,14 @@ forEachViewport("usage guard switch card", async (at) => {
   expectNoOverlap({ approve, decline });
   expectReadableLines(section.element() as HTMLElement, "the card");
   await at.screenshot();
+});
+
+it("gives each threshold control one accessible name, so the bar's ticks never share it", async () => {
+  arrange();
+  await using screen = await render(settings());
+  const codex = screen.getByRole("region", { name: "Codex · person-a" });
+  for (const word of ["Warn at", "Switch at", "Stop at"]) {
+    expect(codex.getByLabelText(new RegExp(word)).elements()).toHaveLength(1);
+  }
+  expect(codex.getByRole("meter").element().querySelectorAll("[aria-label]")).toHaveLength(0);
 });

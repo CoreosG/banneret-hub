@@ -88,6 +88,31 @@ export function accountState(account: UsageGuardAccountView): UsageGuardWorkspac
   return rank.find((state) => account.workspaces.some((view) => view.state === state)) ?? "normal";
 }
 
+/**
+ * The thresholds an account shows. A company-provided account has none of its own: it shows the
+ * company's values in force, the lowest across the workspaces that use it.
+ */
+export function shownThresholds(account: UsageGuardAccountView): UsageThresholds {
+  if (!account.readOnly) return account.thresholds;
+  const shown: { -readonly [K in UsageThresholdKind]?: number } = {};
+  for (const view of account.workspaces)
+    for (const kind of ["warn", "switch", "stop"] as const) {
+      const value = view.effective[kind];
+      if (value !== undefined) shown[kind] = Math.min(shown[kind] ?? value, value);
+    }
+  return shown;
+}
+
+/** "Warn 75% · Switch 85% · Stop 95%", or "No thresholds set". */
+export const thresholdText = (thresholds: UsageThresholds) =>
+  [
+    ["Warn", thresholds.warn],
+    ["Switch", thresholds.switch],
+    ["Stop", thresholds.stop],
+  ]
+    .flatMap(([word, value]) => (value === undefined ? [] : [`${word} ${value}%`]))
+    .join(" · ") || "No thresholds set";
+
 export const THRESHOLD_KINDS: ReadonlyArray<{ kind: UsageThresholdKind; label: string }> = [
   { kind: "warn", label: "Warn at" },
   { kind: "switch", label: "Switch at" },

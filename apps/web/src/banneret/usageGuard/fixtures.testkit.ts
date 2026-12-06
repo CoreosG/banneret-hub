@@ -103,5 +103,6 @@ export const status = (change: Partial<UsageGuardStatus> = {}): UsageGuardStatus
     },
   ],
   events: [],
+  person: true,
   ...change,
 });

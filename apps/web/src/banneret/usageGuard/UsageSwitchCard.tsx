@@ -11,7 +11,7 @@ import type {
 import { GaugeIcon, SlidersHorizontalIcon, Undo2Icon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../components/ui/button";
-import { useActiveWorkspaceId, useThreadWorkspaceId } from "../featuresStore";
+import { useThreadOwningWorkspace } from "./threadWorkspace";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
@@ -62,10 +62,13 @@ function Preview({ preview }: { preview: UsageSwitchPreview }) {
 
 export function SwitchCard({
   environmentId,
+  threadId,
   account,
   view,
 }: {
   environmentId: EnvironmentId;
+  /** The thread the card is in: the server refuses a decision from a thread outside the workspace. */
+  threadId: string;
   account: UsageGuardAccountView;
   view: UsageGuardWorkspaceView;
 }) {
@@ -83,6 +86,7 @@ export function SwitchCard({
       accountKey: account.accountKey,
       workspaceId: view.workspaceId,
       action,
+      threadId,
       // An approval names the preview that was shown, so a changed one is refused.
       ...(action === "approve" && record?.preview ? { previewId: record.preview.id } : {}),
     });
@@ -194,11 +198,10 @@ export function UsageSwitchCards({ thread }: { thread: ScopedThreadRef }) {
     ),
   );
   const status = useUsageGuard(orchestrator ? thread.environmentId : null);
-  const active = useActiveWorkspaceId();
-  const workspaceId = useThreadWorkspaceId(thread, active) ?? "personal";
+  const workspaceId = useThreadOwningWorkspace(thread);
   return (
     <>
-      {(status?.accounts ?? []).flatMap((account) => {
+      {(workspaceId === null ? [] : (status?.accounts ?? [])).flatMap((account) => {
         const view = account.workspaces.find((entry) => entry.workspaceId === workspaceId);
         return view?.switch &&
           view.switch.status !== "unavailable" &&
@@ -206,6 +209,7 @@ export function UsageSwitchCards({ thread }: { thread: ScopedThreadRef }) {
           <SwitchCard
             key={account.accountKey}
             environmentId={thread.environmentId}
+            threadId={thread.threadId}
             account={account}
             view={view}
           />

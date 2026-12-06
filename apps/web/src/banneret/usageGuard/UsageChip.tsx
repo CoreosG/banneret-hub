@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { AlertTriangleIcon, ArrowLeftRightIcon, GaugeIcon, PauseIcon } from "lucide-react";
 import { Badge } from "../../components/ui/badge";
-import { useActiveWorkspaceId, useThreadWorkspaceId } from "../featuresStore";
+import { useThreadOwningWorkspace } from "./threadWorkspace";
 import { headerChip, type ChipKind } from "./logic";
 import { useUsageGuard } from "./store";
 
@@ -17,9 +17,8 @@ const icons: Record<ChipKind, typeof GaugeIcon> = {
 
 export function UsageChip({ thread }: { thread: ScopedThreadRef }) {
   const status = useUsageGuard(thread.environmentId);
-  const active = useActiveWorkspaceId();
-  const workspaceId = useThreadWorkspaceId(thread, active) ?? "personal";
-  const chip = headerChip(status, workspaceId);
+  const workspaceId = useThreadOwningWorkspace(thread);
+  const chip = workspaceId === null ? null : headerChip(status, workspaceId);
   if (!chip) return null;
   const Icon = icons[chip.kind];
   return (

@@ -30,6 +30,8 @@ import { UsageBar } from "./UsageBar";
 import {
   accountState,
   moveUp,
+  shownThresholds,
+  thresholdText,
   previewSummary,
   removeAt,
   settingsOf,
@@ -122,12 +124,12 @@ function AccountCard({
   account: UsageGuardAccountView;
   canChange: boolean;
 }) {
-  const locked = account.readOnly || !canChange;
+  // Only a verified person's session gets controls; anyone else, and a company's own account, reads values.
+  const editable = canChange && !account.readOnly;
   const state = accountState(account);
   const unreadable = account.reading.kind !== "percent";
-  const lowered = account.readOnly
-    ? []
-    : account.workspaces.filter((view) => view.companySet.length > 0);
+  const shown = shownThresholds(account);
+  const lowered = account.workspaces.filter((view) => view.companySet.length > 0);
   const stopped = account.workspaces.filter((view) => view.state === "stopped");
   const save = (next: Partial<{ enabled: boolean; thresholds: typeof account.thresholds }>) =>
     void saveAccount(environmentId, {
@@ -156,15 +158,20 @@ function AccountCard({
         >
           {stateWord({ state })}
         </Badge>
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          Guard
-          <Switch
-            aria-label={`Guard on for ${account.label}`}
-            checked={account.enabled}
-            disabled={locked}
-            onCheckedChange={(enabled) => save({ enabled })}
-          />
-        </label>
+        {editable ? (
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Guard
+            <Switch
+              aria-label={`Guard on for ${account.label}`}
+              checked={account.enabled}
+              onCheckedChange={(enabled) => save({ enabled })}
+            />
+          </label>
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Guard {account.enabled ? "on" : "off"}
+          </span>
+        )}
       </header>
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <span>Used in</span>
@@ -195,19 +202,25 @@ function AccountCard({
           </span>
         </div>
       )}
-      <div className="grid grid-cols-3 gap-2">
-        {THRESHOLD_KINDS.map(({ kind, label }) => (
-          <ThresholdSelect
-            key={kind}
-            label={`${label} · ${shortLabel(account)}`}
-            value={account.thresholds[kind as UsageThresholdKind]}
-            disabled={locked || unreadable}
-            onChange={(value) =>
-              save({ thresholds: withThreshold(account.thresholds, kind, value) })
-            }
-          />
-        ))}
-      </div>
+      {editable ? (
+        <div className="grid grid-cols-3 gap-2">
+          {THRESHOLD_KINDS.map(({ kind, label }) => (
+            <ThresholdSelect
+              key={kind}
+              label={`${label} · ${shortLabel(account)}`}
+              value={account.thresholds[kind as UsageThresholdKind]}
+              disabled={unreadable}
+              onChange={(value) =>
+                save({ thresholds: withThreshold(account.thresholds, kind, value) })
+              }
+            />
+          ))}
+        </div>
+      ) : (
+        <p aria-label={`Thresholds for ${account.label}`} className="text-xs text-muted-foreground">
+          {thresholdText(shown)}
+        </p>
+      )}
       {account.readOnly && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <LockIcon className="size-3" aria-hidden />

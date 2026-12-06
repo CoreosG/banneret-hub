@@ -47,9 +47,12 @@ export function useUsageGuard(environmentId: EnvironmentId | null | undefined) {
   return result?._tag === "Success" ? (result.value as UsageGuardStatus) : undefined;
 }
 
-/** Whether this session may change the guard. The server still refuses what a session cannot do. */
+/**
+ * Whether this is a verified person's session: the server says so in the feed. Anyone else reads
+ * values and sees no controls, and the server refuses a change from them regardless.
+ */
 export function useCanChangeUsageGuard(environmentId: EnvironmentId | null | undefined) {
-  return useAtomValue(environmentId ? setAccount.permissionAtom(environmentId) : Atom.make(false));
+  return useUsageGuard(environmentId)?.person === true;
 }
 
 export type GuardOutcome = { readonly ok: true } | { readonly ok: false; readonly message: string };

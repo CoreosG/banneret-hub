@@ -16,6 +16,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import {
   accountKeysOf,
+  companyThresholdsFor,
   crossings,
   effectiveThresholds,
   isProvidedByCompany,
@@ -176,7 +177,9 @@ export function evaluateGuard(input: {
     const instanceIds = members.map((member) => String(member.instanceId));
 
     for (const scope of using) {
-      if (!enabled) {
+      // Turning the person's own guard off never lifts a cap the company set for its workspace.
+      const bound = companyThresholdsFor(inputs.policies[scope.key], accountKey) !== undefined;
+      if (!enabled && !bound) {
         views.push({
           workspaceId: scope.key,
           name: scope.name,
@@ -187,7 +190,7 @@ export function evaluateGuard(input: {
         continue;
       }
       const { effective, companySet } = effectiveThresholds(
-        thresholds,
+        enabled ? thresholds : {},
         inputs.policies[scope.key],
         accountKey,
       );

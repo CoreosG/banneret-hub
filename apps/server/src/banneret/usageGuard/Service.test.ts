@@ -404,3 +404,22 @@ it.effect("keeps holding work after a restart, before any account is mapped", ()
     assert.isString(yield* after.blocked("personal-project", "claude", "opus"));
   }),
 );
+
+it.effect("keeps a company's cap when the person turns their own guard off", () =>
+  Effect.gen(function* () {
+    const { guard, setProviders } = yield* world([claude(50)], {
+      [COMPANY]: { thresholds: { stop: 90 } },
+    });
+    yield* guard.set(enable("claude", { stop: 98 }));
+    yield* guard.set({ accountKey: "claude", enabled: false, thresholds: { stop: 98 } });
+    yield* setProviders([claude(93)]);
+    yield* guard.evaluate;
+    // The company's workspace is held by its own cap; Personal, with the guard off, is not.
+    assert.isString(yield* guard.blocked("company-project", "claude", "opus"));
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "opus"), undefined);
+    const status = yield* guard.status;
+    assert.strictEqual(view(status, "claude", COMPANY)?.state, "stopped");
+    assert.deepStrictEqual(view(status, "claude", COMPANY)?.effective, { stop: 90 });
+    assert.strictEqual(view(status, "claude", PERSONAL)?.state, "off");
+  }),
+);
