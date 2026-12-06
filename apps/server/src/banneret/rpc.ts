@@ -63,6 +63,8 @@ export const sessionServices = Effect.gen(function* () {
   const setupSync = yield* SetupSync;
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
+  // Without it the Banneret menu lists every write tool, not the ones the thread's agent is offered.
+  const offeredBuiltins = yield* ThreadSettings.OfferedBuiltins;
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
@@ -74,5 +76,6 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
     Layer.succeed(DirectoryProjects, directoryProjects),
     Layer.succeed(SetupSync, setupSync),
+    Layer.succeed(ThreadSettings.OfferedBuiltins, offeredBuiltins),
   );
 });

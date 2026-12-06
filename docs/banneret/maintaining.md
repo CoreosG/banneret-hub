@@ -50,6 +50,18 @@ size.
 - A PR that changes layout shows the per-size screenshots. Look at them: the assertions do not catch
   everything.
 
+## Regression suite
+
+`scripts/banneret/regression/` drives the real dev stack (server, Vite, headless Chromium) through
+the checks that used to be clicked through by hand. CI runs it as the "Hub regression" job. From
+`scripts/`: `E2E_TELEMETRY_DISABLED=1 e2e run --config banneret/regression/e2e.config.ts`.
+
+- Its T3 home sits in the system temp folder, not in the checkout: inside a Git repository the
+  server turns No project chats off.
+- One server serves every test, so a test that changes settings or workspace records puts them back.
+- Local agents stand in for paid ones: a tool agent that writes the MCP tool listing its thread is
+  offered, and a fake `codex` for generated titles.
+
 **Agent decision.** Fork changes belong in source. Put fork logic in fork-owned files and use thin
 call sites in the upstream files that need it. Build and test tooling does not patch upstream app or
 test source. The existing identity substitutions in `scripts/banneret/brand.mjs` are the exception.
