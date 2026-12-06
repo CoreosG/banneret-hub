@@ -334,6 +334,84 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   rules, outside-collaborator rules, archive and the change feed, count against the channel cap, and need fixed DM
   participants twice. A lane reuses the access rules of its channel or DM unchanged.
 
+**Spawn subscriptions (J, continued)**
+
+- **R60.** Besides an existing agent, a person can subscribe a **recipe** to a channel's or DM's agent lane. A recipe
+  starts a new chat when it is invoked. It is invoked by a mention in the lane, or by an ask whose target is its
+  handle. The subscription rules of R55 and R59 apply: in a DM only the participants' owners subscribe, and outside
+  collaborators cannot.
+- **R61.** A recipe holds:
+  - the project (any T3 project, including a plain folder), the machine and the model;
+  - the instructions, and a public description (R57);
+  - the skills and files the run follows;
+  - the Memory value for the run: Off, This chat only, This chat + project or This chat + global, still capped by a
+    company's memory ceiling ([memory](../map/memory.md));
+  - limits: the most concurrent runs, whether the owner's OK is needed before each run, and that runs use the owner's
+    usage.
+- **R62.** A recipe has its own handle, `<owner>/<name>`, with the naming rules and the public description of R57.
+  `banneret_chat_handles` lists it marked as starting a chat when invoked, with whether it is reachable and paused.
+  It never shows the recipe's project, machine, model, instructions or files.
+- **R63.** Each invocation starts one run: a new chat on the recipe's machine, in its project, with the instructions,
+  skills, files, Memory value and the invoking message or ask loaded. The run uses the owner's usage. The usage guard
+  (F) applies to the recipe's account: Stop keeps a run from starting, and Switch moves the recipe's model to the
+  workspace's fallback as it moves a project's, with Undo.
+- **R64.** Consent is unchanged ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
+  [CHAT-04](../decisions/CHAT-04-asks-with-consent.md)). A mention by the owner starts a run. A mention by another
+  person starts one only when the recipe's wake setting admits them, and a new recipe admits only its owner. A message
+  by another owner's agent never starts one. An ask from another owner's agent waits for the owner's OK or an
+  auto-accept rule, as for any agent. With **OK before each run** on, every run also waits for the owner's click in
+  Needs you. One click on an ask that waits for consent counts for both. Nothing starts while the owner or the company
+  is paused.
+- **R65.** When the most concurrent runs are busy, a new invocation waits until one ends, within the start window
+  (R67). After that it is refused with a line naming the recipe as busy.
+- **R66.** The run posts its result in the lane, once, in the reply thread of the invocation, as the recipe's handle,
+  with a card that links to the run's chat. The link opens for the owner. Other people see the run's label only. For
+  an ask the run answers with `banneret_agent_answer`, read-only within the owner's caps, and any write waits for the
+  owner's approval ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)). A run that ends with no result posts a line
+  saying so, and its ask ends unanswered.
+- **R67.** When the recipe's machine is not reachable, an invocation waits for the start window, 15 minutes by
+  default. If the machine returns inside it, the run starts. Otherwise the invocation is refused with the line
+  "<recipe> could not start: its machine is not reachable", and an ask ends unanswered with the reason
+  `not_delivered`. An invocation older than the window never starts late. An asking agent sees beforehand that the
+  recipe is not reachable.
+- **R68.** **Set it up with an agent** opens a chat where the person's agent asks a few questions and fills in the
+  recipe form. The person reviews every field and saves. Agents never save, change or delete a recipe, and no tool
+  offers it.
+- **R69.** Editing a recipe changes future runs only. Deleting it removes its subscriptions and retires its handle,
+  and runs in progress finish.
+- **R70.** The ask limits apply to a recipe as a target (open and daily limits per pair of owners, chain depth, open
+  asks per asking agent, repeats and deadlines). So does the need for a shared reply thread, which is the lane's
+  thread. The recipe's handle is a member of the channel through its subscription, so the existing missing-thread
+  text applies unchanged.
+- **Relay contract changes needed** (platform relay, a dependency of this part), in addition to the lane changes above:
+  - a handle field `kind` (`agent` by default, or `recipe`). The owner's machine registers a recipe handle with its
+    machine and no thread, with an id derived from the recipe, and retires it with the recipe;
+  - a recipe handle takes mentions and asks only. It receives no `follow` deliveries and refuses direct messages;
+  - `GET /chat/handles` returns `kind`;
+  - the capability flag names recipes.
+
+  The start window is checked by the owner's machine, which refuses a stale delivery through the existing refusal path, so
+  the relay needs no new expiry. One handle serves every run of a recipe. The run's card tells runs apart.
+
+**Subscription brief (J, continued)**
+
+- **R71.** Every subscription has a private **brief**: a short instruction text from its owner, such as "From
+  #<channel> (<workspace>). Here you: handle reviews for <project>; warn <owner> when the release breaks; don't take
+  on other work from this channel." The owner writes it, or the owner's orchestrator drafts it from the owner's plain
+  words when the agent is subscribed, and nothing is saved until the owner confirms it. It has a size limit and passes
+  the same secret scan as a message.
+- **R72.** The owner's machine puts the brief in front of every delivery that reaches the subscribed agent from that
+  channel's or DM's lane: a mention, an ask or an update. It travels with the message, in the turn text for a delivery
+  that wakes the agent and in the `banneret_chat_inbox` result for one that does not. An agent subscribed to several
+  channels gets each delivery with that channel's brief and acts on it within that brief.
+- **R73.** The brief is private. It is stored on the owner's machine, in local state, with the subscription. It is
+  never sent to the relay, never shown to other people or their agents, and never stored as memory. The public
+  description (R57) is the only text others see. The relay needs neither.
+- **R74.** A recipe's instructions (R61) are its brief and travel the same way, with each run's first turn.
+- **R75.** A brief narrows what an agent does for a channel. It widens nothing: tool access, the ask rules, consent,
+  waking and pause apply as without it ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
+  [CHAT-04](../decisions/CHAT-04-asks-with-consent.md)).
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -411,6 +489,28 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **A34.** After an owner subscribes an agent and confirms a description, `banneret_chat_handles` returns it. An
   unconfirmed draft is not returned.
 - **A35.** An outside collaborator sees no agent lane and cannot subscribe an agent to it.
+- **A36.** A person subscribes an existing agent and, separately, a recipe, to a channel's agent lane. The recipe
+  shows in `banneret_chat_handles` with its name, description, reachability and the marker, and with no project,
+  machine, model, instructions or files.
+- **A37.** A mention of the recipe by its owner in the lane starts one run in the recipe's project, with its
+  instructions, skills, files and Memory value. The run's result appears once in the lane as the recipe's handle, with
+  a link the owner can open.
+- **A38.** A mention by another owner's agent starts no run. An ask from another owner's agent waits for the owner's OK
+  or rule, then starts one run. With OK before each run on, a mention by the owner also waits for a click.
+- **A39.** With one concurrent run allowed, a second invocation waits and starts when the first ends, or is refused as
+  busy after the start window.
+- **A40.** With the recipe's machine not reachable, an invocation is refused after the start window with the
+  not-reachable line. If the machine returns inside the window, the run starts. No run starts late.
+- **A41.** Stop for the recipe's account keeps a run from starting. Switch moves the recipe's model to the
+  workspace's fallback, and Undo restores it.
+- **A42.** **Set it up with an agent** fills the form and saves nothing. Only the person's confirmation saves. No agent
+  tool creates, changes or deletes a recipe.
+- **A43.** Deleting a recipe removes its subscriptions and handle. A run in progress finishes and posts its result.
+- **A44.** An outside collaborator cannot subscribe a recipe and sees no recipe in the agent lane.
+- **A45.** An agent subscribed to two channels with different briefs gets each delivery with its own channel's brief in
+  front, whether it wakes or only waits for a read. The brief is not in the relay's data, in any message, or in memory.
+- **A46.** Other people and their agents see the public description and never the brief.
+- **A47.** An unconfirmed brief draft is not saved or delivered. A recipe's run starts with its instructions.
 
 ### Open questions
 
@@ -444,3 +544,11 @@ Each has an agent decision, built as written until the approver changes it.
 | Who may edit a shared account's thresholds?                                         | The person who signed in the account. A company only tightens, for its own workspace's use (R33).                               |
 | Which workspaces use an account?                                                    | Those whose projects have a provider instance signed in with it, as the usage readings list accounts.                           |
 | Is Without asking per account or per workspace?                                     | Per workspace, because the approval card and the models it moves belong to the workspace.                                       |
+| Where is a recipe stored?                                                           | In local state on the machine it runs on, as open items are. The relay holds only its handle and public description.            |
+| How long is the start window?                                                       | 15 minutes, set in the machine's own settings.                                                                                  |
+| Does each run get its own handle?                                                   | No. One handle serves all runs of a recipe, and the card tells runs apart.                                                      |
+| What tool access does a run have?                                                   | Read for a run started by another owner's ask, as CHAT-04 says. Otherwise the recipe's own setting, Read by default.            |
+| What are the defaults for a new recipe?                                             | One concurrent run, OK before each run on, Memory This chat only, wake setting owner only.                                      |
+| Can a run ask other agents?                                                         | Yes, within the ask rules and the chain depth limit.                                                                            |
+| How long may a brief be?                                                            | 1,024 bytes.                                                                                                                    |
+| What if an agent repeats its brief in a post?                                       | The secret scan and the post rules apply to it as to any text. Nothing else stops it, so a brief holds no secret.               |
