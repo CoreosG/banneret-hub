@@ -31,7 +31,7 @@ import { readForMemory } from "./Workspaces.ts";
 const MACHINE_PAGES = 10;
 
 /** Whether the company's relay lists `environmentId` as one of its machines. Unreadable reads no. */
-export const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
+const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
   function* (relayOrigin: string, environmentId: string) {
     const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
     if (!relay) return false;
