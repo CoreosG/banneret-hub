@@ -1,5 +1,7 @@
 import {
+  OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ServerCommand,
+  OrchestrationV2StopWorkflowError,
   type OrchestrationV2ThreadShell as ThreadShell,
   type ProjectId,
   type ThreadId,
@@ -13,13 +15,15 @@ import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocat
 import { OrchestratorProjectionError, OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  ThreadManagementBackgroundWaitError,
   ThreadManagementService,
   ThreadManagementThreadNotFoundError,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
-import { makePeerReachAudit, type PeerReachOp } from "./crossWorkspacePeers.ts";
+import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { makeThreadWorkspace, makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 
 const missing = (threadId: ThreadId) =>
@@ -49,7 +53,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 ) {
   const filter = yield* makeWorkspaceThreadListFilter;
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
-  const auditPeerReach = yield* makePeerReachAudit;
+  const peerReach = yield* makePeerReach;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const callerShell = (caller: McpInvocationScope) =>
@@ -100,7 +104,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           );
     });
 
-  /** A thread named by ID. A linked peer's reach is logged for the coming grant rule. */
+  /** A thread named by ID. A linked peer outside its own link's threads needs a grant. */
   const visibleThread = Effect.fn("Banneret.agentThreadVisible")(function* (
     caller: McpInvocationScope,
     threadId: ThreadId,
@@ -110,13 +114,21 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (target === null) return null;
     const [visible] = yield* visibleAmong(caller, [target]);
     const link = linkOf(caller);
-    if (visible !== undefined && link !== undefined) {
-      const workspace = threadWorkspace(projects, caller.environmentId, visible).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      yield* auditPeerReach(link, visible, op, workspace);
+    if (link === undefined) return visible ?? null;
+    const workspace = threadWorkspace(projects, caller.environmentId, visible ?? target).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (visible === undefined) {
+      // Below Full access a link reaches only its own link's threads; no grant widens that.
+      if (target.deletedAt === null) {
+        yield* Effect.logInfo(
+          "Denied cross-workspace access",
+          peerReachFields(link, target, op, yield* workspace),
+        );
+      }
+      return null;
     }
-    return visible ?? null;
+    return (yield* peerReach(link, visible, op, workspace)) ? visible : null;
   });
 
   /** The ids among `threadIds` that `caller` may discover. */
@@ -219,7 +231,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           ),
         ),
       getThreadRecords: (id, fields, options) =>
-        checked(id, service.getThreadRecords(id, fields, options)),
+        checked(id, service.getThreadRecords(id, fields, options)).pipe(
+          Effect.flatMap(reachableTransfers),
+        ),
       getThreadProjection: (id) => checked(id, service.getThreadProjection(id)),
       getTimelinePage: (id, options) => checked(id, service.getTimelinePage(id, options)),
       getThreadHistoryPage: (id, ...args) => checked(id, service.getThreadHistoryPage(id, ...args)),
@@ -241,6 +255,27 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         Stream.unwrap(checked(input.threadId, Effect.succeed(service.searchThreadStream(input)))),
     }) satisfies typeof service;
 
+  /** Records keep only the context transfers whose both threads the caller may reach. */
+  const reachableTransfers = Effect.fn("Banneret.reachableTransfers")(function* <A>(records: A) {
+    if (typeof records !== "object" || records === null || !("contextTransfers" in records))
+      return records;
+    const transfers = records.contextTransfers as ReadonlyArray<{
+      readonly sourceThreadId: ThreadId;
+      readonly targetThreadId: ThreadId;
+    }>;
+    if (!Array.isArray(transfers) || (yield* scope) === undefined) return records;
+    const kept = yield* Effect.filter(transfers, (transfer) =>
+      Effect.map(
+        Effect.all([
+          requireThread(transfer.sourceThreadId),
+          requireThread(transfer.targetThreadId),
+        ]),
+        ([source, target]) => source && target,
+      ),
+    );
+    return { ...records, contextTransfers: kept } as A;
+  });
+
   const notFoundInProject =
     (input: { readonly projectId: ProjectId; readonly threadId: ThreadId }) => () =>
       new ThreadManagementThreadNotFoundError(input);
@@ -258,7 +293,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         input.threadId,
         threads.getProjectThreadRecords(input, fields, options),
         notFoundInProject(input),
-      ),
+      ).pipe(Effect.flatMap(reachableTransfers)),
     getThreadTranscript: (id) => checked(id, threads.getThreadTranscript(id)),
     getTurnItem: (input) => checked(input.threadId, threads.getTurnItem(input)),
     sendToThread: (input) =>
@@ -271,6 +306,43 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         threads.interruptThread(input),
         notFoundInProject(input),
         "interrupt",
+      ),
+    // Every other change to a named thread passes the same check before it touches the thread.
+    stopWorkflow: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.stopWorkflow(input),
+        () => new OrchestrationV2StopWorkflowError({ ...input, reason: "not-running" }),
+        "command",
+      ),
+    forceStopThread: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.forceStopThread(input),
+        () => new OrchestrationV2ForceStopThreadError({ threadId: input.threadId }),
+        "command",
+      ),
+    awaitBackgroundTasks: (input) =>
+      checkedWith(
+        input.threadId,
+        threads.awaitBackgroundTasks(input),
+        () =>
+          new ThreadManagementBackgroundWaitError({
+            threadId: input.threadId,
+            reason: "unmatched",
+          }),
+        "wait",
+      ),
+    submitRunOutput: (input) => checked(input.threadId, threads.submitRunOutput(input), "command"),
+    settleAfterRun: (input) => checked(input.threadId, threads.settleAfterRun(input), "command"),
+    settleThread: (input) => checked(input.threadId, threads.settleThread(input), "command"),
+    stopDelegatedTasks: (input) =>
+      checked(input.threadId, threads.stopDelegatedTasks(input), "command"),
+    ensureLegacyTranscript: (id) =>
+      checkedWith(
+        id,
+        threads.ensureLegacyTranscript(id),
+        () => new LegacyV1ThreadImportError({ operation: "import", threadId: id }),
       ),
     listProjectThreads: Effect.fn("Banneret.workspaceListProjectThreads")(function* (input) {
       const caller = yield* scope;

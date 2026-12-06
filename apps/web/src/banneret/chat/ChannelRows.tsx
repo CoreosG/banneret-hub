@@ -6,6 +6,7 @@ import { useLocation, useRouter } from "@tanstack/react-router";
 import { BellOffIcon, MessagesSquareIcon } from "lucide-react";
 import { useEffect, type MouseEvent } from "react";
 
+import { cn } from "~/lib/utils";
 import { InlineButton } from "../../components/ui/button";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../../components/ui/sidebar";
@@ -127,13 +128,17 @@ export function ChannelRows({
       </SidebarMenu>
       {pins.length > 0 && (
         // Pins take the height the thread list leaves, and scroll inside it. They keep two rows and
-        // a sliver of the third, so a longer list reads as one that scrolls.
+        // a sliver of the third, so a longer list reads as one that scrolls; a shorter one keeps
+        // its own height and reserves nothing.
         <ScrollArea
           scrollFade
           scrollFadePadding={false}
           hideScrollbars
           data-chat-pins
-          className="h-auto max-h-96 min-h-[5.5rem] flex-[0_1_auto] [&>[data-slot=scroll-area-viewport]]:[--fade-size:1.25rem]"
+          className={cn(
+            "h-auto max-h-96 flex-[0_1_auto] [&>[data-slot=scroll-area-viewport]]:[--fade-size:1.25rem]",
+            pins.length > 2 ? "min-h-[5.5rem]" : "min-h-fit",
+          )}
         >
           <SidebarMenu aria-label="Pinned chats">
             {pins.map((chat) => {

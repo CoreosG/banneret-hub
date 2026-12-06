@@ -1,6 +1,7 @@
-// Banneret Hub: cross-workspace grants for linked environments' threads. A linked peer's direct
-// thread ID outside the threads its own link started will need a grant here. This release only
-// logs what that rule would decide, so operators can confirm their grants before it is enforced.
+// Banneret Hub: cross-workspace grants for threads calling through a peer link. A linked peer
+// reaches a thread by ID outside the threads its own link started only with a grant here, at any
+// access. A grant names the link session a person here approved and the thread calling through it;
+// the environment a link says it comes from is only a label (peerLinkEnvironment.ts).
 import {
   BanneretCrossWorkspaceError,
   type BanneretPeerGrant,
@@ -14,49 +15,60 @@ import * as Option from "effect/Option";
 import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { linkSessions } from "./peerLinkEnvironment.ts";
 
 /** What a linked peer did with a thread it named by ID. */
 export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
 
+/** The fields every cross-workspace decision logs. */
+export const peerReachFields = (
+  link: McpClientCaller,
+  target: ThreadShell,
+  op: PeerReachOp,
+  targetWorkspace: string | null,
+) => ({
+  link: link.sessionId,
+  callerEnvironment: link.senderThread?.environmentId ?? null,
+  callerThread: link.senderThread?.threadId ?? null,
+  targetThread: target.id,
+  targetWorkspace,
+  op,
+});
+
 /**
- * Logs whether the coming rule would let `link` reach `target`. Behaviour does not change: the
- * caller already passed today's check. A thread the link started itself needs no grant.
+ * Whether `link` may reach `target`, which the caller named by ID. A thread the link started
+ * itself needs no grant. A grant that cannot be read grants nothing.
  */
-export const makePeerReachAudit = Effect.gen(function* () {
+export const makePeerReach = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  return Effect.fn("Banneret.peerReachAudit")(function* (
+  return Effect.fn("Banneret.peerReach")(function* (
     link: McpClientCaller,
     target: ThreadShell,
     op: PeerReachOp,
     targetWorkspace: Effect.Effect<string | null>,
   ) {
-    if (target.linkOrigin?.sessionId === link.sessionId) return;
+    if (target.linkOrigin?.sessionId === link.sessionId) return true;
     const sender = link.senderThread;
-    const granted =
-      sender === undefined
-        ? false
-        : yield* grants
-            .hasPeer(sender.environmentId, sender.threadId)
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Could not read cross-workspace grants.", cause).pipe(
-                  Effect.as(false),
-                ),
-              ),
-            );
-    const fields = {
-      callerEnvironment: sender?.environmentId ?? null,
-      callerThread: sender?.threadId ?? null,
-      targetThread: target.id,
-      targetWorkspace: yield* targetWorkspace,
-      op,
-    };
-    if (!granted) return yield* Effect.logInfo("Would deny cross-workspace access", fields);
+    const fields = peerReachFields(link, target, op, yield* targetWorkspace);
+    if (sender === undefined) {
+      yield* Effect.logInfo("Denied cross-workspace access", fields);
+      return false;
+    }
+    const lookup = yield* grants.hasLink(link.sessionId, sender.threadId).pipe(Effect.result);
+    if (lookup._tag === "Failure") {
+      yield* Effect.logWarning("Denied cross-workspace access: the grants could not be read", {
+        ...fields,
+        cause: lookup.failure,
+      });
+      return false;
+    }
+    if (!lookup.success) {
+      yield* Effect.logInfo("Denied cross-workspace access", fields);
+      return false;
+    }
     yield* Effect.logInfo("Granted cross-workspace access", fields);
-    if (sender !== undefined)
-      yield* grants
-        .notePeerTitle(sender.environmentId, sender.threadId, sender.title)
-        .pipe(Effect.ignore);
+    yield* grants.noteLinkTitle(link.sessionId, sender.threadId, sender.title).pipe(Effect.ignore);
+    return true;
   });
 });
 
@@ -70,12 +82,15 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   personSession: Effect.Effect<boolean>,
 ) {
   const grants = yield* crossWorkspaceGrants;
+  const sessions = yield* linkSessions;
   const links = yield* Effect.serviceOption(PeerLinks);
-  const labels = Option.match(links, {
+  const environmentNames = Option.match(links, {
     onNone: () => Effect.succeed(new Map<string, string>()),
     onSome: (peers) =>
       peers.names.pipe(
-        Effect.map((names) => new Map(names.map((name) => [name.environmentId, name.label]))),
+        Effect.map(
+          (names) => new Map<string, string>(names.map((n) => [n.environmentId, n.label])),
+        ),
         Effect.orElseSucceed(() => new Map<string, string>()),
       ),
   });
@@ -83,12 +98,19 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
         yield* grants.ready;
-        const rows = yield* grants.listPeers;
-        const names = yield* labels;
-        return rows.map((row): BanneretPeerGrant => ({
-          ...row,
-          environmentLabel: names.get(row.environmentId) ?? null,
-        }));
+        const rows = yield* grants.listLinks;
+        const linked = yield* sessions.labels(rows.map((row) => row.linkId));
+        const names = yield* environmentNames;
+        return rows.map((row): BanneretPeerGrant => {
+          const session = linked.get(row.linkId);
+          const environmentId = session?.environmentId ?? null;
+          return {
+            ...row,
+            linkLabel: session?.label ?? null,
+            environmentId,
+            environmentLabel: environmentId === null ? null : (names.get(environmentId) ?? null),
+          };
+        });
       },
       Effect.mapError(failed("Could not read the cross-workspace grants.")),
     ),
@@ -100,7 +122,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           message: "Only a person can revoke a grant, from the Hub on their device.",
         });
       yield* grants.ready.pipe(
-        Effect.andThen(grants.revoke(input.threadId, input.environmentId)),
+        Effect.andThen(grants.revoke(input.threadId, input.linkId)),
         Effect.mapError(failed("Could not revoke the grant.")),
       );
     }),

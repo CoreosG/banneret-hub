@@ -47,6 +47,7 @@ import {
   timingSafeEqualBase64Url,
 } from "./utils.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { bindPeerLinkEnvironment } from "../banneret/peerLinkEnvironment.ts";
 
 // Request-derived origins support loopback, Tailscale and tunnels.
 // Signed client metadata keeps unauthenticated registration stateless.
@@ -586,6 +587,7 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      yield* bindPeerLinkEnvironment(issued.sessionId, pending);
       return {
         access_token: issued.token,
         token_type: "Bearer",

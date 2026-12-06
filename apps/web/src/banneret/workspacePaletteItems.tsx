@@ -271,3 +271,4 @@ export function useBanneretPaletteItems(
 }
 
 export { useNoProjectRows } from "./newThreadPickerRows";
+export { machineSwitch } from "./newThreadPickerGrouping";

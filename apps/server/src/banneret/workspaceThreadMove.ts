@@ -29,6 +29,7 @@ import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { ownerOf, ownersByKey, projectPathKey, type FactsProject } from "./relay/Facts.ts";
 import { readForMemory, withProjectFolderClaim, workspacesFilePath } from "./Workspaces.ts";
+import { isScratchThread } from "./scratchThread.ts";
 
 export type MoveSession = Pick<AuthenticatedSession, "scopes">;
 
@@ -192,7 +193,8 @@ export const workspaceDestination = Effect.fn("BanneretThreadMove.workspaceDesti
   if ((source.owner?.id ?? PERSONAL_KEY) === workspaceId) {
     return { kind: "current", workspaceId, projectId: thread.projectId } as const;
   }
-  if (source.scratch) {
+  // A No project thread, in the home or an earlier root, changes owner only: never a project.
+  if (source.scratch || (yield* isScratchThread(thread))) {
     return { kind: "scratch", workspaceId, projectId: thread.projectId } as const;
   }
   const folder = thread.worktreePath ?? source.root;

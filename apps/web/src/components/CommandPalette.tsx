@@ -270,8 +270,7 @@ import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
 } from "./CommandPalettePortForwardItems";
-import { useBanneretPaletteItems, useNoProjectRows } from "../banneret/workspacePaletteItems";
-import { machineSwitch } from "../banneret/newThreadPickerGrouping";
+import * as Palette from "../banneret/workspacePaletteItems";
 import {
   CommandPaletteVirtualizedResults,
   scrollCommandPaletteRowIntoView,
@@ -1076,7 +1075,7 @@ function OpenCommandPaletteDialog(props: {
       openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
     ).map((item) => [item.value, item] as const),
   );
-  const projectThreadItems = useNoProjectRows(
+  const projectThreadItems = Palette.useNoProjectRows(
     openingOrderThreadItems.map((item) => projectJumpItems.get(item.value) ?? item),
   );
 
@@ -1667,7 +1666,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(...useBanneretPaletteItems(previewPanelThreadRef));
+  actionItems.push(...Palette.useBanneretPaletteItems(previewPanelThreadRef));
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
@@ -3407,7 +3406,7 @@ function OpenCommandPaletteDialog(props: {
       <T>Searching messages…</T>
     </span>
   ) : (
-    machineSwitch(currentView)
+    Palette.machineSwitch(currentView)
   );
 
   return (
