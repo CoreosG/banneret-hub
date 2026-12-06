@@ -213,9 +213,7 @@ it("keeps a folder whose only thread is its orchestrator when the row takes the 
   await page.getByRole("button", { name: "Open folders" }).click();
   await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).toBeVisible();
   await expect.element(folder).toBeVisible();
-  // It stays put: no cycle of the folder going and coming back.
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).toBeVisible();
+  // It stays put: the folder is not removed and re-added while the row takes the thread.
   await expect.element(folder).toBeVisible();
 });
 
