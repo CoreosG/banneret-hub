@@ -73,7 +73,6 @@ import * as Stream from "effect/Stream";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { offeredTools } from "../agents/AgentRelays.ts";
 import * as Orchestrator from "../Orchestrator.ts";
-import { isVerifiedPersonSession } from "../personSession.ts";
 import {
   delivers,
   planTake,
@@ -1361,6 +1360,15 @@ const reviewedQueue = Effect.fn("BanneretMemory.reviewedQueue")(function* (
   return roleKey(false, thread.projectId);
 });
 
+/** Where a read came from: the workspace store and the thread's project, from server state. */
+const placeOf = Effect.fn("BanneretMemory.placeOf")(function* (
+  access: Effect.Success<ReturnType<typeof memoryAccess>>,
+  threadId: ThreadId,
+) {
+  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+  return `${access.storeId}:${thread.projectId}`;
+});
+
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
@@ -1383,6 +1391,31 @@ const takeoverPause = Effect.fn("LeaseService.takeoverPause")(function* () {
   return Option.isSome(database)
     ? yield* makePauseStore.pipe(Effect.provideService(SqlClient.SqlClient, database.value))
     : undefined;
+});
+
+/** The take call. `person` marks the take as the person's own; only a session that counts may say so. */
+const takeRpc = Effect.fn("LeaseService.rpc.take")(function* (
+  input: TaskLeaseTakeInput,
+  person: boolean,
+) {
+  if (input.retryProjectStatus) return yield* takeTask(input, undefined, person);
+  if (input.takeover) {
+    yield* requireTakeover(input.relayOrigin);
+    const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+    const relay = yield* checkTakeover(input.relayOrigin);
+    const refused = new TaskLeaseError({
+      reason: "refused",
+      detail: "Task takeovers are unavailable here.",
+    });
+    const pause = relay && (yield* takeoverPause());
+    if (!relay || !pause) return yield* refused;
+    const service = yield* LeaseService;
+    const work = owner
+      ? ProviderLeases.takeover(input, owner).pipe(Effect.map((result): TaskLeaseResult => result))
+      : service.take(input, person);
+    return yield* pause.whenRunning(work, Effect.fail(refused), relay);
+  }
+  return yield* takeTask(input, undefined, person);
 });
 
 export const rpcHandlers = {
@@ -1725,7 +1758,8 @@ export const rpcHandlers = {
             !["disputed", "proposed"].includes(note.trust),
         );
     });
-    return [...shared, ...own];
+    const place = yield* placeOf(access, threadId);
+    return [...shared, ...own].map((note) => ({ ...note, place }));
   }, Effect.mapError(memoryRpcError)),
   "memory.dropped": Effect.fn("BanneretMemory.dropped")(function* ({
     threadId,
@@ -1734,8 +1768,10 @@ export const rpcHandlers = {
   }) {
     const access = yield* reviewAccess(threadId);
     const queue = yield* reviewedQueue(access, threadId);
+    const place = yield* placeOf(access, threadId);
     return yield* access.open((s) =>
       s.droppedCandidates(queue).map((c) => ({
+        place,
         key: c.key,
         text: c.text,
         kind: c.kind,
@@ -1818,6 +1854,7 @@ export const rpcHandlers = {
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
       : undefined;
     const queue = access.orchestrator ? yield* reviewedQueue(access, threadId) : undefined;
+    const place = yield* placeOf(access, threadId);
     // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
     // side is a local reference, so its text is read from the Personal store here and not before.
     const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
@@ -1845,6 +1882,7 @@ export const rpcHandlers = {
           ...(serves ? { omitted } : {}),
           ...clashes,
           dropped: store.droppedCandidates(queue).length,
+          place,
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1860,7 +1898,7 @@ export const rpcHandlers = {
       // A chat shows no proposal cards, only that it sent some to its orchestrator.
       const sent = store.sentFrom(threadId);
       return sent || omitted || layerConflicts.length || store.correctionKeys(threadId, false).size
-        ? { cardsOnly: true, total: 0, proposed: 0, disputed: 0, omitted, sent, ...clashes }
+        ? { cardsOnly: true, total: 0, proposed: 0, disputed: 0, omitted, sent, place, ...clashes }
         : null;
     });
   }, Effect.mapError(memoryRpcError)),
@@ -1870,7 +1908,7 @@ export const rpcHandlers = {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
   [TASK_LEASE_WS_METHODS.takeChoice]: (input: { readonly relayOrigin: string }) =>
-    takeChoiceOf(input.relayOrigin),
+    takeChoiceOf(input.relayOrigin).pipe(Effect.map((last) => ({ person: true, last }))),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {
@@ -1881,30 +1919,7 @@ export const rpcHandlers = {
     const allowed = relay && pause && (yield* pause.admissionState(relay)).kind === "running";
     return allowed ? status : { ...status, actions: { ...status.actions, takeover: false } };
   }),
-  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.rpc.take")(function* (
-    input: TaskLeaseTakeInput,
-  ) {
-    if (input.retryProjectStatus) return yield* takeTask(input, undefined, true);
-    if (input.takeover) {
-      yield* requireTakeover(input.relayOrigin);
-      const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
-      const relay = yield* checkTakeover(input.relayOrigin);
-      const refused = new TaskLeaseError({
-        reason: "refused",
-        detail: "Task takeovers are unavailable here.",
-      });
-      const pause = relay && (yield* takeoverPause());
-      if (!relay || !pause) return yield* refused;
-      const service = yield* LeaseService;
-      const work = owner
-        ? ProviderLeases.takeover(input, owner).pipe(
-            Effect.map((result): TaskLeaseResult => result),
-          )
-        : service.take(input, true);
-      return yield* pause.whenRunning(work, Effect.fail(refused), relay);
-    }
-    return yield* takeTask(input, undefined, true);
-  }),
+  [TASK_LEASE_WS_METHODS.take]: (input: TaskLeaseTakeInput) => takeRpc(input, true),
   [TASK_LEASE_WS_METHODS.release]: (input: TaskLeaseReleaseInput) => releaseTask(input),
   [TASK_LEASE_WS_METHODS.projectProblems]: (input: { readonly relayOrigin: string }) =>
     projectStatusProblems(input.relayOrigin),
@@ -1936,57 +1951,70 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
     // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
     "memory.dropped": guard(rpcHandlers["memory.dropped"]),
+    // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
+    "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
+      Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>
+        Effect.map(person, (ok) => (summary ? { ...summary, person: ok } : summary)),
+      ),
   };
 };
 
 export const sessionHandlers = (
   session: EnvironmentAuth.AuthenticatedSession,
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
-) => ({
-  ...rpcHandlers,
-  // Where a task goes is the person's call: an agent that holds this session's grants never makes it.
-  [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (
-    input: TaskLeaseTakeInput,
-  ) {
-    if (input.choice !== undefined && !(yield* isVerifiedPersonSession(session, auth)))
-      return yield* new TaskLeaseError({
-        reason: "refused",
-        detail: "Only the person at the app can choose where a task goes.",
-      });
-    return yield* rpcHandlers[TASK_LEASE_WS_METHODS.take](input);
-  }),
-  ...personOnly(isVerifiedPersonSession(session, auth)),
-  [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
-    Orchestrator.selection(input, "person", session),
-  "memory.workflow": Effect.fn(function* (
-    input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0],
-  ) {
-    if (input.action === "run" || input.action === "enable") {
-      const sessions = yield* auth.listClientSessions(session.sessionId).pipe(
-        Effect.mapError(
-          () =>
-            new TaskLeaseError({
-              reason: "unavailable",
-              detail: "Could not verify chat permission.",
-            }),
-        ),
-      );
-      if (
-        !sessions.find((row) => row.current)?.permissions?.includes(AuthOrchestrationOperateScope)
-      )
-        return yield* new TaskLeaseError({
-          reason: "unavailable",
-          detail: "Running a workflow review requires permission to start chat turns.",
-        });
-    }
-    return yield* rpcHandlers["memory.workflow"](input);
-  }),
-  ...approvalHandlers(
-    auth.listClientSessions(session.sessionId).pipe(
-      Effect.map((rows) =>
-        EnvironmentAuth.clientSessionLabel(rows.find((row) => row.current)?.client),
+  /** Whether this session is the person's, as the server judges it (`isVerifiedPersonSession`). */
+  person: Effect.Effect<boolean>,
+) => {
+  return {
+    ...rpcHandlers,
+    [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
+      Effect.flatMap(person, (is) =>
+        Orchestrator.selection(input, is ? "person" : "agent", session),
       ),
-      Effect.orElseSucceed(() => "Local owner"),
+    // Where a task goes is the person's call, and a take is marked the person's only when this session is.
+    [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (
+      input: TaskLeaseTakeInput,
+    ) {
+      const is = yield* person;
+      if (input.choice !== undefined && !is)
+        return yield* new TaskLeaseError({
+          reason: "refused",
+          detail: "Only the person at the app can choose where a task goes.",
+        });
+      return yield* takeRpc(input, is);
+    }),
+    // Only the person has a choice to remember: another kind of session is told so and shown no choices.
+    [TASK_LEASE_WS_METHODS.takeChoice]: Effect.fn("LeaseService.session.takeChoice")(
+      function* (input: { readonly relayOrigin: string }) {
+        if (!(yield* person)) return { person: false, last: null };
+        return yield* rpcHandlers[TASK_LEASE_WS_METHODS.takeChoice](input);
+      },
     ),
-  ),
-});
+    ...personOnly(person),
+    "memory.workflow": Effect.fn(function* (
+      input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0],
+    ) {
+      if (input.action === "run" || input.action === "enable") {
+        const sessions = yield* auth.listClientSessions(session.sessionId).pipe(
+          Effect.mapError(
+            () =>
+              new TaskLeaseError({
+                reason: "unavailable",
+                detail: "Could not verify chat permission.",
+              }),
+          ),
+        );
+        if (
+          !sessions.find((row) => row.current)?.permissions?.includes(AuthOrchestrationOperateScope)
+        )
+          return yield* new TaskLeaseError({
+            reason: "unavailable",
+            detail: "Running a workflow review requires permission to start chat turns.",
+          });
+      }
+      return yield* rpcHandlers["memory.workflow"](input);
+    }),
+    // The person who decided, by what the server verified, not by the label a device gave itself.
+    ...approvalHandlers(Effect.succeed("Owner"), person),
+  };
+};

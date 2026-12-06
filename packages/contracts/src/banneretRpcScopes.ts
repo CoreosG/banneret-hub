@@ -16,6 +16,7 @@ import { BANNERET_RELAY_RPC_SCOPES } from "./banneretRelay.ts";
 import { setupSyncMethod } from "./banneretSetupSync.ts";
 import { ORCHESTRATOR_WATCH_RPC_SCOPES } from "./banneretOrchestratorWatch.ts";
 import { PROJECT_ORCHESTRATOR_RPC_SCOPES } from "./banneretProjectOrchestrator.ts";
+import { PERSON_DEVICE_RPC_SCOPES } from "./banneretPersonDevices.ts";
 import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 import { BANNERET_LANE_WS_METHODS } from "./banneretLane.ts";
 
@@ -33,6 +34,7 @@ export const banneretRpcScopes = {
   // The handler also refuses any session that is not a person's.
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: AuthEnvironmentMaintainScope,
   ...BANNERET_RELAY_RPC_SCOPES,
+  ...PERSON_DEVICE_RPC_SCOPES,
   ...ORCHESTRATOR_WATCH_RPC_SCOPES,
   ...PROJECT_ORCHESTRATOR_RPC_SCOPES,
   "server.banneretFeaturesWatch": AuthOrchestrationReadScope,

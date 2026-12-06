@@ -1,0 +1,156 @@
+// Banneret Hub: Settings → Access lists the devices paired with a link or T3 Connect that do not count as the
+// person's yet, each with Confirm (from a device that does) and Revoke. Until confirmed, a device cannot
+// approve or change settings. The server decides what counts; this only shows it.
+import { useAtomValue } from "@effect/atom-react";
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentId,
+  PERSON_DEVICE_WS_METHOD,
+  type PersonDeviceRequest,
+  type PersonDeviceStates,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { useEffect, useState } from "react";
+
+import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "../components/settings/itemRows";
+import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+import { Button } from "../components/ui/button";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { authEnvironment } from "~/state/auth";
+
+const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:person-devices",
+  tag: PERSON_DEVICE_WS_METHOD,
+});
+
+/** The machine's answer, or null when it could not be asked. */
+export async function askDevices(
+  environmentId: EnvironmentId,
+  input: PersonDeviceRequest,
+): Promise<PersonDeviceStates | null> {
+  const reply = await runAtomCommand(appAtomRegistry, devices, { environmentId, input });
+  return reply._tag === "Success" ? reply.value : null;
+}
+
+const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
+  const error = Cause.squash(cause);
+  return error instanceof Error && error.message !== "" ? error.message : fallback;
+};
+
+/** The Access page's list of devices to confirm, for the environment the page shows. */
+export function PairedDevices({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
+  return environmentId === null ? null : <PairedDevicesSection environmentId={environmentId} />;
+}
+
+export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const canRead = useAtomValue(devices.permissionAtom(environmentId));
+  const [states, setStates] = useState<PersonDeviceStates | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine which devices count
+  useEffect(() => {
+    if (!canRead) return;
+    let current = true;
+    void askDevices(environmentId, { action: "list" }).then((reply) => {
+      if (current) setStates(reply);
+    });
+    return () => {
+      current = false;
+    };
+  }, [canRead, environmentId]);
+  const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
+  if (!canRead || states === null || states.unconfirmed === 0) return null;
+  // A device that does not count itself is told how many wait, not who they are.
+  if (!states.canConfirm)
+    return (
+      <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+        <SettingsRow
+          title={
+            states.unconfirmed === 1
+              ? "1 paired device isn't confirmed."
+              : `${states.unconfirmed} paired devices aren't confirmed.`
+          }
+          description="Confirm them from a device that is already confirmed. Until then they can't approve or change settings."
+        />
+      </SettingsSection>
+    );
+
+  const confirm = async (sessionId: PersonDeviceStates["devices"][number]["sessionId"]) => {
+    setBusy(sessionId);
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, devices, {
+      environmentId,
+      input: { action: "confirm", sessionId, confirmed: true },
+    });
+    setBusy(null);
+    if (reply._tag === "Success") setStates(reply.value);
+    else setProblem(failure(reply.cause, "Could not confirm this device."));
+  };
+  const revoke = async (sessionId: PersonDeviceStates["devices"][number]["sessionId"]) => {
+    setBusy(sessionId);
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, authEnvironment.revokeClient, {
+      environmentId,
+      input: { sessionId },
+    });
+    if (reply._tag !== "Success") {
+      setBusy(null);
+      setProblem(failure(reply.cause, "Could not revoke this device."));
+      return;
+    }
+    setStates(await askDevices(environmentId, { action: "list" }));
+    setBusy(null);
+  };
+
+  return (
+    <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+      <SettingsRow
+        title="Confirm a device only if it is yours."
+        description="Until you do, it can't approve or change settings."
+      />
+      {waiting.map((device) => (
+        <div key={device.sessionId} className={ITEM_ROW_CLASSNAME}>
+          <div className={ITEM_ROW_INNER_CLASSNAME}>
+            <div className="min-w-0 flex-1 space-y-1">
+              <h3 className="truncate text-sm font-medium text-foreground">
+                {device.label}
+                {device.current ? " (this device)" : ""}
+              </h3>
+              {device.detail === "" ? null : (
+                <p className="truncate text-xs text-muted-foreground">{device.detail}</p>
+              )}
+              <p className="text-xs text-warning-foreground">
+                Not confirmed: can't approve or change settings.
+              </p>
+            </div>
+            <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+              {!device.current ? (
+                <Button
+                  size="xs"
+                  disabled={busy !== null}
+                  onClick={() => void confirm(device.sessionId)}
+                >
+                  {busy === device.sessionId ? "Confirming…" : "Confirm"}
+                </Button>
+              ) : null}
+              {device.current ? null : (
+                <Button
+                  size="xs"
+                  variant="destructive-outline"
+                  disabled={busy !== null}
+                  onClick={() => void revoke(device.sessionId)}
+                >
+                  Revoke
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      ))}
+      {problem === null ? null : (
+        <SettingsRow title="That did not work" description={problem} role="alert" />
+      )}
+    </SettingsSection>
+  );
+}

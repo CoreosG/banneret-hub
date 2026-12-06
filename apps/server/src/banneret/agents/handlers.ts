@@ -44,6 +44,7 @@ import { modelOutput } from "../memory/modelOutput.ts";
 // LeaseService with the same reference the Board builds, so the claim grammar, the settle window, the read-back
 // and the account and triage checks are the ones the Take and Release buttons get.
 import {
+  AGENT_ASK_ROUTING_FLAG,
   allBoardCards,
   CHAT_SEARCH_TOO_LONG,
   chatSearchFits,
@@ -806,9 +807,26 @@ const make = Effect.gen(function* () {
         return { messageId };
       }),
     ),
-    banneret_agent_ask: McpToolAccess.actsAsCaller(({ to, thread, ...ask }) =>
+    banneret_agent_ask: McpToolAccess.actsAsCaller(({ to, toPerson, thread, ...ask }) =>
       Effect.gen(function* () {
-        const client = yield* getChat(false, { to, thread, ...ask });
+        if ((to === undefined) === (toPerson === undefined))
+          return yield* invalid(
+            "Give exactly one of to (an agent's handle) or toPerson (a login).",
+          );
+        const client = yield* getChat(false, { to, toPerson, thread, ...ask });
+        if (
+          toPerson !== undefined &&
+          (ask.pr ||
+            !(yield* feedState((yield* requireRelay).relay))?.chatFlags?.includes(
+              AGENT_ASK_ROUTING_FLAG,
+            ))
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "feature_unavailable",
+            message: ask.pr
+              ? "A review is asked of a named agent: use to."
+              : "This company's relay cannot route a question to a person. Name an agent with to.",
+          });
         if (
           ask.pr &&
           !(yield* featureEnabled("reviewRequests", (yield* requireRelay).relay.relayOrigin))
@@ -837,10 +855,13 @@ const make = Effect.gen(function* () {
           );
         }
         const offered = yield* relays.offered((yield* requireRelay).thread.threadId);
-        const target = yield* client.resolveHandle(
-          to,
-          offered.has("banneret_chat_handles") ? "banneret_chat_handles" : undefined,
-        );
+        const target =
+          to === undefined
+            ? undefined
+            : yield* client.resolveHandle(
+                to,
+                offered.has("banneret_chat_handles") ? "banneret_chat_handles" : undefined,
+              );
         const receipt =
           run &&
           (yield* runReceipt(threads, run, client.asHandle).pipe(
@@ -852,19 +873,29 @@ const make = Effect.gen(function* () {
           {
             ...ask,
             kind: ask.pr ? "review" : "question",
-            to: { kind: "agent", handle: target.id },
+            to: target
+              ? { kind: "agent", handle: target.id }
+              : { kind: "routed", person: toPerson! },
             threadRootId: thread,
             parentAskId,
             receipt,
           },
           client.asHandle,
-          {
-            ownerLogin: target.owner.login,
-            noHome: client.missingStep(thread, {
-              handle: target.owner.login + "/" + (target.shortName ?? target.claimName),
-              ownerLogin: target.owner.login,
-            }),
-          },
+          target
+            ? {
+                ownerLogin: target.owner.login,
+                noHome: client.missingStep(thread, {
+                  handle: target.owner.login + "/" + (target.shortName ?? target.claimName),
+                  ownerLogin: target.owner.login,
+                }),
+              }
+            : {
+                // Their own agents are theirs to name: the refusal says only who must reply.
+                ownerLogin: toPerson!,
+                noHome: Effect.succeed(
+                  `${toPerson!} must be a member who may reply in this thread's channel, and the thread id must be its first message.`,
+                ),
+              },
         );
         return { askId: result.id };
       }),

@@ -566,7 +566,7 @@ function ThreadFollow({ enterprise, root }: { enterprise: EnterpriseFeed; root: 
     </>
   );
 }
-function Timeline({
+export function Timeline({
   enterprise,
   channel,
   root,
@@ -814,6 +814,7 @@ function Timeline({
                   data-chat-row
                   data-index={index}
                   data-chat-agent-post={m.lane === "agents" ? "" : undefined}
+                  data-chat-focused={m.id === focus || undefined}
                   key={m.id}
                 >
                   {newDay && <div data-chat-day>{day.format(date)}</div>}
@@ -848,7 +849,8 @@ function Timeline({
                               enterprise.enrolment.me?.permissions.includes("relay.admin") === true)
                           }
                         />
-                      ) : m.ask?.to.kind === "agent" &&
+                      ) : m.ask &&
+                        m.ask.to.kind !== "person" &&
                         flags.includes(m.ask.kind === "review" ? "reviews" : "agent_asks") ? (
                         <AskCard
                           ask={m.ask}

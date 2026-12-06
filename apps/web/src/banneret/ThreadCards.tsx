@@ -9,8 +9,11 @@ import { ThreadTimeline as Timeline } from "../components/chat/ThreadTimeline";
 import { ProviderSubagentBar as SubagentBar } from "../components/chat/ProviderSubagentBar";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
+import { useLocation } from "@tanstack/react-router";
 import { useCallApprovalCards } from "./CallApprovals";
+import { heldCallHash } from "./heldCallHash";
 import { useMemoryStrip } from "./MemoryStrip";
+import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
 import { ThreadSignIns } from "./SourceSignIns";
 import { TimelineCardsContext, type TimelineCard } from "./timelineCards";
 import "./threadCards.css";
@@ -37,16 +40,24 @@ export function ProviderSubagentBar(props: ComponentProps<typeof SubagentBar>) {
 function decisionBanner(
   approvals: readonly ReactNode[],
   memory: ReturnType<typeof useMemoryStrip>["pending"],
+  showNow: boolean,
 ): ComposerBannerStackItem | null {
-  const count = approvals.length + memory.count;
-  if (count === 0 && !memory.canUndo) return null;
+  // Memory never adds to this count: it counts exact-call approvals only. A memory proposal alone gets a
+  // banner with no number.
+  const count = approvals.length;
+  if (count === 0 && memory.count === 0 && !memory.canUndo) return null;
   return {
     id: "thread-decisions",
     variant: "warning",
     icon: <KeyRoundIcon />,
-    title: count > 0 ? `${count} waiting for your decision` : "Memory proposals confirmed",
+    title:
+      count > 0
+        ? `${count} waiting for your decision`
+        : memory.count > 0
+          ? "Memory proposals to review"
+          : "Memory proposals confirmed",
     actions: (
-      <DecisionReview>
+      <DecisionReview defaultOpen={showNow}>
         <div className="max-h-[50dvh] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
           {approvals}
           {(memory.count > 0 || memory.canUndo) && memory.content}
@@ -56,7 +67,7 @@ function decisionBanner(
   };
 }
 
-function DecisionReview({ children }: { children: ReactNode }) {
+function DecisionReview({ children, defaultOpen }: { children: ReactNode; defaultOpen: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLElement | null>(null);
   const outsideFocusFrame = useRef<number | null>(null);
@@ -72,6 +83,7 @@ function DecisionReview({ children }: { children: ReactNode }) {
   }
   return (
     <Popover
+      defaultOpen={defaultOpen}
       onOpenChange={(open) => {
         if (outsideFocusFrame.current !== null) {
           window.cancelAnimationFrame(outsideFocusFrame.current);
@@ -134,6 +146,9 @@ export function ThreadCards({
     ({ call }) => call.threadId === thread.threadId,
   );
   const waiting = local.filter(({ call }) => call.state === "pending");
+  // A Needs you row that names one held call opens the thread with its decision list showing.
+  const hash = useLocation({ select: (location) => location.hash });
+  const named = waiting.some(({ call }) => hash === heldCallHash(call.id));
   return (
     <ThreadCardsContext
       value={
@@ -142,6 +157,7 @@ export function ThreadCards({
               banner: decisionBanner(
                 waiting.map(({ content }) => content),
                 pending,
+                named,
               ),
               cards: [
                 ...cards,
@@ -152,6 +168,7 @@ export function ThreadCards({
               footer: (
                 <>
                   {footer}
+                  <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
                 </>
               ),

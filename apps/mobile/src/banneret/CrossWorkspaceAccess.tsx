@@ -1,5 +1,6 @@
 // Banneret Hub: an environment's settings list the threads, calling through a peer link, that the
 // environment lets reach its threads by id in every workspace, each with Revoke. Only the CLI grants.
+// Under it, how many paired devices still wait to be confirmed; confirming is done in the web app.
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
@@ -10,6 +11,7 @@ import {
   type BanneretPeerGrant,
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
+  PERSON_DEVICE_WS_METHOD,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -29,6 +31,10 @@ const peerGrantCommands = {
   revoke: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-data:banneret:peer-grant-revoke",
     tag: CROSS_WORKSPACE_WS_METHODS.revoke,
+  }),
+  devices: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:banneret:person-devices",
+    tag: PERSON_DEVICE_WS_METHOD,
   }),
 };
 
@@ -50,6 +56,23 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [revoking, setRevoking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const canSeeDevices = useAtomValue(peerGrantCommands.devices.permissionAtom(environmentId));
+  const [waiting, setWaiting] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine how many paired devices wait
+  useEffect(() => {
+    if (!canSeeDevices) return;
+    let current = true;
+    void runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
+      environmentId,
+      input: { action: "list" },
+    }).then((reply) => {
+      // A count that cannot be read shows nothing: it is a hint, not a state.
+      if (current && AsyncResult.isSuccess(reply)) setWaiting(reply.value.unconfirmed);
+    });
+    return () => {
+      current = false;
+    };
+  }, [canSeeDevices, environmentId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
   useEffect(() => {
     if (!canRead) return;
@@ -140,6 +163,18 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             </View>
           );
         })
+      )}
+      {waiting === 0 ? null : (
+        <View className="gap-1 p-4">
+          <Text className="text-base text-foreground">
+            {waiting === 1
+              ? "1 paired device isn't confirmed."
+              : `${waiting} paired devices aren't confirmed.`}
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            Until you confirm them in the web app, they can't approve or change settings.
+          </Text>
+        </View>
       )}
       {problem === null ? null : (
         <Text selectable className="p-4 text-sm text-danger-foreground">

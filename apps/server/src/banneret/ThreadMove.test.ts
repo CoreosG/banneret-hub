@@ -1803,7 +1803,11 @@ describe("a thread handed to another machine keeps its workspace and its task", 
               redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${SENDER}`,
             });
           }).pipe(Effect.provideContext(database));
-          const importFrom = (claimed: EnvironmentId, workspaceId?: string | null) =>
+          const importFrom = (
+            claimed: EnvironmentId,
+            workspaceId?: string | null,
+            into: ProjectId = company,
+          ) =>
             Effect.gen(function* () {
               const service = yield* ThreadImportService;
               return yield* service.importThread({
@@ -1813,7 +1817,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
                   handoffId: "h",
                   ...(workspaceId === undefined ? {} : { workspaceId }),
                 },
-                projectId: company,
+                projectId: into,
                 continuationPrompt: "Carry on.",
                 linkOrigin: { sessionId: "link", label: "Link" },
               } as never);
@@ -1830,6 +1834,14 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           expect(imported).toHaveLength(1);
           // A company's own thread continues as before.
           expect(imported[0]).toMatchObject({ continuationPrompt: "Carry on." });
+          // The receiver refuses a company's thread into a Personal project on its own, in plain words, and
+          // imports nothing: the sender's word that it checked is not taken.
+          const intoPersonal = yield* Effect.flip(importFrom(SENDER, companyWorkspaceId, personal));
+          expect(intoPersonal).toMatchObject({
+            code: "capability_denied",
+            message: "This thread belongs to a company workspace and cannot land in this project.",
+          });
+          expect(imported).toHaveLength(1);
           // The same machine claiming Personal is refused: the company lists it.
           const personalClaim = yield* Effect.flip(importFrom(SENDER, null));
           expect(personalClaim).toMatchObject({ code: "capability_denied" });
@@ -2116,6 +2128,14 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           message: "Release the task first",
         });
         expect(sent).toHaveLength(2);
+        // The refusal is the move's own failure message, which the person reads on the thread. Once the
+        // lease is released the same move goes through.
+        yield* trackThreadRelease(
+          ref,
+          Effect.succeed({ outcome: "released", status: {} as never }),
+        );
+        yield* sendImport(thread);
+        expect(sent).toHaveLength(3);
       }),
     );
   });

@@ -118,3 +118,18 @@ export function saveThroughTransfer(target: SaveTarget): boolean {
   })().catch(reportFailure);
   return true;
 }
+
+/**
+ * The attachment viewer's Save: a workspace file it was opened on goes through the transfer, as the
+ * preview panel's own Save does. A file held in memory, and a chat attachment, are not workspace files.
+ */
+export function saveViewerFile(props: {
+  readonly file?: Blob | null | undefined;
+  readonly asset?:
+    | { readonly environmentId: EnvironmentId }
+    | { readonly environmentId: EnvironmentId; readonly resource: AssetResource }
+    | undefined;
+}): boolean {
+  const { file, asset } = props;
+  return !file && asset !== undefined && "resource" in asset && saveThroughTransfer(asset);
+}

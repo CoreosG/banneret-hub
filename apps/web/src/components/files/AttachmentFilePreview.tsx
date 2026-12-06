@@ -41,6 +41,7 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
+import { saveViewerFile } from "~/banneret/fileDownload";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -321,6 +322,7 @@ export function AttachmentFilePreview(props: {
   };
 
   const save = () => {
+    if (saveViewerFile(props)) return;
     setSaving(true);
     void settlePromise(async () => {
       const file = await readFile();

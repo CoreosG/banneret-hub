@@ -12,10 +12,11 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { KeyRoundIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
+import { heldCallHash } from "./heldCallHash";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useDeadlinePassed } from "../hooks/useDeadline";
@@ -80,6 +81,13 @@ export function CallApprovalCard({
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<CallApproval>();
   const [problem, setProblem] = useState("");
+  // A Needs you row names one call among several in a thread: its card scrolls into view and is outlined.
+  const focused = useLocation({ select: (location) => location.hash }) === heldCallHash(call.id);
+  const card = useRef<HTMLElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the named card into view once it is shown
+  useEffect(() => {
+    if (focused) card.current?.scrollIntoView({ block: "center" });
+  }, [focused]);
   const shown = call.state === "pending" ? (answer ?? call) : call;
   const expiry = useExpiry(shown, environmentId);
   const title =
@@ -106,11 +114,14 @@ export function CallApprovalCard({
   }
   return (
     <section
+      ref={card}
       aria-label="Exact call approval"
       data-banneret-call-approval
+      data-focused={focused || undefined}
       className={cn(
         "my-2 grid gap-2 rounded-lg border bg-card p-3 text-sm",
         expiry.expired ? "border-border text-muted-foreground" : "border-warning/40",
+        focused && "ring-2 ring-primary ring-inset",
       )}
     >
       <header className="flex items-center gap-2">

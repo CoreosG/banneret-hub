@@ -114,7 +114,8 @@ it("drops a saved draft tab whose draft is gone, so a start has one New thread t
   await vi.waitFor(() =>
     expect(useTabsStore.getState().tabs.map((tab) => tab.href)).toEqual([opened]),
   );
-  expect(tabTitles()).toEqual(["New thread"]);
+  // The store holds the tab before the tab strip has drawn it.
+  await vi.waitFor(() => expect(tabTitles()).toEqual(["New thread"]));
 });
 
 it("keeps a saved draft tab whose draft has text", async () => {

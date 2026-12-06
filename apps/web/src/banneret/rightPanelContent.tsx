@@ -4,6 +4,8 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 
 import PortsPanel from "../components/ports/PortsPanel";
 import type { RightPanelSurface } from "../rightPanelStore";
+import { CompanyChatSurface } from "./orchestratorSurface/CompanyChat";
+import { OrchestratorPanel } from "./orchestratorSurface/OrchestratorPanel";
 import { TaskPanel } from "./TaskPanel";
 
 export const rightPanelContent = (
@@ -16,6 +18,10 @@ export const rightPanelContent = (
   // A person tab opens only on the Team page, which renders its body itself.
   surface.kind === "task" ? (
     <TaskPanel surface={surface} threadRef={threadRef} />
+  ) : surface.kind === "company-chat" ? (
+    <CompanyChatSurface threadRef={threadRef} />
+  ) : surface.kind === "orchestrator" ? (
+    <OrchestratorPanel threadRef={threadRef} />
   ) : surface.kind === "ports" ? (
     <PortsPanel environmentId={environmentId} visible={visible} />
   ) : null;

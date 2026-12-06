@@ -3,6 +3,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isManagedDriverAllowed,
   type ManagedPolicySummary,
+  PROJECT_FILE_BACKED_SETTINGS,
+  type ProjectFileBackedSettingKey,
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
@@ -53,14 +55,24 @@ export function withDefaultStandIn(
  * What a setting's built-in default really resolves to here: the text generation model's is the
  * stand-in model while the built-in one cannot run, so the "Default" row names the model in use.
  */
-export function builtInDefault<K extends keyof ServerSettings>(
-  settings: ServerSettings,
-  name: K,
-): ServerSettings[K] {
-  const builtIn = DEFAULT_SERVER_SETTINGS[name];
+function builtInDefault(settings: ServerSettings, name: keyof ServerSettings, builtIn: unknown) {
   const isDriverAllowed = limitsOf.get(settings) ?? anyDriver;
   if (name !== key || builtInRuns(settings, isDriverAllowed)) return builtIn;
-  return (textGenerationFallback(settings, isDriverAllowed) ?? builtIn) as ServerSettings[K];
+  return textGenerationFallback(settings, isDriverAllowed) ?? builtIn;
+}
+
+/**
+ * A setting's built-in default: a file-backed one comes from the resolver, any other is `fallback`, the
+ * schema's own default as the layers read it, except the text generation model's stand-in.
+ */
+export function settingBuiltIn(
+  settings: ServerSettings,
+  name: keyof ServerSettings,
+  fallback: unknown,
+): unknown {
+  return Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, name)
+    ? PROJECT_FILE_BACKED_SETTINGS[name as ProjectFileBackedSettingKey].builtIn
+    : builtInDefault(settings, name, fallback);
 }
 
 /**

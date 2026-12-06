@@ -11,7 +11,12 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { useEnvironmentQuery } from "../state/query";
+import {
+  openThreadHandoffDialog,
+  readCanMoveThreads,
+  threadHandoffEnvironment,
+} from "../state/threadHandoff";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
 import { useParams } from "@tanstack/react-router";
@@ -121,10 +126,22 @@ function MovePickerPopup({
   };
   const selectable = (workspace: MoveWorkspace, place: MovePlace) =>
     !workspace.reason && !place.current && !refusedRow(place);
-  // The same row, under the same conditions, as the thread menu's: upstream's move to a linked machine.
+  // Upstream's move to a linked machine, under the thread menu's conditions and one more: a machine is
+  // linked that can take this thread now. The question is asked only where the row could show.
+  const mayContinue = source.canContinue && readCanMoveThreads(threadRef.environmentId);
+  const targets = useEnvironmentQuery(
+    mayContinue
+      ? threadHandoffEnvironment.options({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : null,
+  );
   const showContinue =
-    source.canContinue &&
-    readCanMoveThreads(threadRef.environmentId) &&
+    mayContinue &&
+    (targets.data?.options ?? []).some(
+      (option) => option.reason === null || option.projectSelectionRequired === true,
+    ) &&
     (needle === "" ||
       ["continue", "another machine", "move", "link"].some((term) => term.includes(needle)) ||
       CONTINUE_ELSEWHERE_LABEL.toLowerCase().includes(needle));

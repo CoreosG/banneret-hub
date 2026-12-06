@@ -49,7 +49,7 @@ const environmentId = Effect.flatMap(
   (environment) => environment.getEnvironmentId,
 );
 const failure = (e: Error) => new TaskLeaseError({ reason: "failed", detail: e.message });
-export const approvalHandlers = (actor: Effect.Effect<string>) => ({
+export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Effect<boolean>) => ({
   "plugins.approvals": ({ threadId }: { threadId?: ThreadId | undefined }) =>
     Stream.unwrap(
       machine.pipe(
@@ -73,6 +73,11 @@ export const approvalHandlers = (actor: Effect.Effect<string>) => ({
     choice: Choice;
     reason: string;
   }) {
+    if (!(yield* person))
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "Only a confirmed device of the person can decide an approval.",
+      });
     return card(
       yield* (yield* machine).decide(id, choice, yield* actor, reason),
       yield* environmentId,

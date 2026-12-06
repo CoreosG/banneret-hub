@@ -718,7 +718,8 @@ describe("Enterprise Today and Needs you", () => {
     // A refetch is never a visit.
     expect(spies.today.mock.calls.every(([, since]) => since === undefined)).toBe(true);
 
-    await userEvent.click(sidebar().getByRole("button", { name: /Needs you/ }));
+    // The sidebar row opens the orchestrator surface (or its setup card), not this page, which stays reachable by address.
+    await router.navigate({ href: "/needs" });
     const list = page.getByRole("list", { name: "Needs you items" });
     await expect.element(list).toBeVisible();
     const rows = [...list.element().querySelectorAll("li")].map((row) => row.dataset.kind);

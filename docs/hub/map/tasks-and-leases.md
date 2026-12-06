@@ -294,10 +294,16 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   machine. No checkout is needed [apps/web/src/banneret/leaseRoute.logic.ts:82-141],
   [docs/banneret/relay-v1/README.md:630-635]. The claim's `<agent>` is the machine label, slugged
   [apps/web/src/banneret/leaseRoute.logic.ts:62-70].
-- **Where the work goes.** A successful Take sends the task and last release note to the person's orchestrator
-  on the chosen machine; **Just claim it** skips that [docs/banneret/enterprise.md:156-169],
-  [apps/server/src/banneret/lease/LeaseService.ts:781-809]. The claim also stays in place
-  when Orchestrators is off for the workspace.
+- **Where the work goes.** Take asks, in one dialog with three choices: **Send to my orchestrator** (the task and last
+  release note go to the person's orchestrator on the chosen machine), **Start working here** (a project of that machine
+  or a new folder, with a model; a new chat opens with the hand-off note, the branch and the context, and its first
+  turn starts) and **Just claim it**. The dialog opens on the choice used last in this workspace on the selected machine,
+  tagged "Last used", which that machine keeps and which is read again when another machine is picked; with none, on Send
+  when the workspace offers an orchestrator. The choices are the person's: another kind of session is shown none, and
+  the server refuses a choice from it. The card says what
+  happened, or why nothing did (no orchestrator, no model, no folder). Continue on a hand-off takes the same dialog, with
+  its note on top [apps/web/src/banneret/takeChoice.logic.ts], [apps/server/src/banneret/lease/LeaseService.ts:781-809].
+  The claim also stays in place when Orchestrators is off for the workspace.
 
 | State on the chosen machine                       | Take sends to                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -475,8 +481,6 @@ through its task interface.
 - The relay's own fold still reads an id outside the shipped list as `other`, and its feed and chat lines do not
   use the workflow document's labels → PRD-PLUG-neutral-1-provider-seams R6, R7.
 - The contract text still states 6 h / 24 h as fixed and lists `paused` as a lease state no rule produces → no PRD.
-- Planned, not built: a choice on Take of where the work goes (send to the orchestrator, start working in a chosen
-  project or new folder with a model, or only claim), remembered for each workspace → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part I.
 
 ## Decisions
 

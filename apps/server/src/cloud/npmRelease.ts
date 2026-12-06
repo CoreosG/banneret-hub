@@ -129,5 +129,5 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
 });
 
 export const layer = Layer.effect(NpmRelease, banneretReleaseService).pipe(
-  Layer.provide(FetchHttpClient.layer),
+  Layer.provide([ProcessRunner.layer, FetchHttpClient.layer]),
 );

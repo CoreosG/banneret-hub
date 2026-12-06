@@ -17,6 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import { Section } from "./ui/Section";
+import { FunnelLine, LayerBadge, layerCounts } from "./MemoryFunnel";
 
 type Apply = (action: MemoryReviewAction) => Promise<void>;
 type ProposalAction = (
@@ -95,8 +96,13 @@ export function MemoryReview({
   }
   return (
     <article className="grid gap-1.5 break-words border-b px-3 py-2 text-sm">
-      <strong>{note.kind === "skill" ? `Skill · ${note.scope} · ${note.source}` : note.key}</strong>
-      {from && <p className="text-xs text-muted-foreground">From {from}</p>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <strong>
+          {note.kind === "skill" ? `Skill · ${note.scope} · ${note.source}` : note.key}
+        </strong>
+        <LayerBadge scope={note.scope} />
+      </div>
+      {from && !note.funnel && <p className="text-xs text-muted-foreground">From {from}</p>}
       {locked && <p>Not used: locked by the company.</p>}
       {note.previousSkill && (
         <details>
@@ -106,6 +112,7 @@ export function MemoryReview({
       )}
       <p className="whitespace-pre-wrap">{note.text}</p>
       <NoteRestrictions note={note} />
+      {proposed && <FunnelLine note={note} />}
       {proposed && (
         <p className="text-xs text-muted-foreground">
           Source: <span className="whitespace-pre-line">{note.source}</span>
@@ -286,7 +293,8 @@ function ProposalCard({
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{countLabel(notes.length, "proposed note")}</h2>
-        {writable && (
+        {/* A Personal or Workspace note reaches further than one project, so each needs its own look. */}
+        {writable && notes.every((note) => note.scope === "project") && (
           <Button size="sm" disabled={busy} onClick={() => void save(() => onConfirm(notes))}>
             Confirm all {notes.length}
           </Button>
@@ -303,9 +311,10 @@ function ProposalCard({
                     <p className="text-xs text-muted-foreground">
                       {note.kind} · {note.source}
                     </p>
-                    {from(note) && (
+                    {from(note) && !note.funnel && (
                       <p className="text-xs text-muted-foreground">From {from(note)}</p>
                     )}
+                    <FunnelLine note={note} />
                     <NoteRestrictions note={note} />
                   </>
                 )}
@@ -319,6 +328,16 @@ function ProposalCard({
                 >
                   {selected === note.key ? "Close review" : "Review"}
                 </Button>
+                {writable && (
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    aria-label={`Confirm ${note.key}`}
+                    onClick={() => void save(() => onConfirm([note]))}
+                  >
+                    Confirm
+                  </Button>
+                )}
                 {writable && (
                   <Button
                     size="xs"
@@ -507,6 +526,11 @@ export function MemoryNotes({
       ))}
       {undoError && <p role="alert">Could not undo this confirmation.</p>}
       {expanded && !notes.length && <p>No matching notes.</p>}
+      {expanded && notes.length > 0 && (
+        <p className="px-2 text-xs text-muted-foreground" data-memory-layer-counts>
+          {layerCounts(notes)}
+        </p>
+      )}
       {(expanded
         ? ["disputed", "pinned", "trusted", "confirmed", "stale", "archived"]
         : ["disputed"]

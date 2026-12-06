@@ -734,11 +734,9 @@ function notes(
       db.prepare("delete from candidates where key=?").run(key);
     },
     /**
-     * Forwards a held (or restores a dropped) candidate, refusing a stale read: the state and version it was
-     * read at must still hold, so a drop or rewrite in between wins. The candidate becomes `forwarding`,
-     * which no one can drop, rewrite or merge. `forwardHere` finishes it in the same transaction; a
-     * Personal target finishes in its own store and then `finishForward`, and `pendingForwards` lets a
-     * restart complete whatever was claimed.
+     * Forwards a held (or restores a dropped) candidate if the state and version it was read at still
+     * hold. It becomes `forwarding`, which no one can change; `forwardHere` or `finishForward` ends it,
+     * and `pendingForwards` lets a restart complete it.
      */
     claimForward(input: ClaimForward): Candidate {
       scan(input.reason);
@@ -914,6 +912,12 @@ function notes(
       const keys = new Set(proposals.map(({ key }) => key));
       if (!keys.size || keys.size !== proposals.length) throw new Error("Proposal list changed.");
       if (!orchestrator) throw new Error("Unavailable proposal.");
+      // Several at once only when each is a project note: anything that reaches further is confirmed on its
+      // own. Every item is checked before any is applied, so a refusal changes nothing.
+      if (proposals.length > 1)
+        for (const { key } of proposals)
+          if (notes(db, reviewProject(key, main), now, scan).read(key).scope !== "project")
+            throw new Error("A Personal or Workspace proposal is confirmed on its own.");
       const undo = proposalUndo(db, thread, now);
       const confirmation = { id: NodeCrypto.randomUUID(), expiresAt: now + 5000 };
       undo.expire();

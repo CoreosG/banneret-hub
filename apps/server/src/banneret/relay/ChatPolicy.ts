@@ -1,4 +1,5 @@
 import {
+  AGENT_ASK_ROUTING_FLAG,
   CHAT_ANSWER_MODE_FLAG,
   CHAT_LIMITS_FLAG,
   CHAT_POLICY_FLAG,
@@ -58,6 +59,7 @@ const chatSection = Schema.decodeUnknownOption(
         "pins",
         "agent_lane",
         "recipes",
+        AGENT_ASK_ROUTING_FLAG,
         "secret_scan",
         CHAT_LIMITS_FLAG,
         CHAT_POLICY_FLAG,

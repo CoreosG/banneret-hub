@@ -27,12 +27,11 @@ export function MainOrchestratorElsewhere(props: {
   const { isMobile, setOpenMobile } = useSidebar();
   const reachable = useConnectedEnvironmentIds().includes(away.environmentId);
   const label = elsewhereLabel(away);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the relay's view of the other machine changes with no event here
   const { environmentId, relayOrigin } = target;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the relay's view of the other machine changes with no event here
   useEffect(() => {
     const refresh = setInterval(
-      () =>
-        void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" }),
+      () => void selectOrchestrator({ environmentId, relayOrigin }, { relayOrigin, action: "get" }),
       60_000,
     );
     return () => clearInterval(refresh);

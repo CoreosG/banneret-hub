@@ -3,6 +3,7 @@ import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
 import * as ScratchShellViews from "./scratchShellViews.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
@@ -11,6 +12,7 @@ import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as Features from "./Features.ts";
 import * as Pause from "./Pause.ts";
+import { enableRevocationGuard } from "./personSession.ts";
 import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
@@ -36,6 +38,7 @@ export const files = Layer.mergeAll(
 // feed reference would silently answer with its never-joined default.
 export const services = Layer.mergeAll(
   Orchestrator.lifecycle,
+  Layer.effectDiscard(Effect.sync(enableRevocationGuard)),
   OrchestratorWatch.layer,
   handoffRecovery,
   Pause.layer,

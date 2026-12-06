@@ -6,10 +6,9 @@ import * as Schema from "effect/Schema";
 import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "./auth.ts";
 import { ProjectId, ThreadId } from "./baseSchemas.ts";
 
-export const BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS = {
-  list: "server.banneretProjectOrchestrators",
-  act: "server.banneretProjectOrchestratorAct",
-} as const;
+/** One call for the list and every answer, to stay under the server's RPC type-depth limit. */
+export const BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD =
+  "server.banneretProjectOrchestrators" as const;
 
 export const ProjectOrchestratorOfferId = Schema.String.check(
   Schema.isPattern(/^po_[0-9a-f]{24}$/),
@@ -106,24 +105,24 @@ export class ProjectOrchestratorError extends Schema.TaggedError<ProjectOrchestr
 
 const RpcError = Schema.Union([EnvironmentAuthorizationError, ProjectOrchestratorError]);
 
+/** `list` reads; every other kind is the person's answer. */
+export const ProjectOrchestratorRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("list"), workspaceId: Schema.NonEmptyString }),
+  ProjectOrchestratorActInput,
+]);
+export type ProjectOrchestratorRequest = typeof ProjectOrchestratorRequest.Type;
+
 export const projectOrchestratorRpcs = [
-  Rpc.make(BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.list, {
-    payload: Schema.Struct({ workspaceId: Schema.NonEmptyString }),
-    success: ProjectOrchestratorList,
-    error: RpcError,
-  }),
-  Rpc.make(BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.act, {
-    payload: ProjectOrchestratorActInput,
+  Rpc.make(BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD, {
+    payload: ProjectOrchestratorRequest,
     success: ProjectOrchestratorList,
     error: RpcError,
   }),
 ] as const;
 
 export const PROJECT_ORCHESTRATOR_RPC_SCOPES = {
-  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.list]: AuthOrchestrationOperateScope,
-  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.act]: AuthOrchestrationOperateScope,
+  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD]: AuthOrchestrationOperateScope,
 } as const;
 export const PROJECT_ORCHESTRATOR_RPC_AGGREGATES = {
-  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.list]: "orchestration",
-  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHODS.act]: "orchestration",
+  [BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD]: "orchestration",
 } as const;

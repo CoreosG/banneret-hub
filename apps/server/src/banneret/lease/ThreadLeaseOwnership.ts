@@ -55,6 +55,13 @@ const keyOf = (ref: LeasedTask) =>
     ref.key.trim(),
   ]);
 
+/** The threads that hold or held this task's lease on this Hub, in the order they took it. */
+export const threadsHolding = Effect.fn("ThreadLeaseOwnership.holding")(function* (
+  ref: LeasedTask,
+) {
+  return (yield* read)[keyOf(ref)] ?? [];
+});
+
 const lock = Semaphore.makeUnsafe(1);
 export const withThreadLeaseLock = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
   lock.withPermits(1)(operation);

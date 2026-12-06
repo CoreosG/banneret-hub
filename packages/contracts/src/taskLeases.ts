@@ -399,7 +399,8 @@ export const TASK_LEASE_RPCS = [
   }),
   Rpc.make(TASK_LEASE_WS_METHODS.takeChoice, {
     payload: Schema.Struct({ relayOrigin: TaskLeaseRef.fields.relayOrigin }),
-    success: Schema.NullOr(TakeChoice),
+    // `person` is false for a session that is not the person's own: it has no choice to make or remember.
+    success: Schema.Struct({ person: Schema.Boolean, last: Schema.NullOr(TakeChoice) }),
     error: LeaseRpcError,
   }),
   WsTaskLeaseCheckRpc,

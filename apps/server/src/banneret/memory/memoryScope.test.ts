@@ -849,7 +849,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* world("globalOrchestrator");
-      // Whatever device type a client claims, only the subjects the server gives a pairing count.
+      // Whatever device type a client claims, only the roots the server gave count; a pairing waits for a confirmation.
       const as = (subject: string, deviceType = "desktop") =>
         sessionHandlers(
           { sessionId: "session-1" } as never,
@@ -857,6 +857,11 @@ it.effect(
             listClientSessions: () =>
               Effect.succeed([{ current: true, subject, client: { deviceType } }]),
           } as never,
+          // The check itself is tested in personSession.test.ts: here a root session that is not a bot counts.
+          Effect.succeed(
+            ["desktop-bootstrap", "administrative-bootstrap"].includes(subject) &&
+              deviceType !== "bot",
+          ),
         );
       const confirm = { threadId, notes: [{ key: "none", version: "v" }] };
       const review = { threadId, key: "none", version: "v", action: { kind: "confirm" as const } };
@@ -875,11 +880,39 @@ it.effect(
           expect(yield* Effect.flip(call())).toMatchObject({
             detail: expect.stringContaining("Only a person"),
           });
-      // A paired session reaches the real handler, which fails only because nothing is there to confirm.
-      for (const subject of ["desktop-bootstrap", "one-time-token"]) {
+      // A person's session reaches the real handler, which fails only because nothing is there to confirm.
+      for (const subject of ["desktop-bootstrap"]) {
         const person = yield* Effect.flip(as(subject)["memory.review"](review));
         expect(JSON.stringify(person)).not.toContain("Only a person");
       }
       expect(yield* as("desktop-bootstrap")["memory.dropped"]({ threadId })).toEqual([]);
+    }).pipe(Effect.provide(layers)),
+);
+
+it.effect(
+  "tells the client whether the session is a verified person's, and where the counts were read",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      yield* hookText;
+      const as = (subject: string) =>
+        sessionHandlers(
+          { sessionId: "session-1" } as never,
+          {
+            listClientSessions: () =>
+              Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }]),
+          } as never,
+          // The check itself is tested in personSession.test.ts: here only the desktop launch counts.
+          Effect.succeed(subject === "desktop-bootstrap"),
+        );
+      const person = yield* as("desktop-bootstrap")["memory.summary"]({ threadId });
+      const agent = yield* as("cli-issued-session")["memory.summary"]({ threadId });
+      expect(person).toMatchObject({ person: true, place: expect.stringContaining(":") });
+      expect(agent).toMatchObject({ person: false });
+      // The same place for both: it names the workspace store and the thread's project, from server state.
+      expect(agent?.place).toBe(person?.place);
+      const listed = yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
+      expect(listed.length).toBeGreaterThan(0);
+      for (const note of listed) expect(note.place).toBe(person?.place);
     }).pipe(Effect.provide(layers)),
 );

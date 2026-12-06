@@ -49,6 +49,7 @@ export type SchemaName =
   | "AgentAskPolicy"
   | "ChatDecision"
   | "ChatConfirm"
+  | "ChatAskTarget"
   | "ChatAsks"
   | "ChatNewHandoff"
   | "Handoff"

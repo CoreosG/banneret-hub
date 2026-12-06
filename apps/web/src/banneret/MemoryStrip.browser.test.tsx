@@ -24,7 +24,17 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
       args[1].tag.startsWith("memory.")
         ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
         : original.createEnvironmentRpcCommand(...args),
-    runAtomCommand: respond,
+    // The server names where each read came from and whether the session is a verified person's.
+    runAtomCommand: async (...args: Parameters<typeof respond>) => {
+      const result = await respond(...args);
+      const value = result?.value;
+      if (result?._tag !== "Success" || !value) return result;
+      if (args[1].tag === "memory.summary")
+        return { ...result, value: { place: "p", person: true, ...value } };
+      if (args[1].tag === "memory.list")
+        return { ...result, value: value.map((note: object) => ({ place: "p", ...note })) };
+      return result;
+    },
   };
 });
 
@@ -255,4 +265,80 @@ it("removes a note only after confirmation and preserves the exact note on cance
       action: { kind: "remove" },
     },
   });
+});
+
+it("shows no confirm or edit controls unless the server says this is a verified person's session", async () => {
+  const ref = {
+    environmentId: EnvironmentId.make("machine"),
+    threadId: ThreadId.make("not-a-person"),
+  };
+  const note = {
+    key: "habit",
+    text: "Prefer small patches.",
+    kind: "feedback",
+    scope: "workspace",
+    trust: "proposed",
+    source: "chat",
+    why: "",
+    flaggedBy: "",
+    reason: "",
+    version: "v1",
+  };
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => ({
+    _tag: "Success",
+    // The session holds the grants but the server did not verify a person.
+    value:
+      tag === "memory.summary"
+        ? { main: true, total: 1, proposed: 1, disputed: 0, person: false }
+        : tag === "memory.list"
+          ? [note]
+          : null,
+  }));
+  await using screen = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
+  await expect.element(screen.getByText("Prefer small patches.").first()).toBeVisible();
+  expect(screen.getByRole("button", { name: "Confirm habit" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /Confirm all/ }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss habit" }).query()).toBeNull();
+});
+
+it("shows only notes read for this workspace and project, and none after a failed read", async () => {
+  const ref = { environmentId: EnvironmentId.make("machine"), threadId: ThreadId.make("moved") };
+  const note = (key: string, place: string) => ({
+    key,
+    text: `Note ${key}.`,
+    kind: "feedback",
+    scope: "workspace",
+    trust: "confirmed",
+    source: "chat",
+    why: "",
+    flaggedBy: "",
+    reason: "",
+    version: "v1",
+    place,
+  });
+  let fail = false;
+  let place = "here";
+  respond.mockReset().mockImplementation(async (_registry, { tag }) => {
+    if (tag === "memory.list" && fail) return { _tag: "Failure" };
+    return {
+      _tag: "Success",
+      value:
+        tag === "memory.summary"
+          ? { main: true, total: 2, proposed: 0, disputed: 0, person: true, place }
+          : tag === "memory.list"
+            ? [note("mine", "here"), note("theirs", "elsewhere")]
+            : null,
+    };
+  });
+  await using screen = await render(<MemoryStrip {...ref} />);
+  await openPanel(ref);
+  await expect.element(screen.getByText("Note mine.")).toBeVisible();
+  // A row from another workspace or project is never shown, even though the server sent it.
+  expect(screen.getByText("Note theirs.").query()).toBeNull();
+  // After the thread moves and the next read fails, the old rows are gone, not left on screen.
+  place = "there";
+  fail = true;
+  await act(() => document.dispatchEvent(new Event("visibilitychange")));
+  await vi.waitFor(() => expect(screen.getByText("Note mine.").query()).toBeNull());
 });

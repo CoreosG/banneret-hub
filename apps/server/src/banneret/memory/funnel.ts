@@ -1,15 +1,7 @@
-// Banneret Hub: the proposal funnel (docs/hub/map/memory.md#the-proposal-funnel). A chat or subagent
-// never proposes to the person: its proposal becomes a candidate at the orchestrator above it, the
-// project's orchestrator when it has one, else the main orchestrator. The orchestrator drops, merges,
-// rewrites or forwards it. A forwarded candidate becomes a pending proposal in the one review queue, and
-// only the person confirms it. Candidates and the queue live in notes stores on this machine, which no
-// relay or company copy reads.
-//
-// States of a candidate: held (at its orchestrator) -> dropped (kept `droppedKeepMs`, restorable by the
-// person) -> gone; or held -> forwarded (a pending proposal in the queue) -> confirmed or dismissed by the
-// person; or held -> merged into another item. A repeated correction is born in the queue and is never held,
-// so no orchestrator can drop it. Seam: finding duplicates, similar candidates and stale notes is the
-// memory models' work (S15); until they exist, `sameRule` finds repeats.
+// Banneret Hub: the proposal funnel (docs/hub/map/memory.md#the-proposal-funnel). A chat's proposal is
+// a candidate at its orchestrator, which drops, merges, rewrites or forwards it to the one review queue;
+// only the person confirms. A repeated correction goes straight to the queue, so none can be dropped.
+// Candidates and the queue stay in notes stores on this machine. Seam: `sameRule` finds repeats (S15).
 import {
   type EnvironmentId,
   noteBoxes,
@@ -289,11 +281,9 @@ export const triage = Effect.fn("BanneretMemory.triage")(function* (
 });
 
 /**
- * Sends a candidate to the review queue, once. The state and version it was read at must still hold, so a
- * drop or rewrite made since wins and nothing is forwarded. Into this store it is one transaction. Into
- * the Personal store it is three steps with a durable marker (the candidate is `forwarding`, which no one
- * can change): claim, write idempotently, clear. A restart finishes whatever was claimed, so the item ends
- * up in exactly one place.
+ * Sends a candidate to the review queue, once, if the state and version it was read at still hold.
+ * Into the Personal store it is claim, idempotent write, clear, behind a durable `forwarding` marker
+ * that a restart finishes, so the item ends up in exactly one place.
  */
 export const forwardCandidate = Effect.fn("BanneretMemory.forwardCandidate")(function* (
   raw: Raw,

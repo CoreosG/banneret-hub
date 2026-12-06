@@ -60,6 +60,13 @@ orchestrator's menu reopens the card with its current values. Personal has the s
 setting. Mobile does not have the card. Once set, the row stays at the top of the sidebar with the thread's
 status (Working, Waiting or Needs you) and its title in the tooltip; the thread list below leaves that thread out.
 
+In an orchestrator thread, the right panel's **+** menu has an **Orchestrator** entry (shortcut R). It opens one tab with
+Work, Memory and Setup. Work lists what needs you (each row has only **Open**, which goes to the message, question,
+approval or review itself), the orchestrator's open items, the agents and chats it started with their status, its
+project orchestrators and their pull requests. Sections with nothing in them are hidden. The sidebar's **Needs you**
+opens this tab on Work. A project orchestrator wears the orchestrator mark with a folder badge in the project's colour.
+In a company workspace that offers chat, Work also lists your channels and direct messages: open one to read it and reply without leaving the orchestrator, in a thread too (channel settings open on the Chats page). A mention in a thread opens that thread with the message outlined. **Company chat** is also its own entry in the **+** menu (shortcut C). Neither exists in Personal. The tab and folded sections are remembered for each person on this device. Memory and Setup show nothing yet.
+
 T3's automatic settlement never settles a thread that holds an orchestrator role. Archiving or settling it by hand
 ends the role.
 
@@ -69,8 +76,9 @@ An agent works in its own workspace. To let one thread reach threads in every wo
 that machine: `t3 thread cross-workspace grant <thread>`. For a thread on a linked environment, add the environment:
 `t3 thread cross-workspace grant --from <environment id> <thread>`. The grant belongs to that environment's link
 to this machine. If it has several links here, the command lists them: pick one with `--link <link id>`. `revoke`
-takes the same arguments, and `t3 thread cross-workspace list` shows every grant and the live links. No agent tool
-grants access.
+takes the same arguments, and `t3 thread cross-workspace list` shows every grant and the live links in two groups:
+**incoming** links, which are environments that link to this machine (a grant goes on one of these), and **outgoing**
+links, which are this machine's own links to others (a grant never goes on these). No agent tool grants access.
 
 **Settings → Environments → Cross-workspace access** lists the linked threads that hold a grant here, with the link
 they call through, and **Revoke**. On mobile the same list is on the environment's settings screen. The list names a
@@ -84,4 +92,6 @@ cross-workspace access`.
 Grants for linked threads made before this release do not carry over, and linking an environment again starts a new
 link that needs its own grant. Grant again with `t3 thread cross-workspace grant --from <environment id> <thread>`;
 a link made before this release is not found by `--from`, so use `--link <link id>` from
-`t3 thread cross-workspace list`.
+the incoming links in `t3 thread cross-workspace list`. An environment records itself on the link it makes _to_ this
+machine, so to record one, link from that environment to this one with a pairing code made here; linking from this
+machine to it records nothing here.

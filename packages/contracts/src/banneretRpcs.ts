@@ -26,6 +26,7 @@ import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
 import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
 import { projectOrchestratorRpcs } from "./banneretProjectOrchestrator.ts";
+import { personDeviceRpc } from "./banneretPersonDevices.ts";
 import { setupSyncRpc } from "./banneretSetupSync.ts";
 
 export const banneretRpcs = [
@@ -51,6 +52,7 @@ export const banneretRpcs = [
   ...banneretNeedsLocatorRpcs,
   ...crossWorkspaceRpcs,
   ...banneretLaneRpcs,
+  personDeviceRpc,
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,
 ] as const;

@@ -1,9 +1,28 @@
 import type { RunId } from "@t3tools/contracts";
 import type { TimelineEntry } from "~/session-logic";
 
+const isSteer = (entry: TimelineEntry) =>
+  entry.kind === "message" &&
+  entry.message.role === "user" &&
+  (entry.message.inputIntent === "steer" ||
+    entry.message.inputIntent === "promoted_queued_to_steer");
+
+/**
+ * The run a response starts under: a prompt that is not a steer, or a notification, starts one; any
+ * other entry starts none. The same boundaries as the timeline's own `timelineEntryStartsResponse`
+ * (a test keeps the two together).
+ */
+export function readBoundary(entry: TimelineEntry): RunId | null | undefined {
+  const starts =
+    (entry.kind === "message" && entry.message.role === "user" && !isSteer(entry)) ||
+    (entry.kind === "work" && entry.entry.itemType === "notification");
+  if (!starts) return undefined;
+  if (entry.kind === "message") return entry.message.runId ?? null;
+  return entry.kind === "work" ? (entry.entry.runId ?? null) : null;
+}
+
 export function keepApprovalsInTheirTurns(
   entries: ReadonlyArray<TimelineEntry>,
-  readBoundary: (entry: TimelineEntry) => RunId | null | undefined,
 ): ReadonlyArray<TimelineEntry> {
   const nextTurnByRun = new Map<RunId, number>();
   const approvalsByBoundary = new Map<number, TimelineEntry[]>();

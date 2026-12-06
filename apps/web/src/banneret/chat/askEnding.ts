@@ -27,6 +27,8 @@ const reasons: Readonly<Record<string, Words>> = {
     "The reviewer’s owner opened this pull request or holds its task, so they can’t review it.",
   pr_gone: () =>
     "The pull request is no longer on the board, so this review has ended. It may have been merged or closed.",
+  channel_agents_off: (noun) =>
+    `Agents were turned off in the channel, so the ${noun} was cancelled.`,
   not_delivered: (noun) => `The ${noun} could not be delivered to the other agent.`,
   // Sent by the answering Hub.
   checkout_failed: () => "The reviewer’s computer could not check out the requested commit.",

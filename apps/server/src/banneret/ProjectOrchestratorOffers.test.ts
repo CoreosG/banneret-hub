@@ -378,7 +378,7 @@ describe("review fixes", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
-      expect(rpc).toContain("projectOrchestratorRpcHandlers(isVerifiedPersonSession(");
+      expect(rpc).toContain("projectOrchestratorRpcHandlers(person)");
     }).pipe(Effect.provide(layer)),
   );
 });
