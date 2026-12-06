@@ -14,6 +14,7 @@ import { selection, threadDesignation } from "../Orchestrator.ts";
 import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "../OrchestratorScope.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
@@ -214,4 +215,37 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     ...(input.replace ? { replace: input.replace } : {}),
     ...(input.moveIn ? { moveIn: true } : {}),
   });
+});
+
+/**
+ * The usage switch for the caller's own workspace. A linked or shared thread cannot use it; the
+ * tool call itself goes through the same approval card as the other orchestrator tools.
+ */
+export const usageSwitchHandler = Effect.fn("BanneretAgents.usageSwitchHandler")(function* (
+  caller: ThreadId,
+  input: {
+    readonly action: "preview" | "switch" | "undo";
+    readonly accountKey?: string | undefined;
+  },
+) {
+  yield* assertOwnCaller(caller);
+  const scope = yield* ownScope(caller);
+  if (!scope) return yield* outside(scope);
+  const guard = yield* UsageGuard;
+  const refused = (error: { readonly message: string }) => invalid(error.message);
+  const found = yield* guard
+    .previewSwitch(scope.key, input.accountKey)
+    .pipe(Effect.mapError(refused));
+  const base = { accountKey: found.accountKey };
+  if (input.action === "preview") return { ...base, status: found.status, preview: found.preview };
+  const act = (action: "approve" | "undo") =>
+    guard
+      .act({ accountKey: found.accountKey, workspaceId: scope.key, action })
+      .pipe(Effect.mapError(refused));
+  if (input.action === "undo") {
+    yield* act("undo");
+    return { ...base, status: "undone" as const };
+  }
+  yield* act("approve");
+  return { ...base, status: "applied" as const };
 });

@@ -42,6 +42,8 @@ export const banneretRpcScopes = {
   "server.banneretSettingsSet": AuthEnvironmentMaintainScope,
   "server.banneretUsageGuardWatch": AuthOrchestrationReadScope,
   "server.banneretUsageGuardSet": AuthSettingsWriteScope,
+  "server.banneretUsageGuardWorkspaceSet": AuthSettingsWriteScope,
+  "server.banneretUsageGuardSwitch": AuthOrchestrationOperateScope,
   "server.banneretUsageGuardResume": AuthOrchestrationOperateScope,
   "banneretPause.status": AuthOrchestrationReadScope,
   "banneretPause.change": AuthOrchestrationOperateScope,

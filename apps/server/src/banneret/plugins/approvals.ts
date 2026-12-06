@@ -1,3 +1,4 @@
+import { alwaysNeedsCard } from "../usageGuard/toolGate.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { isLinkedThread } from "../linkedThread.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -445,7 +446,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             );
             if ("refusal" in safe) return resultError(safe.refusal);
             // Auto and an always rule run a call without a card, only in a turn the person started.
+            const card = alwaysNeedsCard(name, args);
             const eligible =
+              !card &&
               !safe.masked &&
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
@@ -465,7 +468,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 args: safe.args,
                 context: safe.context,
                 allowAlways:
-                  !safe.masked && !sensitive && own && !(messageId && answeringAsk(messageId)),
+                  !card &&
+                  !safe.masked &&
+                  !sensitive &&
+                  own &&
+                  !(messageId && answeringAsk(messageId)),
               },
               original.args,
               eligible && setting.value === "auto",

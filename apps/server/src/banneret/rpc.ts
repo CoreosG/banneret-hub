@@ -45,7 +45,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretFeatures.rpcHandlers,
-    ...UsageGuardService.rpcHandlers,
+    ...UsageGuardService.rpcHandlers(isVerifiedPersonSession(session, serverAuth)),
     ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,

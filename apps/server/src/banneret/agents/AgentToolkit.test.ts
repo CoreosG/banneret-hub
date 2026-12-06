@@ -1103,6 +1103,78 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  const switchPreview = {
+    id: "preview-1",
+    target: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+    projects: [{ projectId: "p1", title: "One" }],
+    chats: [],
+    staying: [],
+  };
+  const usageSwitchGuard = (calls: string[]) => ({
+    ...UsageGuard.defaultValue(),
+    previewSwitch: (workspaceId: string, accountKey?: string) =>
+      Effect.sync(() => {
+        calls.push(`preview ${workspaceId} ${accountKey ?? ""}`.trim());
+        return { accountKey: "claude", status: "awaiting" as const, preview: switchPreview };
+      }),
+    act: (input: { readonly action: string; readonly accountKey: string }) =>
+      Effect.sync(() => {
+        calls.push(`${input.action} ${input.accountKey}`);
+      }),
+  });
+
+  it.live("previews a usage switch without an approval card", () => {
+    const calls: string[] = [];
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveAgents({});
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const reply = yield* personal
+          .call("banneret_usage_switch", { action: "preview" })
+          .pipe(Effect.timeout("5 seconds"));
+        expect(reply.result?.structuredContent).toMatchObject({
+          accountKey: "claude",
+          status: "awaiting",
+          preview: { target: { instanceId: "codex" } },
+        });
+        expect(yield* approvals.list()).toEqual([]);
+        expect(calls).toEqual(["preview personal"]);
+      }).pipe(Effect.provideService(UsageGuard, usageSwitchGuard(calls))),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest));
+  });
+
+  it.live.each(["switch", "undo"] as const)(
+    "holds a usage %s for an approval card, and acts only once it is approved",
+    (action) => {
+      const calls: string[] = [];
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* serveAgents({});
+          const personal = yield* (yield* mcpSessions)("scratch-solo");
+          const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+          const call = yield* personal
+            .call("banneret_usage_switch", { action })
+            .pipe(Effect.forkScoped);
+          const pending = yield* approvals.updates.pipe(
+            Stream.mapEffect(() => approvals.list()),
+            Stream.filter((rows) => rows.length > 0),
+            Stream.runHead,
+            Effect.timeout("2 seconds"),
+          );
+          expect(calls.filter((entry) => !entry.startsWith("preview"))).toEqual([]);
+          yield* approvals.decide(Option.getOrThrow(pending)[0]!.id, "once", "Owner", "");
+          const done = yield* Fiber.join(call);
+          expect(done.result?.structuredContent).toMatchObject({
+            accountKey: "claude",
+            status: action === "switch" ? "applied" : "undone",
+          });
+          expect(calls.at(-1)).toBe(`${action === "switch" ? "approve" : "undo"} claude`);
+        }).pipe(Effect.provideService(UsageGuard, usageSwitchGuard(calls))),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest));
+    },
+  );
+
   it.live("moves and copies a thread without an approval card", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1306,6 +1378,7 @@ describe("agent toolkit listing", () => {
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_thread_move",
+            "banneret_usage_switch",
           ]);
 
           const builtinRows = (feed: BanneretSettingsState) =>
@@ -1318,7 +1391,10 @@ describe("agent toolkit listing", () => {
           expect(rows.filter((row) => row.source !== "lock").map((row) => row.id)).toEqual(
             listed.filter((name) => everyRow.includes(name)),
           );
-          expect(rows.map((row) => row.id)).toEqual(["banneret_orchestrator"]);
+          expect(rows.map((row) => row.id)).toEqual([
+            "banneret_orchestrator",
+            "banneret_usage_switch",
+          ]);
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1361,6 +1437,35 @@ describe("agent toolkit listing", () => {
         expect(yield* approvals.list("scratch-solo")).toHaveLength(1);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live.each(["switch", "undo"] as const)(
+    "a usage %s still raises a card when its tool row is on Auto",
+    (action) => {
+      const calls: string[] = [];
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const { setSetting } = yield* serveAgents({
+            threadServices: turnStartedBy("user", "web"),
+          });
+          const personal = yield* (yield* mcpSessions)("scratch-solo");
+          const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+          yield* setSetting("scratch-solo", "banneret_usage_switch", "auto");
+          // Auto lets a preview through, and a preview changes nothing.
+          yield* personal.call("banneret_usage_switch", { action: "preview" });
+          expect(yield* approvals.list()).toEqual([]);
+          const held = yield* personal
+            .call("banneret_usage_switch", { action })
+            .pipe(Effect.forkScoped);
+          const row = yield* firstHeld(approvals);
+          expect(row).toMatchObject({ name: "banneret_usage_switch", state: "pending" });
+          expect(calls.filter((entry) => !entry.startsWith("preview"))).toEqual([]);
+          yield* approvals.decide(row.id, "once", "Desk", "");
+          yield* Fiber.join(held);
+          expect(calls.at(-1)).toBe(`${action === "switch" ? "approve" : "undo"} claude`);
+        }).pipe(Effect.provideService(UsageGuard, usageSwitchGuard(calls))),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest));
+    },
   );
 
   it.live("an Always allow rule does not run a call once a guest shares the thread", () =>
@@ -1710,6 +1815,7 @@ describe("agent toolkit listing", () => {
               ["banneret_orchestrator", { action: "set" }],
               ["banneret_orchestrator", { action: "clear" }],
               ["banneret_orchestrator", { action: "create" }],
+              ["banneret_usage_switch", { action: "switch" }],
             ] as const) {
               const call = yield* personal.call(name, params).pipe(Effect.forkScoped);
               const pending = yield* approvals.updates.pipe(
@@ -2610,6 +2716,7 @@ describe("agent toolkit listing", () => {
             "banneret_task",
             "banneret_team",
             "banneret_thread_move",
+            "banneret_usage_switch",
             "upstream_tool",
           ]
         `);
@@ -2661,6 +2768,7 @@ describe("agent toolkit listing", () => {
             "banneret_task",
             "banneret_team",
             "banneret_thread_move",
+            "banneret_usage_switch",
             "upstream_tool",
           ]
         `);
@@ -2772,6 +2880,7 @@ describe("agent toolkit listing", () => {
             "banneret_task",
             "banneret_team",
             "banneret_thread_move",
+            "banneret_usage_switch",
             "upstream_tool",
           ]
         `);

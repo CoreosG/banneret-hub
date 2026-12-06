@@ -26,6 +26,8 @@ export const rpcAggregates = {
   [setupSyncMethod]: "orchestration",
   "server.banneretUsageGuardWatch": "orchestration",
   "server.banneretUsageGuardSet": "orchestration",
+  "server.banneretUsageGuardWorkspaceSet": "orchestration",
+  "server.banneretUsageGuardSwitch": "orchestration",
   "server.banneretUsageGuardResume": "orchestration",
   "banneretPause.status": "orchestration",
   "banneretPause.change": "orchestration",

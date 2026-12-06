@@ -5,7 +5,10 @@
 import {
   USAGE_THRESHOLD_KINDS,
   type CompanyUsagePolicy,
+  type ModelSelection,
   type ServerProvider,
+  type UsageGuardWorkspaceSettings,
+  type UsageSwitchPreview,
   type UsageGuardAccountView,
   type UsageThresholdKind,
   type UsageThresholds,
@@ -30,13 +33,59 @@ export interface Stop extends WindowScope {
   readonly instanceIds: ReadonlyArray<string>;
 }
 type ByWindow<T> = Readonly<Record<string, T>>;
+
+/** What a switch moved, so Undo restores exactly that and nothing else. Each move is written down. */
+export interface Moved {
+  readonly projects: ReadonlyArray<{
+    readonly projectId: string;
+    /** The project's own default before; null when it inherited the machine's. */
+    readonly previous: ModelSelection | null;
+    readonly state: "planned" | "done" | "failed";
+    readonly undo?: "restored" | "kept" | "failed";
+  }>;
+  readonly chats: ReadonlyArray<{
+    readonly threadId: string;
+    readonly previous: ModelSelection;
+    /** A running chat waits for its turn to end; one that moved away or was changed is skipped. */
+    readonly state: "planned" | "switched" | "pending" | "skipped" | "failed";
+    readonly reason?: string;
+    readonly undo?: "restored" | "kept" | "failed";
+  }>;
+}
+/**
+ * One account's switch in one workspace. `windowEndsAt` ends "Don't switch" and a switch-back wait.
+ * awaiting -> applying -> applied -> undoing -> undone; awaiting -> declined.
+ */
+export interface SwitchRecord {
+  readonly status:
+    | "awaiting"
+    | "applying"
+    | "applied"
+    | "undoing"
+    | "undone"
+    | "declined"
+    | "unavailable";
+  readonly windowEndsAt?: string;
+  readonly target?: ModelSelection;
+  readonly preview?: UsageSwitchPreview;
+  readonly moved?: Moved;
+}
 /** What the guard keeps between passes. Marks and stops are per account, workspace, then window. */
 export interface GuardData {
   readonly settings: Readonly<Record<string, { enabled: boolean; thresholds: UsageThresholds }>>;
   readonly marks: Readonly<Record<string, Readonly<Record<string, ByWindow<Marks>>>>>;
   readonly stops: Readonly<Record<string, Readonly<Record<string, ByWindow<Stop>>>>>;
+  /** Each workspace's fallback list and options, by workspace key. */
+  readonly workspaces: Readonly<Record<string, Omit<UsageGuardWorkspaceSettings, "workspaceId">>>;
+  readonly switches: Readonly<Record<string, Readonly<Record<string, SwitchRecord>>>>;
 }
-export const emptyGuardData: GuardData = { settings: {}, marks: {}, stops: {} };
+export const emptyGuardData: GuardData = {
+  settings: {},
+  marks: {},
+  stops: {},
+  workspaces: {},
+  switches: {},
+};
 
 export interface GuardScope {
   readonly key: string;
@@ -54,6 +103,8 @@ export interface GuardFired {
   readonly accountKey: string;
   readonly percent: number;
   readonly workspaceIds: ReadonlyArray<string>;
+  /** When the window that fired ends, if it says. */
+  readonly resetsAt?: string;
 }
 export interface Evaluation {
   readonly data: GuardData;
@@ -118,7 +169,10 @@ export function evaluateGuard(input: {
     const enabled = readOnly || saved?.enabled === true;
     const thresholds = readOnly ? {} : (saved?.thresholds ?? {});
     const views: UsageGuardAccountView["workspaces"][number][] = [];
-    const firedHere = new Map<UsageThresholdKind, { workspaces: string[]; percent: number }>();
+    const firedHere = new Map<
+      UsageThresholdKind,
+      { workspaces: string[]; percent: number; resetsAt?: string | undefined }
+    >();
     const instanceIds = members.map((member) => String(member.instanceId));
 
     for (const scope of using) {
@@ -153,6 +207,7 @@ export function evaluateGuard(input: {
           for (const kind of crossed.fired) {
             const entry = firedHere.get(kind) ?? { workspaces: [], percent: 0 };
             if (!entry.workspaces.includes(scope.key)) entry.workspaces.push(scope.key);
+            if (window.percent >= entry.percent) entry.resetsAt = window.resetsAt;
             entry.percent = Math.max(entry.percent, window.percent);
             firedHere.set(kind, entry);
           }
@@ -221,7 +276,13 @@ export function evaluateGuard(input: {
     for (const kind of USAGE_THRESHOLD_KINDS) {
       const entry = firedHere.get(kind);
       if (entry)
-        fired.push({ kind, accountKey, percent: entry.percent, workspaceIds: entry.workspaces });
+        fired.push({
+          kind,
+          accountKey,
+          percent: entry.percent,
+          workspaceIds: entry.workspaces,
+          ...(entry.resetsAt === undefined ? {} : { resetsAt: entry.resetsAt }),
+        });
     }
     accounts.push({
       accountKey,
@@ -243,7 +304,7 @@ export function evaluateGuard(input: {
     });
   }
   return {
-    data: { settings: input.data.settings, marks, stops },
+    data: { ...input.data, marks, stops },
     accounts,
     fired,
     accountOf: keys,

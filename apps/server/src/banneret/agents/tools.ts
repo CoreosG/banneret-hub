@@ -22,7 +22,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
-import { OrchestratorTool, ThreadMoveTool } from "./threadTools.ts";
+import { OrchestratorTool, ThreadMoveTool, UsageSwitchTool } from "./threadTools.ts";
 import { OpenItemTool } from "./openItemTool.ts";
 import { ProjectOrchestratorTool } from "./projectOrchestratorTool.ts";
 
@@ -715,6 +715,7 @@ export const AgentToolkit = Toolkit.make(
   writes(OrchestratorTool),
   writes(OpenItemTool),
   writes(ProjectOrchestratorTool),
+  writes(UsageSwitchTool),
   BoardTool,
   NeedsTool,
   TaskTool,
