@@ -72,6 +72,7 @@ export const BANNERET_RELAY_WS_METHODS = {
   folders: "banneret.resourceFolders",
   sandbox: "banneret.sandbox",
   sandboxControl: "banneret.sandboxControl",
+  sandboxConnect: "banneret.sandboxConnect",
   requestWorkspace: "banneret.requestWorkspace",
   officeEdit: "banneret.officeEdit",
   officeHeard: "banneret.officeHeard",
@@ -306,6 +307,14 @@ export const BANNERET_RELAY_RPCS = [
     success: FolderSizes,
     error: RelayRpcError,
   }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.sandboxConnect, {
+    payload: Schema.Struct({
+      ...RelayTarget,
+      id: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
+    }),
+    success: Schema.Struct({ bookingId: Schema.String, sandboxMachineId: Schema.String }),
+    error: RelayRpcError,
+  }),
   Rpc.make(BANNERET_RELAY_WS_METHODS.sandboxControl, {
     payload: SandboxControlSetting,
     success: SandboxControlMode,
@@ -371,6 +380,7 @@ export const BANNERET_RELAY_RPC_SCOPES = {
   [BANNERET_RELAY_WS_METHODS.pool]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandbox]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.probe]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.status]: AuthOrchestrationReadScope,
@@ -398,6 +408,7 @@ export const BANNERET_RELAY_RPC_AGGREGATES = {
   [BANNERET_RELAY_WS_METHODS.pool]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandbox]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.probe]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.status]: "banneret-relay",

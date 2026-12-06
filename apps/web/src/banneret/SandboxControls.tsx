@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
-import type { PoolResources, SandboxReceipt, SandboxAction } from "@t3tools/contracts";
+import type {
+  PoolControlMode,
+  PoolResources,
+  SandboxReceipt,
+  SandboxAction,
+} from "@t3tools/contracts";
 import { Select, SelectTrigger, SelectItem, SelectPopup } from "../components/ui/select";
 import { Button } from "../components/ui/button";
+import { SandboxControlSelect, useSandboxControlDefault } from "./SandboxControlSettings";
 import { enrolmentRpc, type RelayTarget } from "./enrolmentStore";
 
 const providerNames = { claudeAgent: "Claude", codex: "Codex", cursor: "Cursor" };
@@ -69,6 +75,15 @@ function Booking({
       {data?.proposedEndsAt && (
         <p>Pending extension: {new Date(data.proposedEndsAt).toLocaleString()}</p>
       )}
+      {data?.control === "outside" && (
+        <div className="space-y-1 text-sm text-muted-foreground">
+          <p>No sign-ins in this sandbox</p>
+          {data.temporaryAccount && (
+            <p>Runs under a temporary account, removed when the booking ends</p>
+          )}
+          {data.state === "running" && <p>Your machine runs the agent. Keep it connected.</p>}
+        </div>
+      )}
       {!!data?.missingSignIns?.length && (
         <p>
           Missing sign-ins:{" "}
@@ -76,7 +91,7 @@ function Booking({
         </p>
       )}
       {data?.reason && <p>{data.reason.replaceAll("_", " ")}</p>}
-      {data?.state === "starting" && (
+      {data?.state === "starting" && data.control !== "outside" && (
         <p>
           In your SSH login, find your container with{" "}
           <code>podman ps --filter label=banneret.sandbox={id}</code>. Forward desktop port 3793 to
@@ -85,7 +100,7 @@ function Booking({
           that environment in your company's Machines dialog.
         </p>
       )}
-      {data?.state === "running" && (
+      {data?.state === "running" && data.control !== "outside" && (
         <p>
           Select the paired sandbox environment for machine {data.machineId}. Open a project there
           and start a thread. If the host shares your provider sign-ins, the sandbox uses them
@@ -129,7 +144,19 @@ export function SandboxControls({
   const [created, setCreated] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const slots = pool.hosts.find((host) => host.hostId === hostId)?.policy?.limits.sandbox_slots;
+  const host = pool.hosts.find((entry) => entry.hostId === hostId);
+  const controlPolicy = host?.policy?.control;
+  const needsTemporaryAccount = host?.needsTemporaryAccount === true;
+  const offered = controlPolicy?.filter((mode) => !needsTemporaryAccount || mode === "outside");
+  const [pickedControl, setPickedControl] = useState<PoolControlMode>();
+  const [defaultControl] = useSandboxControlDefault(
+    target.environmentId,
+    (offered?.length ?? 0) > 1,
+  );
+  const selectedControl = pickedControl ?? defaultControl;
+  const control =
+    selectedControl && offered?.includes(selectedControl) ? selectedControl : offered?.[0];
+  const slots = host?.policy?.limits.sandbox_slots;
   const sizes = Object.entries(slots ?? {})
     .filter(([, count]) => count > 0)
     .map(([name]) => name);
@@ -148,6 +175,7 @@ export function SandboxControls({
       size,
       image: digest,
       ...(taskId && { taskId }),
+      ...(control && { control }),
     };
     const r = await enrolmentRpc.sandbox(target, action);
     if (r.ok) {
@@ -173,7 +201,7 @@ export function SandboxControls({
           {taskId && <p>For task {taskId}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <Select value={size} onValueChange={(v) => v && setSize(v)}>
-              <SelectTrigger size="sm" aria-label="Sandbox size">
+              <SelectTrigger size="sm" className="w-auto max-w-full" aria-label="Sandbox size">
                 Size: {size}
               </SelectTrigger>
               <SelectPopup>
@@ -185,7 +213,7 @@ export function SandboxControls({
               </SelectPopup>
             </Select>
             <Select value={digest ?? null} onValueChange={(v) => v && setImage(v)}>
-              <SelectTrigger size="sm" aria-label="Sandbox image">
+              <SelectTrigger size="sm" className="w-auto max-w-full" aria-label="Sandbox image">
                 Image: {policy.images.find((i) => i.digest === digest)?.name ?? "Unavailable"}
               </SelectTrigger>
               <SelectPopup>
@@ -196,10 +224,27 @@ export function SandboxControls({
                 ))}
               </SelectPopup>
             </Select>
-            <Button disabled={!enabled || !digest || pending} onClick={() => void launch()}>
-              Launch a sandbox
+            {offered && (
+              <SandboxControlSelect
+                label="Control mode"
+                mode={control}
+                offered={offered}
+                disabled={!offered.length || pending}
+                onChange={setPickedControl}
+              />
+            )}
+            <Button
+              disabled={!enabled || !digest || pending || (offered !== undefined && !control)}
+              onClick={() => void launch()}
+            >
+              Book sandbox
             </Button>
           </div>
+          {needsTemporaryAccount && (
+            <p className="text-sm text-muted-foreground">
+              You have no seat on this machine, so the agent runs from your machine.
+            </p>
+          )}
         </div>
       )}
       {error && <p role="alert">{error}</p>}

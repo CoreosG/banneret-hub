@@ -1,3 +1,4 @@
+import { SandboxControlSettings } from "./SandboxControlSettings";
 import { BanneretSettingsDefaults } from "./BanneretSettings";
 import { details, groups, labels, type FeatureRow } from "./featureRows";
 import { useOptionalSettingsScope } from "../components/settings/SettingsScopeContext";
@@ -290,6 +291,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
           );
         })}
       </SettingsSection>
+      {enabled("sharedMachines") && <SandboxControlSettings environmentId={environmentId} />}
       <BanneretSettingsDefaults environmentId={environmentId} />
       <UsageGuardSettings environmentId={environmentId} />
     </>

@@ -1,3 +1,4 @@
+import { connectOutsideSandbox } from "../sandbox/OutsideConnection.ts";
 import { bookingControl } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
@@ -536,6 +537,12 @@ export interface RelayEnrolment {
   readonly poolFounder: (
     action?: PoolFounderAction,
   ) => Effect.Effect<PoolFounderView, BanneretRelayError>;
+  readonly connectSandbox?: (
+    id: string,
+  ) => Effect.Effect<
+    { readonly bookingId: string; readonly sandboxMachineId: string },
+    BanneretRelayError
+  >;
   readonly sandbox: (
     action: typeof SandboxAction.Type,
   ) => Effect.Effect<typeof SandboxReceipt.Type, BanneretRelayError>;
@@ -2333,6 +2340,46 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         Effect.flatMap((reply) => decodeReply(PoolFounderView, reply)),
         Effect.mapError((error) => new BanneretRelayError({ message: error.message })),
       ),
+    connectSandbox: Effect.fn("BanneretEnrolment.connectSandbox")(function* (id: string) {
+      const unavailable = () =>
+        new BanneretRelayError({
+          code: "outside_connection_unavailable",
+          message: "The running outside sandbox could not be reached.",
+        });
+      const from = yield* configuredNow.pipe(Effect.mapError(unavailable));
+      const [pool, receipt, key] = yield* Effect.all([
+        signedCall(from, "GET", "/relay/v1/pool").pipe(
+          Effect.flatMap((reply) => decodeReply(PoolResources, reply)),
+          Effect.mapError(unavailable),
+        ),
+        signedCall(from, "GET", "/relay/v1/pool/sandboxes/" + encodeURIComponent(id)).pipe(
+          Effect.flatMap((reply) => decodeReply(SandboxReceipt, reply)),
+          Effect.mapError(unavailable),
+        ),
+        loadKey,
+      ]);
+      const row = pool.bookings.find((booking) => booking.id === id);
+      const host = pool.hosts.find((host) => host.reporting && host.hostId === row?.hostId);
+      const endpoint = host?.policy?.outsideEndpoint;
+      if (
+        receipt.id !== id ||
+        receipt.state !== "running" ||
+        receipt.control !== "outside" ||
+        receipt.machineId === null ||
+        endpoint === undefined ||
+        Option.isNone(key)
+      )
+        return yield* unavailable();
+      return yield* connectOutsideSandbox(
+        endpoint,
+        {
+          bookingId: receipt.id,
+          requestingMachineId: from.machineId,
+          sandboxMachineId: receipt.machineId,
+        },
+        key.value,
+      );
+    }),
     sandbox: (action) =>
       configuredNow.pipe(
         Effect.flatMap(
@@ -2830,6 +2877,14 @@ export const rpcHandlers = {
   ),
   // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
   ...seatRequestHandlers(Effect.succeed(false)),
+  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: Effect.fn("BanneretEnrolment.sandboxConnectRpc")(
+    function* ({ relayOrigin, id }: { relayOrigin: string; id: string }) {
+      yield* requireSharedMachines(relayOrigin);
+      const relay = yield* (yield* BanneretEnrolment).relay(relayOrigin);
+      if (!relay?.connectSandbox) return yield* fail("This machine has not joined the company.");
+      return yield* relay.connectSandbox(id);
+    },
+  ),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
     sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(

@@ -13,7 +13,7 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```sh
    install -d /opt/banneret-pool
    install -m 755 scripts/banneret/pool/banneret /opt/banneret-pool/
-   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,outside_control,throwaway}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,outside_control,outside_endpoint,throwaway}.py /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
      --arg filesystemUuid "$(uuidgen)" \
@@ -111,6 +111,17 @@ With relay support for sandbox control, `runner.control` lists the allowed modes
 list allows inside and outside. The host checks both its own list and the policy in the relay's
 reply before it starts a container. Outside bookings never add sign-in mounts or inherit
 host proxy environment variables. Their sandbox Hub refuses provider turns.
+
+To offer outside bookings, configure `runner.outside_endpoint` with one `bind` address
+on the private network, a `port`, and the HTTPS `origin` the owner's Hub reaches. Set
+`certificate` and `key` to absolute root-controlled PEM paths. The endpoint uses the
+certificate's leaf SHA-256 pin alongside ordinary TLS validation. Keep the key readable
+only by root. The host advertises its endpoint only while its listener is active.
+
+The signed booking supplies the enrolled requester key. The endpoint issues a fresh
+challenge tied to the booking, requester, running sandbox and TLS certificate. It checks
+the response and probes the matching live container through its isolated runtime.
+A connection proof applies to the booking's requesting machine.
 
 Set `runner.noSeatBookings` to `"on"` to allow a separate account for an outside booking
 when the person has no seat or mapped account. The relay's switch for the host must also be on.

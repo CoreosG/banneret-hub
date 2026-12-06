@@ -96,6 +96,17 @@ and limits. Its UID stays reserved after cleanup. The host verifies container re
 removing the account, home, quota, subordinate IDs and slice configuration. A cleanup failure
 holds the slot until the administrator retries cleanup.
 
+The Pool card offers the modes the host allows. When a temporary account is required, the
+booking choice is outside only. The booking card shows the absence of sign-ins and identifies
+a temporary account when the host reports it. Settings → Banneret shows the default mode
+for the selected machine. A confirmed person session can change it.
+
+A configured host offers one TLS endpoint on its private network. To verify the direct
+connection, the Hub reads the owner’s running booking, checks the host’s certificate pin
+and answers a fresh challenge with the enrolled machine key from the signed booking.
+The host checks that the booking still names the same running sandbox before and after the
+probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
+
 ### Offering a shared machine (joining a shared machine)
 
 1. The host administrator installs the kit under `/opt/banneret-pool` and writes `/etc/banneret-pool.json`

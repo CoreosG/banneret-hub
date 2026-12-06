@@ -333,6 +333,7 @@ export function createPool(
       if (
         !config.sandbox_control &&
         (facts.control !== undefined ||
+          facts.outsideEndpoint !== undefined ||
           facts.mappedAccountCount !== undefined ||
           facts.limits.noSeatBookings !== undefined)
       )
@@ -350,6 +351,10 @@ export function createPool(
             (facts.control ?? ["inside"]).includes(mode),
           ),
         }),
+        ...(config.sandbox_control &&
+          facts.outsideEndpoint &&
+          (config.sandboxes.control ?? poolControlModes).includes("outside") &&
+          facts.control?.includes("outside") && { outsideEndpoint: facts.outsideEndpoint }),
         warnings: config.warnings,
         ...(newQueue && { queuePolicy }),
       };
@@ -427,6 +432,11 @@ export function createPool(
           workspaces: policy.limits.workspaces,
           showNames: policy.limits.showNames,
           reporting: now() - received < 120000,
+          ...(config?.sandbox_control &&
+            facts.mappedAccountCount === 0 &&
+            policy.limits.noSeatBookings === "on" &&
+            own?.state !== "active" &&
+            own?.state !== "ready_to_join" && { needsTemporaryAccount: true as const }),
           contention: {
             ...facts.contention,
             freeSlots: Object.fromEntries(
@@ -627,10 +637,16 @@ export function createPool(
         return fail("malformed", "missingSignIns requires the missing_sign_ins Pool flag.");
       if (b.view.control === "outside" && event.missingSignIns !== undefined)
         return fail("malformed", "Outside sandboxes do not report sign-ins.");
+      if (event.temporaryAccount && (b.view.control !== "outside" || event.state !== "running"))
+        return fail("malformed", "A temporary account requires a running outside booking.");
       const acknowledge = () => {
         const { missingSignIns, ...view } = b.view;
         const signIns = event.missingSignIns ?? missingSignIns;
-        b.view = { ...view, ...(signIns?.length && { missingSignIns: signIns }) };
+        b.view = {
+          ...view,
+          ...(signIns?.length && { missingSignIns: signIns }),
+          ...(event.temporaryAccount && { temporaryAccount: true }),
+        };
         const { id, state, machineId, endsAt, reason } = view;
         return { id, state, machineId, endsAt, reason };
       };

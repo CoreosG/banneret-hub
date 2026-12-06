@@ -3667,7 +3667,15 @@ components:
         limits: { $ref: "#/components/schemas/PoolHostLimits" }
         sizes: { $ref: "#/components/schemas/PoolSizes" }
         queuePolicy: {$ref: '#/components/schemas/PoolRuntimePolicy'}
+        outsideEndpoint: {$ref: '#/components/schemas/PoolOutsideEndpoint'}
         control: {$ref: '#/components/schemas/PoolControlModes'}
+    PoolOutsideEndpoint:
+      type: object
+      additionalProperties: false
+      required: [origin, certificateSha256]
+      properties:
+        origin: {type: string, pattern: '^https://[a-z0-9.\[\]:-]+$'}
+        certificateSha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     PoolControlMode: {type: string, enum: [inside, outside]}
     PoolControlModes:
       type: array
@@ -3965,6 +3973,7 @@ components:
       if: {required: [control], properties: {control: {const: outside}}}
       then: {not: {required: [missingSignIns]}}
       properties:
+        temporaryAccount: {const: true}
         control: {$ref: '#/components/schemas/PoolControlMode'}
         missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
         proposedEndsAt: {$ref: '#/components/schemas/Timestamp'}
@@ -4002,6 +4011,7 @@ components:
             then: { properties: { holders: { maxItems: 0 }, line: { maxItems: 0 } } }
             required: [hostId, workspaces, showNames, reporting, contention, policy, holders, line, heldCount, waitingCount]
             properties:
+              needsTemporaryAccount: {const: true}
               hostId: {$ref: '#/components/schemas/Id'}
               workspaces: { $ref: '#/components/schemas/PoolSwitch' }
               showNames: { $ref: '#/components/schemas/PoolSwitch' }
@@ -4070,6 +4080,7 @@ components:
       additionalProperties: false
       required: [limits, sizes, contention, workspaces, running]
       properties:
+        outsideEndpoint: {$ref: '#/components/schemas/PoolOutsideEndpoint'}
         control: {$ref: '#/components/schemas/PoolControlModes'}
         mappedAccountCount:
           description: Count of eligible host-local account mappings. It contains no account or person identity.
@@ -4124,6 +4135,7 @@ components:
           $ref: '#/components/schemas/Timestamp'
           description: The host's applied deadline for the pending extension. It may be earlier than or equal to the directive deadline when queue_policy is enabled.
         offerId: {$ref: '#/components/schemas/Id'}
+        temporaryAccount: {const: true}
         state: {type: string, enum: [starting, running, ending, ended, cleanup_failed]}
         machineId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         reason: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
