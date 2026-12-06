@@ -10,6 +10,7 @@ import {
   UNASSIGNED_SCRATCH_OWNER,
   scratchThreadWorkspaceId,
 } from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,7 +23,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { readDesignations } from "./OrchestratorState.ts";
-import { scratchRepairListing, type ScratchRepairListing } from "./scratchRepairListing.ts";
+import {
+  existingThreadIds,
+  scratchRepairListing,
+  type ScratchRepairListing,
+} from "./scratchRepairListing.ts";
 import { readForMemory, workspacesFilePath } from "./Workspaces.ts";
 
 const json = Schema.fromJsonString(ScratchOwners);
@@ -166,6 +171,71 @@ export const clearScratchOwner = (threadId: ThreadId) =>
       yield* write(owners);
     }),
   );
+
+/**
+ * One import of a thread at a time, so a failed attempt never settles another's reservation. Held
+ * around the whole reserve, import and settle sequence; the owners lock below is taken inside it.
+ */
+const importLocks = Effect.runSync(KeyedLock.make<ThreadId>());
+export const withImportLock = importLocks.withLock;
+/** Threads whose import has reserved an unassigned mark and not yet settled. */
+const reserved = new Set<string>();
+/** Counts reservations and settlements, so a sweep can tell an import ran while it looked. */
+let churn = 0;
+
+/** Marks a thread about to be imported unassigned, before it exists. */
+export const reserveUnassigned = (threadId: ThreadId) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const owners = yield* readOrSeed;
+      yield* write({ ...owners, [threadId]: UNASSIGNED_SCRATCH_OWNER });
+      reserved.add(threadId);
+      churn += 1;
+    }),
+  );
+
+/** Ends a reservation. `remove` drops the mark too, only while it is still the unassigned one. */
+export const settleReservation = (threadId: ThreadId, remove: boolean) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      reserved.delete(threadId);
+      churn += 1;
+      if (!remove) return;
+      const owners = yield* readOrSeed;
+      if (owners[threadId] !== UNASSIGNED_SCRATCH_OWNER) return;
+      const next = { ...owners };
+      delete next[threadId];
+      yield* write(next);
+    }),
+  );
+
+/**
+ * Drops unassigned marks of threads that do not exist, which a crash between a reservation and the
+ * thread's creation leaves behind. Never a reserved mark, and nothing at all when a reservation
+ * began or ended while `existing` was read: a thread made since would be missing from it.
+ */
+export const dropPhantomUnassigned = Effect.fn("Banneret.dropPhantomUnassigned")(function* <E>(
+  existing: Effect.Effect<ReadonlySet<string>, E>,
+) {
+  const owners = yield* readScratchOwners;
+  if (!Object.values(owners).includes(UNASSIGNED_SCRATCH_OWNER)) return;
+  const before = churn;
+  const present = yield* existing;
+  yield* lock.withPermits(1)(
+    Effect.gen(function* () {
+      if (churn !== before) return;
+      const current = yield* readOrSeed;
+      const phantoms = Object.entries(current).filter(
+        ([id, owner]) =>
+          owner === UNASSIGNED_SCRATCH_OWNER && !reserved.has(id) && !present.has(id),
+      );
+      if (phantoms.length === 0) return;
+      const next = { ...current };
+      for (const [id] of phantoms) delete next[id as ThreadId];
+      yield* write(next);
+    }),
+  );
+});
 
 const isThreadId = Schema.is(ThreadId);
 
@@ -312,8 +382,11 @@ export const repairScratchOwners = (
 const UNREADABLE_RECHECK = Duration.seconds(10);
 const isUnreadable = (value: object) => "unreadable" in value && value.unreadable === true;
 
+const sweep = dropPhantomUnassigned(existingThreadIds).pipe(Effect.ignore);
+
 const ownershipChanges = Stream.unwrap(
   Effect.gen(function* () {
+    yield* sweep;
     const { file } = yield* location;
     const queue = yield* Queue.sliding<void>(1);
     yield* Effect.acquireRelease(
@@ -356,7 +429,7 @@ export const scratchOwnershipRpcHandlers = (
 ) => ({
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwners]: () => ownershipChanges,
   [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair]: (input: ScratchOwnersRepairInput) =>
-    Effect.flatMap(personSession, (person) =>
+    Effect.flatMap(Effect.andThen(sweep, personSession), (person) =>
       person
         ? repairScratchOwners(input, listing)
         : Effect.fail(repairError("Only a person can repair this, from the Hub or the t3 CLI.")),

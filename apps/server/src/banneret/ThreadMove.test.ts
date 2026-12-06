@@ -57,7 +57,14 @@ import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
-import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
+import {
+  readScratchOwners,
+  readScratchWorkspaceId,
+  recordScratchOwner,
+  repairScratchOwners,
+  unassignedScratchIds,
+} from "./ScratchOwnership.ts";
+import { threadWorkspace } from "./plugins/workspace.ts";
 import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
 import { movesAtTurnEnd } from "./agents/threadTools.ts";
 import { TurnEndMoves } from "./agents/turnEndMoves.ts";
@@ -1807,6 +1814,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
                   ...(workspaceId === undefined ? {} : { workspaceId }),
                 },
                 projectId: company,
+                continuationPrompt: "Carry on.",
                 linkOrigin: { sessionId: "link", label: "Link" },
               } as never);
             }).pipe(
@@ -1820,10 +1828,214 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           // The company's claim from the machine the link names lands.
           yield* importFrom(SENDER, companyWorkspaceId);
           expect(imported).toHaveLength(1);
+          // A company's own thread continues as before.
+          expect(imported[0]).toMatchObject({ continuationPrompt: "Carry on." });
           // The same machine claiming Personal is refused: the company lists it.
           const personalClaim = yield* Effect.flip(importFrom(SENDER, null));
           expect(personalClaim).toMatchObject({ code: "capability_denied" });
           expect(imported).toHaveLength(1);
+        }),
+      ),
+    );
+  });
+
+  /**
+   * A receiver whose importer is scripted per call: `entered` says the call began, `gate` holds it,
+   * `fail` makes it fail. A caller (an agent) reads the landed thread as missing, like the scoped view.
+   */
+  interface Step {
+    readonly entered?: Deferred.Deferred<void>;
+    readonly gate?: Deferred.Deferred<void>;
+    readonly fail?: boolean;
+  }
+  const quarantineRig = (w: ReturnType<typeof world>, script: Array<Step> = []) => {
+    const laptop = EnvironmentId.make("environment:laptop");
+    // What ThreadImportService derives for this source (pinned in its own test).
+    const landedId = ThreadId.make("thread:import:deb4ad3c9dae457e905c97a2fab64bee");
+    const received: Array<{ projectId: ProjectId; continuationPrompt?: string }> = [];
+    const seenAtImport: Array<unknown> = [];
+    const hiding = Layer.effect(
+      ThreadManagementService,
+      Effect.gen(function* () {
+        const base = yield* ThreadManagementService;
+        return {
+          ...base,
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.flatMap(Effect.serviceOption(McpInvocationContext), (caller) =>
+              Option.isSome(caller) && threadId === landedId
+                ? Effect.succeed(null)
+                : base.getThreadShell(threadId),
+            ),
+        } as never;
+      }),
+    );
+    const importing = importLayer.pipe(
+      Layer.provide(
+        Layer.succeed(ThreadImportService, {
+          importThread: (input: { projectId: ProjectId; continuationPrompt?: string }) =>
+            Effect.gen(function* () {
+              const step = script[received.length];
+              received.push(input);
+              seenAtImport.push((yield* readScratchOwners)[landedId]);
+              if (step?.entered) yield* Deferred.succeed(step.entered, undefined);
+              if (step?.gate) yield* Deferred.await(step.gate);
+              if (step?.fail) return yield* Effect.fail({ message: "The import failed." } as never);
+              w.threads.set(landedId, {
+                ...liveThreadShell(landedId),
+                projectId: input.projectId,
+                status: "idle",
+              });
+            }),
+        } as never),
+      ),
+      Layer.provide(hiding),
+    );
+    /** Pairs a link with the laptop, then returns an import of its thread as that machine sends it. */
+    const connect = Effect.gen(function* () {
+      const database = yield* Layer.build(Sqlite.layerMemory);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+            issued_at, expires_at) VALUES ('link', 'mcp-client', '', 'bearer-access-token', 'T3 Code',
+            '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+        yield* bindPeerLinkEnvironment("link", {
+          peerLink: true,
+          redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${laptop}`,
+        });
+      }).pipe(Effect.provideContext(database));
+      return (projectId: ProjectId, handoffId = "handoff-1") =>
+        Effect.gen(function* () {
+          const service = yield* ThreadImportService;
+          return yield* service.importThread({
+            source: {
+              environmentId: laptop,
+              threadId: ThreadId.make("thread:on-the-laptop"),
+              handoffId,
+              workspaceId: null,
+            },
+            projectId,
+            continuationPrompt: "Carry on.",
+            linkOrigin: { sessionId: "link", label: "Link" },
+          } as never);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(importing, machines(laptop), Layer.succeedContext(database)),
+          ),
+          // An agent's import, so the hiding view applies to it.
+          Effect.provideService(McpInvocationContext, {} as never),
+        );
+    });
+    return { landedId, received, seenAtImport, connect };
+  };
+
+  it.effect("a Personal claim from a company's machine lands in No project, unassigned", () => {
+    const w = world();
+    const rig = quarantineRig(w, [{ fail: true }]);
+    return w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const importInto = yield* rig.connect;
+          const { landedId } = rig;
+
+          // Into a Personal project: still refused.
+          const refusal = yield* Effect.flip(importInto(personal));
+          expect(refusal).toMatchObject({ code: "capability_denied" });
+          expect(refusal.message).toContain("Move it into No project instead");
+          expect(rig.received).toEqual([]);
+          expect(yield* readScratchOwners).toEqual({});
+
+          // A failed import leaves no mark behind.
+          yield* Effect.flip(importInto(scratch, "handoff-2"));
+          expect(Object.values(yield* readScratchOwners)).not.toContain("unassigned");
+
+          // Into No project: imported, and owned by nobody until a person chooses.
+          yield* importInto(scratch);
+          expect(rig.seenAtImport.at(-1)).toBe("unassigned");
+          expect((yield* readScratchOwners)[landedId]).toBe("unassigned");
+          expect([...(yield* unassignedScratchIds)]).toEqual([landedId]);
+          expect(yield* Effect.flip(readScratchWorkspaceId(landedId))).toHaveProperty(
+            "_tag",
+            "ScratchOwnerUnassigned",
+          );
+          expect(yield* threadWorkspace(landedId, scratch, EnvironmentId.make("local"))).toBeNull();
+          // Its agent does not continue: no prompt reaches the importer, first time or on a retry.
+          yield* importInto(scratch);
+          expect(rig.received.slice(1).map((input) => input.continuationPrompt)).toEqual([
+            undefined,
+            undefined,
+          ]);
+          expect((yield* readScratchOwners)[landedId]).toBe("unassigned");
+
+          // The person assigns it; a later retry leaves their choice alone.
+          const repair = (input: Parameters<typeof repairScratchOwners>[0]) =>
+            repairScratchOwners(
+              input,
+              Effect.succeed({
+                threads: [{ threadId: landedId, title: "Moved thread" }],
+                targets: [
+                  { id: "personal", name: "Personal" },
+                  { id: companyWorkspaceId, name: "Company" },
+                ],
+              }),
+            );
+          const preview = yield* repair({});
+          expect(preview.unassigned).toEqual([{ threadId: landedId, title: "Moved thread" }]);
+          yield* repair({
+            confirm: preview.fingerprint,
+            assign: { [landedId]: companyWorkspaceId },
+          });
+          expect(yield* readScratchWorkspaceId(landedId)).toBe(companyWorkspaceId);
+          expect(
+            (yield* threadWorkspace(landedId, scratch, EnvironmentId.make("local")))?.owner?.id,
+          ).toBe(companyWorkspaceId);
+          yield* importInto(scratch);
+          expect(yield* readScratchWorkspaceId(landedId)).toBe(companyWorkspaceId);
+        }),
+      ),
+    );
+  });
+
+  it.effect("a rejected retry keeps the mark of a thread an agent cannot see", () => {
+    const w = world();
+    const rig = quarantineRig(w, [{}, { fail: true }]);
+    return w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const importInto = yield* rig.connect;
+          yield* importInto(scratch);
+          expect((yield* readScratchOwners)[rig.landedId]).toBe("unassigned");
+          yield* Effect.flip(importInto(scratch));
+          expect((yield* readScratchOwners)[rig.landedId]).toBe("unassigned");
+        }),
+      ),
+    );
+  });
+
+  it.effect("a failed attempt never clears a mark another attempt reserved", () => {
+    const w = world();
+    const [firstIn, secondIn] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    const holdFirst = Deferred.makeUnsafe<void>();
+    const rig = quarantineRig(w, [
+      { entered: firstIn, gate: holdFirst, fail: true },
+      { entered: secondIn },
+    ]);
+    return w.run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const importInto = yield* rig.connect;
+          const first = yield* Effect.forkChild(Effect.flip(importInto(scratch)));
+          yield* Deferred.await(firstIn);
+          const second = yield* Effect.forkChild(importInto(scratch));
+          for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+          // The second attempt waits its turn: it has not reached the importer.
+          expect(rig.received).toHaveLength(1);
+          yield* Deferred.succeed(holdFirst, undefined);
+          yield* Fiber.join(first);
+          yield* Fiber.join(second);
+          expect(rig.received).toHaveLength(2);
+          expect(rig.seenAtImport).toEqual(["unassigned", "unassigned"]);
+          expect((yield* readScratchOwners)[rig.landedId]).toBe("unassigned");
+          expect(w.threads.has(rig.landedId)).toBe(true);
         }),
       ),
     );

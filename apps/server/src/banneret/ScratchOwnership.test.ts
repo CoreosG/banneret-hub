@@ -44,10 +44,14 @@ import {
   makeScratchCreation,
 } from "./scratchCreation.ts";
 import {
+  dropPhantomUnassigned,
   readScratchOwners,
   readScratchWorkspaceId,
+  moveScratchOwner,
   recordScratchOwner,
+  reserveUnassigned,
   scratchOwnershipRpcHandlers,
+  settleReservation,
 } from "./ScratchOwnership.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
@@ -772,5 +776,88 @@ it.effect("accepts a workspace's No project launch at an earlier root the server
     const beforeCreation = yield* makeScratchCreation;
     yield* launch(legacy)(beforeCreation([event(companyThread, null)]));
     expect(yield* readScratchOwners).toEqual({ [companyThread]: company.id });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const phantom = ThreadId.make("phantom");
+const landed = ThreadId.make("landed");
+const reservedThread = ThreadId.make("reserved");
+const raced = ThreadId.make("raced");
+
+it.effect("drops unassigned marks of threads that do not exist, and only those", () =>
+  Effect.gen(function* () {
+    yield* writeOwnersFile(
+      JSON.stringify({
+        [phantom]: "unassigned",
+        [landed]: "unassigned",
+        [companyThread]: company.id,
+      }),
+    );
+    yield* dropPhantomUnassigned(Effect.succeed(new Set<string>([landed])));
+    expect(yield* readScratchOwners).toEqual({
+      [landed]: "unassigned",
+      [companyThread]: company.id,
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("keeps the mark of an import that is still running, then of one that finished", () =>
+  Effect.gen(function* () {
+    yield* reserveUnassigned(reservedThread);
+    yield* dropPhantomUnassigned(Effect.succeed(new Set<string>()));
+    expect((yield* readScratchOwners)[reservedThread]).toBe("unassigned");
+    yield* settleReservation(reservedThread, false);
+    // The thread exists by now: the listing that finds it is read after the settlement.
+    yield* dropPhantomUnassigned(Effect.succeed(new Set<string>([reservedThread])));
+    expect((yield* readScratchOwners)[reservedThread]).toBe("unassigned");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("leaves everything when an import began or ended while the threads were listed", () =>
+  Effect.gen(function* () {
+    yield* reserveUnassigned(raced);
+    const listing = Deferred.makeUnsafe<void>();
+    const sweeping = yield* Effect.forkChild(
+      dropPhantomUnassigned(Deferred.await(listing).pipe(Effect.as(new Set<string>()))),
+    );
+    yield* Effect.yieldNow;
+    // The import finishes, creating its thread, after the listing was taken.
+    yield* settleReservation(raced, false);
+    yield* Deferred.succeed(listing, undefined);
+    yield* Fiber.join(sweeping);
+    expect((yield* readScratchOwners)[raced]).toBe("unassigned");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("settling a failed reservation clears only a mark that is still unassigned", () =>
+  Effect.gen(function* () {
+    yield* reserveUnassigned(phantom);
+    yield* settleReservation(phantom, true);
+    expect(yield* readScratchOwners).toEqual({});
+    yield* reserveUnassigned(landed);
+    yield* moveScratchOwner(landed, company.id);
+    yield* settleReservation(landed, true);
+    expect((yield* readScratchOwners)[landed]).toBe(company.id);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a client's subscription removes marks of threads that are gone first", () =>
+  Effect.gen(function* () {
+    yield* writeOwnersFile(JSON.stringify({ [phantom]: "unassigned", [landed]: "unassigned" }));
+    const engine = {
+      readShellSnapshot: () =>
+        Effect.succeed(
+          Effect.succeed({
+            threads: [{ id: landed }],
+            archivedThreads: [],
+          } as never),
+        ),
+    };
+    const first = yield* Stream.runHead(
+      scratchOwnershipRpcHandlers(Effect.succeed(true))[
+        BANNERET_WORKSPACES_WS_METHODS.scratchOwners
+      ](),
+    ).pipe(Effect.provideService(OrchestratorV2, engine as never));
+    expect(first).toEqual(Option.some({ [landed]: "unassigned" }));
   }).pipe(Effect.provide(testLayer)),
 );
