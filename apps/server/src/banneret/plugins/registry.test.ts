@@ -71,7 +71,8 @@ const layers = Layer.mergeAll(
     getThread: () => Effect.succeed(idleThreadProjection(thread).thread),
   }),
   Layer.mock(ThreadManagementService)({
-    getThreadShell: () => Effect.succeed(archivedAt === null ? thread : { ...thread, archivedAt }),
+    getThreadShell: () =>
+      Effect.succeed(archivedAt === null ? thread : { ...thread, archivedAt: archivedAt as never }),
     getThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
   }),
   Layer.mock(ProjectService)({

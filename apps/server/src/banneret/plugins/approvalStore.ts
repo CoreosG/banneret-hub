@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashing and SQLite writes are synchronous within one decision.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
+import * as Schema from "effect/Schema";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -32,13 +33,15 @@ export type Authorized = "" | "person" | "rule" | "auto";
 export const deniedWithoutReason = "The person denied this call.";
 /** Calls one thread may have waiting for a person at once; a newer one is refused until a decision frees a place. */
 export const HELD_CALLS_PER_THREAD = 20;
-export class HeldCallCapReached extends Error {
-  constructor() {
-    super(
-      `This thread already has ${HELD_CALLS_PER_THREAD} calls waiting for a person to decide. Stop asking and wait for a decision.`,
-    );
+export class HeldCallCapReached extends Schema.TaggedError<HeldCallCapReached>()(
+  "HeldCallCapReached",
+  {},
+) {
+  override get message() {
+    return `This thread already has ${HELD_CALLS_PER_THREAD} calls waiting for a person to decide. Stop asking and wait for a decision.`;
   }
 }
+export const isHeldCallCapReached = Schema.is(HeldCallCapReached);
 export interface Approval extends HeldCall {
   id: string;
   created: number;

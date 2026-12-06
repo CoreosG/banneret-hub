@@ -28,7 +28,13 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
-import { approvalStore, type Approval, type Choice, HeldCallCapReached } from "./approvalStore.ts";
+import {
+  approvalStore,
+  type Approval,
+  type Choice,
+  type HeldCallCapReached,
+  isHeldCallCapReached,
+} from "./approvalStore.ts";
 import { classify, levelFor, pluginSource, toolkitSource } from "./levels.ts";
 import { threadWorkspace } from "./workspace.ts";
 import {
@@ -106,6 +112,16 @@ interface Machine {
   ) => Effect.Effect<Approval, McpSchema.InvalidParams>;
 }
 const machines = new Map<string, Machine>();
+/** What a hold yields: the call, or the reason a thread already holds too many. Other failures stay failures. */
+const holdOrRefuse = (hold: () => Approval): Approval | HeldCallCapReached => {
+  try {
+    return hold();
+  } catch (cause) {
+    if (isHeldCallCapReached(cause)) return cause;
+    throw cause;
+  }
+};
+
 export const approvalMachine = (id: EnvironmentId) =>
   Effect.fromNullishOr(machines.get(id)).pipe(
     Effect.mapError(() => error("The approval service is unavailable.")),
@@ -456,9 +472,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
-            let row: Approval;
-            try {
-              row = store.hold(
+            const turn = shell.activeRunId;
+            const held = holdOrRefuse(() =>
+              store.hold(
                 {
                   threadId: thread,
                   threadTitle:
@@ -467,7 +483,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                       : shell.title,
                   sensitive,
                   destination: bound.key,
-                  turn: shell.activeRunId,
+                  turn,
                   source,
                   name,
                   args: safe.args,
@@ -482,12 +498,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 original.args,
                 eligible && setting.value === "auto",
                 ruleEligible,
-              );
-            } catch (cause) {
-              // The agent reads why nothing was held, as for any refused call.
-              if (cause instanceof HeldCallCapReached) return resultError(cause.message);
-              throw cause;
-            }
+              ),
+            );
+            if (isHeldCallCapReached(held)) return resultError(held.message);
+            const row = held;
             if (row.state === "refused") return resultError(row.reason);
 
             const waiter = Deferred.makeUnsafe<McpSchema.CallToolResult>();

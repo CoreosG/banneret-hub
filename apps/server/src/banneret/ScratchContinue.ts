@@ -11,6 +11,7 @@ import {
   UNASSIGNED_SCRATCH_OWNER,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -22,6 +23,7 @@ import {
 } from "./HeldContinuations.ts";
 import { readScratchOwners } from "./ScratchOwnership.ts";
 
+const isRepairError = Schema.is(ScratchOwnersRepairError);
 const refuse = (message: string) => new ScratchOwnersRepairError({ message });
 
 /** Sends a released message to its thread. The ids are fixed, so a repeat send is the same send. */
@@ -109,16 +111,25 @@ const heldOf = Effect.fn("Banneret.heldContinuationOf")(function* (threadId: Thr
 
 /** `person`: whether the calling session is a person's; an agent never continues a hand-off. */
 export const scratchContinueRpcHandlers = (person: Effect.Effect<boolean>) => {
+  // Whatever goes wrong reading or writing the held message is one refusal in words, never a raw failure.
   const onlyPerson = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.flatMap(person, (is) =>
-      is ? effect : Effect.fail(refuse("Only a person can continue a hand-off, from the Hub.")),
+    Effect.flatMap(person, (is): Effect.Effect<A, ScratchOwnersRepairError, R> =>
+      is
+        ? effect.pipe(
+            Effect.mapError((error) =>
+              isRepairError(error)
+                ? error
+                : refuse("This machine could not read or write the held message."),
+            ),
+          )
+        : Effect.fail(refuse("Only a person can continue a hand-off, from the Hub.")),
     );
   return {
     [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersContinue]: (input: {
       readonly threadId: ThreadId;
       readonly digest: string;
-    }) => onlyPerson(Effect.suspend(() => continueHeld(input.threadId, input.digest))),
+    }) => onlyPerson(continueHeld(input.threadId, input.digest)),
     [BANNERET_WORKSPACES_WS_METHODS.scratchOwnersHeld]: (input: { readonly threadId: ThreadId }) =>
-      onlyPerson(Effect.suspend(() => heldOf(input.threadId))),
+      onlyPerson(heldOf(input.threadId)),
   };
 };
