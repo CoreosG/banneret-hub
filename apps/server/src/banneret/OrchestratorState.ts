@@ -15,6 +15,7 @@ import { workspacesFilePath } from "./Workspaces.ts";
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
 const subscribers = new Map<string, Set<Queue.Queue<void>>>();
+const anySubscribers = new Set<Queue.Queue<void>>();
 const subscriptionKey = (file: string, workspaceId: string) => file + "\0" + workspaceId;
 let revision = 0;
 
@@ -34,6 +35,18 @@ export const readDesignations = Effect.gen(function* () {
     ? yield* fs.readFileString(file).pipe(Effect.flatMap(decode))
     : {};
 });
+
+/** Every saved change to any workspace's designations: a thread's role, and its defaults, follow it. */
+export const anyDesignationChange = Stream.unwrap(
+  Effect.gen(function* () {
+    const queue = yield* Queue.sliding<void>(1);
+    yield* Effect.acquireRelease(
+      Effect.sync(() => anySubscribers.add(queue)),
+      () => Effect.sync(() => anySubscribers.delete(queue)),
+    );
+    return Stream.fromQueue(queue);
+  }),
+);
 
 export const designationChanges = (workspaceId: string) =>
   Stream.unwrap(
@@ -85,6 +98,7 @@ export const saveDesignations = Effect.fn(function* (
       Effect.sync(() => {
         const workspace = subscribers.get(subscriptionKey(file, workspaceId));
         if (workspace) for (const queue of workspace) Queue.offerUnsafe(queue, undefined);
+        for (const queue of anySubscribers) Queue.offerUnsafe(queue, undefined);
       }),
     ),
     Effect.uninterruptible,

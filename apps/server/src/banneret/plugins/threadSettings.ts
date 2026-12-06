@@ -40,6 +40,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { anyDesignationChange } from "../OrchestratorState.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import {
   ThreadManagementService,
@@ -656,7 +657,11 @@ const changes = Stream.unwrap(
       () => Effect.sync(() => listeners.delete(queue)),
     );
     const features = yield* Features;
-    return Stream.merge(Stream.fromQueue(queue), features.changes);
+    // A thread made or unmade an orchestrator gets that role's Memory default.
+    return Stream.merge(
+      Stream.merge(Stream.fromQueue(queue), features.changes),
+      anyDesignationChange,
+    );
   }),
 );
 
