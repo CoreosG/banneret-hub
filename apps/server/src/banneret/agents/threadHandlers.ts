@@ -240,7 +240,15 @@ export const usageSwitchHandler = Effect.fn("BanneretAgents.usageSwitchHandler")
   if (input.action === "preview") return { ...base, status: found.status, preview: found.preview };
   const act = (action: "approve" | "undo") =>
     guard
-      .act({ accountKey: found.accountKey, workspaceId: scope.key, action })
+      .act({
+        accountKey: found.accountKey,
+        workspaceId: scope.key,
+        action,
+        threadId: caller,
+        ...(action === "approve" && found.recordedPreviewId
+          ? { previewId: found.recordedPreviewId }
+          : {}),
+      })
       .pipe(Effect.mapError(refused));
   if (input.action === "undo") {
     yield* act("undo");

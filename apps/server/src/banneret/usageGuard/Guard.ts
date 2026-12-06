@@ -31,7 +31,13 @@ export interface UsageGuardService {
     workspaceId: string,
     accountKey?: string,
   ) => Effect.Effect<
-    { accountKey: string; status: UsageSwitchView["status"] | "none"; preview: UsageSwitchPreview },
+    {
+      accountKey: string;
+      status: UsageSwitchView["status"] | "none";
+      preview: UsageSwitchPreview;
+      /** The preview the waiting switch holds, which an approval must name. */
+      recordedPreviewId?: string;
+    },
     UsageGuardError
   >;
   /** A thread's turn ended: a running chat that waited for it now switches. */
@@ -54,7 +60,7 @@ export interface UsageGuardService {
 }
 
 const inert: UsageGuardService = {
-  status: Effect.succeed({ accounts: [], workspaces: [], events: [] }),
+  status: Effect.succeed({ accounts: [], workspaces: [], events: [], person: false }),
   watch: Stream.empty,
   set: () => Effect.void,
   resume: () => Effect.void,

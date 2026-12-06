@@ -1,5 +1,6 @@
 // Banneret Hub: Settings lists and revokes the cross-workspace grants this machine holds for
-// linked environments' threads. Only the CLI grants.
+// linked environments' threads, and shows what the CLI asked for, which a person confirms or declines.
+// The CLI itself changes no grant (apps/server/src/banneret/personRequests.ts).
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
@@ -8,7 +9,7 @@ import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
 
 export const CROSS_WORKSPACE_WS_METHODS = {
   list: "server.banneretPeerGrants",
-  revoke: "server.banneretPeerGrantRevoke",
+  act: "server.banneretPeerGrantAct",
 } as const;
 
 export const BanneretPeerGrant = Schema.Struct({
@@ -26,11 +27,56 @@ export const BanneretPeerGrant = Schema.Struct({
 });
 export type BanneretPeerGrant = typeof BanneretPeerGrant.Type;
 
-export const BanneretPeerGrantRevokeInput = Schema.Struct({
-  linkId: Schema.String,
+/** What the CLI asked a person for: a grant or a revoke, shown from facts the server holds, never CLI text. */
+export const BanneretPersonRequest = Schema.Struct({
+  id: Schema.String,
+  action: Schema.Literals(["grant", "revoke"]),
   threadId: ThreadId,
+  /** The thread's title on this machine; null for a thread on another machine, or one that is gone. */
+  threadTitle: Schema.NullOr(Schema.String),
+  /** The link session the thread calls through, for a thread on another machine. */
+  linkId: Schema.NullOr(Schema.String),
+  linkLabel: Schema.NullOr(Schema.String),
+  /** What the link says it comes from; a label only. */
+  environmentId: Schema.NullOr(EnvironmentId),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
 });
-export type BanneretPeerGrantRevokeInput = typeof BanneretPeerGrantRevokeInput.Type;
+export type BanneretPersonRequest = typeof BanneretPersonRequest.Type;
+
+export const BanneretPeerGrantList = Schema.Struct({
+  /** Whether the session is a person's. Any other session gets no grant, request or name: `waiting` alone. */
+  person: Schema.Boolean,
+  grants: Schema.Array(BanneretPeerGrant),
+  requests: Schema.Array(BanneretPersonRequest),
+  waiting: Schema.Int,
+});
+export type BanneretPeerGrantList = typeof BanneretPeerGrantList.Type;
+
+export const BanneretPeerGrantAct = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("revoke"),
+    linkId: Schema.String,
+    threadId: ThreadId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("decide"),
+    id: Schema.String,
+    decision: Schema.Literals(["confirm", "decline"]),
+    /** What the person was shown. The server answers only a request that is exactly this. */
+    action: Schema.Literals(["grant", "revoke"]),
+    threadId: ThreadId,
+    linkId: Schema.NullOr(Schema.String),
+  }),
+]);
+export type BanneretPeerGrantAct = typeof BanneretPeerGrantAct.Type;
+
+/** What a decision came to. `refusal` says why a confirmation was held back; the request stays pending. */
+export const BanneretPersonDecision = Schema.Struct({
+  state: Schema.Literals(["pending", "confirmed", "declined", "expired"]),
+  refusal: Schema.optionalKey(Schema.String),
+});
+export type BanneretPersonDecision = typeof BanneretPersonDecision.Type;
 
 export class BanneretCrossWorkspaceError extends Schema.TaggedError<BanneretCrossWorkspaceError>()(
   "BanneretCrossWorkspaceError",
@@ -42,12 +88,13 @@ const error = Schema.Union([BanneretCrossWorkspaceError, EnvironmentAuthorizatio
 export const crossWorkspaceRpcs = [
   Rpc.make(CROSS_WORKSPACE_WS_METHODS.list, {
     payload: Schema.Struct({}),
-    success: Schema.Array(BanneretPeerGrant),
+    success: BanneretPeerGrantList,
     error,
   }),
-  Rpc.make(CROSS_WORKSPACE_WS_METHODS.revoke, {
-    payload: BanneretPeerGrantRevokeInput,
-    success: Schema.Void,
+  Rpc.make(CROSS_WORKSPACE_WS_METHODS.act, {
+    payload: BanneretPeerGrantAct,
+    /** Null for a revoke. */
+    success: Schema.NullOr(BanneretPersonDecision),
     error,
   }),
 ] as const;

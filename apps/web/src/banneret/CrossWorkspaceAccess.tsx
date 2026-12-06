@@ -1,9 +1,12 @@
 // Banneret Hub: Settings → Environments lists the threads, calling through a peer link, that this
-// machine lets reach its threads by id in every workspace, each with Revoke. Only the CLI grants.
+// machine lets reach its threads by id in every workspace, each with Revoke. The CLI only asks to grant
+// or revoke; each ask shows here as "Waiting for you", and a person's Confirm or Decline answers it.
 import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type BanneretPeerGrant,
+  type BanneretPeerGrantList,
+  type BanneretPersonRequest,
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -22,9 +25,9 @@ const peerGrantCommands = {
     label: "environment-data:banneret:peer-grants",
     tag: CROSS_WORKSPACE_WS_METHODS.list,
   }),
-  revoke: createEnvironmentRpcCommand(connectionAtomRuntime, {
-    label: "environment-data:banneret:peer-grant-revoke",
-    tag: CROSS_WORKSPACE_WS_METHODS.revoke,
+  act: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-data:banneret:peer-grant-act",
+    tag: CROSS_WORKSPACE_WS_METHODS.act,
   }),
 };
 
@@ -36,7 +39,31 @@ const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
 type Loaded =
   | { readonly kind: "loading" }
   | { readonly kind: "failed"; readonly message: string }
-  | { readonly kind: "ready"; readonly grants: ReadonlyArray<BanneretPeerGrant> };
+  | ({ readonly kind: "ready" } & BanneretPeerGrantList);
+
+const ask = async (environmentId: EnvironmentId): Promise<Loaded> => {
+  const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.list, {
+    environmentId,
+    input: {},
+  });
+  return reply._tag === "Success"
+    ? { kind: "ready", ...reply.value }
+    : { kind: "failed", message: failure(reply.cause, "Could not load the grants.") };
+};
+
+const requestTitle = (request: BanneretPersonRequest) =>
+  `${request.action === "grant" ? "Give" : "Take away"} cross-workspace access: ${
+    request.threadTitle ?? request.threadId
+  }`;
+const requestDetail = (request: BanneretPersonRequest) =>
+  [
+    "Asked in a terminal on this machine",
+    request.linkId === null ? "a thread here" : (request.linkLabel ?? "Ended link"),
+    request.linkId !== null && `link ${request.linkId}`,
+    request.threadTitle && request.threadId,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 export function CrossWorkspaceAccess() {
   const environmentId = usePrimaryEnvironmentId();
@@ -45,24 +72,18 @@ export function CrossWorkspaceAccess() {
 
 export function PeerGrantsSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
-  const canRevoke = useAtomValue(peerGrantCommands.revoke.permissionAtom(environmentId));
+  const canAct = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
   useEffect(() => {
     if (!canRead) return;
     let current = true;
-    void runAtomCommand(appAtomRegistry, peerGrantCommands.list, { environmentId, input: {} }).then(
-      (reply) => {
-        if (!current) return;
-        setLoaded(
-          reply._tag === "Success"
-            ? { kind: "ready", grants: reply.value }
-            : { kind: "failed", message: failure(reply.cause, "Could not load the grants.") },
-        );
-      },
-    );
+    void ask(environmentId).then((next) => {
+      if (current) setLoaded(next);
+    });
     return () => {
       current = false;
     };
@@ -73,35 +94,93 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     const key = `${grant.linkId}/${grant.threadId}`;
     setRevoking(key);
     setProblem(null);
-    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.revoke, {
+    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.act, {
       environmentId,
-      input: { linkId: grant.linkId, threadId: grant.threadId },
+      input: { kind: "revoke", linkId: grant.linkId, threadId: grant.threadId },
     });
     setRevoking(null);
     if (reply._tag !== "Success") {
       setProblem(failure(reply.cause, "Could not revoke the grant."));
       return;
     }
-    setLoaded((previous) =>
-      previous.kind === "ready"
-        ? {
-            kind: "ready",
-            grants: previous.grants.filter((row) => `${row.linkId}/${row.threadId}` !== key),
-          }
-        : previous,
-    );
+    setLoaded(await ask(environmentId));
+  };
+
+  const decide = async (request: BanneretPersonRequest, decision: "confirm" | "decline") => {
+    setDeciding(request.id);
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.act, {
+      environmentId,
+      // What was on screen, so the server answers only a request that is exactly this.
+      input: {
+        kind: "decide",
+        id: request.id,
+        decision,
+        action: request.action,
+        threadId: request.threadId,
+        linkId: request.linkId,
+      },
+    });
+    setDeciding(null);
+    if (reply._tag !== "Success") setProblem(failure(reply.cause, "Could not record that answer."));
+    else if (reply.value?.refusal) setProblem(reply.value.refusal);
+    setLoaded(await ask(environmentId));
   };
 
   return (
     <SettingsSection id="cross-workspace-access" title="Cross-workspace access">
+      {loaded.kind === "ready" && loaded.requests.length > 0
+        ? loaded.requests.map((request) => (
+            <div key={request.id} className={ITEM_ROW_CLASSNAME} data-testid="person-request">
+              <div className={ITEM_ROW_INNER_CLASSNAME}>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs font-medium text-warning">Waiting for you</p>
+                  <h3 className="truncate text-sm font-medium text-foreground">
+                    {requestTitle(request)}
+                  </h3>
+                  <p className="truncate text-xs text-muted-foreground">{requestDetail(request)}</p>
+                </div>
+                {canAct ? (
+                  <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+                    <Button
+                      size="xs"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(request, "confirm")}
+                    >
+                      {deciding === request.id ? "Working…" : "Confirm"}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={deciding !== null}
+                      onClick={() => void decide(request, "decline")}
+                    >
+                      Decline
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ))
+        : null}
+      {loaded.kind === "ready" && !loaded.person ? (
+        <SettingsRow
+          title={
+            loaded.waiting === 0
+              ? "Only a person's confirmed device can see these"
+              : `${loaded.waiting} request${loaded.waiting === 1 ? "" : "s"} waiting for the person`
+          }
+          description="Grants, requests and the names they carry show on a device the person has confirmed in Settings."
+        />
+      ) : null}
       {loaded.kind === "loading" ? (
         <SettingsRow title="Loading grants…" role="status" />
       ) : loaded.kind === "failed" ? (
         <SettingsRow title="Could not load grants" description={loaded.message} />
-      ) : loaded.grants.length === 0 ? (
+      ) : !loaded.person ? null : loaded.grants.length === 0 ? (
         <SettingsRow
           title="No thread on another machine has cross-workspace access here"
-          description="Grant one with: t3 thread cross-workspace grant --from <environment> <thread>. Without one, a linked thread reaches only its own link's work."
+          description="Ask for one with: t3 thread cross-workspace grant --link <session> <thread>, then confirm it here. Without one, a linked thread reaches only its own link's work."
         />
       ) : (
         loaded.grants.map((grant) => {
@@ -124,7 +203,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
                       .join(" · ")}
                   </p>
                 </div>
-                {canRevoke ? (
+                {canAct ? (
                   <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
                     <Button
                       size="xs"
@@ -142,7 +221,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
         })
       )}
       {problem === null ? null : (
-        <SettingsRow title="Could not revoke" description={problem} role="alert" />
+        <SettingsRow title="Could not finish" description={problem} role="alert" />
       )}
     </SettingsSection>
   );

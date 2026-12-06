@@ -175,6 +175,11 @@ export const UsageGuardStatus = Schema.Struct({
   workspaces: Schema.Array(UsageGuardWorkspaceSettings),
   /** The newest events, oldest first. A client shows each id once. */
   events: Schema.Array(UsageGuardEvent),
+  /**
+   * Whether the session reading this is a verified person's. Anyone else gets accounts, thresholds and
+   * readings with no workspace, preview, event or fallback detail, and no controls.
+   */
+  person: Schema.Boolean,
 });
 export type UsageGuardStatus = typeof UsageGuardStatus.Type;
 
@@ -195,7 +200,9 @@ export const UsageSwitchActionInput = Schema.Struct({
   accountKey: Schema.String,
   workspaceId: Schema.String,
   action: Schema.Literals(["approve", "decline", "undo"]),
-  /** The preview the person reviewed. An approval of another preview is refused. */
+  /** The thread the card is in. It must belong to the workspace, or the call is refused. */
+  threadId: Schema.String,
+  /** The preview the person reviewed. An approval needs it, and an approval of another one is refused. */
   previewId: Schema.optionalKey(Schema.String),
 });
 export type UsageSwitchActionInput = typeof UsageSwitchActionInput.Type;
@@ -211,6 +218,8 @@ export class UsageGuardError extends Schema.TaggedError<UsageGuardError>()("Usag
     "no_fallback",
     "not_person",
     "preview_changed",
+    "preview_required",
+    "not_in_workspace",
   ]),
   message: Schema.String,
 }) {}

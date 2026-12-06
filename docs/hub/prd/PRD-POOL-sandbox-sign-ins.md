@@ -177,7 +177,7 @@ require one.
   manager and all processes of the account, removes the account, its account folder, its quota project, its subordinate ID
   ranges and its slice drop-in, and checks that no process and no file owned by that UID is left. A failure is
   `cleanup_failed`. The host keeps the slot and the account's UID until a host admin runs `banneret pool
-cleanup` again. Every step checks its starting state and can run twice.
+  cleanup` again. Every step checks its starting state and can run twice.
 - O8. Tools. In outside mode Banneret Hub gives the agent its own tools for the sandbox: run a command, read, write and
   edit a file, list and search files. They run in the sandbox through the person's connection to that machine. The
   provider's own shell, file and search tools are turned off for that chat. If a provider cannot turn them off

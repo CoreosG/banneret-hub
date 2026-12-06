@@ -2736,6 +2736,21 @@ export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (inpu
   );
 });
 
+export const seatRequestHandlers = (person: Effect.Effect<boolean>) => ({
+  [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
+    function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
+      if (input.action !== undefined && !(yield* person))
+        return yield* new BanneretRelayError({
+          message: "Only a confirmed device of the person can decide a seat request.",
+        });
+      const service = yield* BanneretEnrolment;
+      const relay = yield* service.relay(input.relayOrigin);
+      if (!relay) return yield* fail("This machine has not joined the company.");
+      return yield* relay.poolFounder(input.action);
+    },
+  ),
+});
+
 export const rpcHandlers = {
   [BANNERET_RELAY_WS_METHODS.tailscaleLogin]: () => Effect.promise(() => readTailscaleLogin()),
   [BANNERET_RELAY_WS_METHODS.resources]: Effect.fn("BanneretEnrolment.resources")(
@@ -2776,14 +2791,8 @@ export const rpcHandlers = {
       return yield* relay.officeHeard(input.ids);
     },
   ),
-  [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
-    function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
-      const service = yield* BanneretEnrolment;
-      const relay = yield* service.relay(input.relayOrigin);
-      if (!relay) return yield* fail("This machine has not joined the company.");
-      return yield* relay.poolFounder(input.action);
-    },
-  ),
+  // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
+  ...seatRequestHandlers(Effect.succeed(false)),
   [BANNERET_RELAY_WS_METHODS.sandbox]: sandboxBooking,
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(
     function* (input: { relayOrigin: string; hostId: string }) {

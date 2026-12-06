@@ -9,6 +9,7 @@ import {
   UsageGuardError,
   type UsageGuardResumeInput,
   type UsageGuardSetInput,
+  type UsageGuardStatus,
   type UsageGuardWorkspaceSettings,
   UsageSwitchOptions,
   UsageSwitchPreview,
@@ -469,6 +470,7 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
         ...settingsOf(data, workspaceId),
       })),
       events: yield* Ref.get(events),
+      person: false,
     };
   });
 
@@ -565,6 +567,10 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
   const act = Effect.fn("UsageGuard.act")(function* (input: UsageSwitchActionInput) {
     const evaluation = yield* run;
     const { accountKey, workspaceId } = input;
+    // A decision is made in a thread of that workspace: another workspace's card never decides this one.
+    const here = new Set((yield* ports.threads(workspaceId)).map((thread) => thread.id));
+    if (!here.has(input.threadId))
+      return yield* failWith("not_in_workspace", "That thread does not belong to this workspace.");
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
         const record = recordOf(yield* Ref.get(held), accountKey, workspaceId);
@@ -579,9 +585,11 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
         if (record.status === "declined")
           return yield* failWith("declined", "This switch was declined for this usage window.");
         if (record.status !== "awaiting" || !record.preview) return;
-        // An approval applies the preview that was reviewed, and no other.
+        // An approval names the preview that was reviewed, applies that one, and no other.
+        if (input.previewId === undefined)
+          return yield* failWith("preview_required", "Approve the preview you reviewed.");
         const fresh = yield* preview(evaluation, yield* Ref.get(held), accountKey, workspaceId);
-        if (fresh.id !== record.preview.id || (input.previewId ?? fresh.id) !== fresh.id) {
+        if (fresh.id !== record.preview.id || input.previewId !== fresh.id) {
           yield* writeRecord(accountKey, workspaceId, {
             ...record,
             preview: fresh,
@@ -622,6 +630,9 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     const record = recordOf(data, key, workspaceId);
     return {
       accountKey: key,
+      ...(record?.status === "awaiting" && record.preview
+        ? { recordedPreviewId: record.preview.id }
+        : {}),
       status: record?.status ?? ("none" as const),
       preview:
         record?.status === "applied" && record.preview
@@ -793,6 +804,16 @@ export const layer = Layer.effect(
   }),
 );
 
+export const statusFor = (status: UsageGuardStatus, isPerson: boolean): UsageGuardStatus =>
+  isPerson
+    ? { ...status, person: true }
+    : {
+        accounts: status.accounts.map((account) => ({ ...account, workspaces: [] })),
+        workspaces: [],
+        events: [],
+        person: false,
+      };
+
 /**
  * The guard's RPCs. Every change is a person's: a session an agent can start never changes
  * thresholds, fallbacks, Without asking, or approves, declines or undoes a switch.
@@ -808,7 +829,16 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => {
   const guard = <A, E>(use: (service: UsageGuardService) => Effect.Effect<A, E>) =>
     Effect.flatMap(UsageGuard, use);
   return {
-    "server.banneretUsageGuardWatch": () => Stream.unwrap(Effect.map(UsageGuard, (g) => g.watch)),
+    // A session that is not a verified person's reads accounts, thresholds and readings only: no
+    // workspace names, previews, fallback lists or events.
+    "server.banneretUsageGuardWatch": () =>
+      Stream.unwrap(
+        Effect.flatMap(personSession, (isPerson) =>
+          Effect.map(UsageGuard, (g) =>
+            Stream.map(g.watch, (status) => statusFor(status, isPerson)),
+          ),
+        ),
+      ),
     "server.banneretUsageGuardSet": (input: UsageGuardSetInput) =>
       Effect.andThen(
         person,

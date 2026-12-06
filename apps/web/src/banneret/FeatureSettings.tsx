@@ -20,6 +20,7 @@ import {
 import { Switch } from "../components/ui/switch";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnrolmentView } from "./enrolmentStore";
+import { UsageGuardSettings } from "./usageGuard/UsageGuardSettings";
 import {
   useFeatureChoices,
   useFeatureProblems,
@@ -290,6 +291,7 @@ function WorkspaceFeatures({ environmentId }: { environmentId: EnvironmentId }) 
         })}
       </SettingsSection>
       <BanneretSettingsDefaults environmentId={environmentId} />
+      <UsageGuardSettings environmentId={environmentId} />
     </>
   );
 }
