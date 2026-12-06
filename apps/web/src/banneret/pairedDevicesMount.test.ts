@@ -1,5 +1,6 @@
 // The list of devices to confirm must be mounted on the Access page itself: the page returns before the
 // Environments page's extras (the first version of the list sat there, out of reach on the desktop).
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- reads a source file in a node test
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 
