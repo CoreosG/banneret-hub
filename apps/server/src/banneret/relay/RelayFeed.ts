@@ -169,6 +169,8 @@ interface RelayFeedInstance {
   readonly mcpTools: Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
   /** What Banneret does not own here; null without `owners`, or before capabilities are read. */
   readonly elsewhere: Effect.Effect<ElsewhereOwners | null>;
+  /** Whether the relay's last capabilities carry the chat flag `agent_lane`. */
+  readonly agentLane: Effect.Effect<boolean>;
 }
 
 /** One capabilities `mcpTools` entry as the Hub keeps it: the name and optional permission for the caller. */
@@ -215,6 +217,8 @@ interface FeedService {
   /** Server only, for the agent toolkit; null for a relay not joined or whose capabilities are unread. */
   readonly mcpTools: (relayOrigin: string) => Effect.Effect<ReadonlyArray<RelayMcpTool> | null>;
   readonly elsewhere: (relayOrigin: string) => Effect.Effect<ElsewhereOwners | null>;
+  /** Whether that relay offers the agent lane now; false when it is not joined. */
+  readonly agentLane: (relayOrigin: string) => Effect.Effect<boolean>;
 }
 
 const NOT_JOINED = { joined: false, value: null, fetchedAt: null } as const;
@@ -281,6 +285,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       events: () => Stream.concat(Stream.make(NOT_JOINED_SNAPSHOT), Stream.never),
       mcpTools: () => Effect.succeed(null),
       elsewhere: () => Effect.succeed(null),
+      agentLane: () => Effect.succeed(false),
     }),
   },
 ) {}
@@ -2192,6 +2197,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     events,
     mcpTools: Effect.sync(() => (sectionsKnown ? mcpTools : null)),
     elsewhere: Effect.sync(() => elsewhere),
+    agentLane: Effect.sync(() => sectionsKnown && chatFlags.includes("agent_lane")),
   };
   return service;
 });
@@ -2315,6 +2321,10 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       Effect.flatMap(feedFor(relayOrigin), (feed) =>
         feed === undefined ? Effect.succeed(null) : feed.elsewhere,
       ),
+    agentLane: (relayOrigin) =>
+      Effect.flatMap(feedFor(relayOrigin), (feed) =>
+        feed === undefined ? Effect.succeed(false) : feed.agentLane,
+      ),
 
     events: (relayOrigin) =>
       Stream.unwrap(
@@ -2328,6 +2338,9 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
         ),
       ),
   };
+  // Deliveries are made before this service exists (they are a layer input), so they cannot read the
+  // feed's flags themselves; the feed hands over the one question they need.
+  if (agents) yield* agents.bindAgentLane(service.agentLane);
   return service;
 });
 

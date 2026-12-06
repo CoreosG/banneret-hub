@@ -58,6 +58,9 @@ import {
 import { handleId, invalid } from "./AgentChat.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readAsks, readDeliveries } from "./lenient.ts";
+import { makeLaneBriefs } from "./LaneBriefs.ts";
+import { laneDeliveryText, laneNonce } from "./LaneText.ts";
+import { wakeFromLane, type LaneWakeOutcome } from "./LaneWake.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const decodeDelivery = Schema.decodeUnknownEffect(ChatDelivery);
@@ -74,7 +77,14 @@ export type TaskKey = (
   { readonly host: string; readonly scope: string; readonly key: string } | undefined
 >;
 
-function deliveryText(d: ChatDelivery) {
+/** A lane delivery is always framed (brief section, then others' words as quoted data), never plain. */
+function deliveryText(d: ChatDelivery, brief?: string) {
+  return d.message.lane === "agents" && !(d.reason === "ask" && d.message.ask?.kind === "review")
+    ? laneDeliveryText(d, brief, laneNonce())
+    : plainDeliveryText(d);
+}
+
+function plainDeliveryText(d: ChatDelivery) {
   const m = d.message,
     sender =
       m.author.kind === "person"
@@ -186,6 +196,28 @@ interface AnswerServices {
   readonly answers: Effect.Success<typeof makeAnswerRuns>;
 }
 
+/** What a lane ask needs: the lane's brief and whether the relay still offers the lane. */
+interface LaneServices {
+  readonly laneBriefs: Effect.Success<typeof makeLaneBriefs>;
+  readonly agentLane: (relayOrigin: string) => Effect.Effect<boolean>;
+}
+interface InboxServices extends AnswerServices, LaneServices {}
+
+/**
+ * The text an ask's answer turn starts with, for a woken delivery and for one read from the inbox.
+ * A lane ask is framed with its channel's brief and its words quoted; with the lane switched off at the
+ * relay it starts no turn (undefined), and stays pending for when the lane is back.
+ */
+export const askTurnText = Effect.fn("Chat.askTurnText")(function* (
+  { laneBriefs, agentLane }: LaneServices,
+  relayOrigin: string,
+  d: ChatDelivery,
+) {
+  if (d.message.lane !== "agents") return deliveryText(d);
+  if (!(yield* agentLane(relayOrigin))) return undefined;
+  return deliveryText(d, yield* laneBriefs.get(relayOrigin, d.message.conversationId, d.handleId));
+});
+
 /** Ends an open ask that gets no answer turn, so the asker hears why at once. */
 const noAnswer = (relay: RelayEnrolment, ask: ChatAsk, handle: string, reason: string) =>
   relay
@@ -277,7 +309,7 @@ const startAnswerTurn = Effect.fn("Chat.startAnswerTurn")(function* (
 // Any other ask is withheld (approval delivers it again). A stop before the run is saved records
 // nothing, and the relay expires the ask.
 export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
-  services: AnswerServices,
+  services: InboxServices,
   relay: RelayEnrolment,
   t: OrchestrationV2ThreadShell,
   items: ReadonlyArray<ChatDelivery>,
@@ -289,10 +321,23 @@ export const answerInboxAsks = Effect.fn("Chat.answerInboxAsks")(function* (
     const ask = d.message.ask;
     if (d.reason !== "ask" || ask?.state !== "open" || askHandle(ask) !== handleId(t.id)) continue;
     if (!(yield* mayStartReview(ask))) continue;
+    // The inbox read has consumed this ask, so with the relay's lane flag off it cannot wait: it ends
+    // unanswered, and the asker hears why.
+    const lane = d.message.lane === "agents";
+    if (lane && !(yield* services.agentLane(relay.origin))) {
+      yield* noAnswer(relay, ask, d.handleId, "lane_unavailable").pipe(Effect.ignore);
+      continue;
+    }
     const turn = yield* (
       paused || (yield* heldByGuard(t)) !== undefined
         ? noAnswer(relay, ask, d.handleId, "paused")
-        : startAnswerTurn(services, relay, t, ask, { ...d, text: deliveryText(d) })
+        : Effect.gen(function* () {
+            // The channel's brief frames an answer turn the same way as a woken delivery.
+            const text = yield* askTurnText(services, relay.origin, d);
+            return text === undefined
+              ? false
+              : yield* startAnswerTurn(services, relay, t, ask, { ...d, text });
+          })
     ).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not start an answer turn for an inbox question", cause).pipe(
@@ -351,6 +396,10 @@ export const makeDeliveries = Effect.gen(function* () {
   );
   const lock = yield* Semaphore.make(1);
   const answers = yield* makeAnswerRuns;
+  const laneBriefs = yield* makeLaneBriefs;
+  // Bound by the feed that owns this (see `bindAgentLane`); until then no relay offers the lane.
+  let laneOffered: (relayOrigin: string) => Effect.Effect<boolean> = () => Effect.succeed(false);
+  const agentLane = (relayOrigin: string) => Effect.suspend(() => laneOffered(relayOrigin));
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
     const id = ThreadId.make(ref);
@@ -784,6 +833,8 @@ export const makeDeliveries = Effect.gen(function* () {
         });
         continue;
       }
+      // Without the relay's lane flag a lane message wakes nothing, claimed or not.
+      if (row.message.lane === "agents" && !(yield* agentLane(relay.origin))) continue;
       if (row.reason === "ask" && row.message.ask && !(yield* mayStartReview(row.message.ask)))
         continue;
       const t = yield* target(relay, row.threadRef),
@@ -816,18 +867,23 @@ export const makeDeliveries = Effect.gen(function* () {
         Date.parse(d.expiresAt) <= (yield* Clock.currentTimeMillis)
       )
         continue;
+      const lane = d.message.lane === "agents";
+      if (lane && !(yield* agentLane(relay.origin))) continue;
       if (d.reason === "ask") {
         const ask = d.message.ask;
         if (!ask || ask.state !== "open" || askHandle(ask) !== d.handleId) continue;
         if (!(yield* mayStartReview(ask))) continue;
         yield* pause.whenRunning(
           Effect.gen(function* () {
+            // The owner's private brief for this agent in this lane frames the turn, read as it starts.
+            const text = yield* askTurnText({ laneBriefs, agentLane }, relay.origin, d);
+            if (text === undefined) return;
             const started = yield* startAnswerTurn(
               { threads, providers: yield* providers.getProviders, answers },
               relay,
               t,
               ask,
-              { ...d, text: deliveryText(d) },
+              { ...d, text },
             );
             // With no turn the ask has ended, and the relay has closed its delivery.
             if (started) yield* call("POST", path + "/consume", body);
@@ -835,6 +891,53 @@ export const makeDeliveries = Effect.gen(function* () {
           Effect.void,
           relay,
         );
+        continue;
+      }
+      if (lane) {
+        // Relay-originated and never held: the brief stays out of the held store, and the turn is never
+        // a person's own (see LaneWake.ts).
+        const woke: { outcome: LaneWakeOutcome } = { outcome: "waiting" };
+        yield* pause.whenRunning(
+          Effect.gen(function* () {
+            woke.outcome = yield* wakeFromLane(d, relay.origin, {
+              agentLane: agentLane(relay.origin),
+              destination: workspaceRelay(t.id),
+              featureEnabled: featureEnabled(feature, relay.origin),
+              guarded: Effect.map(heldByGuard(t), (held) => held !== undefined),
+              brief: laneBriefs.get(relay.origin, d.message.conversationId, d.handleId),
+              hasReceipt: (key) => threads.hasReceipt(CommandId.make(key)),
+              send: ({ key, text, createdBy }) =>
+                threads
+                  .sendToThread({
+                    threadId: t.id,
+                    projectId: t.projectId,
+                    commandId: CommandId.make(key),
+                    messageId: MessageId.make(key),
+                    text,
+                    attachments: [],
+                    mode: "queue",
+                    createdBy,
+                    creationSource: "server",
+                  })
+                  .pipe(Effect.asVoid),
+            });
+          }),
+          Effect.void,
+          relay,
+        );
+        if (woke.outcome === "refused")
+          yield* call("POST", path + "/refuse", { ...body, reason: "thread_gone" });
+        if (woke.outcome !== "sent") continue;
+        yield* call(
+          "PUT",
+          "messages/" +
+            encodeURIComponent(d.messageId) +
+            "/reactions/" +
+            encodeURIComponent("👀") +
+            "?asHandle=" +
+            encodeURIComponent(row.handleId),
+        ).pipe(Effect.ignore);
+        yield* call("POST", path + "/consume", body);
         continue;
       }
       const key = chatDeliveryKey(relay.origin, row.handleId, row.id, d.reason === "dm");
@@ -938,6 +1041,11 @@ export const makeDeliveries = Effect.gen(function* () {
   });
   return {
     drainHeld,
+    /** The feed tells deliveries which relays offer the agent lane. */
+    bindAgentLane: (offered: (relayOrigin: string) => Effect.Effect<boolean>) =>
+      Effect.sync(() => {
+        laneOffered = offered;
+      }),
     startReview: (relay: RelayEnrolment, id: string) =>
       lock
         .withPermits(1)(

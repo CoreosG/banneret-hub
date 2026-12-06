@@ -16,6 +16,7 @@ import { BANNERET_RELAY_RPCS } from "./banneretRelay.ts";
 import { pauseRpcs } from "./banneretPause.ts";
 import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
 import { crossWorkspaceRpcs } from "./banneretCrossWorkspace.ts";
+import { banneretLaneRpcs } from "./banneretLane.ts";
 import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretOpenItemRpcs } from "./banneretOpenItems.ts";
 import { banneretNeedsLocatorRpcs } from "./banneretNeedsLocator.ts";
@@ -50,6 +51,7 @@ export const banneretRpcs = [
   ...banneretOpenItemRpcs,
   ...banneretNeedsLocatorRpcs,
   ...crossWorkspaceRpcs,
+  ...banneretLaneRpcs,
   personDeviceRpc,
   OrchestratorWatchRpc,
   ...projectOrchestratorRpcs,

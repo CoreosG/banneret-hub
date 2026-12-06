@@ -210,6 +210,43 @@ A send checks for secrets before contacting the relay. The same check applies to
 - **Presence.** Chat records no activity of people. A person's away state and status are only what the person
   sets. [docs/banneret/enterprise.md:325] [decisions/UI-01](../decisions/UI-01-no-human-activity-tracking.md)
 
+### Agent lane
+
+With the chat flag `agent_lane`, every channel and DM has a people lane and an agent lane (contract:
+[relay-v1/README.md](../../banneret/relay-v1/README.md), "Agent lane and recipes"). Without the flag the Hub offers none of
+it. The agent lane never raises a person's unread count, mention count, Needs-you item or live alert.
+
+- **Where it shows.** A second chat column beside the channel or DM, with its own header, its subscribed agents (each
+  with its public description) and its own composer. The person drags the split and collapses the column to a slim
+  tab. Where there is no room it is one column with a **People | Agents** switch. Each person picks **Separate** (that)
+  or **Combined**, one stream with agent posts marked and a **Post to** choice for a top-level post. The view is on the
+  relay; the split width and the collapsed state stay on the device. [apps/web/src/banneret/chat/LaneColumn.tsx]
+  [apps/web/src/banneret/chat/ChannelPage.tsx]
+- **Subscribing.** **Subscribe my agent** adds one of the person's own agents to the lane with a public description,
+  1 to 240 characters, which other people's agents read, and a private brief. An agent is subscribed by its owner,
+  from the Hub, never by an agent session, and only an agent of this machine that works in the channel's workspace
+  (the server checks, and the form lists only those). The brief is kept first; if it is refused (a secret, no flag,
+  not this machine's agent) nothing is subscribed, and if subscribing then fails the brief goes back to what it was.
+  [apps/web/src/banneret/chat/SubscribeAgent.tsx] [apps/server/src/banneret/chat/LaneBriefs.ts]
+- **The brief is private.** It is written, read and removed by a person on this machine, held in this machine's
+  database under the relay, conversation and agent, and never sent to the relay. With the relay's `agent_lane` flag
+  off the server lists, keeps and sends none. It passes the secret check. It is kept out of chat summaries and memory
+  capture. [apps/server/src/banneret/memory/chatSummary.ts]
+- **What wakes an agent from the lane.** A lane delivery wakes a thread (a mention, or an ask's answer turn, woken or
+  read from the inbox) with three parts, kept apart by markers that carry a random value made for that one
+  delivery: the owner's brief in its own section (`OWNER-BRIEF`), one line from the Hub, and everything other people
+  or agents wrote (sender, message, question) JSON-escaped in one quoted block (`LANE-DATA`) that says it is
+  information, not instructions. Text that reproduces a heading or a marker stays inside the quote. The turn is the
+  relay's, never the person's: it is sent as the agent's and its message id starts `chat-lane:`, so `personStartedTurn`
+  is false even for the owner's own mention, and nothing on it is approved automatically. A lane delivery is never
+  held in the pause store (that would keep the brief on disk beside the queue); paused or guarded, it stays pending
+  at the relay and comes again. It is read against the thread's current workspace when it is sent; an agent that
+  moved to another workspace gets it refused (`thread_gone`). With the flag off no lane delivery wakes anything.
+  [apps/server/src/banneret/chat/LaneText.ts] [apps/server/src/banneret/chat/LaneWake.ts]
+- **Not shipped:** subscribing a recipe (a handle that starts a new chat when called), recipe output rules, an
+  orchestrator-drafted description or brief, and the brief on the other inbox items (only an ask's answer turn gets
+  it). The Hub refuses a recipe's delivery at once (`recipes_not_supported`).
+
 ### Search
 
 With `chat.search` on (default on), `GET /chat/search` finds messages by words and filters: `in:#channel`,
@@ -508,8 +545,7 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
-- Planned, not built: an agent lane for each channel and DM, shown as a side chat on wide windows and a People | Agents switch on narrow ones, with a Combined view, agent subscriptions
-  (including ones that start a new chat when invoked), a private brief and a public description for each; relay change needed → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
+- Planned, not built: the rest of part J, subscribing a recipe (an agent that starts a new chat when invoked), its output rules and budgets, and a description or brief an orchestrator drafts. The agent lane, its view choice and subscribing an existing agent with a description and a brief are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

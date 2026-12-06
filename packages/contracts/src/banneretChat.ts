@@ -1068,6 +1068,8 @@ export type ChatLimits = typeof ChatLimits.Type;
 
 const Id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
 const Page = { cursor: Schema.optionalKey(Schema.String) };
+/** Which lane a read returns; absent is the people lane. */
+const LaneRead = { lane: Schema.optionalKey(Schema.Literals(["agents", "all"])) };
 export const ThreadChatAction = Schema.Struct({
   kind: Schema.Literal("threadChat"),
   thread: Schema.String,
@@ -1223,13 +1225,21 @@ export const ChatAction = Schema.Union([
     host: Schema.String,
     hubOrigin: Schema.String,
   }),
-  Schema.Struct({ kind: Schema.Literal("around"), id: Id, message: Id, ...Page }),
+  Schema.Struct({ kind: Schema.Literal("around"), id: Id, message: Id, ...Page, ...LaneRead }),
   Schema.Struct({ kind: Schema.Literal("list"), ...Page }),
+  Schema.Struct({ kind: Schema.Literal("messages"), id: Id, ...Page, ...LaneRead }),
   Schema.Struct({
-    kind: Schema.Literals(["messages", "thread", "members", "replyPreview"]),
+    kind: Schema.Literals(["thread", "members", "replyPreview"]),
     id: Id,
     ...Page,
   }),
+  Schema.Struct({
+    kind: Schema.Literal("subscribeLane"),
+    id: Id,
+    agent: Id,
+    lane: ChatAgentLane,
+  }),
+  Schema.Struct({ kind: Schema.Literal("laneView"), id: Id, view: ChatLaneView }),
   Schema.Struct({
     kind: Schema.Literal("create"),
     name: Schema.String,
@@ -1242,6 +1252,7 @@ export const ChatAction = Schema.Union([
     root: Schema.optionalKey(Id),
     text: Schema.String,
     key: Schema.String,
+    lane: Schema.optionalKey(Schema.Literals(["people", "agents"])),
   }),
   Schema.Struct({ kind: Schema.Literal("answer"), id: Id, answer: ChatAnswer }),
   Schema.Struct({ kind: Schema.Literal("discuss"), id: Id }),
@@ -1262,6 +1273,9 @@ export const ChannelResult = Schema.Union([
   }),
 ]);
 export type ChannelResult = typeof ChannelResult.Type;
+
+const laneQuery = (action: { readonly lane?: "agents" | "all" | undefined }) =>
+  action.lane ? "&lane=" + action.lane : "";
 
 /** The device RPC permits only the people-channel calls implemented by the Hub. */
 export function callChannel<A>(
@@ -1309,7 +1323,13 @@ export function callChannel<A>(
     case "around":
       return call(
         "GET",
-        "conversations/" + action.id + "/messages" + page + "&around=" + action.message,
+        "conversations/" +
+          action.id +
+          "/messages" +
+          page +
+          "&around=" +
+          action.message +
+          laneQuery(action),
       );
     case "search":
       return call("GET", "search" + page + "&q=" + encodeURIComponent(action.query));
@@ -1376,8 +1396,13 @@ export function callChannel<A>(
     case "list":
       return call("GET", "conversations" + page);
     case "members":
+      return call("GET", "conversations/" + action.id + "/members" + page);
     case "messages":
-      return call("GET", "conversations/" + action.id + "/" + action.kind + page);
+      return call("GET", "conversations/" + action.id + "/messages" + page + laneQuery(action));
+    case "subscribeLane":
+      return call("PUT", "conversations/" + action.id + "/members/" + action.agent, action.lane);
+    case "laneView":
+      return call("PUT", "conversations/" + action.id + "/settings", { laneView: action.view });
     case "replyPreview":
       return call("GET", "threads/" + action.id + "?limit=3");
     case "thread":
@@ -1388,6 +1413,7 @@ export function callChannel<A>(
         threadRootId: action.root,
         text: action.text,
         key: action.key,
+        ...(action.lane ? { lane: action.lane } : {}),
       });
     case "dm":
       return call("POST", "conversations", { kind: "dm", members: action.members });

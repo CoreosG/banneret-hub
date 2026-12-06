@@ -1,5 +1,6 @@
 export { makeScratchLaunch } from "./scratchCreation.ts";
 import {
+  BANNERET_RELAY_FEED_WS_METHODS,
   PERSON_DEVICE_WS_METHOD,
   setupSyncMethod,
   type PersonDeviceRequest,
@@ -17,6 +18,7 @@ import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { personGatedHandlers } from "./personGates.ts";
+import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
 import { needsResolveRpcHandlers } from "./NeedsLocators.ts";
@@ -45,6 +47,7 @@ export const handlers = Effect.fnUntraced(function* (
   const person = isVerifiedPersonSession(session, serverAuth).pipe(
     Effect.provideContext(personContext),
   );
+  const laneAccess = yield* makeLaneAccess;
   return {
     ...WorkspaceFiles.rpcHandlers,
     "banneretPorts.list": ({ workspaceId }: { readonly workspaceId?: string | null }) =>
@@ -62,7 +65,12 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretEnrolment.rpcHandlers,
     ...personGatedHandlers(person),
     ...BanneretRelayFeed.rpcHandlers,
-    ...BanneretRelayFeed.sessionRpcHandlers(person),
+    [BANNERET_RELAY_FEED_WS_METHODS.chat]: guardLaneChat(
+      person,
+      laneAccess,
+      BanneretRelayFeed.sessionRpcHandlers(person)[BANNERET_RELAY_FEED_WS_METHODS.chat],
+    ),
+    ...(yield* laneBriefRpcHandlers(person, laneAccess)),
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(person)),

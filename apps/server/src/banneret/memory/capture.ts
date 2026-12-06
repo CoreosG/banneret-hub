@@ -18,6 +18,7 @@ import type { Proposal } from "./store.ts";
 import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.ts";
 import { personalMessage } from "./corrections.ts";
 import { safeMemoryPayload } from "./files.ts";
+import { withoutLaneBrief } from "../chat/LaneText.ts";
 
 const proposals = Schema.Struct({
   notes: Schema.Array(
@@ -106,6 +107,7 @@ export const setupCapture = Effect.gen(function* () {
             (personalMessage(message) || message.role === "assistant"),
         )
         .slice(-24)
+        .map((message) => ({ ...message, text: withoutLaneBrief(message.text) }))
         .filter((message) => safeMemoryPayload(message.text, scan))
         .map((message) => ({
           id: message.id,

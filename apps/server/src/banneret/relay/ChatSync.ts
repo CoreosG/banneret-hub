@@ -47,6 +47,18 @@ export function channelAction(
       message: CHAT_SEARCH_TOO_LONG,
       code: "search_query_too_long",
     });
+  // Without the relay's flag these calls have no meaning there, and the relay would refuse them.
+  const usesLane =
+    action.kind === "subscribeLane" ||
+    action.kind === "laneView" ||
+    ((action.kind === "messages" || action.kind === "around") && action.lane !== undefined) ||
+    (action.kind === "post" && action.lane !== undefined);
+  if (usesLane && !chatFlags.includes("agent_lane"))
+    return Effect.succeed({
+      ok: false,
+      message: "The agent lane is unavailable on this relay.",
+      code: "lane_unavailable",
+    });
   return Effect.gen(function* () {
     if (action.kind === "deletion" && !chatFlags.includes(CHAT_POLICY_FLAG)) return chatUnavailable;
     const policyEditable = chatFlags.includes(AGENT_ASK_POLICY_PATCH_FLAG);

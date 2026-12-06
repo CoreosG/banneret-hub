@@ -49,6 +49,9 @@ import { PostToTracker } from "./PostToTracker";
 import { OwnedElsewhere } from "../OwnedElsewhere";
 import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
+import { LaneColumn, LaneSwitch, LaneTab, LaneViewControl, useLaneLayout } from "./LaneColumn";
+import { laneOffered, laneViewOf, subscribedAgents } from "./lane";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { systemSentence } from "./systemSentence";
 
 type Person = Pick<Extract<ChatMember, { kind: "person" }>, "id" | "login">;
@@ -161,6 +164,29 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   const [confirmLeave, setConfirmLeave] = useState(false);
   const me = enterprise.enrolment.me;
   const leave = channel && me ? leaveRule(channel, me) : "hidden";
+  const laneOn = laneOffered(flags);
+  // Wide enough for the lane beside the channel; below that it is one column with a People | Agents switch.
+  const wide = useMediaQuery({ min: 1180 });
+  const lane = useLaneLayout();
+  const [narrowLane, setNarrowLane] = useState<"people" | "agents">("people");
+  const view = channel ? laneViewOf(channel) : "separate";
+  const subscribed = subscribedAgents(roster.value ?? []);
+  // Only this machine's agents can be subscribed from here: the brief and the wake both live on it.
+  const mineToSubscribe = (agents.value ?? []).filter(
+    (h) =>
+      h.owner === me?.login &&
+      h.machineId === enterprise.enrolment.machineId &&
+      !subscribed.some((s) => s.id === h.id),
+  );
+  async function changeView(next: "separate" | "combined") {
+    try {
+      await chatRpc.run(enterprise.target, { kind: "laneView", id, view: next });
+      chatsChanged();
+      setError("");
+    } catch (e) {
+      setError(chatErrorMessage(e));
+    }
+  }
   async function leaveChannel(left: ChatConversation) {
     const done = await actions.leave(left);
     setConfirmLeave(false);
@@ -168,6 +194,30 @@ function ChannelView({ enterprise, id, root, focus }: View) {
     membershipChanged();
     setMembers(false);
   }
+  const mentionable = [
+    ...(people ?? []),
+    ...(flags.includes("agents") ? (agents.value ?? []) : []).filter(
+      (h) =>
+        (enterprise.enrolment.me?.permissions.includes("agents.mention") &&
+          enterprise.feed.chatFlags?.includes("others_agents")) ||
+        h.owner === enterprise.enrolment.me?.login,
+    ),
+  ];
+  const laneTimeline = channel && (
+    <Timeline
+      key="agents-lane"
+      enterprise={enterprise}
+      channel={channel}
+      root={undefined}
+      lane="agents"
+      people={mentionable}
+      query=""
+      open={open}
+      tabId={tabId}
+      membershipChanged={membershipChanged}
+      missing={missing}
+    />
+  );
   return (
     <SidebarInset data-chat-shell role="main">
       <WorkspacePageHeader electron={isElectron} className="border-b">
@@ -285,6 +335,13 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                   )}
                 </div>
               )}
+              {laneOn && channel.me.member && (
+                <LaneViewControl
+                  view={view}
+                  busy={actions.isBusy(channel.id)}
+                  change={(next) => void changeView(next)}
+                />
+              )}
               {flags.includes("search") && (
                 <FilterBox
                   value={q}
@@ -344,27 +401,66 @@ function ChannelView({ enterprise, id, root, focus }: View) {
               onCancel={() => setConfirmLeave(false)}
               onLeave={() => void leaveChannel(channel)}
             />
-            <Timeline
-              enterprise={enterprise}
-              channel={channel}
-              root={undefined}
-              focus={root ? undefined : focus}
-              people={[
-                ...(people ?? []),
-                ...(flags.includes("agents") ? (agents.value ?? []) : []).filter(
-                  (h) =>
-                    (enterprise.enrolment.me?.permissions.includes("agents.mention") &&
-                      enterprise.feed.chatFlags?.includes("others_agents")) ||
-                    h.owner === enterprise.enrolment.me?.login,
-                ),
-              ]}
-              query={flags.includes("search") ? q : ""}
-              open={open}
-              tabId={tabId}
-              membershipChanged={membershipChanged}
-              missing={missing}
-            />
+            {laneOn && view === "separate" && !wide && (
+              <LaneSwitch
+                lane={narrowLane}
+                change={setNarrowLane}
+                peopleUnread={channel.me.unread}
+              />
+            )}
+            {laneOn && view === "separate" && !wide && narrowLane === "agents" ? (
+              <LaneColumn
+                target={enterprise.target}
+                channel={channel}
+                members={subscribed}
+                me={me?.login}
+                mine={mineToSubscribe}
+                changed={membershipChanged}
+                docked={false}
+                width={lane.layout.width}
+                collapse={() => lane.setCollapsed(true)}
+                resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
+              >
+                {laneTimeline}
+              </LaneColumn>
+            ) : (
+              <Timeline
+                key={laneOn && view === "combined" ? "all" : "people"}
+                enterprise={enterprise}
+                channel={channel}
+                root={undefined}
+                focus={root ? undefined : focus}
+                lane={laneOn && view === "combined" ? "all" : undefined}
+                people={mentionable}
+                query={flags.includes("search") ? q : ""}
+                open={open}
+                tabId={tabId}
+                membershipChanged={membershipChanged}
+                missing={missing}
+              />
+            )}
           </section>
+          {laneOn &&
+            view === "separate" &&
+            wide &&
+            (lane.layout.collapsed ? (
+              <LaneTab open={() => lane.setCollapsed(false)} />
+            ) : (
+              <LaneColumn
+                target={enterprise.target}
+                channel={channel}
+                members={subscribed}
+                me={me?.login}
+                mine={mineToSubscribe}
+                changed={membershipChanged}
+                docked
+                width={lane.layout.width}
+                collapse={() => lane.setCollapsed(true)}
+                resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
+              >
+                {laneTimeline}
+              </LaneColumn>
+            ))}
           {root && (
             <aside data-chat-thread>
               <header data-chat-heading>
@@ -380,15 +476,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 channel={channel}
                 root={root}
                 focus={focus}
-                people={[
-                  ...(people ?? []),
-                  ...(flags.includes("agents") ? (agents.value ?? []) : []).filter(
-                    (h) =>
-                      (enterprise.enrolment.me?.permissions.includes("agents.mention") &&
-                        enterprise.feed.chatFlags?.includes("others_agents")) ||
-                      h.owner === enterprise.enrolment.me?.login,
-                  ),
-                ]}
+                people={mentionable}
                 query=""
                 open={open}
                 tabId={tabId}
@@ -489,11 +577,14 @@ export function Timeline({
   membershipChanged,
   missing,
   focus,
+  lane,
 }: {
   enterprise: EnterpriseFeed;
   channel: ChatConversation;
   root: string | undefined;
   focus?: string | undefined;
+  /** `agents` is the agents lane's own column; `all` is the Combined stream. Absent is the people lane. */
+  lane?: "agents" | "all" | undefined;
   people: Person[];
   query: string;
   open: (root: string) => void;
@@ -515,6 +606,7 @@ export function Timeline({
       pages,
       seekUnread ? openingCursor : undefined,
       anchor,
+      lane,
     );
   const load = () =>
     readHistory(focus).catch((e) => {
@@ -524,7 +616,7 @@ export function Timeline({
     });
   const read = useChatRead(
     load,
-    [enterprise.feed.chatRevision, localRevision, pages].join(":"),
+    [enterprise.feed.chatRevision, localRevision, pages, lane ?? ""].join(":"),
     root ? undefined : missing,
   );
   const loaded = read.value?.items ?? [];
@@ -550,21 +642,32 @@ export function Timeline({
   const tasks = new Map(
     allBoardCards(enterprise.feed.board?.value).map((card) => [card.task.id, card]),
   );
-  const unreadIndex = root
-    ? -1
-    : items.findIndex((m) => m.seq > openingCursor && author(m) !== enterprise.enrolment.me?.login);
+  const unreadIndex =
+    root || lane === "agents"
+      ? -1
+      : items.findIndex(
+          // The agents lane is never unread, in the Combined stream too.
+          (m) =>
+            m.seq > openingCursor &&
+            m.lane !== "agents" &&
+            author(m) !== enterprise.enrolment.me?.login,
+        );
   const [seen, setSeen] = useState(0);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [editing, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** In the Combined stream a top-level post goes to the people lane unless this says otherwise. */
+  const [postTo, setPostTo] = useState<"people" | "agents">("people");
   const input = useRef<HTMLTextAreaElement>(null);
   const pendingKey = useRef<{ text: string; key: string } | null>(null);
   const last = items.at(-1)?.seq;
   const sentRead = useRef(root ? 0 : channel.me.readSeq);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance only this person's private cursor to visible messages
   useEffect(() => {
-    if (!seen || query || seen <= sentRead.current || !channel.me.member) return;
+    // The agents lane never moves the person's read position, so it never counts toward unread.
+    if (!seen || query || lane === "agents" || seen <= sentRead.current || !channel.me.member)
+      return;
     sentRead.current = seen;
     void chatRpc
       .run(
@@ -578,7 +681,7 @@ export function Timeline({
         if (sentRead.current === seen) sentRead.current = 0;
         setError(chatErrorMessage(e));
       });
-  }, [seen, query, root, environmentId, relayOrigin, channel.id, channel.me.member]);
+  }, [seen, query, root, lane, environmentId, relayOrigin, channel.id, channel.me.member]);
   function changeDraft(next: string) {
     if (pendingKey.current?.text !== next.trim()) pendingKey.current = null;
     setDraft(next);
@@ -610,7 +713,17 @@ export function Timeline({
       await write(
         editing
           ? { kind: "edit", id: editing, text }
-          : { kind: "post", id: channel.id, ...(root ? { root } : {}), text, key },
+          : {
+              kind: "post",
+              id: channel.id,
+              ...(root ? { root } : {}),
+              text,
+              key,
+              // A reply has its root's lane, so only a top-level post names one.
+              ...(!root && (lane === "agents" || (lane === "all" && postTo === "agents"))
+                ? { lane: "agents" as const }
+                : {}),
+            },
       )
     ) {
       if (tabId) keep(tabId);
@@ -645,7 +758,7 @@ export function Timeline({
         {read.value?.more && (
           <button onClick={() => setPages((n) => n + 1)}>Load more messages</button>
         )}
-        {!last && read.value && !root && !query && channel.kind === "channel" ? (
+        {!last && read.value && !root && !query && !lane && channel.kind === "channel" ? (
           <section data-chat-empty>
             <h2>Welcome to #{channel.name}</h2>
             <p>No messages yet.</p>
@@ -657,7 +770,9 @@ export function Timeline({
                 read.value
                   ? query
                     ? "No matching messages."
-                    : "No messages yet."
+                    : lane === "agents"
+                      ? "No agent messages yet."
+                      : "No messages yet."
                   : "Loading messages."
               }
             />
@@ -688,11 +803,17 @@ export function Timeline({
               const newDay =
                 !prior || date.toDateString() !== new Date(prior.createdAt).toDateString();
               const group =
-                newDay || !prior || author(prior) !== author(m) || index === unreadIndex;
+                newDay ||
+                !prior ||
+                author(prior) !== author(m) ||
+                // A change of lane starts a new header, so an agent's post there is marked.
+                prior.lane !== m.lane ||
+                index === unreadIndex;
               return (
                 <article
                   data-chat-row
                   data-index={index}
+                  data-chat-agent-post={m.lane === "agents" ? "" : undefined}
                   data-chat-focused={m.id === focus || undefined}
                   key={m.id}
                 >
@@ -712,6 +833,9 @@ export function Timeline({
                             </small>
                           )}
                           <time dateTime={m.createdAt}>{time.format(date)}</time>
+                          {lane === "all" && m.lane === "agents" && (
+                            <small data-chat-lane-mark>Agents lane</small>
+                          )}
                         </div>
                       )}
                       {m.deleted ? (
@@ -981,12 +1105,20 @@ export function Timeline({
             disabled={busy}
             value={draft}
             aria-label={
-              root ? "Thread reply" : channel.kind === "dm" ? "Direct message" : "Channel message"
+              root
+                ? "Thread reply"
+                : lane === "agents" || (lane === "all" && postTo === "agents")
+                  ? "Agents lane message"
+                  : channel.kind === "dm"
+                    ? "Direct message"
+                    : "Channel message"
             }
             placeholder={
               root
                 ? "Reply in thread"
-                : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
+                : lane === "agents" || (lane === "all" && postTo === "agents")
+                  ? "Ask the subscribed agents"
+                  : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
             }
             onChange={(e) => changeDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -1008,6 +1140,22 @@ export function Timeline({
               }
             }}
           />
+          {lane === "all" && !root && (
+            <fieldset data-chat-post-to>
+              <legend>Post to</legend>
+              {(["people", "agents"] as const).map((to) => (
+                <label key={to}>
+                  <input
+                    type="radio"
+                    name="post-to"
+                    checked={postTo === to}
+                    onChange={() => setPostTo(to)}
+                  />
+                  {to === "people" ? "People" : "Agents lane"}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <button aria-label="Send message" disabled={busy || !draft.trim()}>
             <SendIcon size={16} />
           </button>
