@@ -114,9 +114,13 @@ Rules:
   unambiguous main orchestrator designation for an existing thread. A thread with no known owner, or whose
   workspace has been deleted, belongs to Personal. Ownership leaves the thread and its folder in place.
   An unreadable file blocks No project create and move until a person repairs it, from the switcher's
-  warning or with `t3 thread scratch-owners repair`. The repair previews what it recovers and, after a
-  confirm, keeps the valid entries, backs the old file up beside it and leaves every other thread in
-  Personal. Nothing repairs it automatically.
+  warning or with `t3 thread scratch-owners repair`, which asks the running server. The repair previews
+  what it recovers, backs the old file up beside it (mode 0600) and, after a confirm, keeps the entries
+  that name Personal or a known workspace and the owners that main designations name. A thread nothing
+  durable names an owner for is not put in Personal: it is recorded as unassigned, hidden from agents,
+  peers, Personal lists and callers that reach every workspace until a person chooses its owner,
+  per thread, in the same dialog or command. The person's own devices still list it. Nothing repairs
+  the file or assigns a thread automatically.
   [apps/server/src/banneret/ScratchOwnership.ts] [packages/contracts/src/banneretWorkspaces.ts]
 - The active workspace is this device's choice, kept in browser storage under `banneret:active-workspace`. An
   id that no longer names a live workspace falls back to Personal [workspacesStore.ts:61-69, 106-114;

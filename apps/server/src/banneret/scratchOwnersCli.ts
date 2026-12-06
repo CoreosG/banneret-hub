@@ -73,10 +73,10 @@ const callServer = Effect.fn("Banneret.scratchOwnersCli.call")(function* <E, R>(
     );
     yield* keepLocalCliSessionAlive(issued.sessionId);
     const http = yield* HttpClient.HttpClient;
-    const send = (
+    const send = Effect.fn("Banneret.scratchOwnersCli.send")(function* (
       input: ScratchOwnersRepairInput,
-    ): Effect.Effect<ScratchOwnersRepairResult, ScratchOwnersCliError> =>
-      Effect.gen(function* () {
+    ): Effect.fn.Return<ScratchOwnersRepairResult, ScratchOwnersCliError> {
+      return yield* Effect.gen(function* () {
         const response = yield* HttpClientRequest.post(
           new URL(SCRATCH_OWNERS_REPAIR_ROUTE, origin).href,
         ).pipe(
@@ -99,6 +99,7 @@ const callServer = Effect.fn("Banneret.scratchOwnersCli.call")(function* <E, R>(
             : fail(`The T3 Code server at ${origin} did not answer; check it and retry.`),
         ),
       );
+    });
     yield* run(send);
   }).pipe(
     Effect.scoped,

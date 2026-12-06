@@ -189,7 +189,7 @@ export const WsScratchOwnersRpc = Rpc.make(BANNERET_WORKSPACES_WS_METHODS.scratc
  */
 export const UNASSIGNED_SCRATCH_OWNER = "unassigned";
 /** What `scratchThreadWorkspaceId` answers for an unassigned thread: not a string, so no caller can read it as Personal. */
-export const SCRATCH_UNASSIGNED = Object.freeze({ unassigned: true } as const);
+const SCRATCH_UNASSIGNED = Object.freeze({ unassigned: true } as const);
 export type ScratchUnassigned = typeof SCRATCH_UNASSIGNED;
 
 /**
@@ -198,7 +198,10 @@ export type ScratchUnassigned = typeof SCRATCH_UNASSIGNED;
  * the file the person saw is replaced. `assign` names each chosen thread's owner ("personal" or a
  * listed target); a thread without a choice stays unassigned and hidden.
  */
-export const ScratchOwnersRepairThread = Schema.Struct({ threadId: ThreadId, title: Schema.String });
+export const ScratchOwnersRepairThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+});
 export const ScratchOwnersRepairTarget = Schema.Struct({ id: Schema.String, name: Schema.String });
 export const ScratchOwnersRepairResult = Schema.Struct({
   state: Schema.Literals(["readable", "preview", "repaired"]),

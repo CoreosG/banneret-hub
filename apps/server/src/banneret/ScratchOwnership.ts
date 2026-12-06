@@ -174,7 +174,7 @@ const isThreadId = Schema.is(ThreadId);
  * or a workspace this machine has a record of (a deleted one included, which reads as Personal by
  * design). Any other value is a lost entry. A file that is not a JSON object yields nothing.
  */
-export function recoverScratchOwners(text: string, known: (workspaceId: string) => boolean) {
+function recoverScratchOwners(text: string, known: (workspaceId: string) => boolean) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -197,11 +197,9 @@ export function recoverScratchOwners(text: string, known: (workspaceId: string) 
 const repairError = (message: string) => new ScratchOwnersRepairError({ message });
 
 /**
- * Previews, or with the previewed fingerprint applies, the repair of an unreadable store, and the
- * assignment of threads whose owner was lost. A thread nothing durable names an owner for is
- * recorded as unassigned, hidden from every agent and peer, until a person chooses where it goes:
- * absence from the file never reads as Personal here. The unreadable file is copied beside itself
- * first (mode 0600) and never deleted. The listing is read before the lock is taken.
+ * Previews, or with the previewed fingerprint applies, the repair of an unreadable store and the
+ * assignment of threads with no owner. A thread nothing durable names an owner for is recorded as
+ * unassigned, never Personal. The listing is read before the lock, which the thread views wait on.
  */
 export const repairScratchOwners = (
   input: ScratchOwnersRepairInput,

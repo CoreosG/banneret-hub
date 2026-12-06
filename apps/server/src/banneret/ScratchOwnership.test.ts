@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -191,7 +192,7 @@ it.effect("repairs an unreadable ownership file only once a person confirms the 
     expect(yield* Fiber.join(changes)).toEqual([{ unreadable: true }, written]);
     expect(yield* beside).toEqual([path.basename(repaired.backup!)]);
     expect(yield* fs.readFileString(repaired.backup!)).toBe(broken);
-    if (process.platform !== "win32")
+    if ((yield* HostProcess.Platform) !== "win32")
       expect((yield* fs.stat(repaired.backup!)).mode & 0o777).toBe(0o600);
     expect(yield* readScratchOwners).toEqual(written);
     expect(yield* readScratchWorkspaceId(companyThread)).toBe(company.id);

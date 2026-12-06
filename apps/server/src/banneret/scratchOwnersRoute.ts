@@ -11,6 +11,7 @@ import { repairScratchOwners } from "./ScratchOwnership.ts";
 
 export const SCRATCH_OWNERS_REPAIR_ROUTE = "/api/banneret/scratch-owners/repair";
 
+const encodeResult = Schema.encodeSync(ScratchOwnersRepairResult);
 const decodeInput = Schema.decodeUnknownEffect(ScratchOwnersRepairInput);
 const noStore = { "cache-control": "private, no-store" };
 const refuse = (status: number, message: string) =>
@@ -34,13 +35,11 @@ export const makeScratchOwnersRepairRoute = (listing?: Parameters<typeof repairS
       if (input._tag === "None") return refuse(400, "That request is not valid.");
       return yield* repairScratchOwners(input.value, listing).pipe(
         Effect.map((result) =>
-          HttpServerResponse.jsonUnsafe(Schema.encodeSync(ScratchOwnersRepairResult)(result), {
-            headers: noStore,
-          }),
+          HttpServerResponse.jsonUnsafe(encodeResult(result), { headers: noStore }),
         ),
-        Effect.catchTag("ScratchOwnersRepairError", (error) =>
-          Effect.succeed(refuse(409, error.message)),
-        ),
+        Effect.catchTags({
+          ScratchOwnersRepairError: (error) => Effect.succeed(refuse(409, error.message)),
+        }),
       );
     }),
   );
