@@ -61,6 +61,18 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
   );
 });
 
+/**
+ * The client names a linking environment has signed in with: today's, and the one earlier
+ * Banneret releases used. A session paired before environments were recorded is found by these.
+ */
+const LEGACY_LINK_LABELS = ["T3 Code · %", "Banneret Hub · %"] as const;
+
+/** This machine's own link to another environment: it calls that one, so no grant goes on it. */
+export interface OutgoingLink {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
 /** A link session here, as a person picks one to grant. */
 export interface LinkSession {
   readonly linkId: string;
@@ -82,8 +94,9 @@ const toLinkSession = (row: LinkRow): LinkSession => ({
 });
 
 /**
- * Link sessions on this machine. A live session paired before environments were recorded has no
- * row of its own, so it is listed by its `T3 Code · ` client label, which only names it.
+ * Link sessions on this machine: the environments that link here. A live session paired before
+ * environments were recorded has no row of its own, so it is listed by its client label, which
+ * only names it.
  */
 export const linkSessions = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -97,7 +110,8 @@ export const linkSessions = Effect.gen(function* () {
          FROM auth_sessions s
          LEFT JOIN banneret_peer_link_environments e ON e.session_id = s.session_id
          WHERE s.revoked_at IS NULL AND s.expires_at > ${now}
-           AND (e.session_id IS NOT NULL OR s.client_label LIKE 'T3 Code · %')
+           AND (e.session_id IS NOT NULL OR s.client_label LIKE ${LEGACY_LINK_LABELS[0]}
+             OR s.client_label LIKE ${LEGACY_LINK_LABELS[1]})
            ${only.environmentId === undefined ? sql`` : sql`AND e.environment_id = ${only.environmentId}`}
            ${only.linkId === undefined ? sql`` : sql`AND s.session_id = ${only.linkId}`}
          ORDER BY s.issued_at DESC`;
@@ -108,6 +122,16 @@ export const linkSessions = Effect.gen(function* () {
     /** The live links that said they come from `environmentId`. */
     from: (environmentId: EnvironmentId) => live({ environmentId }),
     live: (linkId: string) => live({ linkId }).pipe(Effect.map((rows) => rows[0])),
+    /** The links this machine made to other environments. They are not sessions here. */
+    outgoing: sql<{ readonly environment_id: string; readonly label: string }>`
+      SELECT environment_id, label FROM peer_environment_links ORDER BY label, environment_id`.pipe(
+      Effect.map((rows) =>
+        rows.map((row): OutgoingLink => ({
+          environmentId: EnvironmentId.make(row.environment_id),
+          label: row.label,
+        })),
+      ),
+    ),
     /** Labels for links named in grants, live or not. */
     labels: Effect.fn("Banneret.linkSessionLabels")(function* (linkIds: ReadonlyArray<string>) {
       yield* ready(sql);

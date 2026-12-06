@@ -20,7 +20,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
-import { type LinkSession, linkSessions } from "./peerLinkEnvironment.ts";
+import { type LinkSession, type OutgoingLink, linkSessions } from "./peerLinkEnvironment.ts";
 
 /**
  * A local CLI session lives five minutes (EnvironmentAuth's `localCli` issue). The command moves
@@ -118,6 +118,10 @@ const decodeFrom = (from: Option.Option<string>) =>
   });
 const describeLink = (link: LinkSession) =>
   [link.linkId, link.label ?? "(no name)", link.environmentId ?? "not recorded"].join("  ");
+const describeOutgoing = (link: OutgoingLink) => [link.environmentId, link.label].join("  ");
+/** Grants go on the session an environment opened here, never on this machine's own link to it. */
+const OUTGOING_NOTE =
+  "That is this machine's own link to it (it calls them, so a grant on it does nothing). A grant goes on a session that environment opened here: on that machine, link to this one with a pairing code made here.";
 
 /**
  * The link session a linked thread's grant names. `--link` names one live session; `--from` finds
@@ -132,10 +136,17 @@ const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
   const from = yield* decodeFrom(flags.from);
   if (Option.isSome(flags.link)) {
     const link = yield* links.live(flags.link.value.trim());
-    if (link === undefined)
+    if (link === undefined) {
+      const outgoing = (yield* links.outgoing).find(
+        (own) => own.environmentId === flags.link.value.trim(),
+      );
       return yield* new CrossWorkspaceError({
-        detail: `No live link session ${flags.link.value} here. List them with: t3 thread cross-workspace list`,
+        detail:
+          outgoing === undefined
+            ? `No live link session ${flags.link.value} here. List them with: t3 thread cross-workspace list`
+            : `${flags.link.value} is this machine's link to ${outgoing.label}, not a session here. ${OUTGOING_NOTE}`,
       });
+    }
     if (from !== undefined && link.environmentId !== from)
       return yield* new CrossWorkspaceError({
         detail: `Link ${link.linkId} did not come from ${from}.`,
@@ -150,7 +161,7 @@ const resolveLink = Effect.fn("Banneret.crossWorkspaceResolveLink")(function* (
     detail: [
       matching.length > 0
         ? `Several links here came from ${from}. Name one with --link <id>:`
-        : `No link on this machine records environment ${from}. Re-pair that machine to record it, or grant with --link <id> from this list:`,
+        : `No link on this machine records environment ${from}. The environment records itself when it links to this machine: on ${from}, link to this one with a pairing code made here (this machine's own link to it records nothing here). Or grant with --link <id> from this list:`,
       ...candidates.map(describeLink),
     ].join("\n"),
   });
@@ -216,6 +227,7 @@ const listCommand = Command.make("list", projectLocationFlags).pipe(
         const local = yield* grants.list;
         const linked = yield* grants.listLinks;
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
+        const outgoing = yield* links.outgoing;
         if (local.length + linked.length === 0)
           yield* Console.log("No thread reaches other workspaces.");
         yield* Effect.forEach(local, (id) => Console.log(id), { discard: true });
@@ -223,12 +235,18 @@ const listCommand = Command.make("list", projectLocationFlags).pipe(
           linked,
           (grant) => {
             const link = labels.get(grant.linkId);
+            const own = outgoing.find((o) => o.environmentId === grant.linkId);
             return Console.log(
               [
                 grant.threadId,
                 `link ${grant.linkId}`,
-                link?.label ?? "(ended)",
-                link?.environmentId ?? "(environment not recorded)",
+                link?.label ??
+                  (own === undefined
+                    ? "(ended)"
+                    : `(this machine's link to ${own.label}, not a session here: grants nothing)`),
+                link === undefined && own !== undefined
+                  ? null
+                  : (link?.environmentId ?? "(environment not recorded)"),
                 grant.title,
               ]
                 .filter((part) => part !== null)
@@ -239,8 +257,18 @@ const listCommand = Command.make("list", projectLocationFlags).pipe(
         );
         const live = yield* links.all;
         if (live.length > 0) {
-          yield* Console.log("\nLive links here (id, name, environment):");
+          yield* Console.log(
+            "\nIncoming links: environments that link to this machine (id, name, environment). A grant goes on one of these:",
+          );
           yield* Effect.forEach(live, (link) => Console.log(describeLink(link)), {
+            discard: true,
+          });
+        }
+        if (outgoing.length > 0) {
+          yield* Console.log(
+            "\nOutgoing links: this machine's links to other environments (environment, name). A grant never goes on these:",
+          );
+          yield* Effect.forEach(outgoing, (link) => Console.log(describeOutgoing(link)), {
             discard: true,
           });
         }

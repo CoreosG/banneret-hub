@@ -77,6 +77,45 @@ it.effect("binds a link's session on the linked side to the environment that lin
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("records the environment on a re-pair too, one session per pairing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const database = yield* Layer.build(Sqlite.layerMemory);
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(BoundToolkit, boundHandlers),
+      ).pipe(Effect.provideContext(database));
+      const a = yield* Layer.build(layerLinkingEnvironment(laptop));
+      const links = Context.get(a, PeerLinks.PeerLinks);
+      const pair = Effect.gen(function* () {
+        const pairing = yield* b.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        yield* links.link({ url: b.url, pairingCode: pairing.credential, access: "full-access" });
+      });
+      yield* pair;
+      yield* pair;
+      const sql = Context.get(database, SqlClient.SqlClient);
+      const rows = yield* sql<{ readonly environment_id: string }>`
+        SELECT environment_id FROM banneret_peer_link_environments`;
+      // Each pairing is its own session on the linked side, and each names the environment that signed in.
+      expect(rows.map((row) => row.environment_id)).toEqual([
+        laptop.environmentId,
+        laptop.environmentId,
+      ]);
+      const answer = yield* Context.get(a, PeerMcpClient.PeerMcpClient).call({
+        environmentId: box.environmentId,
+        tool: "bound",
+        arguments: {},
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: Bound,
+      });
+      expect(answer).toEqual({ environment: laptop.environmentId });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("fails the pairing when the link's environment cannot be recorded", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

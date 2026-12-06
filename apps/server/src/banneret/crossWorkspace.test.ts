@@ -1311,6 +1311,14 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
       yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
         issued_at, expires_at) VALUES ('link-old', 'mcp-client', '', 'bearer-access-token',
         'T3 Code · Old', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+      // An earlier Banneret release signed in as "Banneret Hub · ...".
+      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        issued_at, expires_at) VALUES ('link-earlier', 'mcp-client', '', 'bearer-access-token',
+        'Banneret Hub · Earlier PC', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+      // This machine's own link to another environment: a call out, never a session here.
+      yield* sql`INSERT INTO peer_environment_links (environment_id, secret_name, label, urls_json,
+        access, linked_at, expires_at, fenced) VALUES ('workstation', 'secret', 'Workstation',
+        '[]', 'full-access', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', 1)`;
     });
     yield* seeded.pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
@@ -1341,11 +1349,21 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
     const missing = yield* Effect.flip(run("grant", "--from", "old", "remote-orchestrator"));
     expect(missing.message.split("\n")).toEqual(
       expect.arrayContaining([
-        "No link on this machine records environment old. Re-pair that machine to record it, or grant with --link <id> from this list:",
+        "No link on this machine records environment old. The environment records itself when it links to this machine: on old, link to this one with a pairing code made here (this machine's own link to it records nothing here). Or grant with --link <id> from this list:",
         "link-old  T3 Code · Old  not recorded",
+        "link-earlier  Banneret Hub · Earlier PC  not recorded",
         "link-laptop  T3 Code · Laptop  laptop",
       ]),
     );
+    // The way out says which machine records it: the one that links in, not this machine's own link.
+    expect(missing.message).toContain("on old, link to this one with a pairing code made here");
+    // This machine's own link to an environment is not a session here, and a grant cannot go on it.
+    const outgoing = yield* Effect.flip(
+      run("grant", "--link", "workstation", "remote-orchestrator"),
+    );
+    expect(outgoing.message).toContain("is this machine's link to Workstation, not a session here");
+    const fromOutgoing = yield* Effect.flip(run("grant", "--from", "workstation", "x"));
+    expect(fromOutgoing.message).toContain("link to this one with a pairing code made here");
     // A link's name never stands in for the environment it did not record.
     const byName = yield* Effect.flip(
       run("grant", "--from", "T3 Code · Old", "remote-orchestrator"),
@@ -1361,6 +1379,25 @@ it.effect("grants, lists and revokes through the CLI, and never loses a revoke",
     expect(after.slice(0, others.length)).toEqual(others);
     expect(after.join("\n")).not.toContain("remote-orchestrator");
     expect(after.join("\n")).toContain("link-desk-1  T3 Code · Desk  desk");
+    // The list says which way each link goes. A grant named after an outgoing link grants nothing.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id, title)
+        VALUES ('workstation', 'remote-orchestrator', 'Old grant')`;
+    }).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+      Effect.scoped,
+    );
+    const marked = (yield* TestConsole.logLines).length;
+    yield* run("list");
+    const text = (yield* TestConsole.logLines).slice(marked).join("\n");
+    expect(text).toContain(
+      "remote-orchestrator  link workstation  (this machine's link to Workstation, not a session here: grants nothing)  Old grant",
+    );
+    expect(text).toContain("Incoming links: environments that link to this machine");
+    expect(text).toContain("link-earlier  Banneret Hub · Earlier PC  not recorded");
+    expect(text).toContain("Outgoing links: this machine's links to other environments");
+    expect(text).toContain("workstation  Workstation");
     expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe("CrossWorkspaceError");
   }).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
