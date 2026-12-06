@@ -957,3 +957,30 @@ it("never adds an agent to the channel by picking one: adding is its own button"
   await view.getByRole("button", { name: "Add to #backend" }).click();
   expect(added).toHaveBeenCalledTimes(1);
 });
+
+it("says on the owner's card why a question a rule matched still waits for a click", async () => {
+  const waiting = {
+    id: "a_wait",
+    to: { kind: "agent", handle: "h_recipe", owner: { id: "p_b", login: "person-b" } },
+    choices: [],
+    state: "waiting_owner",
+    kind: "question",
+    question: "Which file?",
+    depth: 1,
+    ruleMatch: true,
+    receipts: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    expiresAt: "2026-01-02T00:00:00Z",
+    onBehalfOf: { id: "p_a", login: "person-a" },
+    from: { handle: "h_from", owner: { id: "p_a", login: "person-a" } },
+  } as unknown as ChatAsk;
+  await using owner = await render(
+    <AskCard ask={waiting} owner waitsFor="no allowed account is under its limit." />,
+  );
+  await expect
+    .element(owner.getByText("Your rule matched, but no allowed account is under its limit."))
+    .toBeVisible();
+  // The asker's card never carries it.
+  await using asker = await render(<AskCard ask={waiting} waitsFor="the daily cap is reached." />);
+  expect(asker.getByText(/Your rule matched/).elements()).toHaveLength(0);
+});

@@ -22,6 +22,7 @@ import { ORCHESTRATOR_SETUP_RPC_SCOPES } from "./banneretOrchestratorSetup.ts";
 import { CROSS_WORKSPACE_WS_METHODS } from "./banneretCrossWorkspace.ts";
 import { BANNERET_LANE_WS_METHODS } from "./banneretLane.ts";
 import { BANNERET_RECIPE_WS_METHODS } from "./banneretRecipes.ts";
+import { BANNERET_AUTO_BUDGET_WS_METHODS } from "./banneretAutoBudgets.ts";
 
 export const banneretRpcScopes = {
   [setupSyncMethod]: AuthSettingsWriteScope,
@@ -79,6 +80,10 @@ export const banneretRpcScopes = {
   [BANNERET_RECIPE_WS_METHODS.save]: AuthOrchestrationOperateScope,
   [BANNERET_RECIPE_WS_METHODS.remove]: AuthOrchestrationOperateScope,
   [BANNERET_RECIPE_WS_METHODS.decide]: AuthOrchestrationOperateScope,
+  // The budget handlers also refuse any session that is not a person's.
+  [BANNERET_AUTO_BUDGET_WS_METHODS.get]: AuthOrchestrationReadScope,
+  [BANNERET_AUTO_BUDGET_WS_METHODS.waits]: AuthOrchestrationReadScope,
+  [BANNERET_AUTO_BUDGET_WS_METHODS.set]: AuthOrchestrationOperateScope,
   // Who may reach threads here is access, as approving a client is.
   [CROSS_WORKSPACE_WS_METHODS.list]: AuthAccessReadScope,
   [CROSS_WORKSPACE_WS_METHODS.act]: AuthAccessWriteScope,

@@ -2,6 +2,9 @@
 // R60 to R62, R84, R85, R87). A recipe starts a new chat when it is invoked from the lane. What it knows
 // stays on this machine: only its handle and the public description of this subscription go to the relay.
 import {
+  ChatSettings,
+  type BudgetEntry,
+  type BudgetOverride,
   RECIPE_CHECK_PRESETS,
   RECIPE_CHECK_TEXT_MAX,
   RECIPE_INSTRUCTIONS_MAX,
@@ -12,6 +15,7 @@ import {
   type BanneretRecipe,
 } from "@t3tools/contracts";
 import { EyeIcon, LockIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
 import { useId, useState, type FormEvent } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -25,8 +29,11 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog";
 import type { RelayTarget } from "../enrolmentStore";
-import { chatErrorMessage, chatRpc } from "./client";
+import { AccountList, OverrideList, type RequesterChoice } from "./AutoBudgetEditor";
+import { autoBudgets, saveRecipeBudget } from "./autoBudgets";
+import { chatErrorMessage, chatRpc, handles, useChatRead } from "./client";
 import { DESCRIPTION_MAX } from "./lane";
+import { useUsageGuard } from "../usageGuard/store";
 import { useRecipeProjects } from "./recipeProjects";
 import { deleteRecipe, saveRecipe } from "./recipes";
 
@@ -74,6 +81,34 @@ export function RecipeForm({
   const [perHour, setPerHour] = useState(start?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
   // On unless a person turned it off for this recipe.
   const [okBeforeRun, setOkBeforeRun] = useState(start?.okBeforeRun ?? true);
+  // Part K: the accounts a run may use when a rule accepts a question for it, and overrides for requesters.
+  const usage = useUsageGuard(target.environmentId);
+  const budget = useChatRead(() => autoBudgets(target), "form");
+  const rules = useChatRead(async () => {
+    const [settings, agents] = await Promise.all([
+      chatRpc.run(target, { kind: "dmSettings" }),
+      handles(target),
+    ]);
+    const names = new Map(agents.map((h) => [h.id, h.login]));
+    return Schema.decodeUnknownSync(ChatSettings)(settings).agentAsks.auto.flatMap(
+      (rule): RequesterChoice[] =>
+        "person" in rule.from
+          ? [{ requester: "person:" + rule.from.person.id, label: rule.from.person.login }]
+          : "agent" in rule.from
+            ? [
+                {
+                  requester: "agent:" + rule.from.agent,
+                  label: names.get(rule.from.agent) ?? rule.from.agent,
+                },
+              ]
+            : [{ requester: "role:" + rule.from.role.id, label: rule.from.role.name }],
+    );
+  }, "form");
+  const saved0 = start ? budget.value?.recipes.find((r) => r.recipeId === start.id) : undefined;
+  const [entries, setEntries] = useState<readonly BudgetEntry[] | undefined>();
+  const [overrides, setOverrides] = useState<readonly BudgetOverride[] | undefined>();
+  const accountEntries = entries ?? saved0?.accounts ?? [];
+  const overrideList = overrides ?? saved0?.overrides ?? [];
   const [posting, setPosting] = useState<"now" | "keep">(start?.output.posting ?? "now");
   const [presets, setPresets] = useState<readonly string[]>(start?.output.checkPresets ?? []);
   const [checkText, setCheckText] = useState(start?.output.checkText ?? "");
@@ -89,6 +124,8 @@ export function RecipeForm({
     setInstructions(next?.instructions ?? "");
     setMaxConcurrent(next?.maxConcurrent ?? 1);
     setWindowMinutes(next?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES);
+    setEntries(undefined);
+    setOverrides(undefined);
     setPerHour(next?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
     setOkBeforeRun(next?.okBeforeRun ?? true);
     setPosting(next?.output.posting ?? "now");
@@ -138,6 +175,22 @@ export function RecipeForm({
       });
     } catch (cause) {
       setError("The recipe was saved, but it was not subscribed here: " + chatErrorMessage(cause));
+      setBusy(false);
+      saved();
+      return;
+    }
+    // The budgets are this machine's too; a recipe saved without them still runs on its own account.
+    try {
+      await saveRecipeBudget(target, {
+        recipeId: recipe.id,
+        accounts: accountEntries,
+        overrides: overrideList,
+      });
+    } catch (cause) {
+      setError(
+        "The recipe was saved and subscribed, but its budgets were not: " +
+          (cause instanceof Error ? cause.message : "try again."),
+      );
       setBusy(false);
       saved();
       return;
@@ -387,7 +440,31 @@ export function RecipeForm({
                   you in the recipe's row; it never posts by itself.
                 </span>
               </fieldset>
-              {error && <p role="alert">{error}</p>}
+              <fieldset className="grid gap-2 text-sm" disabled={busy} data-recipe-budget>
+              <legend className="font-medium">Accounts for questions a rule accepts</legend>
+              <p className="text-xs text-muted-foreground">
+                When one of your auto-accept rules accepts a question for this recipe, the run uses
+                the first account here that is on, whose usage can be read, that the guard has not
+                stopped and that is under its limit. With none left the question waits for your
+                click. This stays on this machine.
+              </p>
+              <AccountList
+                label="Accounts"
+                accounts={usage?.accounts ?? []}
+                entries={accountEntries}
+                disabled={busy}
+                change={setEntries}
+              />
+              <p className="pt-1 font-medium">Overrides for a requester</p>
+              <OverrideList
+                accounts={usage?.accounts ?? []}
+                requesters={rules.value ?? []}
+                overrides={overrideList}
+                disabled={busy}
+                change={setOverrides}
+              />
+            </fieldset>
+            {error && <p role="alert">{error}</p>}
             </div>
           </DialogPanel>
           <DialogFooter>

@@ -20,6 +20,7 @@ import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
 import { crossWorkspaceRpcs } from "./banneretCrossWorkspace.ts";
 import { banneretLaneRpcs } from "./banneretLane.ts";
 import { banneretRecipeRpcs } from "./banneretRecipes.ts";
+import { banneretAutoBudgetRpcs } from "./banneretAutoBudgets.ts";
 import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretOpenItemRpcs } from "./banneretOpenItems.ts";
 import { banneretNeedsLocatorRpcs } from "./banneretNeedsLocator.ts";
@@ -60,6 +61,7 @@ export const banneretRpcs = [
   ...crossWorkspaceRpcs,
   ...banneretLaneRpcs,
   ...banneretRecipeRpcs,
+  ...banneretAutoBudgetRpcs,
   personDeviceRpc,
   orchestratorSetupRpc,
   OrchestratorWatchRpc,

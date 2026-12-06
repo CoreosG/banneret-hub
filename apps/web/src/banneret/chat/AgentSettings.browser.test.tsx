@@ -13,6 +13,15 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 }));
 
 vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed }));
+const caps = vi.hoisted(() => ({ saved: [] as Array<number | null> }));
+vi.mock("./autoBudgets", async (original) => ({
+  ...(await original<typeof import("./autoBudgets")>()),
+  autoBudgets: async () => ({ dailyCap: 5, today: { overall: 2, overrides: {} }, recipes: [] }),
+  saveDailyCap: async (_target: unknown, cap: number | null) => {
+    caps.saved.push(cap);
+    return { today: { overall: 2, overrides: {} }, recipes: [] };
+  },
+}));
 
 it("shows waiting deliveries and saves the agent's wake choice", async () => {
   await commands.companyChat("wake:start");
@@ -330,4 +339,39 @@ forEachViewport("agent settings with preference-only editing", async (at) => {
     .element(screen.getByText("This relay does not support safe changes to ask settings."))
     .toBeVisible();
   await at.screenshot();
+});
+
+it("shows the daily cap where the usage threshold was, with today's count, and saves or clears it", async () => {
+  caps.saved = [];
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async () => ({ items: [], nextCursor: null }));
+  const env = EnvironmentId.make("desk");
+  const enterprise = {
+    environmentId: env,
+    target: { environmentId: env, relayOrigin: "https://relay.test" },
+    feed: { team: { value: { people: [] } } },
+  } as unknown as Parameters<typeof AskSettings>[0]["enterprise"];
+  await using screen = await render(
+    <AskSettings
+      enterprise={enterprise}
+      policy={{
+        default: "approve",
+        auto: [],
+        maxTokens: 200000,
+        maxSeconds: 900,
+        autoDecision: "owner_machine",
+      }}
+      save={() => {}}
+    />,
+  );
+  // No usage threshold any more.
+  expect(screen.getByText(/only below usage/i).elements()).toHaveLength(0);
+  const cap = screen.getByRole("spinbutton", { name: /Auto-accept at most/ });
+  await expect.element(cap).toHaveValue(5);
+  await expect.element(screen.getByText(/Today 2 accepted by a rule/)).toBeVisible();
+  await cap.fill("3");
+  await screen.getByRole("button", { name: "Save daily cap" }).click();
+  await vi.waitFor(() => expect(caps.saved).toEqual([3]));
+  await cap.fill("");
+  await screen.getByRole("button", { name: "Save daily cap" }).click();
+  await vi.waitFor(() => expect(caps.saved).toEqual([3, null]));
 });

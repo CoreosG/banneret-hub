@@ -1,3 +1,4 @@
+import { askWaits, WAIT_TEXT } from "./autoBudgets";
 import { answerModeSentence } from "./answerMode";
 import { useRelayFeature } from "../featuresStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
@@ -240,8 +241,11 @@ export function AskCard({
   taskTitle,
   route,
   owner: ownerCard = false,
+  waitsFor,
 }: {
   ask: ChatAsk;
+  /** Why a rule's question still waits for the owner's click, from this machine's budgets. */
+  waitsFor?: string | undefined;
   /** The answering owner's own card: it alone shows the owner's route and the rule that let the ask in. */
   owner?: boolean;
   /** For a question that names the owner: who answers, and the owner's agents to change to. */
@@ -338,6 +342,9 @@ export function AskCard({
       {/* On a question that names a person, only that person sees that a rule of theirs let it in. */}
       {ask.byRule && (ask.to.kind !== "routed" || owner) && (
         <small>Auto-accepted by {ask.to.owner.login}’s rule</small>
+      )}
+      {waitsFor && ownerCard && ask.state === "waiting_owner" && (
+        <small data-ask-budget-wait>Your rule matched, but {waitsFor}</small>
       )}
       {ask.sameOwnerWarning && (
         <p>The reviewer’s owner wrote this pull request or holds its task.</p>
@@ -674,8 +681,12 @@ function WaitingAsksContent({
           if (unseen.delete(person.id) && person.admission === "member") insiders.add(person.id);
       }
 
+      const waits = new Map(
+        (await askWaits(target).catch(() => [])).map((w) => [w.askId, WAIT_TEXT[w.reason]] as const),
+      );
       return {
         asks,
+        waits,
         routes,
         insiders,
         homes,
@@ -727,6 +738,7 @@ function WaitingAsksContent({
           key={ask.id}
           ask={ask}
           owner
+          waitsFor={data.value!.waits.get(ask.id)}
           names={data.value!.names}
           taskTitle={cards.find((c) => c.task.id === ask.taskRef)?.task.title}
           route={

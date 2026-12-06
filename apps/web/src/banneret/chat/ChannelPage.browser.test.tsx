@@ -104,6 +104,27 @@ const recipeStore = vi.hoisted(() => ({
   saves: [] as Array<Record<string, any>>,
   decisions: [] as Array<[string, string]>,
 }));
+const budgets = vi.hoisted(() => ({ saved: [] as Array<Record<string, any>> }));
+vi.mock("./autoBudgets", async (original) => ({
+  ...(await original<typeof import("./autoBudgets")>()),
+  autoBudgets: async () => ({ today: { overall: 0, overrides: {} }, recipes: [] }),
+  saveRecipeBudget: async (_target: unknown, budget: Record<string, any>) => {
+    budgets.saved.push(budget);
+    return { today: { overall: 0, overrides: {} }, recipes: [] };
+  },
+}));
+vi.mock("../usageGuard/store", async (original) => ({
+  ...(await original<typeof import("../usageGuard/store")>()),
+  useUsageGuard: () => ({
+    accounts: [
+      { accountKey: "codex:a@example.test", label: "Codex (a)", driver: "codex" },
+      { accountKey: "claude:b@example.test", label: "Claude (b)", driver: "claude" },
+    ],
+    workspaces: [],
+    events: [],
+    person: true,
+  }),
+}));
 vi.mock("./recipeProjects", () => ({
   useRecipeProjects: () => [{ id: "project-export", title: "export-api" }],
 }));
@@ -438,6 +459,7 @@ async function setupChannel(
     access,
     origin,
     message,
+    people,
     rpc,
     asLeo: (action: ChannelAction) => commands.companyChat(`${scenario}:leo`, action),
     async show(sections: string[]) {
@@ -1482,6 +1504,60 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
   await proof("agent-lane-recipe-kept");
   await row.getByRole("button", { name: "Post" }).click();
   await vi.waitFor(() => expect(recipeStore.decisions).toEqual([["d_kept", "post"]]));
+});
+
+it("keeps a recipe's account list and an override for a requester on this machine", async () => {
+  await using resources = new AsyncDisposableStack();
+  budgets.saved = [];
+  const { screen, rpc, people } = await openLaneChannel(resources, { width: 1440, height: 900 });
+  // An auto rule names Leo, so Leo can have an override.
+  const leo = people.find((p) => p.login === "leo")!;
+  const rule = await commands.companyChat("lane:call", {
+    kind: "setDmSettings",
+    settings: {
+      agentAskPolicyEdit: {
+        kind: "rule",
+        add: true,
+        rule: { from: { person: { id: leo.id, login: "leo" } }, kinds: ["question"] },
+      },
+    },
+  });
+  expect(rule.ok).toBe(true);
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Recipe name" }).fill("budget-bot");
+  await dialog.getByRole("textbox", { name: "Instructions" }).fill("Read only.");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Reads, within budget.");
+  const list = dialog.getByRole("group", { name: "Accounts", exact: true });
+  await list.getByRole("combobox", { name: "Add an account to Accounts" }).selectOptions("codex:a@example.test");
+  await list.getByRole("combobox", { name: "Add an account to Accounts" }).selectOptions("claude:b@example.test");
+  await list.getByRole("spinbutton", { name: "Limit for Codex (a)" }).fill("40");
+  await list.getByRole("button", { name: "Move Claude (b) up" }).click();
+  await dialog.getByRole("combobox", { name: "Add an override for a requester" }).selectOptions("person:" + leo.id);
+  const override = dialog.getByRole("region", { name: "Override for leo" });
+  await expect.element(override).toBeVisible();
+  await override.getByRole("combobox", { name: "Add an account to Accounts for leo" }).selectOptions("claude:b@example.test");
+  await override.getByRole("spinbutton", { name: "Daily cap for leo" }).fill("2");
+  await dialog.getByRole("button", { name: "Save and subscribe" }).click();
+  await vi.waitFor(() =>
+    expect(budgets.saved).toEqual([
+      {
+        recipeId: "r_budget-bot",
+        accounts: [
+          { accountKey: "claude:b@example.test", on: true },
+          { accountKey: "codex:a@example.test", on: true, underPercent: 40 },
+        ],
+        overrides: [
+          {
+            requester: "person:" + leo.id,
+            dailyCap: 2,
+            accounts: [{ accountKey: "claude:b@example.test", on: true }],
+          },
+        ],
+      },
+    ]),
+  );
+  expect(rpc).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "subscribeLane" }));
 });
 
 it("asks before each run unless a person turns it off, and keeps the hourly cap", async () => {
