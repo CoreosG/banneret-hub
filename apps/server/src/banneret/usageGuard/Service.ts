@@ -28,6 +28,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { loadScopes, PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { PauseWorkspace } from "../PauseWorkspace.ts";
 import { CompanyUsagePolicyOf, UsageGuard, type UsageGuardService } from "./Guard.ts";
+import { windowAppliesToModel } from "./rules.ts";
 import {
   emptyGuardData,
   evaluateGuard,
@@ -39,6 +40,17 @@ import {
 } from "./evaluate.ts";
 
 const Mark = Schema.Struct({ resetsAt: Schema.optionalKey(Schema.String) });
+const StopRecord = Schema.Struct({
+  driver: Schema.String,
+  windowId: Schema.String,
+  modelIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  providerIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  since: Schema.String,
+  resetsAt: Schema.optionalKey(Schema.String),
+  instanceIds: Schema.Array(Schema.String),
+});
+const ByWorkspace = <S extends Schema.Top>(value: S) =>
+  Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Record(Schema.String, value)));
 const Marks = Schema.Struct({
   warn: Schema.optionalKey(Mark),
   stop: Schema.optionalKey(Mark),
@@ -49,14 +61,8 @@ const GuardFile = Schema.Struct({
     Schema.String,
     Schema.Struct({ enabled: Schema.Boolean, thresholds: UsageThresholds }),
   ),
-  marks: Schema.Record(Schema.String, Schema.Record(Schema.String, Marks)),
-  stops: Schema.Record(
-    Schema.String,
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({ since: Schema.String, resetsAt: Schema.optionalKey(Schema.String) }),
-    ),
-  ),
+  marks: ByWorkspace(Marks),
+  stops: ByWorkspace(StopRecord),
 });
 const GuardFileJson = Schema.fromJsonString(GuardFile);
 const encodeGuardFile = Schema.encodeEffect(GuardFileJson);
@@ -158,10 +164,10 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
         code: "unknown_workspace",
         message: "That workspace does not use this account.",
       });
-    // The mark stays, so a resume above the stop threshold does not stop again in the same window.
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
         const data = yield* Ref.get(held);
+        // Every window's stop for this workspace ends. The marks stay, so the same windows do not stop again.
         const { [input.workspaceId]: _removed, ...rest } = data.stops[input.accountKey] ?? {};
         const { [input.accountKey]: _account, ...others } = data.stops;
         const next = {
@@ -175,20 +181,33 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     yield* run;
   });
 
-  const blocked = Effect.fn("UsageGuard.blocked")(function* (project: string, instanceId: string) {
+  const blocked = Effect.fn("UsageGuard.blocked")(function* (
+    project: string,
+    instanceId: string,
+    model: string,
+  ) {
     const evaluation = yield* Ref.get(last);
-    const accountKey = evaluation?.accountOf.get(instanceId);
-    if (accountKey === undefined) return undefined;
     const data = yield* Ref.get(held);
-    const stopped = data.stops[accountKey];
+    // Until the first pass has mapped instances to accounts, a persisted stop still names its
+    // instances, so held work stays held across a restart.
+    const accountKey =
+      evaluation?.accountOf.get(instanceId) ??
+      Object.entries(data.stops).find(([, byWorkspace]) =>
+        Object.values(byWorkspace).some((byWindow) =>
+          Object.values(byWindow).some((stop) => stop.instanceIds.includes(instanceId)),
+        ),
+      )?.[0];
+    const stopped = accountKey === undefined ? undefined : data.stops[accountKey];
     if (stopped === undefined) return undefined;
     const workspace = yield* deps.workspaceOf(project);
-    const label = evaluation?.accounts.find((entry) => entry.accountKey === accountKey)?.label;
     if (workspace === undefined)
       return "Waiting for the project's workspace before starting work on a stopped account.";
-    return stopped[workspace] === undefined
-      ? undefined
-      : `${label ?? "This account"} is stopped by the usage guard until its usage window resets or it is resumed.`;
+    const applying = Object.values(stopped[workspace] ?? {}).filter((stop) =>
+      windowAppliesToModel(stop, model),
+    );
+    if (applying.length === 0) return undefined;
+    const label = evaluation?.accounts.find((entry) => entry.accountKey === accountKey)?.label;
+    return `${label ?? "This account"} is stopped by the usage guard until its usage window resets or it is resumed.`;
   });
 
   return {
@@ -201,6 +220,8 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     resume,
     evaluate,
     blocked,
+    holds: (project: string, selection: { readonly instanceId: string; readonly model: string }) =>
+      blocked(project, selection.instanceId, selection.model),
   } satisfies UsageGuardService;
 });
 
@@ -285,6 +306,8 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => undefined),
       ),
     });
+    // Map instances to accounts before the first start of work.
+    yield* Effect.ignoreCause(service.evaluate);
     yield* Effect.forkScoped(
       Stream.runForEach(
         Stream.merge(

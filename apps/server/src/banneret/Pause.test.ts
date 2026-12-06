@@ -154,7 +154,11 @@ it.effect("uses relay state across two machines and keeps each held queue local"
         Layer.mock(ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
           getThreadShell: () =>
-            Effect.succeed({ id: threadId, projectId } as NonNullable<
+            Effect.succeed({
+              id: threadId,
+              projectId,
+              modelSelection: { instanceId: "codex", model: "model" },
+            } as unknown as NonNullable<
               Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
             >),
           sendToThread: (input) =>
@@ -338,7 +342,11 @@ it.effect(
             // The first dispatch left a receipt before dequeue. The thread has since moved.
             hasReceipt: (id) => Effect.succeed(id === key(first)),
             getThreadShell: () =>
-              Effect.succeed({ id: threadId, projectId } as NonNullable<
+              Effect.succeed({
+                id: threadId,
+                projectId,
+                modelSelection: { instanceId: "codex", model: "model" },
+              } as unknown as NonNullable<
                 Effect.Success<ReturnType<ThreadManagementService["Service"]["getThreadShell"]>>
               >),
             sendToThread: ({ commandId, text }) =>

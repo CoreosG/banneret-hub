@@ -1,7 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts";
 import { firstUsableAccount } from "./accounts.ts";
-import { accountKeyOf, crossings, effectiveThresholds, readUsage, type Reading } from "./rules.ts";
+import {
+  accountKeysOf,
+  crossings,
+  effectiveThresholds,
+  newestReading,
+  readUsage,
+  windowAppliesToModel,
+  type Reading,
+} from "./rules.ts";
 import { LATER_RESET, RESET, T0, limits, provider } from "./fixtures.testkit.ts";
 
 const read = (percent: number, resetsAt: string | undefined = RESET): Reading =>
@@ -20,20 +27,7 @@ describe("readUsage", () => {
       T0,
     );
     assert.deepStrictEqual(reading.kind === "percent" && reading.percent, 72);
-  });
-
-  it("counts only windows that apply to the model", () => {
-    const scoped: ServerProviderUsageLimits = {
-      ...limits(10),
-      windows: [
-        { id: "all", kind: "session", label: "All", usedPercent: 10 },
-        { id: "fable", kind: "weekly", label: "F", usedPercent: 95, modelIds: ["fable"] },
-      ],
-    };
-    const other = readUsage(scoped, T0, "opus");
-    const fable = readUsage(scoped, T0, "fable");
-    assert.strictEqual(other.kind === "percent" && other.percent, 10);
-    assert.strictEqual(fable.kind === "percent" && fable.percent, 95);
+    assert.strictEqual(reading.kind === "percent" && reading.windows.length, 2);
   });
 
   it("is unreadable without a reading, when the probe is unavailable, or when access is missing", () => {
@@ -49,16 +43,96 @@ describe("readUsage", () => {
   it("does not use a window that has already reset", () => {
     assert.strictEqual(readUsage(limits(99, "2026-12-06T09:00:00.000Z"), T0).kind, "unreadable");
   });
+
+  it("counts a Codex credit window only for plans without plan windows", () => {
+    const credit = { id: "individual", kind: "other", label: "Credits", usedPercent: 99 } as const;
+    const plan = { id: "primary", kind: "session", label: "Plan", usedPercent: 10 } as const;
+    const withPlan = readUsage({ ...limits(1), windows: [plan, credit] }, T0, "codex");
+    assert.strictEqual(withPlan.kind === "percent" && withPlan.percent, 10);
+    const alone = readUsage({ ...limits(1), windows: [credit] }, T0, "codex");
+    assert.strictEqual(alone.kind === "percent" && alone.percent, 99);
+  });
 });
 
-describe("accountKeyOf", () => {
-  it("joins instances that share a credential and keeps others apart", () => {
-    const shared = { ...limits(1), credentialFingerprint: "abc" };
-    assert.strictEqual(
-      accountKeyOf(provider("claude-1", "claude", shared)),
-      accountKeyOf(provider("claude-2", "claude", shared)),
+describe("newestReading", () => {
+  it("takes the newest readable probe, not the first", () => {
+    const old = readUsage(limits(95, RESET, "2026-12-06T08:00:00.000Z"), T0);
+    const fresh = readUsage(limits(20, RESET, "2026-12-06T09:59:00.000Z"), T0);
+    const pick = newestReading([old, fresh]);
+    assert.strictEqual(pick.kind === "percent" && pick.percent, 20);
+    assert.strictEqual(newestReading([{ kind: "unreadable" }, old]).kind, "percent");
+  });
+});
+
+describe("windowAppliesToModel", () => {
+  it("holds every model for an account-wide window", () => {
+    assert.isTrue(windowAppliesToModel({ driver: "claude", windowId: "weekly" }, "opus"));
+  });
+  it("holds only the models a model-specific window names", () => {
+    const scope = { driver: "claude", windowId: "fable", modelIds: ["fable"] };
+    assert.isTrue(windowAppliesToModel(scope, "fable"));
+    assert.isFalse(windowAppliesToModel(scope, "opus"));
+  });
+  it("keeps the per-driver pools apart", () => {
+    assert.isTrue(windowAppliesToModel({ driver: "cursor", windowId: "autoPercentUsed" }, "auto"));
+    assert.isFalse(
+      windowAppliesToModel({ driver: "cursor", windowId: "autoPercentUsed" }, "gpt-5"),
     );
-    assert.strictEqual(accountKeyOf(provider("codex", "codex", limits(1))), "codex");
+    assert.isTrue(
+      windowAppliesToModel({ driver: "cursor", windowId: "totalPercentUsed" }, "gpt-5"),
+    );
+    assert.isFalse(
+      windowAppliesToModel({ driver: "antigravity", windowId: "gemini-x" }, "claude-opus"),
+    );
+    assert.isFalse(
+      windowAppliesToModel({ driver: "opencode", windowId: "go_week" }, "other/model"),
+    );
+  });
+});
+
+describe("accountKeysOf", () => {
+  const key = (instances: ReturnType<typeof provider>[]) =>
+    Object.fromEntries(accountKeysOf(instances));
+  it("joins instances that share a sign-in email and keeps others apart", () => {
+    const keys = key([
+      provider("claude-1", "claude", limits(1), {
+        auth: { status: "authenticated", email: "Person-A@Example.test" },
+      } as never),
+      provider("claude-2", "claude", limits(1), {
+        auth: { status: "authenticated", email: "person-a@example.test" },
+      } as never),
+      provider("claude-3", "claude", limits(1), {
+        auth: { status: "authenticated", email: "person-b@example.test" },
+      } as never),
+    ]);
+    assert.strictEqual(keys["claude-1"], keys["claude-2"]);
+    assert.notStrictEqual(keys["claude-1"], keys["claude-3"]);
+  });
+  it("tells provider workspaces of one email apart, and joins an instance without one", () => {
+    const auth = (workspaceId?: string) =>
+      ({ auth: { status: "authenticated", email: "person-a@example.test", workspaceId } }) as never;
+    const keys = key([
+      provider("one", "claude", limits(1), auth("ws-1")),
+      provider("two", "claude", limits(1), auth("ws-2")),
+      provider("loose", "claude", limits(1), auth()),
+    ]);
+    assert.notStrictEqual(keys["one"], keys["two"]);
+    assert.strictEqual(keys["loose"], "loose");
+    const single = key([
+      provider("one", "claude", limits(1), auth("ws-1")),
+      provider("loose", "claude", limits(1), auth()),
+    ]);
+    assert.strictEqual(single["one"], single["loose"]);
+  });
+  it("falls back to the credential fingerprint, then to the instance", () => {
+    const shared = { ...limits(1), credentialFingerprint: "abc" };
+    const keys = key([
+      provider("a", "claude", shared),
+      provider("b", "claude", shared),
+      provider("codex", "codex", limits(1)),
+    ]);
+    assert.strictEqual(keys["a"], keys["b"]);
+    assert.strictEqual(keys["codex"], "codex");
   });
 });
 
@@ -102,37 +176,55 @@ describe("effectiveThresholds", () => {
 
 describe("crossings", () => {
   const effective = { warn: 80, stop: 95 } as const;
-  const step = (reading: Reading, marks = {}, nowMs = T0) =>
-    crossings({ reading, effective, marks, nowMs });
+  const step = (percent: number, marks = {}, nowMs = T0, resetsAt: string | null = RESET) =>
+    crossings({
+      window: { percent, ...(resetsAt === null ? {} : { resetsAt }) },
+      effective,
+      marks,
+      nowMs,
+    });
 
   it("fires nothing below every threshold", () => {
-    assert.deepStrictEqual(step(read(50)).fired, []);
+    assert.deepStrictEqual(step(50).fired, []);
   });
   it("fires a threshold once per window", () => {
-    const first = step(read(82));
+    const first = step(82);
     assert.deepStrictEqual(first.fired, ["warn"]);
-    assert.deepStrictEqual(step(read(90), first.marks).fired, []);
-    assert.deepStrictEqual(step(read(96), first.marks).fired, ["stop"]);
+    assert.deepStrictEqual(step(90, first.marks).fired, []);
+    assert.deepStrictEqual(step(96, first.marks).fired, ["stop"]);
   });
-  it("arms again after the percent falls below it", () => {
-    const first = step(read(82));
-    const dropped = step(read(10), first.marks);
-    assert.deepStrictEqual(dropped.marks, {});
-    assert.deepStrictEqual(step(read(85), dropped.marks).fired, ["warn"]);
+  it("stays latched when usage falls back before the window resets", () => {
+    const first = step(96);
+    assert.deepStrictEqual(first.fired, ["warn", "stop"]);
+    const dropped = step(10, first.marks);
+    assert.deepStrictEqual(dropped.fired, []);
+    assert.deepStrictEqual(dropped.marks, first.marks);
+    assert.deepStrictEqual(step(97, dropped.marks).fired, []);
   });
   it("arms again when the window it fired in has reset", () => {
-    const first = step(read(82));
+    const first = step(82);
     const after = Date.parse(RESET) + 1;
-    assert.deepStrictEqual(step(read(85, LATER_RESET), first.marks, after).fired, ["warn"]);
+    assert.deepStrictEqual(step(85, first.marks, after, LATER_RESET).fired, ["warn"]);
+  });
+  it("arms again after a drop only for a window with no reset time", () => {
+    const first = step(82, {}, T0, null);
+    assert.deepStrictEqual(step(10, first.marks, T0, null).marks, {});
+    assert.deepStrictEqual(step(85, step(10, first.marks, T0, null).marks, T0, null).fired, [
+      "warn",
+    ]);
   });
   it("fires when the guard is first on and usage is already above a threshold", () => {
-    assert.deepStrictEqual(step(read(97)).fired, ["warn", "stop"]);
+    assert.deepStrictEqual(step(97).fired, ["warn", "stop"]);
   });
-  it("does nothing and keeps its marks when usage cannot be read", () => {
-    const first = step(read(82));
-    const unreadable = step({ kind: "unreadable" }, first.marks);
-    assert.deepStrictEqual(unreadable.fired, []);
-    assert.deepStrictEqual(unreadable.marks, first.marks);
+  it("drops a threshold the account no longer has", () => {
+    const first = step(82);
+    const result = crossings({
+      window: { percent: 82, resetsAt: RESET },
+      effective: {},
+      marks: first.marks,
+      nowMs: T0,
+    });
+    assert.deepStrictEqual(result.marks, {});
   });
 });
 

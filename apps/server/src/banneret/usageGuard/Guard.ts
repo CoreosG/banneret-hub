@@ -18,10 +18,20 @@ export interface UsageGuardService {
   readonly resume: (input: UsageGuardResumeInput) => Effect.Effect<void, UsageGuardError>;
   readonly evaluate: Effect.Effect<void>;
   /**
-   * Why new work for this project on this provider instance is held, or undefined. Held only when
-   * the guard stopped that account in the project's own workspace. Other accounts are not held.
+   * Why a new turn for this project on this provider instance and model is held, or undefined.
+   * Held only when the guard stopped a window that applies to the model, in the project's own
+   * workspace. Other accounts and other models are not held.
    */
-  readonly blocked: (project: string, instanceId: string) => Effect.Effect<string | undefined>;
+  readonly blocked: (
+    project: string,
+    instanceId: string,
+    model: string,
+  ) => Effect.Effect<string | undefined>;
+  /** `blocked` for a model selection. */
+  readonly holds: (
+    project: string,
+    selection: { readonly instanceId: string; readonly model: string },
+  ) => Effect.Effect<string | undefined>;
 }
 
 const inert: UsageGuardService = {
@@ -31,6 +41,7 @@ const inert: UsageGuardService = {
   resume: () => Effect.void,
   evaluate: Effect.void,
   blocked: () => Effect.undefined,
+  holds: () => Effect.undefined,
 };
 export class UsageGuard extends Context.Reference<UsageGuardService>("t3/banneret/UsageGuard", {
   defaultValue: () => inert,

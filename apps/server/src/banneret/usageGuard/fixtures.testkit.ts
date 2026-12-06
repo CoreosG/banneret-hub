@@ -7,8 +7,9 @@ export const LATER_RESET = "2026-12-06T20:00:00.000Z";
 export const limits = (
   percent: number,
   resetsAt: string | undefined = RESET,
+  checkedAt = "2026-12-06T10:00:00.000Z",
 ): ServerProviderUsageLimits => ({
-  checkedAt: "2026-12-06T10:00:00.000Z",
+  checkedAt,
   windows: [
     {
       id: "session",
@@ -32,6 +33,7 @@ export const provider = (
     displayName: instanceId,
     enabled: true,
     installed: true,
+    auth: { status: "authenticated" },
     usageLimits,
     ...extra,
   }) as unknown as ServerProvider;

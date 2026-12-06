@@ -44,6 +44,7 @@ const world = (
 
 const claude = (percent: number, resetsAt?: string) =>
   provider("claude", "claude", limits(percent, resetsAt));
+const signedIn = (email: string) => ({ auth: { status: "authenticated", email } }) as never;
 const codex = (percent: number) => provider("codex", "codex", limits(percent));
 const enable = (
   accountKey: string,
@@ -65,7 +66,7 @@ it.effect("does nothing for an account whose guard is off", () =>
     const status = yield* guard.status;
     assert.deepStrictEqual(status.events, []);
     assert.strictEqual(view(status, "claude", PERSONAL)?.state, "off");
-    assert.strictEqual(yield* guard.blocked("any", "claude"), undefined);
+    assert.strictEqual(yield* guard.blocked("any", "claude", "model"), undefined);
   }),
 );
 
@@ -106,9 +107,9 @@ it.effect("stops new work on that account only, in every workspace that uses it"
     yield* guard.set(enable("claude", { stop: 95 }));
     yield* setProviders([claude(96), codex(10)]);
     yield* guard.evaluate;
-    assert.isString(yield* guard.blocked("personal-project", "claude"));
-    assert.isString(yield* guard.blocked("company-project", "claude"));
-    assert.strictEqual(yield* guard.blocked("personal-project", "codex"), undefined);
+    assert.isString(yield* guard.blocked("personal-project", "claude", "model"));
+    assert.isString(yield* guard.blocked("company-project", "claude", "model"));
+    assert.strictEqual(yield* guard.blocked("personal-project", "codex", "model"), undefined);
     assert.strictEqual(view(yield* guard.status, "claude", COMPANY)?.state, "stopped");
   }),
 );
@@ -119,8 +120,8 @@ it.effect("holds a workspace only when it uses the stopped account", () =>
     yield* guard.set(enable("claude", { stop: 95 }));
     yield* setProviders([claude(97)]);
     yield* guard.evaluate;
-    assert.isString(yield* guard.blocked("personal-project", "claude"));
-    assert.strictEqual(yield* guard.blocked("company-project", "claude"), undefined);
+    assert.isString(yield* guard.blocked("personal-project", "claude", "model"));
+    assert.strictEqual(yield* guard.blocked("company-project", "claude", "model"), undefined);
   }),
 );
 
@@ -132,8 +133,8 @@ it.effect("lets a company stop its own workspace earlier and leaves Personal alo
     yield* guard.set(enable("claude", { stop: 98 }));
     yield* setProviders([claude(92)]);
     yield* guard.evaluate;
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
-    assert.isString(yield* guard.blocked("company-project", "claude"));
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
+    assert.isString(yield* guard.blocked("company-project", "claude", "model"));
     const status = yield* guard.status;
     assert.deepStrictEqual(view(status, "claude", COMPANY)?.effective, { stop: 90 });
     assert.deepStrictEqual(view(status, "claude", COMPANY)?.companySet, ["stop"]);
@@ -151,7 +152,7 @@ it.effect("ignores a company threshold above the account's", () =>
     yield* guard.set(enable("claude", { stop: 90 }));
     yield* setProviders([claude(92)]);
     yield* guard.evaluate;
-    assert.isString(yield* guard.blocked("company-project", "claude"));
+    assert.isString(yield* guard.blocked("company-project", "claude", "model"));
     assert.deepStrictEqual(view(yield* guard.status, "claude", COMPANY)?.effective, { stop: 90 });
   }),
 );
@@ -168,7 +169,7 @@ it.effect("keeps a company-provided account read-only and on the company's thres
     const status = yield* guard.status;
     assert.strictEqual(status.accounts[0]?.readOnly, true);
     assert.strictEqual(status.accounts[0]?.enabled, true);
-    assert.isString(yield* guard.blocked("company-project", "claude"));
+    assert.isString(yield* guard.blocked("company-project", "claude", "model"));
   }),
 );
 
@@ -182,7 +183,7 @@ it.effect("takes no action and reports unreadable when usage cannot be read", ()
     assert.strictEqual(status.accounts[0]?.reading.kind, "unreadable");
     assert.strictEqual(view(status, "claude", PERSONAL)?.state, "unreadable");
     assert.deepStrictEqual(status.events, []);
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
   }),
 );
 
@@ -194,7 +195,7 @@ it.effect("keeps a stop while usage is unreadable", () =>
     yield* guard.evaluate;
     yield* setProviders([provider("claude", "claude", undefined)]);
     yield* guard.evaluate;
-    assert.isString(yield* guard.blocked("personal-project", "claude"));
+    assert.isString(yield* guard.blocked("personal-project", "claude", "model"));
   }),
 );
 
@@ -205,10 +206,10 @@ it.effect("resumes by hand without stopping again in the same window", () =>
     yield* setProviders([claude(95, RESET)]);
     yield* guard.evaluate;
     yield* guard.resume({ accountKey: "claude", workspaceId: PERSONAL });
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
-    assert.isString(yield* guard.blocked("company-project", "claude"));
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
+    assert.isString(yield* guard.blocked("company-project", "claude", "model"));
     yield* guard.evaluate;
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
   }),
 );
 
@@ -218,11 +219,11 @@ it.effect("releases a stop when the window resets", () =>
     yield* guard.set(enable("claude", { stop: 90 }));
     yield* setProviders([claude(95, RESET)]);
     yield* guard.evaluate;
-    assert.isString(yield* guard.blocked("personal-project", "claude"));
+    assert.isString(yield* guard.blocked("personal-project", "claude", "model"));
     yield* TestClock.setTime(Date.parse(RESET) + 1);
     yield* setProviders([claude(3, LATER_RESET)]);
     yield* guard.evaluate;
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
   }),
 );
 
@@ -233,7 +234,7 @@ it.effect("releases a stop when the person turns the guard off", () =>
     yield* setProviders([claude(95)]);
     yield* guard.evaluate;
     yield* guard.set({ accountKey: "claude", enabled: false, thresholds: { stop: 90 } });
-    assert.strictEqual(yield* guard.blocked("personal-project", "claude"), undefined);
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "model"), undefined);
   }),
 );
 
@@ -271,5 +272,135 @@ it.effect("sends the first status, then one per change", () =>
     const seen = yield* Stream.take(guard.watch, 1).pipe(Stream.runCollect);
     assert.strictEqual(seen[0]?.accounts[0]?.accountKey, "claude");
     yield* setProviders([claude(20)]);
+  }),
+);
+
+it.effect("keeps one guard for every instance of one signed-in account", () =>
+  Effect.gen(function* () {
+    const { guard } = yield* world([
+      provider("claude-a", "claude", limits(10), signedIn("person-a@example.test")),
+      provider("claude-b", "claude", limits(10), signedIn("Person-A@example.test")),
+      provider("claude-c", "claude", limits(10), signedIn("person-b@example.test")),
+    ]);
+    yield* guard.evaluate;
+    const status = yield* guard.status;
+    assert.strictEqual(status.accounts.length, 2);
+    const shared = status.accounts.find((a) => a.accountKey.includes("person-a"))!;
+    assert.strictEqual(shared.workspaces.length, 2);
+  }),
+);
+
+it.effect("holds every instance of a stopped shared account", () =>
+  Effect.gen(function* () {
+    const shared = (percent: number) => [
+      provider("claude-a", "claude", limits(percent), signedIn("person-a@example.test")),
+      provider("claude-b", "claude", limits(percent), signedIn("person-a@example.test")),
+    ];
+    const { guard, setProviders } = yield* world(shared(10));
+    yield* guard.evaluate;
+    const key = (yield* guard.status).accounts[0]!.accountKey;
+    yield* guard.set(enable(key, { stop: 90 }));
+    yield* setProviders(shared(95));
+    yield* guard.evaluate;
+    assert.isString(yield* guard.blocked("personal-project", "claude-a", "opus"));
+    assert.isString(yield* guard.blocked("personal-project", "claude-b", "opus"));
+  }),
+);
+
+const modelWindows = (account: number, fable: number) =>
+  provider("claude", "claude", {
+    ...limits(account),
+    windows: [
+      { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: account, resetsAt: RESET },
+      {
+        id: "fable",
+        kind: "weekly",
+        label: "Fable",
+        usedPercent: fable,
+        resetsAt: RESET,
+        modelIds: ["fable"],
+      },
+    ],
+  });
+
+it.effect("holds only the models a model-specific window applies to", () =>
+  Effect.gen(function* () {
+    const { guard, setProviders } = yield* world([modelWindows(10, 10)]);
+    yield* guard.set(enable("claude", { stop: 90 }));
+    yield* setProviders([modelWindows(20, 95)]);
+    yield* guard.evaluate;
+    assert.isString(yield* guard.blocked("personal-project", "claude", "fable"));
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "opus"), undefined);
+  }),
+);
+
+it.effect("holds every model when an account-wide window crosses", () =>
+  Effect.gen(function* () {
+    const { guard, setProviders } = yield* world([modelWindows(10, 10)]);
+    yield* guard.set(enable("claude", { stop: 90 }));
+    yield* setProviders([modelWindows(95, 10)]);
+    yield* guard.evaluate;
+    assert.isString(yield* guard.blocked("personal-project", "claude", "opus"));
+    assert.isString(yield* guard.blocked("personal-project", "claude", "fable"));
+  }),
+);
+
+it.effect("reads a shared account from its newest probe", () =>
+  Effect.gen(function* () {
+    const mail = signedIn("person-a@example.test");
+    const old = provider("claude-a", "claude", limits(97, RESET, "2026-12-06T08:00:00.000Z"), mail);
+    const fresh = provider(
+      "claude-b",
+      "claude",
+      limits(20, RESET, "2026-12-06T09:59:00.000Z"),
+      mail,
+    );
+    const { guard } = yield* world([old, fresh]);
+    yield* guard.evaluate;
+    const [account] = (yield* guard.status).accounts;
+    assert.strictEqual(account?.reading.kind === "percent" && account.reading.percent, 20);
+  }),
+);
+
+it.effect("keeps a stop and its warning latched when usage falls back before the reset", () =>
+  Effect.gen(function* () {
+    const { guard, setProviders } = yield* world([claude(10, RESET)]);
+    yield* guard.set(enable("claude", { warn: 80, stop: 95 }));
+    yield* setProviders([claude(96, RESET)]);
+    yield* guard.evaluate;
+    yield* setProviders([claude(10, RESET)]);
+    yield* guard.evaluate;
+    yield* setProviders([claude(97, RESET)]);
+    yield* guard.evaluate;
+    const status = yield* guard.status;
+    assert.deepStrictEqual(
+      status.events.map((event) => event.kind),
+      ["warn", "stop"],
+    );
+    assert.isString(yield* guard.blocked("personal-project", "claude", "opus"));
+    yield* guard.resume({ accountKey: "claude", workspaceId: PERSONAL });
+    yield* setProviders([claude(97, RESET)]);
+    yield* guard.evaluate;
+    assert.strictEqual(yield* guard.blocked("personal-project", "claude", "opus"), undefined);
+    assert.strictEqual((yield* guard.status).events.length, 2);
+  }),
+);
+
+it.effect("keeps holding work after a restart, before any account is mapped", () =>
+  Effect.gen(function* () {
+    const { guard, setProviders, stored } = yield* world([claude(10)]);
+    yield* guard.set(enable("claude", { stop: 90 }));
+    yield* setProviders([claude(95)]);
+    yield* guard.evaluate;
+    // A new service on the same saved data, while the provider list is still empty.
+    const after = yield* makeUsageGuard({
+      inputs: Effect.succeed({ providers: [], scopes: [], policies: {} }),
+      storage: { load: Ref.get(stored), save: (data) => Ref.set(stored, data) },
+      workspaceOf: () => Effect.succeed(PERSONAL),
+    });
+    assert.isString(yield* after.blocked("personal-project", "claude", "opus"));
+    assert.strictEqual(yield* after.blocked("personal-project", "codex", "gpt"), undefined);
+    yield* after.evaluate;
+    assert.isString(yield* after.blocked("personal-project", "claude", "opus"));
   }),
 );

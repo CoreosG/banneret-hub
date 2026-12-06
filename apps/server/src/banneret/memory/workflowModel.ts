@@ -11,6 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
 import {
   isTerminalRunStatus,
   ThreadManagementService,
@@ -133,6 +134,9 @@ export const dispatchWorkflowReview = Effect.fn(function* (
     provider.status === "error" ||
     provider.auth.status === "unauthenticated"
   )
+    return;
+  const { instanceId, model } = shell.modelSelection;
+  if ((yield* (yield* UsageGuard).blocked(shell.projectId, instanceId, model)) !== undefined)
     return;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const prompt = yield* modelOutput(threadId, environment, (access) =>

@@ -236,6 +236,8 @@ export const makePauseStore = Effect.gen(function* () {
           continue;
         }
         if (deferred.has(origin)) continue;
+        const { instanceId, model } = target.modelSelection;
+        if ((yield* guard.blocked(target.projectId, instanceId, model)) !== undefined) continue;
         const relay = current === undefined ? undefined : yield* enrolment.relay(origin);
         if (!relay || (yield* admissionState(relay)).kind !== "running") {
           deferred.add(origin);
@@ -291,6 +293,12 @@ export const makePauseStore = Effect.gen(function* () {
       ),
     );
   const reason = "Automatic work is paused.";
+  /** Why a new turn on this thread's own model is held by the usage guard, if it is. */
+  const guardHeld = (thread: {
+    readonly projectId: ProjectId | string;
+    readonly modelSelection: { readonly instanceId: string; readonly model: string };
+  }) =>
+    guard.blocked(thread.projectId, thread.modelSelection.instanceId, thread.modelSelection.model);
   const workflowStart =
     <Args extends ReadonlyArray<unknown>, A, E, R>(
       project: string | null,
@@ -312,15 +320,15 @@ export const makePauseStore = Effect.gen(function* () {
       );
   const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
     project: string | null,
-    instanceId?: string,
+    selection?: { readonly instanceId: string; readonly model: string },
   ): Effect.fn.Return<Admission> {
     const scope = project === null ? null : yield* projectScope(project);
     if (scope !== undefined) {
       const state = yield* admissionState(scope);
       // The usage guard holds new work on one stopped account; work on other accounts goes on.
       const stopped =
-        state.kind === "running" && project !== null && instanceId !== undefined
-          ? yield* guard.blocked(project, instanceId)
+        state.kind === "running" && project !== null && selection !== undefined
+          ? yield* guard.blocked(project, selection.instanceId, selection.model)
           : undefined;
       return stopped === undefined ? state : { kind: "waiting", reason: stopped };
     }
@@ -337,7 +345,7 @@ export const makePauseStore = Effect.gen(function* () {
     R,
     T extends {
       readonly projectId: ProjectId;
-      readonly modelSelection?: { readonly instanceId: string };
+      readonly modelSelection?: { readonly instanceId: string; readonly model: string };
     },
     F = never,
   >(
@@ -350,7 +358,7 @@ export const makePauseStore = Effect.gen(function* () {
       ? run
       : dispatch(
           Effect.flatMap(
-            automaticAdmission(task.projectId, task.modelSelection?.instanceId),
+            automaticAdmission(task.projectId, task.modelSelection),
             (
               state,
             ): Effect.Effect<A | { task: T; threadId: null; dispatchFailed: false }, E | F, R> =>
@@ -364,6 +372,7 @@ export const makePauseStore = Effect.gen(function* () {
           ),
         );
   return {
+    guardHeld,
     paused,
     joined,
     read,
