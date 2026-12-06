@@ -38,7 +38,6 @@ Mechanism: read-only mount of listed directories from the owner's seat. The mech
 ## Out of scope
 
 The relay or Hub holding, copying or proxying credentials. Token refresh inside the sandbox.
-Sandboxes on macOS and Windows machines.
 
 ## Open points
 
@@ -83,7 +82,7 @@ Sandboxes on macOS and Windows machines.
   limits are enforced by a machine its owner controls.
 - P8. A personal host appears on the Pool page only to its owner. It adds no slots to anyone else's view and no
   holders or queue to anyone else's host cards.
-- P9. A running booking on a personal host satisfies `pool.sandboxes.required` when `pool.personal` is `on`. The
+- P9. (agent decision) A running booking on a personal host satisfies `pool.sandboxes.required` when `pool.personal` is `on`. The
   sandbox machine's claim rules are unchanged.
 - P10. Account, home and image-store cleanup after a booking is the shared-machine cleanup, verified the same way.
 
@@ -126,8 +125,7 @@ owner-only sign-in mounts, pin and verify, gVisor, no capabilities.
 | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Who loads the approved image into the person's container store?          | A host kit command the person runs. It loads the approved digest and checks it. The runner never pulls.                                                          |
 | Where does the pin live when the person is not a separate administrator? | In a folder under the person's runtime folder that only their account can open. The container cannot reach it. Say plainly that the person controls the machine. |
-| Should personal hosts count toward `required`?                           | Yes, under the same switch. A separate switch adds a rule nobody asked for.                                                                                      |
-| macOS and Windows machines?                                              | Not now. gVisor and rootless Podman are Linux features.                                                                                                          |
+| macOS and Windows machines?                                              | Linux first. Later, macOS and Windows through a Linux VM that the kit manages. gVisor and rootless Podman are Linux features.                                    |
 
 ## Outside control mode
 
@@ -157,7 +155,7 @@ require one.
 - O2. The mode comes from the booking's own choice, else the person's default, else `inside`. A person sets their
   default in their Hub settings. The Pool page and `banneret_sandbox_request` accept the mode.
 - O3. Policy. The relay's `pool.sandboxes.control` and the host file's `runner.control` each list the modes they
-  allow. A key that is absent allows both. The effective list is the modes in both. A booking for a mode outside
+  allow. A key that is absent allows both (agent decision). The effective list is the modes in both. A booking for a mode outside
   the effective list is refused with 403 `not_offered`. When one mode is left, it is required for every booking on
   that host.
 - O4. In outside mode the sandbox has no sign-in: no provider folder, no Git credential, and none of the person's
@@ -170,7 +168,7 @@ require one.
   outside. Any other case ends the booking as failed with a plain reason.
 - O6. Throwaway account. Each booking without a seat gets its own fresh OS account. One runner account is never
   shared, because bookings could then reach each other's containers. The account:
-  - has a UID the host has never used for a seat or an earlier booking, from a range the host file gives;
+  - has a UID the host has never used for a seat or an earlier booking, from a range the host file gives (a host with no range never makes one);
   - has a locked password, no login shell and no SSH keys, so nobody signs in as it;
   - has its own home, container store, user manager, subordinate ID ranges and quota;
   - has the size's CPU, memory and task limits on its slice, as seats have;
@@ -184,7 +182,7 @@ cleanup` again. Every step checks its starting state and can run twice.
   edit a file, list and search files. They run in the sandbox through the person's connection to that machine. The
   provider's own shell, file and search tools are turned off for that chat. If a provider cannot turn them off
   for a chat, outside mode is unavailable for that provider, and the Hub says so before the chat starts.
-- O9. The chat has no local project files. Its local working folder is empty, so a tool that stays on by mistake
+- O9. (agent decision) The chat has no local project files. Its local working folder is empty, so a tool that stays on by mistake
   cannot touch the person's own files.
 - O10. Only the booking owner's machines may use the sandbox's tools. The relay stores no command, file name or
   file content.
@@ -192,15 +190,16 @@ cleanup` again. Every step checks its starting state and can run twice.
   same approval the provider's own shell or editor would need. In a read-only chat only read, list and search run.
 - O12. The person's machine must stay connected. The booking card and the chat show "Your machine runs the agent. Keep
   it connected." while the mode is outside.
-- O13. Disconnect. When the person's machine drops, the sandbox keeps running. A tool request in flight ends at its own
+- O13. (agent decision) Disconnect. When the person's machine drops, the sandbox keeps running. A tool request in flight ends at its own
   time limit, and the agent gets a "connection lost" result on return. In outside mode a tool request in progress
   counts as sandbox use for the idle timer, and the time between calls counts as idle. The idle limit then
   ends the booking as it does for any idle sandbox. If the machine returns first, the chat goes on. The idle
   timer stays on the host and sends no sample to the relay.
-- O14. Claims. The task's claim names the sandbox machine, as it does now, so the required-sandbox check and the
-  claim suffix rules work as they do. The thread that holds the claim runs on the person's machine, and that
-  machine posts the claim's activity facts. "A new sandbox" starts the thread on the person's machine and says that
-  the work happens in the sandbox.
+- O14. Claims (agent decision). The task's claim names the sandbox machine, as it does now, so the claim suffix rules
+  work as they do. The thread that keeps the claim runs on the person's machine, and that machine posts the claim's
+  activity facts. Required-sandbox admission accepts a Take or claim from the person's own machine when it names the
+  owner's running outside booking for that task. Any other claim from an ordinary machine is still refused.
+  "A new sandbox" starts the thread on the person's machine and says that the work happens in the sandbox.
 - O15. Credentials stay untouched. No part of the product holds, copies or proxies a sign-in for this mode.
   This is the way to use a sandbox without any. It also leaves out the read-only token-refresh question above.
 
@@ -211,7 +210,9 @@ cleanup` again. Every step checks its starting state and can run twice.
 2. With `runner.control` listing only `inside`, an outside booking returns 403 `not_offered` and the card does not
    offer outside. With only `outside`, the card offers only outside.
 3. A person with no seat and no account mapping books on a host with `noSeatBookings: on`. The booking runs under a
-   new account. With the switch `off` on either side, the booking returns 403 `not_offered`.
+   new account. With the switch `off` on either side, the relay returns 403 `not_offered`. A booking for a mode
+   outside the effective list is refused the same way. With the switch on but no account for an inside booking, the
+   host ends the booking as failed with a stated reason, because the relay cannot see `runner.accounts`.
 4. Two bookings without a seat, at the same time: the first's account cannot list, stop or run commands in the
    second's container, and the UIDs differ.
 5. After the booking ends, the account, its home, its processes and every file owned by its UID are gone. A UID is
@@ -223,26 +224,29 @@ cleanup` again. Every step checks its starting state and can run twice.
 8. In a read-only outside chat, a write or a command is refused.
 9. Turning the person's machine off for longer than the idle limit ends the booking with `idle_limit`. Turning it
    back on before that continues the chat.
-10. With `required: on`, an outside booking lets the person take a task. The claim names the sandbox machine.
+10. With `required: on`, an outside booking lets the person take a task from their own machine. The claim names the
+    sandbox machine. A claim from the same machine with no running outside booking for that task is refused before
+    a lease write.
 11. A person who changes their default mode keeps every running booking in the mode it started with.
 12. The relay keeps no command text, file name or file content after an outside session.
 
 ### Rules this changes
 
-| Existing rule                                                                                                                 | Change                                                                                                        |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Sign-ins R1: a sandbox gets the owner's sign-in folders                                                                       | Only in inside mode.                                                                                          |
-| A booking runs under the seat account or a `runner.accounts` account ([POOL-02](../decisions/POOL-02-seats-and-sandboxes.md)) | A throwaway account is the third case (O5, O6). POOL-02 is amended in place.                                  |
-| POOL-02 rejected "a shared service account for everyone"                                                                      | Still rejected. Each booking without a seat has its own account.                                              |
-| Sandbox admission: the relay checks host, size, image and waiting count                                                       | It also checks the mode against the effective list (O3).                                                      |
-| The relay stores the signed request as proof                                                                                  | The request also carries `control`.                                                                           |
-| Booking states: `ending` to `ended` on verified removal                                                                       | Verified removal includes the throwaway account (O7).                                                         |
-| The idle timer checks whether a sandbox turn is active                                                                        | In outside mode, a tool request in progress counts as active (O13).                                           |
-| `pool.sandboxes.required`: a task is claimed from a running booking's sandbox machine                                         | Unchanged. In outside mode the machine named is still the sandbox's (O14).                                    |
-| A sandbox thread claims when the booking runs                                                                                 | In outside mode the thread runs on the person's machine.                                                      |
-| Seat requests and `workspaces`                                                                                                | Unchanged. Seats still need approval. A person without a seat can use the host only through `noSeatBookings`. |
-| No human activity in reports                                                                                                  | Unchanged. The idle check stays on the host.                                                                  |
-| Host switches ([PRD-POOL-host-switches](PRD-POOL-host-switches.md))                                                           | Add `noSeatBookings`. Same rule: `off` if either side says `off`.                                             |
+| Existing rule                                                                                                                 | Change                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-ins R1: a sandbox gets the owner's sign-in folders                                                                       | Only in inside mode.                                                                                                                                |
+| A booking runs under the seat account or a `runner.accounts` account ([POOL-02](../decisions/POOL-02-seats-and-sandboxes.md)) | A throwaway account is the third case (O5, O6). POOL-02 is amended in place.                                                                        |
+| POOL-02 rejected "a shared service account for everyone"                                                                      | Still rejected. Each booking without a seat has its own account.                                                                                    |
+| Sandbox admission: the relay checks host, size, image and waiting count                                                       | It also checks the mode against the effective list (O3).                                                                                            |
+| The relay stores the signed request as proof                                                                                  | The request also carries `control`.                                                                                                                 |
+| Booking states: `ending` to `ended` on verified removal                                                                       | Verified removal includes the throwaway account (O7).                                                                                               |
+| The idle timer checks whether a sandbox turn is active                                                                        | In outside mode, a tool request in progress counts as active (O13).                                                                                 |
+| `pool.sandboxes.required`: a claim needs the task's running booking on the matching sandbox machine                           | Also accepted: a claim from the owner's own machine that names the owner's running outside booking for the task (O14).                              |
+| A sandbox thread claims when the booking runs                                                                                 | In outside mode the thread runs on the person's machine.                                                                                            |
+| The relay never creates an account; all account operations run on the host                                                    | Still true. The host makes and removes a throwaway account itself, only when its own file turns on `noSeatBookings` and gives a UID range (O5, O6). |
+| Seat requests and `workspaces`                                                                                                | Unchanged. Seats still need approval. A person without a seat can use the host only through `noSeatBookings`.                                       |
+| No human activity in reports                                                                                                  | Unchanged. The idle check stays on the host.                                                                                                        |
+| Host switches ([PRD-POOL-host-switches](PRD-POOL-host-switches.md))                                                           | Add `noSeatBookings`. Same rule: `off` if either side says `off`.                                                                                   |
 
 ### Mechanism vs default
 
