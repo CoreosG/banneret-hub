@@ -13,8 +13,8 @@ why.
 A move on the same machine never changes the folder a thread works in, so the agent's own memory of that
 folder carries over. Moving into **No project**, in this workspace or another, keeps the thread's folder,
 including one from T3 Code's or an earlier install's No project, and never makes a new folder or a project for
-it. A machine that has no No project yet refuses the move until you start a No project thread on it. To put a
-thread into a project of another workspace, pick that project. If the folder already belongs to a different workspace, move the project to change its workspace.
+it. The first move into **No project** on a machine that has none makes it, as a new No project chat does. To put
+a thread into a project of another workspace, pick that project.
 
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.

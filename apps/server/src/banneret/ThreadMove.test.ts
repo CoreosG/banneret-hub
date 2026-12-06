@@ -160,7 +160,11 @@ function world(options: Options = {}) {
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       ensureScratchProject: Effect.sync(() => {
-        control.homes += 1;
+        // Like the real call: the one home is made on first use, then found again.
+        if (!projects.some((project) => project.id === scratch)) {
+          control.homes += 1;
+          projects.push(shellOf(scratch, "/scratch"));
+        }
         return { projectId: scratch };
       }),
       isScratchProject: (projectId) => Effect.succeed(projectId === scratch),
@@ -968,29 +972,40 @@ it.effect(
   },
 );
 
-it.effect("a machine without a No project home refuses a move into it and makes none", () => {
-  const w = world();
-  w.projects.splice(
-    w.projects.findIndex((project) => project.id === scratch),
-    1,
-  );
-  return w.run(
-    Effect.gen(function* () {
-      yield* Workspaces.put({ workspaces: [studio] });
-      const reason = "No project is not set up on this machine yet.";
-      for (const [input, session] of [
-        [{ threadId: id("in-company"), projectId: null }, undefined],
-        [destination("in-personal"), moveSession],
-      ] as const) {
-        expect(yield* plan(input, session)).toMatchObject({ mode: "refused", reason });
-        expect(yield* Effect.flip(move(input, session))).toHaveProperty("message", reason);
-      }
-      expect(w.commands).toEqual([]);
-      expect(w.control.homes).toBe(0);
-      expect(w.projects.map((project) => project.id)).not.toContain(scratch);
-    }),
-  );
-});
+it.effect(
+  "the first move into No project on a fresh machine makes the home once and keeps the folder",
+  () => {
+    const w = world();
+    w.projects.splice(
+      w.projects.findIndex((project) => project.id === scratch),
+      1,
+    );
+    const homes = () => w.projects.filter((project) => project.id === scratch).length;
+    return w.run(
+      Effect.gen(function* () {
+        yield* Workspaces.put({ workspaces: [studio] });
+        expect(homes()).toBe(0);
+        yield* move({ threadId: id("in-company"), projectId: null });
+        expect(w.control.homes).toBe(1);
+        expect(homes()).toBe(1);
+        expect(w.threads.get("in-company")).toMatchObject({
+          projectId: scratch,
+          worktreePath: "/company/app",
+        });
+        // The next move, here or into another workspace, finds the home and makes no project.
+        yield* move(destination("in-personal"), moveSession);
+        expect(w.control.homes).toBe(1);
+        expect(homes()).toBe(1);
+        expect(w.projects).toHaveLength(4);
+        expect(w.threads.get("in-personal")).toMatchObject({
+          projectId: scratch,
+          worktreePath: "/me/app",
+        });
+        expect(w.control.folders).toBe(0);
+      }),
+    );
+  },
+);
 
 it.effect("retags No project on the same machine and updates workspace visibility", () => {
   const w = world();

@@ -5,7 +5,7 @@
 import { expect } from "e2e";
 
 import { test, WEB } from "./hub.ts";
-import { joinCompany, noProjectId } from "./support.ts";
+import { joinCompany } from "./support.ts";
 
 type Fixtures = Parameters<Parameters<typeof test>[2]>[0];
 
@@ -44,8 +44,6 @@ test(
   "moving a thread asks for no approval and adds nothing to Needs you",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    // A move never makes the machine's No project home; a person's machine has one from its first chat.
-    await noProjectId(app.baseUrl ?? "");
     const project = await t3.project("moves");
     const loose = await t3.thread({ project, title: "Loosen me", messages: ["Hello"] });
     // Named per attempt: a retry joins another relay beside the first.

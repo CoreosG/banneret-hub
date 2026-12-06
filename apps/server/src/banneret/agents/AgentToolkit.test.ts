@@ -363,8 +363,7 @@ const checkouts: Array<OrchestrationProjectShell> = [];
 const projectsLayer = Layer.mock(ProjectService.ProjectService)({
   getById: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId)) as never),
   getShell: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId))),
-  // No project's home is listed, as on a machine that has one: a move into No project needs it.
-  listShells: () => Effect.succeed([...checkouts, PROJECTS.get("scratch")!]),
+  listShells: () => Effect.succeed(checkouts),
 });
 
 const providersLayer = Layer.mock(ProviderRegistry)({
