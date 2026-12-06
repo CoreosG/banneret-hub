@@ -12,6 +12,7 @@ export const PoolCeilings = S.Struct({
   limits: S.Struct({
     id: S.String,
     ...poolSwitches,
+    noSeatBookings: S.optionalKey(S.Literals(["on", "off"])),
     workspaceLimits: S.Struct({
       max: S.Number,
       each: S.Struct({
