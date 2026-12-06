@@ -1677,10 +1677,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = keepApprovalsInTheirTurns(
-    withoutSupersededBlankReplies(input.timelineEntries),
-    (entry) => (timelineEntryStartsResponse(entry) ? responseBoundaryRunId(entry) : undefined),
-  );
+  const entries = keepApprovalsInTheirTurns(withoutSupersededBlankReplies(input.timelineEntries));
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
