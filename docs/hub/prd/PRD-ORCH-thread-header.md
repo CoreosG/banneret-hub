@@ -34,10 +34,10 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
-[today and Needs you](../map/today-and-needs-you.md) and [chat](../map/chat.md). Needs an approved mockup at the six
+[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md) and [safety](../map/safety.md). Needs an approved mockup at the six
 sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
 
 ### How it is built
@@ -137,6 +137,41 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   sent to the relay. A Personal item never shows in a company panel, or the other way round.
 - **R22.** The tools need Read and write tool access. A read-only thread cannot create or update items.
 
+**Usage guard (F)**
+
+- **R23.** A usage guard watches, for each workspace and each provider account, the usage readings T3 already
+  takes: the usage windows with a used percent and a reset time, read by each provider's usage reader and
+  interpreted by the shared usage-limit code. The guard adds no reader of its own. It is off until the person turns
+  it on for a workspace.
+- **R24.** Each workspace and provider account has three optional thresholds, in percent of the used window:
+  **Warn**, **Stop** and **Switch**. Each fires once when its window crosses it and arms again when the window
+  resets. Where a provider has several windows, the highest used percent among those that apply to the model counts.
+- **R25.** At **Warn** the guard sends a notification and shows a usage chip in the orchestrator header with the
+  percent.
+- **R26.** At **Stop** new work for that provider in that workspace stops starting. Turns already running finish.
+  Work resumes when the person resumes it, or when the usage window resets. The guard reuses **Pause new work**,
+  scoped to one provider. Work on other providers continues.
+- **R27.** At **Switch** the orchestrator moves the workspace's projects to the first usable target in an ordered
+  fallback list of providers and models. The list starts from the saved fallback model. Three options, each off
+  unless the person turns it on:
+  - also switch running chats after their current turn, using the provider switch T3 already offers a thread;
+  - include the orchestrator's own thread;
+  - switch back when the usage window resets.
+- **R28.** Before a switch the guard shows a preview of the projects and chats it will move. An approval card asks
+  first, unless **Without asking** is on for the guard. Every switch has **Undo**, which restores the previous
+  models of everything the switch moved.
+- **R29.** When usage cannot be read for a provider, the guard does nothing for it and says so on the chip and in the
+  settings. It never guesses from past use or counts.
+- **R30.** The guard shows in **Settings → Banneret → Usage guard** (thresholds, fallback list, options, Without
+  asking) and in the panel's Setup tab, with one bar per provider and account, the thresholds marked and the
+  guard's state: normal, warned, stopped or switched.
+- **R31.** The orchestrator has a tool for the switch, `banneret_usage_switch`, with the actions preview, switch and
+  undo. It follows the approval rules of the other orchestrator tools, needs Read and write tool access, and is
+  refused in linked or shared threads.
+- **R32.** The guard shows percentages only. It shows no money figures.
+- **R33.** In a company workspace the guard acts only on that workspace's projects and threads, using the person's
+  own provider accounts. It never changes Personal or another workspace (R8).
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -159,6 +194,17 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   at the top of Open items, with the Updated marker. The four actions behave as R20 says. A reload keeps the items.
 - **A10.** At all six viewport sizes, including 900 × 700 and device scale 2, the panel, its tabs and the sheet are
   readable with no clipped controls.
+- **A11.** With the guard off, nothing changes. With it on and a window below every threshold, no chip shows.
+- **A12.** Crossing Warn sends one notification and shows the chip. Crossing it again in the same window does
+  nothing more. After the window resets it fires again.
+- **A13.** Crossing Stop stops new work on that provider in that workspace while a running turn finishes. Work on
+  another provider starts. Resuming, or a window reset, starts work again.
+- **A14.** Crossing Switch shows the preview and an approval card. After approval the projects use the first usable
+  fallback. The chosen options move running chats after their current turn, move the orchestrator, and switch back
+  on reset. With Without asking on, no card shows. Undo restores every model moved.
+- **A15.** With no usage reading, the guard takes no action and the chip and settings say usage cannot be read.
+- **A16.** The settings screen and the Setup tab show bars and states for each provider and account, and no money
+  figure anywhere.
 
 ### Open questions
 
@@ -172,3 +218,7 @@ Each has an agent decision, built as written until the approver changes it.
 | Do open items count in the sidebar Needs you badge? | Yes, as a local count with neutral titles.                                                                                      |
 | Default mode settings when Proactive is turned on?  | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
 | How many tools, and what name?                      | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
+| Default thresholds?                                 | Warn 80 percent, Stop 95 percent, Switch off until a fallback list is set.                                                      |
+| Does Without asking default on?                     | No. The approval card shows unless the person turns it on.                                                                      |
+| Which models start the fallback list?               | The saved fallback model, then the entries the person adds. The list is empty and Switch does nothing until one exists.         |
+| Do the three switch options default on?             | Switch back on reset: on. Running chats and the orchestrator itself: off.                                                       |
