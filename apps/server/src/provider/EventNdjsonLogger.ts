@@ -688,11 +688,10 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     .makeDirectory(directory, { recursive: true })
     .pipe(Effect.mapError((cause) => new EventNdjsonLogDirectoryError({ directory, cause })));
   const makeSink = (filePath: string) =>
-    makeAsyncRotatingFileSink({
+    Privacy.rotatingSink(privacy, {
       filePath,
       maxBytes: resolved.maxBytes,
       maxFiles: resolved.maxFiles,
-      rotateFile: privacy?.rotate(filePath, resolved.maxFiles),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),

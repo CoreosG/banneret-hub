@@ -54,12 +54,11 @@ export const makeLegacyScratchClassifier = Effect.gen(function* () {
       return key !== null && roots.has(key);
     });
     if (candidates.length === 0) return projects;
-    const owners = ownersByKey(
-      yield* readForMemory.pipe(
-        Effect.provideContext(state),
-        Effect.orElseSucceed(() => []),
-      ),
-    );
+    // Unreadable claims are unknown, not absent. A candidate could be a claimed project or a
+    // scratch folder, so hide it: showing it would put its threads in Personal.
+    const claims = yield* readForMemory.pipe(Effect.provideContext(state), Effect.option);
+    if (Option.isNone(claims)) return projects.filter((project) => !candidates.includes(project));
+    const owners = ownersByKey(claims.value);
     const environmentId = yield* environment.getEnvironmentId;
     return projects.map((project) =>
       candidates.includes(project) && ownerOf(owners, project, environmentId) === undefined

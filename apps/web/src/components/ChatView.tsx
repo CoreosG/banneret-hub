@@ -338,10 +338,9 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
-import { ChatComposer, type ChatComposerHandle, ThreadTimeline } from "../banneret/MemoryComposer";
-import { ProviderSubagentBar, ThreadCards } from "../banneret/ThreadCards";
-import { ChatHeader, embeddedThreadHeader } from "../banneret/chatSeams";
-import { DraftHeroHeadline, linkOriginLabel } from "../banneret/MemoryComposer";
+import { ChatComposer, type ChatComposerHandle, linkOriginLabel } from "../banneret/MemoryComposer";
+import { ProviderSubagentBar, ThreadCards, ThreadTimeline } from "../banneret/ThreadCards";
+import { ChatHeader, DraftHeroHeadline, embeddedThreadHeader } from "../banneret/chatSeams";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";

@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
-import { type CallerRotation, withCallerRotation } from "./banneretRotation.ts";
 
 export interface RotatingFileSinkOptions {
   readonly filePath: string;
@@ -303,7 +302,7 @@ export class RotatingFileSink {
 }
 
 export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
-  options: Omit<RotatingFileSinkOptions, "throwOnError"> & CallerRotation,
+  options: Omit<RotatingFileSinkOptions, "throwOnError">,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -326,7 +325,7 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
   yield* fs
     .makeDirectory(directory, { recursive: true })
     .pipe(Effect.mapError(failure("initialize")));
-  const fileRotation = makeRotation(
+  const rotation = makeRotation(
     {
       exists: fs.exists,
       isDirectory: (path) => fs.lstat(path).pipe(Effect.map((stat) => stat.type === "Directory")),
@@ -338,7 +337,6 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
     options.filePath,
     options.maxFiles,
   );
-  const rotation = withCallerRotation(options, fileRotation);
   let needsRecovery = yield* rotation.recover.pipe(
     Effect.orElseSucceed(() => false),
     Effect.map((ready) => !ready),
