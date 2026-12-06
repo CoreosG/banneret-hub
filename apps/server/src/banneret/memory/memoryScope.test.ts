@@ -902,6 +902,8 @@ it.effect(
             listClientSessions: () =>
               Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }]),
           } as never,
+          // The check itself is tested in personSession.test.ts: here only the desktop launch counts.
+          Effect.succeed(subject === "desktop-bootstrap"),
         );
       const person = yield* as("desktop-bootstrap")["memory.summary"]({ threadId });
       const agent = yield* as("cli-issued-session")["memory.summary"]({ threadId });
