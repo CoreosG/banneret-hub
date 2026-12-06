@@ -130,6 +130,23 @@ const changeEntry = (workspace: string, project: string, change: (entry: Entry) 
     }),
   );
 
+const isOfferError = Schema.is(ProjectOrchestratorError);
+/** The check and the write share one lock, so two overlapping calls cannot both pass the check. */
+const guardEntry = (
+  workspace: string,
+  project: string,
+  change: (entry: Entry) => Entry | ProjectOrchestratorError,
+) =>
+  lock.withPermits(1)(
+    Effect.gen(function* () {
+      const all = yield* readFile;
+      const next = change(all[workspace]?.[project] ?? emptyEntry);
+      if (isOfferError(next)) return yield* next;
+      yield* writeFile({ ...all, [workspace]: { ...all[workspace], [project]: next } });
+      return next;
+    }),
+  );
+
 const fail = (code: ProjectOrchestratorError["code"], message: string) =>
   new ProjectOrchestratorError({ code, message });
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
@@ -181,7 +198,12 @@ export interface OfferDeps {
     title: string,
   ) => Effect.Effect<ThreadId, ProjectOrchestratorError>;
   readonly discard: (threadId: ThreadId) => Effect.Effect<void>;
-  readonly lastReportAt: (workspace: string, project: ProjectId) => Effect.Effect<number | null>;
+  /** The newest report that project's orchestrator `thread` raised, and nobody else. */
+  readonly lastReportAt: (
+    workspace: string,
+    project: ProjectId,
+    thread: ThreadId,
+  ) => Effect.Effect<number | null>;
 }
 
 export const makeOffers = (deps: OfferDeps) => {
@@ -219,6 +241,21 @@ export const makeOffers = (deps: OfferDeps) => {
     };
   });
 
+  const weightOf = Effect.fn("BanneretProjectOffers.weightOf")(function* (
+    scope: OfferScope,
+    projectId: ProjectId,
+    now: number,
+  ) {
+    const roles = yield* deps.designations(scope);
+    return heaviness(
+      yield* deps.facts(
+        projectId,
+        [roles.main, ...Object.values(roles.projects)].filter((id): id is ThreadId => id !== null),
+      ),
+      now,
+    ).weight;
+  });
+
   /** The main orchestrator's offer. Refused unless the project is heavy, and never twice for the same weight. */
   const raise = Effect.fn("BanneretProjectOffers.raise")(function* (
     scope: OfferScope,
@@ -233,11 +270,6 @@ export const makeOffers = (deps: OfferDeps) => {
       return yield* fail("not_found", "That is not a project of this workspace.");
     if (roles.projects[projectId] !== undefined)
       return yield* fail("invalid", "This project already has an orchestrator.");
-    const entry = (yield* readFile)[scope.key]?.[projectId] ?? emptyEntry;
-    if (entry.never)
-      return yield* fail("invalid", "Your person chose never to be offered one for this project.");
-    if (entry.offer?.status === "open")
-      return yield* fail("invalid", "An offer is already waiting for your person's answer.");
     const now = yield* Clock.currentTimeMillis;
     const heavy = heaviness(
       yield* deps.facts(projectId, [roles.main, ...Object.values(roles.projects)]),
@@ -248,27 +280,35 @@ export const makeOffers = (deps: OfferDeps) => {
         "invalid",
         "This project is not heavy yet: it needs several agents started, work over days, or pull requests to watch. Do not offer for one quick request.",
       );
-    if (entry.notNowWeight !== null && heavy.weight <= entry.notNowWeight)
-      return yield* fail(
-        "invalid",
-        "Your person said not now. Offer again only when the project has grown heavier.",
-      );
     const id =
       "po_" + (yield* (yield* SecureRandom.SecureRandom).uuidV4()).replaceAll("-", "").slice(0, 24);
-    const saved = yield* changeEntry(scope.key, projectId, (current) => ({
-      ...current,
-      offer: {
-        id,
-        thread: caller,
-        status: "open",
-        reasons: heavy.reasons,
-        weight: heavy.weight,
-        createdAt: now,
-        answeredAt: null,
-        chosenThread: null,
-      },
-    }));
-    return (yield* view(scope, projectId, project.name, saved, true))!;
+    // Never, an open card and Not now are checked where the card is written, so Never always wins.
+    const saved = yield* guardEntry(scope.key, projectId, (current) => {
+      if (current.never)
+        return fail("invalid", "Your person chose never to be offered one for this project.");
+      if (current.offer?.status === "open")
+        return fail("invalid", "An offer is already waiting for your person's answer.");
+      if (current.notNowWeight !== null && heavy.weight <= current.notNowWeight)
+        return fail(
+          "invalid",
+          "Your person said not now. Offer again only when the project has grown heavier.",
+        );
+      return {
+        ...current,
+        offer: {
+          id,
+          thread: caller,
+          status: "open",
+          reasons: heavy.reasons,
+          weight: heavy.weight,
+          createdAt: now,
+          answeredAt: null,
+          chosenThread: null,
+        },
+      };
+    });
+    // The agent is told the card exists, never what the person's picker shows: those titles are other people's.
+    return (yield* view(scope, projectId, project.name, saved, false))!;
   });
 
   const rows = Effect.fn("BanneretProjectOffers.rows")(function* (scope: OfferScope, now: number) {
@@ -281,7 +321,7 @@ export const makeOffers = (deps: OfferDeps) => {
       const shell = yield* deps.thread(thread);
       if (known === undefined || shell === undefined) continue;
       const facts = yield* deps.facts(projectId, [thread]);
-      const lastReport = yield* deps.lastReportAt(scope.key, projectId);
+      const lastReport = yield* deps.lastReportAt(scope.key, projectId, thread);
       const quietSince = Math.max(
         lastReport ?? 0,
         facts.lastActivityAt ?? 0,
@@ -304,7 +344,10 @@ export const makeOffers = (deps: OfferDeps) => {
     return out;
   });
 
-  const list = Effect.fn("BanneretProjectOffers.list")(function* (scope: OfferScope) {
+  const build = Effect.fn("BanneretProjectOffers.build")(function* (
+    scope: OfferScope,
+    withChats: boolean,
+  ) {
     const now = yield* Clock.currentTimeMillis;
     const all = (yield* readFile)[scope.key] ?? {};
     const offers: ProjectOrchestratorOffer[] = [];
@@ -314,7 +357,7 @@ export const makeOffers = (deps: OfferDeps) => {
       const offer =
         known === undefined
           ? undefined
-          : yield* view(scope, project as ProjectId, known.name, entry, true);
+          : yield* view(scope, project as ProjectId, known.name, entry, withChats);
       if (offer !== undefined) offers.push(offer);
     }
     return {
@@ -324,6 +367,19 @@ export const makeOffers = (deps: OfferDeps) => {
         .filter(([, entry]) => entry.never)
         .map(([project]) => project as ProjectId),
     } satisfies ProjectOrchestratorList;
+  });
+
+  /** The person's own view, with the picker of chats. */
+  const list = (scope: OfferScope) => build(scope, true);
+
+  /** The main orchestrator's view: no chat titles, and only the workspace's main may read it. */
+  const listForMain = Effect.fn("BanneretProjectOffers.listForMain")(function* (
+    scope: OfferScope,
+    caller: ThreadId,
+  ) {
+    if ((yield* deps.designations(scope)).main !== caller)
+      return yield* fail("invalid", "Only the main orchestrator reads the project orchestrators.");
+    return yield* build(scope, false);
   });
 
   /** The person's answer. Reached only from a person's session; no tool calls it. */
@@ -356,11 +412,13 @@ export const makeOffers = (deps: OfferDeps) => {
       return yield* fail("not_found", "That offer is no longer open.");
     const projectId = found[0] as ProjectId;
     const answer = input.answer;
+    // Not now remembers how heavy the project is at the click, not when the card was raised.
+    const weightNow = answer.choice === "not_now" ? yield* weightOf(scope, projectId, now) : 0;
     const close = (status: "designated" | "not_now" | "never", chosen: ThreadId | null) =>
       changeEntry(scope.key, projectId, (entry) => ({
         ...entry,
         never: status === "never" ? true : entry.never,
-        notNowWeight: status === "not_now" ? (entry.offer?.weight ?? null) : entry.notNowWeight,
+        notNowWeight: status === "not_now" ? weightNow : entry.notNowWeight,
         offer: entry.offer && {
           ...entry.offer,
           status,
@@ -397,10 +455,9 @@ export const makeOffers = (deps: OfferDeps) => {
     return yield* list(scope);
   });
 
-  return { raise, list, act };
+  return { raise, list, listForMain, act };
 };
 
-const isOfferError = Schema.is(ProjectOrchestratorError);
 export const offerRpcErrors = (error: unknown) =>
   isOfferError(error)
     ? error

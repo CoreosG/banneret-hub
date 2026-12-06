@@ -2,10 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { agentDesignationRefusal } from "./agents/threadHandlers.ts";
+import { requirePerson } from "./ProjectOrchestratorLive.ts";
 import * as ServerConfig from "../config.ts";
 import {
   heaviness,
@@ -49,6 +51,7 @@ const world = () => {
     working: false,
     threadUpdatedAt: NOW - 30 * DAY,
     lastReport: null as number | null,
+    reportThread: ThreadId.make("proj-orch") as ThreadId,
   };
   const deps: OfferDeps = {
     designations: () => Effect.sync(() => ({ main: state.main, projects: state.projects })),
@@ -76,7 +79,8 @@ const world = () => {
         return ThreadId.make("created");
       }),
     discard: (thread) => Effect.sync(() => void state.discarded.push(thread)),
-    lastReportAt: () => Effect.sync(() => state.lastReport),
+    lastReportAt: (_workspace, _project, thread) =>
+      Effect.sync(() => (thread === state.reportThread ? state.lastReport : null)),
   };
   return { state, offers: makeOffers(deps) };
 };
@@ -112,7 +116,12 @@ describe("project orchestrator offer", () => {
       state.facts = heavy;
       const offer = yield* offers.raise(scope, MAIN, PROJECT);
       expect(offer).toMatchObject({ status: "open", project: PROJECT, projectName: "api-service" });
-      expect(offer.chats.map((chat) => chat.title)).toEqual(["Billing work", "Spike"]);
+      // The agent is told the card exists; the picker's chat titles go to the person only.
+      expect(offer.chats).toEqual([]);
+      expect((yield* offers.list(scope)).offers[0]?.chats.map((chat) => chat.title)).toEqual([
+        "Billing work",
+        "Spike",
+      ]);
       // The tool designates nothing.
       expect(state.designated).toEqual([]);
       const second = yield* Effect.flip(offers.raise(scope, MAIN, PROJECT));
@@ -291,4 +300,85 @@ describe("agents never designate", () => {
     expect(agentDesignationRefusal({ action: "set" })).toBeUndefined();
     expect(agentDesignationRefusal({ action: "clear", projectId: "api" })).toBeUndefined();
   });
+});
+
+describe("review fixes", () => {
+  it.effect("the main reads the list; no chat titles reach it; no other thread reads it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, offers } = world();
+      state.facts = heavy;
+      yield* offers.raise(scope, MAIN, PROJECT);
+      const other = yield* Effect.flip(offers.listForMain(scope, ThreadId.make("sibling")));
+      expect(other.message).toContain("Only the main orchestrator");
+      const forMain = yield* offers.listForMain(scope, MAIN);
+      expect(forMain.offers).toHaveLength(1);
+      expect(JSON.stringify(forMain)).not.toContain("Billing work");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("overlapping raises make one card", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, offers } = world();
+      state.facts = heavy;
+      const results = yield* Effect.forEach(
+        [0, 1],
+        () => Effect.result(offers.raise(scope, MAIN, PROJECT)),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect((yield* offers.list(scope)).offers).toHaveLength(1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("Not now remembers the weight at the click, not when the card was raised", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, offers } = world();
+      state.facts = heavy;
+      const offer = yield* offers.raise(scope, MAIN, PROJECT);
+      // The project grows while the card sits open, then the person says not now.
+      state.facts = { ...heavy, agents: 6 };
+      yield* offers.act(scope, {
+        kind: "offer",
+        workspaceId: "personal",
+        offerId: offer.id,
+        answer: { choice: "not_now" },
+      });
+      const same = yield* Effect.flip(offers.raise(scope, MAIN, PROJECT));
+      expect(same.message).toContain("grown heavier");
+      state.facts = { ...heavy, agents: 7 };
+      expect((yield* offers.raise(scope, MAIN, PROJECT)).status).toBe("open");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("only the project orchestrator's own reports reset the quiet clock", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { state, offers } = world();
+      state.projects[PROJECT] = ThreadId.make("proj-orch");
+      state.lastReport = NOW - DAY;
+      state.reportThread = ThreadId.make("some-other-thread");
+      const row = (yield* offers.list(scope)).orchestrators[0];
+      expect(row).toMatchObject({ lastReportAt: null, suggestDemote: true });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("only a verified person session may answer", () =>
+    Effect.gen(function* () {
+      expect(yield* Effect.flip(requirePerson(Effect.succeed(false)))).toMatchObject({
+        code: "not_person",
+      });
+      yield* requirePerson(Effect.succeed(true));
+    }),
+  );
+
+  it.effect("the RPC is wired to the server-verified person check", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
+      expect(rpc).toContain("projectOrchestratorRpcHandlers(isVerifiedPersonSession(");
+    }).pipe(Effect.provide(layer)),
+  );
 });

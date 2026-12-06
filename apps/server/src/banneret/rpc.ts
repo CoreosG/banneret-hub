@@ -51,7 +51,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...WorktreeJanitor.rpcHandlers,
     ...ThreadMove.rpcHandlers(session),
     ...(yield* openItemRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
-    ...(yield* projectOrchestratorRpcHandlers(isPersonSession(session, serverAuth))),
+    ...(yield* projectOrchestratorRpcHandlers(isVerifiedPersonSession(session, serverAuth))),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
     ...LeaseService.sessionHandlers(session, serverAuth),

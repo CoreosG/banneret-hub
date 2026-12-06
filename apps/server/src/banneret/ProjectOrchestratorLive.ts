@@ -141,11 +141,12 @@ const makeLiveDeps = Effect.gen(function* () {
     ),
     discard: (threadId: ThreadId) => discardThread(threadId),
     // A report is an open item the project orchestrator raised, tagged with its project.
-    lastReportAt: (workspace: string, project: ProjectId) =>
+    lastReportAt: (workspace: string, project: ProjectId, thread: ThreadId) =>
       items.list({ workspace, show: "all", limit: 500 }).pipe(
         Effect.map((listed) => {
           const times = listed.items
-            .filter((entry) => entry.project === project)
+            // Only what that project's orchestrator raised: another thread's item tagged with the project is no report.
+            .filter((entry) => entry.project === project && entry.thread === thread)
             .map((entry) => DateTime.make(entry.updatedAt))
             .flatMap((time) => (Option.isSome(time) ? [ms(time.value)] : []));
           return times.length === 0 ? null : Math.max(...times);
@@ -198,7 +199,7 @@ export const projectOrchestratorHandler = Effect.fn("BanneretAgents.projectOrche
     const scope = toScope(found);
     const offers = makeOffers(yield* makeLiveDeps);
     return yield* Effect.gen(function* () {
-      if (input.action === "list") return yield* offers.list(scope);
+      if (input.action === "list") return yield* offers.listForMain(scope, caller);
       if (input.projectId === undefined) return yield* invalid("`projectId` is required to offer.");
       return yield* offers.raise(scope, caller, input.projectId);
     }).pipe(
@@ -217,22 +218,25 @@ export const projectOrchestratorHandler = Effect.fn("BanneretAgents.projectOrche
   },
 );
 
+/** A person's session, judged from what the server set when it issued it, never from what a client says it is. */
+export const requirePerson = (personSession: Effect.Effect<boolean>) =>
+  Effect.flatMap(personSession, (isPerson) =>
+    isPerson
+      ? Effect.void
+      : Effect.fail(
+          new ProjectOrchestratorError({
+            code: "not_person",
+            message: "Only a person can read or answer project orchestrator offers, from the Hub.",
+          }),
+        ),
+  );
+
 /** The person's side: read the cards and the list, and answer. A CLI-issued or MCP session never does. */
 export const projectOrchestratorRpcHandlers = Effect.fn("BanneretProjectOffers.rpcHandlers")(
   function* (personSession: Effect.Effect<boolean>) {
     const deps = yield* makeLiveDeps;
     const offers = makeOffers(deps);
-    const person = Effect.flatMap(personSession, (isPerson) =>
-      isPerson
-        ? Effect.void
-        : Effect.fail(
-            new ProjectOrchestratorError({
-              code: "not_person",
-              message:
-                "Only a person can read or answer project orchestrator offers, from the Hub.",
-            }),
-          ),
-    );
+    const person = requirePerson(personSession);
     const scopeFor = Effect.fn("BanneretProjectOffers.scopeFor")(function* (workspaceId: string) {
       const found = (yield* loadScopes()).find((candidate) => candidate.key === workspaceId);
       if (found === undefined)
