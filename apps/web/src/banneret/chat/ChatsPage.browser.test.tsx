@@ -967,3 +967,37 @@ forEachViewport("agents in company chat in Settings", async (at) => {
   });
   await at.screenshot();
 });
+
+/**
+ * The gap between the company section's last row and what follows it: the thread list's header.
+ * The section takes its rows' height and reserves none for more pins.
+ */
+function companyGap() {
+  const company = document.querySelector("[data-banneret-company]")!;
+  const rows = [...company.querySelectorAll("[data-slot=sidebar-menu-button]")];
+  const last = rows.at(-1)!.getBoundingClientRect();
+  const next = company.nextElementSibling!.getBoundingClientRect();
+  return next.top - last.bottom;
+}
+
+forEachViewport("one pin leaves no gap above the thread list", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  await layout(resources, "", {
+    call: async (action) =>
+      answer(
+        [
+          channel("general", "Everyone in the company", { pin: 1 }, { defaultChannel: true }),
+          channel("design", "Screens, mockups and design reviews", { unread: 5 }),
+        ],
+        action,
+      ),
+  });
+  await expect.poll(pinnedNames).toEqual(["general"]);
+  await vi.waitFor(() => {
+    expectNoPageScroll();
+    expect(companyGap(), "space between # general and the thread list at " + at.id).toBeLessThan(
+      12,
+    );
+  });
+  await at.screenshot();
+});

@@ -967,3 +967,93 @@ describe("EnterpriseWizard", () => {
     });
   }
 });
+
+// A copy of workspaces.json with every Solo workspace deleted and one Enterprise entry no machine
+// ever started a sign-in for. Only Manage workspaces shows that entry, once, to sign in or remove.
+describe("Not signed in workspaces", () => {
+  async function staleCopy() {
+    const server = setup();
+    await workspacesRpc.put(
+      LOCAL,
+      Array.from({ length: 3 }, (_, index) => ({
+        id: `solo-${index}`,
+        name: `Old ${index}`,
+        kind: "solo" as const,
+        projectKeys: [],
+        updatedAt: "2026-11-01T00:00:00.000Z",
+        deleted: true as const,
+      })),
+    );
+    server.serverWritesWorkspace();
+    return server;
+  }
+  const openManage = (enrolmentsRead = true) =>
+    act(async () => {
+      await loadEnvironmentWorkspaces(LOCAL);
+      if (enrolmentsRead) await refreshEnrolment(LOCAL);
+      openWorkspaceDialog({ kind: "manage", workspaceId: null });
+    });
+  const list = () => page.getByRole("list", { name: "Not signed in" });
+  const rows = () => list().getByRole("listitem");
+  const entry = (server: ReturnType<typeof setup>) =>
+    server.stored().find((workspace) => workspace.id === WORKSPACE_ID);
+
+  it("lists the entry once, signs in at its address, and removes it only after a confirm", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = await staleCopy();
+    await using _screen = await render(<Harness />);
+    await openManage();
+    await expect.element(list().getByText("Example Company · Not signed in")).toBeVisible();
+    expect(rows().elements()).toHaveLength(1);
+    await expect.element(page.getByText(/You have no workspaces yet/)).toBeVisible();
+
+    await userEvent.click(rows().getByRole("button", { name: "Sign in" }));
+    await expect.element(page.getByLabelText("Relay address")).toHaveValue(ORIGIN);
+    expect(useWorkspacesStore.getState().dialog).toEqual({ kind: "enterprise", origin: ORIGIN });
+
+    await act(() => openWorkspaceDialog({ kind: "manage", workspaceId: null }));
+    await userEvent.click(rows().getByRole("button", { name: "Remove" }));
+    await expect
+      .element(list().getByText("Remove Example Company from your workspaces?"))
+      .toBeVisible();
+    // Nothing is written until the person confirms.
+    expect(entry(server)?.deleted).toBeUndefined();
+    await userEvent.click(rows().getByRole("button", { name: "Remove" }));
+    await expect.element(list()).not.toBeInTheDocument();
+    expect(entry(server)?.deleted).toBe(true);
+  });
+
+  it("shows no row before this machine's enrolments are read", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    await staleCopy();
+    vi.spyOn(enrolmentRpc, "status").mockReturnValue(new Promise(() => {}));
+    await using _screen = await render(<Harness />);
+    await openManage(false);
+    // Until then the entry still counts as joined, so it is the workspace being managed.
+    await expect.element(page.getByLabelText("Name")).toHaveValue("Example Company");
+    expect(list().elements()).toHaveLength(0);
+  });
+
+  forEachViewport("Not signed in workspace row", async (at) => {
+    using stack = new DisposableStack();
+    appStyles(stack);
+    await staleCopy();
+    await using _screen = await render(<Harness />);
+    await openManage();
+    const row = rows().first();
+    await expect.element(row).toBeVisible();
+    const signIn = row.getByRole("button", { name: "Sign in" });
+    const remove = row.getByRole("button", { name: "Remove" });
+    expectClickable(signIn.element(), "Sign in");
+    expectClickable(remove.element(), "Remove");
+    expectNoOverlap({
+      name: row.getByText("Example Company · Not signed in").element(),
+      "Sign in": signIn.element(),
+      Remove: remove.element(),
+    });
+    expectNoPageScroll();
+    await at.screenshot();
+  });
+});
