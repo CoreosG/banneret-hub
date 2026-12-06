@@ -19,6 +19,7 @@ import {
   notSignedInWorkspaces,
   workspaceScopeProjectKeys,
   projectIdentityKeys,
+  resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
   workspaceProjectKey,
@@ -51,6 +52,39 @@ const workspace = (overrides: Partial<BanneretWorkspace> = {}): BanneretWorkspac
   projectKeys: [],
   updatedAt: "2026-11-26T10:00:00.000Z",
   ...overrides,
+});
+
+describe("resolveJoinedWorkspaces", () => {
+  const shared = "repo:shared";
+  const joined = workspace({ id: "joined", name: "Joined", projectKeys: [shared] });
+  const unjoined = workspace({
+    id: "unjoined",
+    name: "Unjoined",
+    kind: "enterprise",
+    relay: { origin: "https://relay.example", displayName: "Company" },
+    projectKeys: [shared],
+    updatedAt: "2026-11-26T11:00:00.000Z",
+  });
+  const keysOf = (workspaces: BanneretWorkspace[], id: string) =>
+    workspaces.find((entry) => entry.id === id)?.projectKeys;
+
+  it("never lets an entry that is not joined take a project from one that is", () => {
+    const enrolments = { local: [] };
+    const result = resolveJoinedWorkspaces([[joined, unjoined]], enrolments);
+    expect(result.map((entry) => entry.id)).toEqual(["joined"]);
+    expect(keysOf(result, "joined")).toEqual([shared]);
+    // Resolving over every entry first loses the key to the entry that then drops out.
+    expect(
+      keysOf(joinedWorkspaces(resolveWorkspaces([joined, unjoined]), enrolments), "joined"),
+    ).toEqual([]);
+  });
+
+  it("still settles a project claimed by two joined workspaces on the newest", () => {
+    const newer = { ...joined, id: "newer", name: "Newer", updatedAt: unjoined.updatedAt };
+    const result = resolveJoinedWorkspaces([[joined, newer]], {});
+    expect(keysOf(result, "newer")).toEqual([shared]);
+    expect(keysOf(result, "joined")).toEqual([]);
+  });
 });
 
 describe("resolveWorkspaces", () => {
