@@ -75,5 +75,5 @@ export const banneretRpcScopes = {
   [BANNERET_RECIPE_WS_METHODS.decide]: AuthOrchestrationOperateScope,
   // Who may reach threads here is access, as approving a client is.
   [CROSS_WORKSPACE_WS_METHODS.list]: AuthAccessReadScope,
-  [CROSS_WORKSPACE_WS_METHODS.revoke]: AuthAccessWriteScope,
+  [CROSS_WORKSPACE_WS_METHODS.act]: AuthAccessWriteScope,
 } as const;

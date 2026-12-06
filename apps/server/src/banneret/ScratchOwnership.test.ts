@@ -578,7 +578,7 @@ it.effect(
           ...base,
           requestNamespace: "cli",
           thread: undefined,
-          client: { sessionId: "cli", label: "t3 CLI", access: "full-access", localCli: true },
+          client: { sessionId: "cli", label: "t3 CLI", access: "full-access" },
         },
       ];
       for (const caller of callers)
@@ -602,9 +602,12 @@ it.effect(
           expect((yield* Effect.flip(send))._tag).toBe("ThreadManagementThreadNotFoundError");
         }).pipe(Effect.provideService(McpInvocationContext, caller));
       expect(delivered).toEqual([]);
-      // The people who may reach every workspace still reach the threads that have an owner.
+      // A granted thread still reaches the threads that have an owner; a CLI, which is no person, does not.
       yield* Effect.gen(function* () {
         expect(yield* threads.getThreadShell(companyThread)).toMatchObject({ id: companyThread });
+      }).pipe(Effect.provideService(McpInvocationContext, callers[1]!));
+      yield* Effect.gen(function* () {
+        expect(yield* threads.getThreadShell(companyThread)).toBeNull();
       }).pipe(Effect.provideService(McpInvocationContext, callers[2]!));
     }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

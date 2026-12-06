@@ -1,4 +1,3 @@
-import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
@@ -41,10 +40,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { expect } from "vite-plus/test";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
@@ -56,8 +52,6 @@ import {
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -68,7 +62,8 @@ import {
   ThreadDiscovery,
 } from "./agentWorkspaceThreads.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
-import { crossWorkspaceCommand, keepLocalCliSessionAlive } from "./crossWorkspaceCli.ts";
+import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
+import { personRequests } from "./personRequests.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
@@ -111,11 +106,21 @@ const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
   client: undefined,
   ...over,
 });
+/** A signed-in CLI: a client with no thread. It is no person, so it reaches only its own workspace. */
 const cli = caller({
-  client: { sessionId: "cli", label: "t3 thread cli", access: "full-access", localCli: true },
+  client: { sessionId: "cli", label: "t3 thread cli", access: "full-access" },
 });
 const outsideAgent = caller({
   client: { sessionId: "oauth", label: "t3 thread cli", access: "full-access" },
+});
+const grantedThread = ThreadId.make("granted-orchestrator");
+/** A thread a person granted: the one way to reach every workspace here. */
+const granted = caller({
+  thread: {
+    threadId: grantedThread,
+    providerSessionId: "provider-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
 });
 const orchestratorCaller = caller({
   thread: {
@@ -147,6 +152,11 @@ const ownWorkspaces = Effect.gen(function* () {
   yield* put({ workspaces: [company] });
   yield* recordScratchOwner(companyThread, company.id);
 });
+
+const grantTo = (threadId: ThreadId) =>
+  Effect.flatMap(crossWorkspaceGrants, (grants) =>
+    Effect.andThen(grants.ready, grants.grant(threadId)),
+  );
 
 /** What a caller reaches of the company thread: listing, reading, sending and waiting. */
 const setup = Effect.gen(function* () {
@@ -184,24 +194,26 @@ const setup = Effect.gen(function* () {
 const none = { company: false, read: false, send: false, wait: false };
 const all = { company: true, read: true, send: true, wait: true };
 
-it.effect("lets only a session signed as the local CLI reach every workspace", () =>
+it.effect("never lets a CLI session reach every workspace: it is no person", () =>
   Effect.gen(function* () {
     const reach = yield* setup;
-    // The old marker path grants nothing any more, whoever creates it.
+    // The old marker path grants nothing, whoever creates it.
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const markers = path.join(stateDir, "banneret", "local-cli-sessions");
     yield* fs.makeDirectory(path.join(markers, "oauth"), { recursive: true });
     expect(yield* reach(outsideAgent)).toEqual(none);
-    expect(yield* reach(cli)).toEqual(all);
-    // A peer link, or a client below Full access, never counts as the local CLI.
-    expect((yield* reach({ ...cli, client: { ...cli.client!, linked: true } })).company).toBe(
-      false,
-    );
+    // A client with no thread, at Full access: it reaches nothing outside its own workspace.
+    expect(yield* reach(cli)).toEqual(none);
+    expect(yield* reach({ ...cli, client: { ...cli.client!, linked: true } })).toEqual(none);
     expect(
       yield* reach({ ...cli, client: { ...cli.client!, access: "approval-required" } }),
     ).toEqual(none);
+    // A granted thread does, and only while it is granted.
+    expect(yield* reach(granted)).toEqual(none);
+    yield* grantTo(grantedThread);
+    expect(yield* reach(granted)).toEqual(all);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -391,6 +403,7 @@ it.effect("finds visible message hits that hidden threads crowd out of the first
 it.effect("lets a peer link discover only its own link's threads, at any access", () =>
   Effect.gen(function* () {
     const reach = yield* setup;
+    yield* grantTo(grantedThread);
     const context = yield* scopedServices;
     const threads = Context.get(context, ThreadManagementService);
     const search = Context.get(context, ThreadSearch);
@@ -413,7 +426,7 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
     expect(yield* reach(peer("approval-required"))).toEqual(none);
     // Local callers keep their workspace; a granted orchestrator and the CLI reach every one.
     expect((yield* discovered(orchestratorCaller)).search).toEqual([personalThread, peerThread]);
-    expect((yield* discovered(cli)).search).toEqual([
+    expect((yield* discovered(granted)).search).toEqual([
       companyThread,
       personalThread,
       peerThread,
@@ -667,6 +680,7 @@ it.effect("logs a below-Full link's denials, which no grant widens", () =>
 it.effect("shows a context transfer only when the caller reaches both of its threads", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    yield* grantTo(grantedThread);
     const transfer = (id: string, sourceThreadId: ThreadId, targetThreadId: ThreadId) => ({
       id,
       sourceThreadId,
@@ -705,7 +719,7 @@ it.effect("shows a context transfer only when the caller reaches both of its thr
           Effect.provideService(McpInvocationContext, scope),
         );
     expect(yield* transfers(peerFrom(laptop, "full-access"))).toEqual(["within-link"]);
-    expect(yield* transfers(cli)).toEqual(["into-company", "within-link"]);
+    expect(yield* transfers(granted)).toEqual(["into-company", "within-link"]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -860,9 +874,10 @@ it.effect("answers a denied workflow stop with thread_not_found before the stop 
 it.effect("leaves local callers' reach to the local rules", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    yield* grantTo(grantedThread);
     const ops = yield* peerOps;
     yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
-    expect(yield* ops(cli, companyThread)).toEqual(reached);
+    expect(yield* ops(granted, companyThread)).toEqual(reached);
     expect(yield* ops(orchestratorCaller, companyThread)).toEqual(notFound);
     expect(yield* ops(orchestratorCaller, personalThread)).toEqual(reached);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
@@ -878,7 +893,8 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
     // A session the CLI issued, which an agent with a shell could hold, never revokes.
     const agentSession = yield* crossWorkspaceRpcHandlers(Effect.succeed(false));
     const refused = yield* Effect.flip(
-      agentSession[CROSS_WORKSPACE_WS_METHODS.revoke]({
+      agentSession[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "revoke",
         linkId: "peer",
         threadId: remoteOrchestrator,
       }),
@@ -886,7 +902,7 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
     expect(refused.message).toMatch(/Only a person/);
     expect((yield* grants.listLinks).length).toBe(1);
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
-    expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([
+    expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grants).toEqual([
       {
         linkId: "peer",
         linkLabel: "T3 Code · Laptop",
@@ -896,18 +912,19 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
         title: null,
       },
     ]);
-    yield* handlers[CROSS_WORKSPACE_WS_METHODS.revoke]({
+    yield* handlers[CROSS_WORKSPACE_WS_METHODS.act]({
+      kind: "revoke",
       linkId: "peer",
       threadId: remoteOrchestrator,
     });
-    expect(yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).toEqual([]);
+    expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grants).toEqual([]);
     expect(yield* grants.list).toEqual([orchestrator]);
-    // Settings has no grant call, and revoking also needs access rights.
+    // Settings has no grant call: it answers the CLI's requests, and revoking needs access rights.
     expect(Object.keys(handlers).toSorted()).toEqual(
       Object.values(CROSS_WORKSPACE_WS_METHODS).toSorted(),
     );
     expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.list]).toBe(AuthAccessReadScope);
-    expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.revoke]).toBe(AuthAccessWriteScope);
+    expect(CLIENT_GUARDED_RPC_SCOPES[CROSS_WORKSPACE_WS_METHODS.act]).toBe(AuthAccessWriteScope);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -969,6 +986,7 @@ const milestones = [
 it.effect("shows outside clients milestones only for threads they may discover", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    yield* grantTo(grantedThread);
     const hub = Context.get(yield* scopedServices, MilestoneHub.MilestoneHub);
     const following = (scope: McpInvocationScope) =>
       hub
@@ -1001,7 +1019,7 @@ it.effect("shows outside clients milestones only for threads they may discover",
     expect(yield* shown(localStream)).toEqual([personal, peerWork, workflow]);
     expect(yield* polled(outsideAgent)).toEqual([personal, peerWork, workflow]);
     expect(yield* shown(outsideStream)).toEqual([personal, peerWork, workflow]);
-    expect(yield* polled(cli)).toEqual([company, personal, peerWork, peerChild, workflow]);
+    expect(yield* polled(granted)).toEqual([company, personal, peerWork, peerChild, workflow]);
     expect(yield* polled()).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -1024,6 +1042,7 @@ const asCaller =
 it.effect("lists scheduled tasks only when the caller may discover their thread", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    yield* grantTo(grantedThread);
     const task = (id: string, threadId: ThreadId | null) =>
       ({ id, title: id, prompt: id, projectId: scratch, threadId }) as unknown as ScheduledTask;
     const tasks = [
@@ -1063,7 +1082,7 @@ it.effect("lists scheduled tasks only when the caller may discover their thread"
     expect(yield* listed(peer("approval-required"))).toEqual(["peer"]);
     expect(yield* listed(orchestratorCaller)).toEqual(["personal", "peer", "unbound"]);
     expect(yield* listed()).toEqual([]);
-    expect(yield* listed(cli)).toEqual(every);
+    expect(yield* listed(granted)).toEqual(every);
     // A task bound to no thread is found by who created it: a link finds its own, and a local
     // caller those created from its workspace.
     const create = (scope: McpInvocationScope) => service.upsert({} as never).pipe(asCaller(scope));
@@ -1089,6 +1108,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       yield* ownWorkspaces;
+      yield* grantTo(grantedThread);
       const step = (threadId: ThreadId, environmentId: string | null = null) => ({
         name: "agent",
         kind: "agent" as const,
@@ -1191,7 +1211,7 @@ it.effect(
       expect([yield* cancel("company"), yield* cancel("peer")]).toEqual([false, true]);
       expect(cancelled).toEqual(["peer"]);
       expect(yield* shown()).toEqual([]);
-      expect(yield* shown(cli)).toEqual(every);
+      expect(yield* shown(granted)).toEqual(every);
       yield* grantOrchestrator;
       expect(yield* shown(orchestratorCaller)).toEqual(every);
     }).pipe(Effect.provide(testLayer), Effect.scoped),
@@ -1200,6 +1220,7 @@ it.effect(
 it.effect("leaves out related thread ids the caller may not discover", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    yield* grantTo(grantedThread);
     const discovery = Context.get(yield* Layer.build(discoveryLayer), ThreadDiscovery);
     const related = (threadId: ThreadId, parentThreadId: ThreadId) => ({
       threadId,
@@ -1258,226 +1279,590 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
     };
     expect(yield* shown(peer("full-access"))).toEqual(redacted);
     expect(yield* shown(orchestratorCaller)).toEqual(redacted);
-    expect(yield* shown(cli)).toEqual(unchanged);
+    expect(yield* shown(granted)).toEqual(unchanged);
     yield* grantOrchestrator;
     expect(yield* shown(orchestratorCaller)).toEqual(unchanged);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("grants, lists and revokes through the CLI, and never loses a revoke", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "cross-workspace-cli-" });
-    const run = (...args: string[]) =>
-      Command.runWith(crossWorkspaceCommand, { version: "0.0.0" })([
-        ...args,
-        "--base-dir",
-        home,
-      ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-    yield* run("grant", orchestrator);
-    yield* run("grant", orchestrator);
-    yield* run("list");
-    expect(yield* TestConsole.logLines).toContain(orchestrator);
-    // A revoke racing grants of other threads stays revoked once every command returns.
-    const others = ["b1", "b2", "b3", "b4", "b5"];
-    yield* Effect.all([run("revoke", orchestrator), ...others.map((id) => run("grant", id))], {
-      concurrency: "unbounded",
-    });
-    const before = (yield* TestConsole.logLines).length;
-    yield* run("list");
-    expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
-    expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
-    // A linked thread is granted through a link session a pairing issued here, named with --link;
-    // the environment it claimed is the peer's own word and only narrows the list.
-    const files = yield* fs.readDirectory(home, { recursive: true });
-    const database = files.find((file) => file.endsWith("statev2.sqlite"));
-    expect(database).toBeDefined();
-    const seeded = Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const link = (id: string, label: string, environment: string) =>
+it.effect(
+  "asks for grants and revokes through the CLI, and applies them only when a person confirms",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "cross-workspace-cli-" });
+      const run = (...args: string[]) =>
+        Command.runWith(crossWorkspaceCommand, { version: "0.0.0" })([
+          ...args,
+          "--base-dir",
+          home,
+        ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      // A person's answer to every open request, made as the app would: only this changes a grant.
+      const answerAll = (decision: "confirm" | "decline") =>
         Effect.gen(function* () {
-          yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+          const database = (yield* fs.readDirectory(home, { recursive: true })).find((file) =>
+            file.endsWith("statev2.sqlite"),
+          );
+          yield* Effect.gen(function* () {
+            const requests = yield* personRequests;
+            yield* requests.ready;
+            for (const open of yield* requests.pending())
+              yield* requests.decide(open.id, decision, shownOf(open), () => Effect.undefined);
+          }).pipe(
+            Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+            Effect.scoped,
+          );
+        });
+      const listed0 = (yield* TestConsole.logLines).length;
+      yield* run("grant", orchestrator);
+      yield* run("grant", orchestrator);
+      // The command only asks: it says so, and no grant exists.
+      expect((yield* TestConsole.logLines).slice(listed0).join("\n")).toContain(
+        "Waiting for confirmation in the app",
+      );
+      yield* run("list");
+      expect(yield* TestConsole.logLines).toContain("No thread reaches other workspaces.");
+      yield* answerAll("decline");
+      yield* run("list");
+      expect(yield* TestConsole.logLines).not.toContain(orchestrator);
+      yield* run("grant", orchestrator);
+      yield* answerAll("confirm");
+      yield* run("list");
+      expect(yield* TestConsole.logLines).toContain(orchestrator);
+      // A revoke racing grants of other threads stays revoked once a person has confirmed them all.
+      const others = ["b1", "b2", "b3", "b4", "b5"];
+      yield* Effect.all([run("revoke", orchestrator), ...others.map((id) => run("grant", id))], {
+        concurrency: "unbounded",
+      });
+      const unchanged = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      expect((yield* TestConsole.logLines).slice(unchanged)).toEqual([orchestrator]);
+      yield* answerAll("confirm");
+      const before = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
+      expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
+      // A linked thread is granted through a link session a pairing issued here, named with --link;
+      // the environment it claimed is the peer's own word and only narrows the list.
+      const files = yield* fs.readDirectory(home, { recursive: true });
+      const database = files.find((file) => file.endsWith("statev2.sqlite"));
+      expect(database).toBeDefined();
+      const seeded = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const link = (id: string, label: string, environment: string) =>
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
             issued_at, expires_at) VALUES (${id}, 'mcp-client', '', 'bearer-access-token', ${label},
             '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
-          yield* bindPeerLinkEnvironment(id, {
-            peerLink: true,
-            redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+            yield* bindPeerLinkEnvironment(id, {
+              peerLink: true,
+              redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${environment}`,
+            });
           });
-        });
-      yield* link("link-laptop", "T3 Code · Laptop", "laptop");
-      yield* link("link-desk-1", "T3 Code · Desk", "desk");
-      yield* link("link-desk-2", "T3 Code · Desk again", "desk");
-      // A pairing handshake whose peer claimed no environment (an older Hub): still a link session.
-      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        yield* link("link-laptop", "T3 Code · Laptop", "laptop");
+        yield* link("link-desk-1", "T3 Code · Desk", "desk");
+        yield* link("link-desk-2", "T3 Code · Desk again", "desk");
+        // A pairing handshake whose peer claimed no environment (an older Hub): still a link session.
+        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
         issued_at, expires_at) VALUES ('link-old', 'mcp-client', '', 'bearer-access-token',
         'T3 Code · Old', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
-      yield* bindPeerLinkEnvironment("link-old", {
-        peerLink: true,
-        redirectUri: "http://127.0.0.1/t3code-peer-link",
-      });
-      // Sessions only named like links, whatever the name or when: no handshake recorded them.
-      for (const [id, label] of [
-        ["link-named", "T3 Code · Named"],
-        ["link-earlier", "Banneret Hub · Earlier PC"],
-      ] as const)
-        yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+        yield* bindPeerLinkEnvironment("link-old", {
+          peerLink: true,
+          redirectUri: "http://127.0.0.1/t3code-peer-link",
+        });
+        // Sessions only named like links, whatever the name or when: no handshake recorded them.
+        for (const [id, label] of [
+          ["link-named", "T3 Code · Named"],
+          ["link-earlier", "Banneret Hub · Earlier PC"],
+        ] as const)
+          yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
           issued_at, expires_at) VALUES (${id}, 'mcp-client', '', 'bearer-access-token', ${label},
           '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
-      // This machine's own link to another environment: a call out, never a session here.
-      yield* sql`INSERT INTO peer_environment_links (environment_id, secret_name, label, urls_json,
+        // This machine's own link to another environment: a call out, never a session here.
+        yield* sql`INSERT INTO peer_environment_links (environment_id, secret_name, label, urls_json,
         access, linked_at, expires_at, fenced) VALUES ('workstation', 'secret', 'Workstation',
         '[]', 'full-access', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', 1)`;
-    });
-    yield* seeded.pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
-      Effect.scoped,
-    );
-    // --from never picks a link: the environment is the peer's own claim.
-    const fromOnly = yield* Effect.exit(run("grant", "--from", "laptop", "remote-orchestrator"));
-    const exitCodes: Array<number> = [];
-    Runtime.defaultTeardown(fromOnly, (code) => exitCodes.push(code));
-    expect(exitCodes).toEqual([1]);
-    const refused = yield* Effect.flip(run("grant", "--from", "laptop", "remote-orchestrator"));
-    expect(refused.message).toContain("--from does not pick a link");
-    expect(refused.message).toContain("--link <session id>");
-    // The error names no session or environment but the one typed.
-    for (const other of ["link-laptop", "link-desk", "link-old", "workstation", "Workstation"])
-      expect(refused.message).not.toContain(other);
-    yield* run("grant", "--link", "link-laptop", "remote-orchestrator");
-    const listed = (yield* TestConsole.logLines).length;
-    yield* run("list");
-    const lines = (yield* TestConsole.logLines).slice(listed);
-    expect(lines.slice(0, others.length + 1)).toEqual([
-      ...others,
-      "remote-orchestrator  link link-laptop  T3 Code · Laptop  claims environment laptop (the peer's own claim, not verified)",
-    ]);
-    // --from narrows the list, with the claim labelled and when each session was paired.
-    const narrowed = (yield* TestConsole.logLines).length;
-    yield* run("list", "--from", "desk");
-    const desk = (yield* TestConsole.logLines).slice(narrowed).join("\n");
-    expect(desk).toContain(
-      "Incoming links that claim desk. The claim is the peer's own and is not verified",
-    );
-    expect(desk).toMatch(
-      /link-desk-1  T3 Code · Desk  claims environment desk \(the peer's own claim, not verified\)  paired \d{4}-/,
-    );
-    expect(desk).toContain("link-desk-2");
-    expect(desk.split("Incoming links that claim desk")[1]).not.toContain("link-laptop");
-    expect(desk).not.toContain("Outgoing links");
-    yield* run("grant", "--from", "desk", "--link", "link-desk-2", "remote-orchestrator");
-    const mismatched = yield* Effect.flip(
-      run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
-    );
-    expect(mismatched.message).toContain("does not claim laptop");
-    for (const other of ["link-laptop", "link-desk-2", "link-old"])
-      expect(mismatched.message).not.toContain(other);
-    // A session only named like a link is neither listed nor grantable.
-    for (const named of ["link-named", "link-earlier"]) {
-      const unrecorded = yield* Effect.flip(run("grant", "--link", named, "remote-orchestrator"));
-      expect(unrecorded.message).toContain(`No live link session ${named} here`);
-    }
-    const all = (yield* TestConsole.logLines).length;
-    yield* run("list");
-    const text0 = (yield* TestConsole.logLines).slice(all).join("\n");
-    expect(text0).not.toContain("link-named");
-    expect(text0).not.toContain("Banneret Hub · Earlier PC");
-    expect(text0).toContain("link-old  T3 Code · Old  claims no environment");
-    // This machine's own link to an environment is not a session here, and a grant cannot go on it.
-    const outgoing = yield* Effect.flip(
-      run("grant", "--link", "workstation", "remote-orchestrator"),
-    );
-    expect(outgoing.message).toContain("one of this machine's own outgoing links");
-    expect(outgoing.message).not.toContain("Workstation");
-    yield* run("grant", "--link", "link-old", "remote-orchestrator");
-    yield* run("revoke", "--link", "link-old", "remote-orchestrator");
-    expect(
-      (yield* Effect.flip(run("revoke", "--from", "laptop", "remote-orchestrator"))).message,
-    ).toContain("--from does not pick a link");
-    yield* run("revoke", "--link", "link-laptop", "remote-orchestrator");
-    yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
-    const revoked = (yield* TestConsole.logLines).length;
-    yield* run("list");
-    const after = (yield* TestConsole.logLines).slice(revoked);
-    expect(after.slice(0, others.length)).toEqual(others);
-    expect(after.join("\n")).not.toContain("remote-orchestrator");
-    expect(after.join("\n")).toContain(
-      "link-desk-1  T3 Code · Desk  claims environment desk (the peer's own claim, not verified)",
-    );
-    // The list says which way each link goes. A grant named after an outgoing link grants nothing.
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id, title)
-        VALUES ('workstation', 'remote-orchestrator', 'Old grant')`;
-    }).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
-      Effect.scoped,
-    );
-    const marked = (yield* TestConsole.logLines).length;
-    yield* run("list");
-    const text = (yield* TestConsole.logLines).slice(marked).join("\n");
-    expect(text).toContain(
-      "remote-orchestrator  link workstation  (one of this machine's own outgoing links, not a session here: grants nothing)  Old grant",
-    );
-    expect(text).toContain("Incoming links: sessions a pairing here issued");
-    expect(text).toContain("Outgoing links: this machine's links to other environments");
-    expect(text).toContain("workstation  Workstation");
-    expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe("CrossWorkspaceError");
-  }).pipe(
-    Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
-    Effect.scoped,
-  ),
-);
-
-const authLayer = EnvironmentAuth.layer.pipe(
-  Layer.provide(ManagedPolicy.layerTest()),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(ServerEnvironment.layerIdentity),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "cross-workspace-auth-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-);
-
-it.effect("signs local CLI sessions, which end five minutes after their last renewal", () =>
-  Effect.gen(function* () {
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issue = (localCli: boolean) =>
-      auth.issueMcpClientSession({
-        label: "t3 thread cli",
-        access: "full-access",
-        peerLink: false,
-        ...(localCli ? { localCli: true as const } : {}),
-        client: { deviceType: "bot" },
       });
-    const use = (token: string) =>
-      auth
-        .authenticateMcpClient({
-          cookies: {},
-          headers: { authorization: `Bearer ${token}` },
-        } as unknown as Parameters<typeof auth.authenticateMcpClient>[0])
-        .pipe(
-          Effect.map((client) => client.localCli === true),
-          Effect.catchTags({
-            ServerAuthInvalidCredentialError: () => Effect.succeed("refused" as const),
-          }),
-        );
-    const outside = yield* issue(false);
-    const idle = yield* issue(true);
-    const kept = yield* issue(true);
-    const revoked = yield* issue(true);
-    expect(yield* use(outside.token)).toBe(false);
-    expect(yield* use(idle.token)).toBe(true);
-    yield* auth.revokeSession(revoked.sessionId);
-    expect(yield* use(revoked.token)).toBe("refused");
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* keepLocalCliSessionAlive(kept.sessionId);
-        for (let minute = 0; minute < 12; minute++) yield* TestClock.adjust("1 minute");
-        expect(yield* use(kept.token)).toBe(true);
+      yield* seeded.pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+        Effect.scoped,
+      );
+      // --from never picks a link: the environment is the peer's own claim.
+      const fromOnly = yield* Effect.exit(run("grant", "--from", "laptop", "remote-orchestrator"));
+      const exitCodes: Array<number> = [];
+      Runtime.defaultTeardown(fromOnly, (code) => exitCodes.push(code));
+      expect(exitCodes).toEqual([1]);
+      const refused = yield* Effect.flip(run("grant", "--from", "laptop", "remote-orchestrator"));
+      expect(refused.message).toContain("--from does not pick a link");
+      expect(refused.message).toContain("--link <session id>");
+      // The error names no session or environment but the one typed.
+      for (const other of ["link-laptop", "link-desk", "link-old", "workstation", "Workstation"])
+        expect(refused.message).not.toContain(other);
+      yield* run("grant", "--link", "link-laptop", "remote-orchestrator");
+      yield* answerAll("confirm");
+      const listed = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      const lines = (yield* TestConsole.logLines).slice(listed);
+      expect(lines.slice(0, others.length + 1)).toEqual([
+        ...others,
+        "remote-orchestrator  link link-laptop  T3 Code · Laptop  claims environment laptop (the peer's own claim, not verified)",
+      ]);
+      // --from narrows the list, with the claim labelled and when each session was paired.
+      const narrowed = (yield* TestConsole.logLines).length;
+      yield* run("list", "--from", "desk");
+      const desk = (yield* TestConsole.logLines).slice(narrowed).join("\n");
+      expect(desk).toContain(
+        "Incoming links that claim desk. The claim is the peer's own and is not verified",
+      );
+      expect(desk).toMatch(
+        /link-desk-1  T3 Code · Desk  claims environment desk \(the peer's own claim, not verified\)  paired \d{4}-/,
+      );
+      expect(desk).toContain("link-desk-2");
+      expect(desk.split("Incoming links that claim desk")[1]).not.toContain("link-laptop");
+      expect(desk).not.toContain("Outgoing links");
+      yield* run("grant", "--from", "desk", "--link", "link-desk-2", "remote-orchestrator");
+      yield* answerAll("confirm");
+      const mismatched = yield* Effect.flip(
+        run("grant", "--from", "laptop", "--link", "link-desk-1", "remote-orchestrator"),
+      );
+      expect(mismatched.message).toContain("does not claim laptop");
+      for (const other of ["link-laptop", "link-desk-2", "link-old"])
+        expect(mismatched.message).not.toContain(other);
+      // A session only named like a link is neither listed nor grantable.
+      for (const named of ["link-named", "link-earlier"]) {
+        const unrecorded = yield* Effect.flip(run("grant", "--link", named, "remote-orchestrator"));
+        expect(unrecorded.message).toContain(`No live link session ${named} here`);
+      }
+      const all = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      const text0 = (yield* TestConsole.logLines).slice(all).join("\n");
+      expect(text0).not.toContain("link-named");
+      expect(text0).not.toContain("Banneret Hub · Earlier PC");
+      expect(text0).toContain("link-old  T3 Code · Old  claims no environment");
+      // This machine's own link to an environment is not a session here, and a grant cannot go on it.
+      const outgoing = yield* Effect.flip(
+        run("grant", "--link", "workstation", "remote-orchestrator"),
+      );
+      expect(outgoing.message).toContain("one of this machine's own outgoing links");
+      expect(outgoing.message).not.toContain("Workstation");
+      yield* run("grant", "--link", "link-old", "remote-orchestrator");
+      yield* answerAll("confirm");
+      yield* run("revoke", "--link", "link-old", "remote-orchestrator");
+      yield* answerAll("confirm");
+      expect(
+        (yield* Effect.flip(run("revoke", "--from", "laptop", "remote-orchestrator"))).message,
+      ).toContain("--from does not pick a link");
+      yield* run("revoke", "--link", "link-laptop", "remote-orchestrator");
+      yield* run("revoke", "--link", "link-desk-2", "remote-orchestrator");
+      yield* answerAll("confirm");
+      const revoked = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      const after = (yield* TestConsole.logLines).slice(revoked);
+      expect(after.slice(0, others.length)).toEqual(others);
+      expect(after.join("\n")).not.toContain("remote-orchestrator");
+      expect(after.join("\n")).toContain(
+        "link-desk-1  T3 Code · Desk  claims environment desk (the peer's own claim, not verified)",
+      );
+      // The list says which way each link goes. A grant named after an outgoing link grants nothing.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO banneret_cross_workspace_link_grants (link_id, thread_id, title)
+        VALUES ('workstation', 'remote-orchestrator', 'Old grant')`;
+      }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
+        Effect.scoped,
+      );
+      const marked = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      const text = (yield* TestConsole.logLines).slice(marked).join("\n");
+      expect(text).toContain(
+        "remote-orchestrator  link workstation  (one of this machine's own outgoing links, not a session here: grants nothing)  Old grant",
+      );
+      expect(text).toContain("Incoming links: sessions a pairing here issued");
+      expect(text).toContain("Outgoing links: this machine's links to other environments");
+      expect(text).toContain("workstation  Workstation");
+      expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe(
+        "CrossWorkspaceError",
+      );
+    }).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
+      Effect.scoped,
+    ),
+);
+
+// What a person is asked, and how an answer changes a grant (personRequests.ts).
+const noCheck = () => Effect.undefined;
+/** What the app shows and sends back for a request. */
+const shownOf = (row: {
+  action: "grant" | "revoke";
+  threadId: ThreadId;
+  linkId: string | null;
+}) => ({
+  action: row.action,
+  threadId: row.threadId,
+  linkId: row.linkId,
+});
+const grantShown = shownOf({ action: "grant", threadId: orchestrator, linkId: null });
+const revokeShown = shownOf({ action: "revoke", threadId: orchestrator, linkId: null });
+const withRequests = Effect.gen(function* () {
+  const requests = yield* personRequests;
+  yield* requests.ready;
+  return { requests, grants: yield* crossWorkspaceGrants };
+});
+
+it.effect("a CLI's ask records a pending request, changes no grant, and asking twice is one", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const first = yield* requests.ask("grant", orchestrator);
+    expect(yield* requests.ask("grant", orchestrator)).toBe(first);
+    expect((yield* requests.pending()).map((open) => [open.action, open.threadId])).toEqual([
+      ["grant", orchestrator],
+    ]);
+    expect(yield* requests.ask("revoke", orchestrator)).not.toBe(first);
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(first)).toBe("pending");
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("a confirmation applies the request once, a decline applies nothing", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const grant = yield* requests.ask("grant", orchestrator);
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: true,
+    });
+    expect(yield* grants.list).toEqual([orchestrator]);
+    // Deciding again answers with the state it is in, and applies nothing.
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: false,
+    });
+    expect(yield* requests.decide(grant, "decline", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: false,
+    });
+    const declined = yield* requests.ask("revoke", orchestrator);
+    expect(yield* requests.decide(declined, "decline", revokeShown, noCheck)).toEqual({
+      state: "declined",
+      applied: false,
+    });
+    expect(yield* grants.list).toEqual([orchestrator]);
+    const revoke = yield* requests.ask("revoke", orchestrator);
+    yield* requests.decide(revoke, "confirm", revokeShown, noCheck);
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.pending()).toEqual([]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("a request expires after 24 hours and then applies nothing", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    yield* TestClock.adjust("23 hours");
+    expect(yield* requests.state(id)).toBe("pending");
+    yield* TestClock.adjust("1 hour");
+    expect(yield* requests.state(id)).toBe("expired");
+    expect(yield* requests.pending()).toEqual([]);
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
+      state: "expired",
+      applied: false,
+    });
+    expect(yield* grants.list).toEqual([]);
+    // The change can be asked for again; the new request is a new one.
+    const again = yield* requests.ask("grant", orchestrator);
+    expect(again).not.toBe(id);
+    expect(yield* requests.state(again)).toBe("pending");
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("two confirmations at once apply the request once", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    const answers = yield* Effect.forEach(
+      [1, 2, 3],
+      () => requests.decide(id, "confirm", grantShown, noCheck),
+      { concurrency: "unbounded" },
+    );
+    expect(answers.filter((answer) => answer?.applied).length).toBe(1);
+    expect(answers.every((answer) => answer?.state === "confirmed")).toBe(true);
+    expect(yield* grants.list).toEqual([orchestrator]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("a row written as confirmed grants nothing: only a decision applies", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO banneret_person_requests
+      (id, action, thread_id, link_id, state, created_at, expires_at)
+      VALUES ('forged', 'grant', ${orchestrator}, NULL, 'confirmed', 0, 9999999999999)`;
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.pending()).toEqual([]);
+    expect(yield* requests.decide("forged", "confirm", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: false,
+    });
+    expect(yield* grants.list).toEqual([]);
+    // A thread's reach does not follow the row either.
+    const reach = yield* setup;
+    expect(yield* reach(orchestratorCaller)).toEqual(none);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("a confirmation the server cannot apply stays pending, and can be declined", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    expect(
+      yield* requests.decide(id, "confirm", grantShown, () => Effect.succeed("Gone.")),
+    ).toEqual({
+      state: "pending",
+      applied: false,
+      refusal: "Gone.",
+    });
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(id)).toBe("pending");
+    expect(yield* requests.decide(id, "decline", grantShown, noCheck)).toEqual({
+      state: "declined",
+      applied: false,
+    });
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("only a person answers in the app, and others learn that a request waits, not what", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const mocks = yield* Layer.build(threadMocks);
+    const id = yield* requests.ask("grant", orchestrator);
+    yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    const linked = yield* requests.ask("grant", remoteOrchestrator, "peer");
+    const agent = yield* crossWorkspaceRpcHandlers(Effect.succeed(false)).pipe(
+      Effect.provide(mocks),
+    );
+    const refused = yield* Effect.flip(
+      agent[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id,
+        decision: "confirm",
+        ...grantShown,
       }),
     );
-    expect(yield* use(idle.token)).toBe("refused");
-    expect(yield* use(outside.token)).toBe(false);
-    yield* TestClock.adjust("6 minutes");
-    expect(yield* use(kept.token)).toBe("refused");
-  }).pipe(Effect.provide(authLayer)),
+    expect(refused.message).toMatch(/Only a person/);
+    expect(yield* grants.list).toEqual([]);
+    const seen = yield* agent[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(seen.requests).toEqual([]);
+    expect(seen.waiting).toBe(2);
+    const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+      Effect.provide(mocks),
+    );
+    const listed = yield* person[CROSS_WORKSPACE_WS_METHODS.list]();
+    // What each shows comes from what the server holds of the ids, never from the CLI.
+    expect(listed.requests).toEqual([
+      expect.objectContaining({
+        id,
+        action: "grant",
+        threadId: orchestrator,
+        linkId: null,
+        createdAt: "1970-01-01T00:00:00.000Z",
+        expiresAt: "1970-01-02T00:00:00.000Z",
+      }),
+      expect.objectContaining({
+        id: linked,
+        threadId: remoteOrchestrator,
+        linkId: "peer",
+        linkLabel: "T3 Code · Laptop",
+        environmentId: laptop,
+        threadTitle: null,
+      }),
+    ]);
+    expect(
+      yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id,
+        decision: "confirm",
+        ...grantShown,
+      }),
+    ).toEqual({ state: "confirmed" });
+    expect(yield* grants.list).toEqual([orchestrator]);
+    expect(
+      yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id: linked,
+        decision: "decline",
+        action: "grant",
+        threadId: remoteOrchestrator,
+        linkId: "peer",
+      }),
+    ).toEqual({ state: "declined" });
+    expect(yield* grants.listLinks).toEqual([]);
+    expect((yield* person[CROSS_WORKSPACE_WS_METHODS.list]()).waiting).toBe(0);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("holds a confirmation back when the thread is gone or the link has ended", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const mocks = yield* Layer.build(threadMocks);
+    const missing = ThreadId.make("not-a-thread");
+    const lost = yield* requests.ask("grant", missing);
+    const ended = yield* requests.ask("grant", remoteOrchestrator, "no-such-link");
+    const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+      Effect.provide(mocks),
+    );
+    for (const [id, threadId, linkId] of [
+      [lost, missing, null],
+      [ended, remoteOrchestrator, "no-such-link"],
+    ] as const) {
+      const answer = yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
+        kind: "decide",
+        id,
+        decision: "confirm",
+        action: "grant",
+        threadId,
+        linkId,
+      });
+      expect(answer).toMatchObject({ state: "pending", refusal: expect.any(String) });
+    }
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* grants.listLinks).toEqual([]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("shows a session that is not a person no grant, link, environment or title", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const mocks = yield* Layer.build(threadMocks);
+    yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* requests.ask("grant", orchestrator);
+    const agent = yield* crossWorkspaceRpcHandlers(Effect.succeed(false)).pipe(
+      Effect.provide(mocks),
+    );
+    const seen = yield* agent[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(seen).toEqual({ person: false, grants: [], requests: [], waiting: 1 });
+    expect(JSON.stringify(seen)).not.toMatch(/Laptop|laptop|remote-orchestrator|peer/);
+    const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+      Effect.provide(mocks),
+    );
+    const shown = yield* person[CROSS_WORKSPACE_WS_METHODS.list]();
+    expect(shown.person).toBe(true);
+    expect(shown.grants.map((grant) => [grant.linkLabel, grant.environmentId])).toEqual([
+      ["T3 Code · Laptop", laptop],
+    ]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect(
+  "fails closed: no live thread, no thread service, or a failed lookup is no confirmation",
+  () =>
+    Effect.gen(function* () {
+      const { requests, grants } = yield* withRequests;
+      const confirm = (handlers: Effect.Success<ReturnType<typeof crossWorkspaceRpcHandlers>>) =>
+        Effect.gen(function* () {
+          const id = yield* requests.ask("grant", orchestrator);
+          return yield* handlers[CROSS_WORKSPACE_WS_METHODS.act]({
+            kind: "decide",
+            id,
+            decision: "confirm",
+            ...grantShown,
+          });
+        });
+      // No thread service at all: the thread cannot be seen to exist.
+      const unserved = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+      expect(yield* confirm(unserved)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      // A lookup that fails.
+      const failing = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: () => Effect.fail(new Error("database is locked") as never),
+          }),
+        ),
+      );
+      expect(yield* confirm(failing)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      // A thread that was deleted.
+      const deleted = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed({
+                ...liveThreadShell(id),
+                deletedAt: "2026-01-01T00:00:00Z",
+              } as never),
+          }),
+        ),
+      );
+      expect(yield* confirm(deleted)).toMatchObject({
+        state: "pending",
+        refusal: expect.any(String),
+      });
+      expect(yield* grants.list).toEqual([]);
+      // A live thread is the one that confirms.
+      const mocks = yield* Layer.build(threadMocks);
+      const live = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
+        Effect.provide(mocks),
+      );
+      expect(yield* confirm(live)).toEqual({ state: "confirmed" });
+      expect(yield* grants.list).toEqual([orchestrator]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("answers only the request the person was shown", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    const mismatches = [
+      { ...grantShown, action: "revoke" as const },
+      { ...grantShown, threadId: remoteOrchestrator },
+      { ...grantShown, linkId: "peer" },
+    ];
+    for (const shown of mismatches)
+      for (const decision of ["confirm", "decline"] as const)
+        expect(yield* requests.decide(id, decision, shown, noCheck)).toMatchObject({
+          state: "pending",
+          applied: false,
+          refusal: expect.stringContaining("not the one you were shown"),
+        });
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(id)).toBe("pending");
+    // A request for a link is shown with its link id, and only that link's id answers it.
+    const linked = yield* requests.ask("grant", remoteOrchestrator, "peer");
+    const shown = shownOf({ action: "grant", threadId: remoteOrchestrator, linkId: "peer" });
+    expect(
+      yield* requests.decide(linked, "confirm", { ...shown, linkId: "other" }, noCheck),
+    ).toMatchObject({
+      state: "pending",
+    });
+    expect(yield* requests.decide(linked, "confirm", shown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: true,
+    });
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
+      state: "confirmed",
+      applied: true,
+    });
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("reads the expiry at the update itself, after a slow check", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const id = yield* requests.ask("grant", orchestrator);
+    yield* TestClock.adjust("1439 minutes");
+    // Still open when the decision starts, and over by the time the check is done.
+    const slow = () => Effect.as(TestClock.adjust("2 minutes"), undefined);
+    expect(yield* requests.decide(id, "confirm", grantShown, slow)).toEqual({
+      state: "expired",
+      applied: false,
+    });
+    expect(yield* grants.list).toEqual([]);
+    expect(yield* requests.state(id)).toBe("expired");
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

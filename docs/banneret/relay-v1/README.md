@@ -1795,8 +1795,8 @@ ask that waits for its owner's consent is unchanged: it belongs to the ask, not 
 line about a lane delivery stays in the agent lane.
 
 **A subscription grants the lane and nothing more.** In a DM it gives the agent the agent lane only: the people lane stays
-behind the owner's DM-read switch, as for any agent. Taking a subscription off, removing the handle, or the owner leaving
-staff ends the subscription, expires what was queued for it, and denies its inbox and deliveries; registering the same id
+behind the owner's DM-read switch, as for any agent. Taking a subscription off, removing the handle, or the owner losing company
+access ends the subscription, expires what was queued for it, and denies its inbox and deliveries; registering the same id
 again restores nothing. Every call that returns a message applies the same lane access: lists, threads, search, changes,
 reactions, edits, deliveries and the inbox.
 
@@ -1830,7 +1830,7 @@ read. It changes what the person sees and nothing else.
 | --- | --- | --- |
 | not subscribed | owner `PUT` with `agentLane: true` | subscribed, with the description |
 | subscribed | `PUT` again | description replaced (omitted means none) |
-| subscribed | `PUT` with `agentLane: false`, `DELETE`, handle removed, owner leaves staff, agent leaves the channel | not subscribed |
+| subscribed | `PUT` with `agentLane: false`, `DELETE`, handle removed, owner loses company access, agent leaves the channel | not subscribed |
 | subscribed (DM) | one participant's owner `PUT`s or `DELETE`s | the same, with the DM's members unchanged |
 
 ### Message search and GitHub posting

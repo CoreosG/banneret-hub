@@ -97,6 +97,24 @@ export const banneretSettings = [
     targetId: "automatic-work",
     searchTerms: ["stop all agents", "interrupt running turns"],
   },
+  {
+    id: "usage-guard",
+    title: "Usage guard",
+    to: "/settings/banneret",
+    targetId: "usage-guard",
+    searchTerms: [
+      "usage",
+      "limits",
+      "warn",
+      "stop",
+      "switch",
+      "fallback",
+      "fallbacks",
+      "provider usage",
+      "without asking",
+      "undo",
+    ],
+  },
   ...groups.flatMap(([id, title]) =>
     id === "pause"
       ? []

@@ -205,6 +205,21 @@ const switchOf = (status: any, ws = PERSONAL) =>
     .find((account: any) => account.accountKey === "claude")
     ?.workspaces.find((view: any) => view.workspaceId === ws);
 
+/** A decision made in the orchestrator's thread; an approval names the preview the status shows. */
+const act = (w: World, action: "approve" | "decline" | "undo", extra: object = {}) =>
+  Effect.gen(function* () {
+    const id =
+      action === "approve" ? switchOf(yield* w.guard.status)?.switch?.preview?.id : undefined;
+    return yield* w.guard.act({
+      accountKey: "claude",
+      workspaceId: PERSONAL,
+      action,
+      threadId: "t-orch",
+      ...(id ? { previewId: id } : {}),
+      ...extra,
+    });
+  });
+
 it.effect("proposes a switch at the threshold with a preview, and moves nothing yet", () =>
   Effect.gen(function* () {
     const w = yield* world();
@@ -237,7 +252,7 @@ it.effect("moves projects and chats on approval, running chats after their turn"
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w, { options: { runningChats: true } });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+    yield* act(w, "approve");
     assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "codex");
     assert.strictEqual(w.projects.get("p2")!.own?.instanceId, "codex");
     assert.strictEqual(w.projects.get("p3")!.own?.instanceId, "codex");
@@ -271,7 +286,7 @@ it.effect("leaves every other workspace alone", () =>
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w, { options: { runningChats: true } });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+    yield* act(w, "approve");
     assert.strictEqual(w.projects.get("c1")!.own?.instanceId, "claude");
     assert.strictEqual(w.threads.get("t-co")!.modelSelection.instanceId, "claude");
   }),
@@ -304,9 +319,7 @@ it.effect("reports no fallback when none can take the work, and moves nothing", 
     const view = switchOf(yield* w.guard.status);
     assert.strictEqual(view.switch.status, "unavailable");
     assert.strictEqual(view.switch.preview.target, null);
-    const refused = yield* Effect.flip(
-      w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" }),
-    );
+    const refused = yield* Effect.flip(act(w, "approve"));
     assert.strictEqual(refused.code, "no_switch");
     assert.deepStrictEqual(w.calls, []);
   }),
@@ -321,7 +334,7 @@ it.effect("includes the orchestrator only when asked", () =>
       preview.chats.map((c: any) => c.threadId),
       ["t-orch"],
     );
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+    yield* act(w, "approve");
     assert.strictEqual(w.threads.get("t-orch")!.modelSelection.instanceId, "codex");
     assert.strictEqual(w.threads.get("t-idle")!.modelSelection.instanceId, "claude");
   }),
@@ -341,15 +354,13 @@ it.effect("keeps Don't switch declined for the rest of the usage window", () =>
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w);
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "decline" });
+    yield* act(w, "decline");
     assert.strictEqual(switchOf(yield* w.guard.status).switch.status, "declined");
     // More usage in the same window does not ask again, and approving is refused.
     yield* w.setProviders([claude(99), codex, cursor]);
     yield* w.guard.evaluate;
     assert.strictEqual(switchOf(yield* w.guard.status).switch.status, "declined");
-    const refused = yield* Effect.flip(
-      w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" }),
-    );
+    const refused = yield* Effect.flip(act(w, "approve"));
     assert.strictEqual(refused.code, "declined");
     assert.deepStrictEqual(w.calls, []);
     // The next window arms again.
@@ -367,14 +378,14 @@ it.effect("undoes exactly what the switch moved", () =>
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w, { options: { runningChats: true } });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+    yield* act(w, "approve");
     // Someone changes p2 afterwards: Undo leaves their choice alone.
     w.projects.set("p2", {
       ...w.projects.get("p2")!,
       own: pick("cursor"),
       effective: pick("cursor"),
     });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "undo" });
+    yield* act(w, "undo");
     assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "claude");
     assert.strictEqual(w.projects.get("p2")!.own?.instanceId, "cursor");
     // p3 was never on the account, so the switch did not move it, and Undo does not touch it.
@@ -390,8 +401,8 @@ it.effect("restores a project that inherited the machine's default to inheriting
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w);
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "undo" });
+    yield* act(w, "approve");
+    yield* act(w, "undo");
     assert.strictEqual(w.projects.get("p2")!.own, null);
   }),
 );
@@ -418,7 +429,7 @@ it.effect("stays switched after the reset when switch back is off, and Undo stil
     yield* w.guard.evaluate;
     assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "codex");
     assert.strictEqual(switchOf(yield* w.guard.status).switch.status, "applied");
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "undo" });
+    yield* act(w, "undo");
     assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "claude");
   }),
 );
@@ -427,7 +438,7 @@ it.effect("switches a waiting chat on the next pass when its turn has already en
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w, { options: { runningChats: true } });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+    yield* act(w, "approve");
     w.threads.set("t-run", { ...w.threads.get("t-run")!, running: false });
     yield* w.guard.evaluate;
     assert.strictEqual(w.threads.get("t-run")!.modelSelection.instanceId, "codex");
@@ -438,9 +449,7 @@ it.effect("refuses to approve when nothing is waiting", () =>
   Effect.gen(function* () {
     const w = yield* world();
     yield* w.guard.evaluate;
-    const refused = yield* Effect.flip(
-      w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" }),
-    );
+    const refused = yield* Effect.flip(act(w, "approve"));
     assert.strictEqual(refused.code, "no_switch");
   }),
 );
@@ -469,8 +478,7 @@ const pickWith = (instance: string, effort: string): ModelSelection => ({
   ...pick(instance),
   options: [{ id: "effort", value: effort }],
 });
-const approve = (w: World) =>
-  w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "approve" });
+const approve = (w: World) => act(w, "approve");
 
 it.effect("approves exactly the preview that was shown, and refuses a changed one", () =>
   Effect.gen(function* () {
@@ -501,16 +509,46 @@ it.effect("refuses an approval of a preview other than the current one", () =>
   Effect.gen(function* () {
     const w = yield* world();
     yield* crossed(w);
+    const refused = yield* Effect.flip(act(w, "approve", { previewId: "not-this-one" }));
+    assert.strictEqual(refused.code, "preview_changed");
+    assert.deepStrictEqual(w.calls, []);
+  }),
+);
+
+it.effect("refuses an approval that names no preview", () =>
+  Effect.gen(function* () {
+    const w = yield* world();
+    yield* crossed(w);
     const refused = yield* Effect.flip(
       w.guard.act({
         accountKey: "claude",
         workspaceId: PERSONAL,
         action: "approve",
-        previewId: "not-this-one",
+        threadId: "t-orch",
       }),
     );
-    assert.strictEqual(refused.code, "preview_changed");
+    assert.strictEqual(refused.code, "preview_required");
     assert.deepStrictEqual(w.calls, []);
+    assert.strictEqual(switchOf(yield* w.guard.status).switch.status, "awaiting");
+  }),
+);
+
+it.effect("refuses a decision made from a thread that is not in the workspace", () =>
+  Effect.gen(function* () {
+    const w = yield* world();
+    yield* crossed(w);
+    for (const action of ["approve", "decline", "undo"] as const) {
+      // t-co belongs to the company workspace, and no-such is no thread at all.
+      for (const threadId of ["t-co", "no-such"]) {
+        const refused = yield* Effect.flip(act(w, action, { threadId }));
+        assert.strictEqual(refused.code, "not_in_workspace");
+      }
+    }
+    assert.deepStrictEqual(w.calls, []);
+    assert.strictEqual(switchOf(yield* w.guard.status).switch.status, "awaiting");
+    // The same workspace's own thread decides.
+    yield* act(w, "approve", { threadId: "t-idle" });
+    assert.strictEqual(w.projects.get("p1")!.own?.instanceId, "codex");
   }),
 );
 
@@ -545,7 +583,7 @@ it.effect("keeps Don't switch declined when another window crosses in the same p
     yield* w.guard.set({ accountKey: "claude", enabled: true, thresholds: { switch: 90 } });
     yield* w.setProviders([twoWindows(95, 10), codex, cursor]);
     yield* w.guard.evaluate;
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "decline" });
+    yield* act(w, "decline");
     // The weekly window crosses too: no new card, still declined.
     yield* w.setProviders([twoWindows(95, 96), codex, cursor]);
     yield* w.guard.evaluate;
@@ -563,7 +601,7 @@ it.effect("leaves a project alone on Undo when only its model options changed", 
     assert.strictEqual(w.projects.get("p1")!.own?.options?.[0]?.value, "high");
     // A person raises the effort afterwards: the same provider and model, other options.
     w.projects.set("p1", { ...w.projects.get("p1")!, own: pickWith("codex", "max") });
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "undo" });
+    yield* act(w, "undo");
     assert.strictEqual(w.projects.get("p1")!.own?.options?.[0]?.value, "max");
     assert.strictEqual(w.projects.get("p2")!.own, null);
   }),
@@ -662,7 +700,7 @@ it.effect("keeps the record, with the failed restore, when Undo cannot put a pro
     yield* crossed(w);
     yield* approve(w);
     w.failing.add("p1");
-    yield* w.guard.act({ accountKey: "claude", workspaceId: PERSONAL, action: "undo" });
+    yield* act(w, "undo");
     const view = switchOf(yield* w.guard.status);
     assert.strictEqual(view.switch.status, "undone");
     assert.strictEqual(view.switch.moved.failed, 1);
