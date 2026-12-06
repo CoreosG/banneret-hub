@@ -2,6 +2,7 @@
 import type { BanneretWorkspace } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { keepBrowserStorage } from "../test/browserStorage";
 import { TABS_STORAGE_KEY } from "./tabs.logic";
 import { __reloadTabsForTests, useTabsStore } from "./tabsStore";
 import {
@@ -48,6 +49,7 @@ function fresh() {
 
 describe("the tab list", () => {
   it("is Personal first, then the workspaces in the order given", () => {
+    using _storage = keepBrowserStorage();
     expect(workspaceTabs([workspace("b", "Beta"), workspace("a", "Alpha")])).toEqual([
       { key: "", id: null, name: "Personal" },
       { key: "b", id: "b", name: "Beta" },
@@ -76,6 +78,7 @@ describe("the tab list", () => {
 
 describe("what is saved on this device", () => {
   it("restores the setting and each workspace's last route after a reload", () => {
+    using _storage = keepBrowserStorage();
     fresh();
     setSavedTabsMode("workspaces");
     remember(null, chat("one"));
@@ -90,6 +93,7 @@ describe("what is saved on this device", () => {
   });
 
   it("keeps a selection in memory only", () => {
+    using _storage = keepBrowserStorage();
     fresh();
     const first = beginSelection();
     const second = beginSelection();
@@ -104,6 +108,7 @@ describe("what is saved on this device", () => {
   });
 
   it("loads the previous release's per-project tabs as Chats, and removes them", () => {
+    using _storage = keepBrowserStorage();
     localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
     localStorage.setItem(RETIRED_WORKSPACE_TABS_STORAGE_KEY, PREVIOUS_RELEASE_WORKSPACE_TABS);
     localStorage.setItem(TABS_STORAGE_KEY, PREVIOUS_RELEASE_TABS);
@@ -121,6 +126,7 @@ describe("what is saved on this device", () => {
   it.each(["{}", "not json", PREVIOUS_RELEASE_WORKSPACE_TABS.replace("workspaces", "grid")])(
     "wipes a saved copy it did not write: %s",
     (raw) => {
+      using _storage = keepBrowserStorage();
       expect(parseWorkspaceTabs(raw)).toBeNull();
       localStorage.setItem(WORKSPACE_TABS_STORAGE_KEY, raw);
       __reloadWorkspaceTabsForTests();
