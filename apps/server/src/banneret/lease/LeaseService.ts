@@ -1361,6 +1361,15 @@ const reviewedQueue = Effect.fn("BanneretMemory.reviewedQueue")(function* (
   return roleKey(false, thread.projectId);
 });
 
+/** Where a read came from: the workspace store and the thread's project, from server state. */
+const placeOf = Effect.fn("BanneretMemory.placeOf")(function* (
+  access: Effect.Success<ReturnType<typeof memoryAccess>>,
+  threadId: ThreadId,
+) {
+  const { thread } = yield* (yield* ThreadManagementService).getThreadRecords(threadId, []);
+  return `${access.storeId}:${thread.projectId}`;
+});
+
 const reviewAccess = Effect.fn("BanneretMemory.reviewAccess")(function* (threadId: ThreadId) {
   const access = yield* memoryAccess(threadId, yield* (yield* ServerEnvironment).getEnvironmentId);
   if (!access.orchestrator) return yield* unavailable();
@@ -1725,7 +1734,8 @@ export const rpcHandlers = {
             !["disputed", "proposed"].includes(note.trust),
         );
     });
-    return [...shared, ...own];
+    const place = yield* placeOf(access, threadId);
+    return [...shared, ...own].map((note) => ({ ...note, place }));
   }, Effect.mapError(memoryRpcError)),
   "memory.dropped": Effect.fn("BanneretMemory.dropped")(function* ({
     threadId,
@@ -1734,8 +1744,10 @@ export const rpcHandlers = {
   }) {
     const access = yield* reviewAccess(threadId);
     const queue = yield* reviewedQueue(access, threadId);
+    const place = yield* placeOf(access, threadId);
     return yield* access.open((s) =>
       s.droppedCandidates(queue).map((c) => ({
+        place,
         key: c.key,
         text: c.text,
         kind: c.kind,
@@ -1818,6 +1830,7 @@ export const rpcHandlers = {
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
       : undefined;
     const queue = access.orchestrator ? yield* reviewedQueue(access, threadId) : undefined;
+    const place = yield* placeOf(access, threadId);
     // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
     // side is a local reference, so its text is read from the Personal store here and not before.
     const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
@@ -1845,6 +1858,7 @@ export const rpcHandlers = {
           ...(serves ? { omitted } : {}),
           ...clashes,
           dropped: store.droppedCandidates(queue).length,
+          place,
           main: access.main,
           ...(watcher.setting()
             ? {
@@ -1860,7 +1874,7 @@ export const rpcHandlers = {
       // A chat shows no proposal cards, only that it sent some to its orchestrator.
       const sent = store.sentFrom(threadId);
       return sent || omitted || layerConflicts.length || store.correctionKeys(threadId, false).size
-        ? { cardsOnly: true, total: 0, proposed: 0, disputed: 0, omitted, sent, ...clashes }
+        ? { cardsOnly: true, total: 0, proposed: 0, disputed: 0, omitted, sent, place, ...clashes }
         : null;
     });
   }, Effect.mapError(memoryRpcError)),
@@ -1936,6 +1950,11 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
     // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
     "memory.dropped": guard(rpcHandlers["memory.dropped"]),
+    // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
+    "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
+      Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>
+        Effect.map(person, (ok) => (summary ? { ...summary, person: ok } : summary)),
+      ),
   };
 };
 

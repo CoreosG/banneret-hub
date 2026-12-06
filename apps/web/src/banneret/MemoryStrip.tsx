@@ -92,7 +92,7 @@ export function useMemoryStrip(
   const expanded = useMemoryPanel((state) =>
     Boolean(state[memoryThreadKey({ environmentId, threadId })]),
   );
-  const writable = useAtomValue(review.permissionAtom(environmentId));
+  const granted = useAtomValue(review.permissionAtom(environmentId));
   const prefix = relayKey({ environmentId, relayOrigin: "" });
   const designation = useOrchestrators(
     (state) =>
@@ -124,6 +124,11 @@ export function useMemoryStrip(
     return { scope, counts: result._tag === "Success" ? result.value : null };
   }, [environmentId, threadId, allowed, isDesignated, orchestrators, revision, working].join(":"));
   const counts = state.value?.scope === scope ? state.value.counts : undefined;
+  // Confirming and changing notes is a verified person's alone: the server says whether this is one, and
+  // the screen shows the controls only then, whatever the session's grants are.
+  const writable = granted && counts?.person === true;
+  // Where these counts were read, from server state. Rows from another workspace or project are not shown.
+  const place = counts?.place;
   const resolved = counts !== undefined;
   const visible =
     allowed && (!isDesignated || orchestrators) && counts != null && !counts.cardsOnly;
@@ -211,7 +216,11 @@ export function useMemoryStrip(
       undoId,
     ].join(":"),
   );
-  const loadedNotes = notes.value?.scope === scope ? notes.value.notes : undefined;
+  // A failed read shows nothing, not the last value, and rows from another place are dropped.
+  const loadedNotes =
+    notes.value?.scope === scope && !notes.error && place !== undefined
+      ? notes.value.notes.filter((note) => note.place === place)
+      : undefined;
   async function apply(
     note: Pick<MemoryReviewNote, "key" | "version">,
     action: MemoryReviewAction,
@@ -449,6 +458,7 @@ export function useMemoryStrip(
               {main && writable && (
                 <DroppedByOrchestrator
                   {...ref}
+                  place={place}
                   revision={revision}
                   refresh={() => refresh((n) => n + 1)}
                 />

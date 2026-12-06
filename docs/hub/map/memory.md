@@ -527,7 +527,8 @@ Memory lives inside the orchestrator thread, not in a side panel
   [apps/web/src/banneret/MemoryStrip.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx].
 - **Remove** and **Dismiss** ask for confirmation before permanently deleting a note or proposal, respectively.
   Cancelling leaves the stored note and its history intact [apps/web/src/banneret/MemoryReview.tsx].
-- Pending proposals and disputes appear in the composer's **Review** banner. Captured proposals
+- Pending proposals and disputes appear in the composer's **Review** banner, which counts exact-call approvals only: memory adds
+  to no count, and a memory proposal alone gives a banner with no number. Captured proposals
   share a card for each batch, and the banner keeps the batch's **Undo** action available until the
   server deadline. A proposal from another thread names its source thread. Resolved proposals appear
   in the history of the thread and turn
@@ -544,7 +545,9 @@ Memory lives inside the orchestrator thread, not in a side panel
   **Confirm all** is offered only when every item is a project note. The main orchestrator's Memory panel also holds
   **Dropped by orchestrator (n)**, collapsed, with the reason, the days left and **Restore**. The expanded notes list
   puts a layer badge on each note and a line with the count per layer. Memory adds to no badge or count outside
-  its own panel [apps/web/src/banneret/MemoryFunnel.tsx], [apps/web/src/banneret/MemoryReview.tsx].
+  its own panel. The controls that confirm or change notes show only when the server says the session is a
+  verified person's, and rows read for another workspace or project are never shown
+  [apps/web/src/banneret/MemoryFunnel.tsx], [apps/web/src/banneret/MemoryReview.tsx].
 - Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
   [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
 - When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is

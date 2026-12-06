@@ -63,7 +63,10 @@ export function FunnelLine({ note }: { note: MemoryReviewNote }) {
   if (!note.funnel && note.scope !== "personal") return null;
   const seen = note.funnel ? seenLabel(note.funnel) : undefined;
   return (
-    <div className="grid gap-0.5 text-xs text-muted-foreground" data-memory-funnel>
+    <div
+      className="grid gap-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+      data-memory-funnel
+    >
       {note.funnel && (
         <p>
           {chainLabel(note.funnel.chain)}
@@ -112,9 +115,10 @@ const daysLeft = (expiresAt: number) => Math.max(1, Math.ceil((expiresAt - Date.
 export function DroppedByOrchestrator({
   environmentId,
   threadId,
+  place,
   revision,
   refresh,
-}: ScopedThreadRef & { revision: number; refresh: () => void }) {
+}: ScopedThreadRef & { place: string | undefined; revision: number; refresh: () => void }) {
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const list = useChatRead(async () => {
@@ -125,7 +129,11 @@ export function DroppedByOrchestrator({
     if (result._tag !== "Success") throw new Error("Could not load dropped items.");
     return result.value;
   }, [environmentId, threadId, revision].join(":"));
-  const items = list.value ?? [];
+  // Only what was read for this workspace and project, and nothing after a failed read.
+  const items =
+    list.error || place === undefined || !Array.isArray(list.value)
+      ? []
+      : list.value.filter((item) => item.place === place);
   if (!items.length) return null;
   return (
     <details data-memory-dropped className="rounded-lg border bg-card p-3 text-sm">
@@ -135,12 +143,12 @@ export function DroppedByOrchestrator({
       <ul className="mt-2 divide-y">
         {items.map((item) => (
           <li key={item.key} className="grid min-w-0 gap-1 py-2">
-            <p className="whitespace-pre-wrap break-words">{item.text}</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.text}</p>
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
               {chainLabel(item.chain)}
               {item.seen > 1 && ` · came up ${item.seen}×`}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
               Dropped: {item.reason || "No reason given."} · Kept{" "}
               {countLabel(daysLeft(item.expiresAt), "more day")}
             </p>

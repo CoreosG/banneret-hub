@@ -151,6 +151,7 @@ it("says only 'Sent to orchestrator' in a chat that sent proposals on, and nothi
 });
 
 const dropped = {
+  place: "p",
   key: "idea",
   text: "Use pnpm.",
   kind: "feedback",
@@ -170,6 +171,7 @@ it("lists dropped candidates collapsed with the reason and days left, and restor
     <DroppedByOrchestrator
       environmentId={"environment-1" as never}
       threadId={"main" as never}
+      place="p"
       revision={0}
       refresh={refresh}
     />,
@@ -196,6 +198,7 @@ it("shows no dropped list when nothing was dropped", async () => {
     <DroppedByOrchestrator
       environmentId={"environment-1" as never}
       threadId={"main" as never}
+      place="p"
       revision={0}
       refresh={vi.fn()}
     />,
@@ -203,14 +206,72 @@ it("shows no dropped list when nothing was dropped", async () => {
   expect(screen.getByText(/Dropped by orchestrator/).query()).toBeNull();
 });
 
-forEachViewport("memory queue with origin chains and the dropped list", async ({ screenshot }) => {
+it("shows only dropped items read for this workspace and project, and nothing after a failed read", async () => {
+  // Rows read for another workspace or project are not shown, and nothing is shown until the place is known.
+  rpc.run.mockResolvedValue({ _tag: "Success", value: [{ ...dropped, place: "other" }] });
+  await using other = await render(
+    <DroppedByOrchestrator
+      environmentId={"environment-1" as never}
+      threadId={"main" as never}
+      place="p"
+      revision={0}
+      refresh={vi.fn()}
+    />,
+  );
+  await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
+  expect(other.getByText(/Dropped by orchestrator/).query()).toBeNull();
   rpc.run.mockResolvedValue({ _tag: "Success", value: [dropped] });
+  await using unknown = await render(
+    <DroppedByOrchestrator
+      environmentId={"environment-1" as never}
+      threadId={"main" as never}
+      place={undefined}
+      revision={0}
+      refresh={vi.fn()}
+    />,
+  );
+  await vi.waitFor(() => expect(rpc.run).toHaveBeenCalled());
+  expect(unknown.getByText(/Dropped by orchestrator/).query()).toBeNull();
+  // The thread moved: the next read fails, so the old list goes away rather than staying.
+  rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [dropped] });
+  function Moved({ revision, place }: { revision: number; place: string }) {
+    return (
+      <DroppedByOrchestrator
+        environmentId={"environment-1" as never}
+        threadId={"main" as never}
+        place={place}
+        revision={revision}
+        refresh={vi.fn()}
+      />
+    );
+  }
+  const view = await render(<Moved revision={0} place="p" />);
+  await expect.element(view.getByText("Dropped by orchestrator (1)")).toBeVisible();
+  rpc.run.mockResolvedValueOnce({ _tag: "Failure" });
+  await view.rerender(<Moved revision={1} place="q" />);
+  await vi.waitFor(() => expect(view.getByText(/Dropped by orchestrator/).query()).toBeNull());
+  await view[Symbol.asyncDispose]();
+});
+
+forEachViewport("memory queue with origin chains and the dropped list", async ({ screenshot }) => {
+  // Long words with no break, in a reason and an origin title, must wrap and not widen the list.
+  rpc.run.mockResolvedValue({
+    _tag: "Success",
+    value: [
+      {
+        ...dropped,
+        reason: "r".repeat(190),
+        chain: [{ role: "chat", threadId: "t", title: "origin".repeat(30) }],
+      },
+    ],
+  });
   await using screen = await render(
     <div className="chat-content-lane grid gap-3">
       <Queue expanded={false} notes={[candidate, personal, correction]} apply={vi.fn()} writable />
       <DroppedByOrchestrator
         environmentId={"environment-1" as never}
         threadId={"main" as never}
+        place="p"
         revision={0}
         refresh={vi.fn()}
       />
@@ -226,7 +287,7 @@ forEachViewport("memory queue with origin chains and the dropped list", async ({
       html.classList.toggle("dark", dark);
       expectInside(card.element(), windowRect(), "memory queue");
       expectUnclipped(card.element(), "memory queue", "x");
-      const list = screen.getByText(/Dropped: Not a rule/).element();
+      const list = screen.getByText(/Dropped: r{190}/).element();
       expectInside(list as HTMLElement, windowRect(), "dropped list");
       expectUnclipped(list as HTMLElement, "dropped list", "x");
       await screenshot();
