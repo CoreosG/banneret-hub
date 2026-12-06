@@ -1449,6 +1449,12 @@ forEachViewport("recipe form keeps its model and context fields in the dialog", 
   await expect.element(dialog.getByRole("checkbox", { name: "This chat" })).toBeChecked();
   await expect.element(dialog.getByRole("textbox", { name: /Files/ })).toBeInTheDocument();
   await expect.element(dialog.getByRole("combobox", { name: "Report to" })).toHaveValue("");
+  const warning = dialog.getByText(
+    /Anyone who can wake this recipe can ask it to repeat what it reads from memory, skills, or files.*Post right away.*posts its reply/,
+  );
+  await expect.element(warning).toBeVisible();
+  warning.element().scrollIntoView({ block: "center" });
+  expectInside(warning.element(), dialog.element().getBoundingClientRect(), "the recipe warning");
   expectInside(dialog.element(), windowRect(), "the recipe dialog");
   expectNoPageScroll();
   await at.screenshot();

@@ -74,6 +74,7 @@ export interface SwitchRecord {
     | "declined"
     | "unavailable";
   readonly windowEndsAt?: string;
+  readonly applyNonce?: string;
   readonly target?: ModelSelection;
   readonly preview?: UsageSwitchPreview;
   readonly moved?: Moved;

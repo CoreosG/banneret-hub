@@ -3,11 +3,24 @@ import * as NodeCrypto from "node:crypto";
 import { ProjectId, type RecipeContext } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import type { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { makeOpenItems } from "../OpenItems.ts";
 import { featureEnabled } from "../Features.ts";
 import { loadScopes } from "../OrchestratorScope.ts";
 import { readDesignations } from "../OrchestratorState.ts";
+import { laneDataBlock, laneNonce } from "./LaneText.ts";
 import type { RunRow } from "./RecipeRuns.ts";
+
+export const recipeReportText = (text: string) =>
+  laneDataBlock({ report: text.slice(0, 600) }, laneNonce());
+
+type RelayResolvers = Effect.Success<typeof makeThreadRelayResolvers>;
+const reportId = (row: RunRow) =>
+  "oi_" +
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(["recipe-report", row.origin, row.delivery]))
+    .digest("hex")
+    .slice(0, 24);
 
 export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
   input: {
@@ -15,10 +28,8 @@ export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
     target: NonNullable<RecipeContext["reportTo"]>;
     text: string;
   },
-  projectRelay: (project: ProjectId) => Effect.Effect<string | null | undefined, unknown>,
-  workspaceRelay: (
-    thread: import("@t3tools/contracts").ThreadId,
-  ) => Effect.Effect<string | null | undefined, unknown>,
+  projectRelay: RelayResolvers["projectRelay"],
+  workspaceRelay: RelayResolvers["workspaceRelay"],
 ) {
   const { row, target } = input;
   const source = ProjectId.make(row.project);
@@ -46,14 +57,8 @@ export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
     (target.kind === "project" && record.projectId !== project)
   )
     return;
-  const id =
-    "oi_" +
-    NodeCrypto.createHash("sha256")
-      .update(JSON.stringify(["recipe-report", row.origin, row.delivery]))
-      .digest("hex")
-      .slice(0, 24);
   yield* (yield* makeOpenItems).create({
-    id,
+    id: reportId(row),
     holder: {
       workspace: scope.key,
       main: target.kind === "main",
@@ -63,6 +68,6 @@ export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
     project,
     title: `Recipe report · ${row.name}`,
     kind: "report",
-    entry: { happened: `Recipe output (quoted data): ${JSON.stringify(input.text.slice(0, 800))}` },
+    entry: { happened: recipeReportText(input.text) },
   });
 });

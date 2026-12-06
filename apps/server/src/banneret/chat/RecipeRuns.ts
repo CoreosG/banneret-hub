@@ -48,6 +48,8 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { runReceipt } from "./AnswerTurn.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
+import type { writeRecipeReport } from "./RecipeReport.ts";
+import type { loadRecipeRunContext } from "./RecipeRunContext.ts";
 import { makeRecipes, recipeChecks, recipeContext, type RecipeRow } from "./Recipes.ts";
 
 const live = new Set(["preparing", "queued", "starting", "running", "waiting"]);
@@ -193,18 +195,16 @@ export const makeRecipeRunStore = Effect.gen(function* () {
       if (match.kind === "ask") {
         const [row] = yield* sql<RunRow>`SELECT * FROM banneret_recipe_runs
           WHERE origin = ${origin} AND conversation = ${conversationId} AND ask = ${match.askId}
-            AND state = 'posted' AND thread IS NOT NULL ORDER BY created DESC LIMIT 1`.pipe(
-          Effect.orDie,
-        );
+            AND state = 'posted' AND thread IS NOT NULL ORDER BY created DESC LIMIT 1`;
         return row;
       }
       if (!/ · [a-f0-9]{12}$/.test(match.label)) return undefined;
       const rows = yield* sql<RunRow>`SELECT * FROM banneret_recipe_runs
         WHERE origin = ${origin} AND conversation = ${conversationId} AND handle = ${match.handleId}
-          AND state = 'posted' AND thread IS NOT NULL`.pipe(Effect.orDie);
+          AND state = 'posted' AND thread IS NOT NULL`;
       const found = rows.filter((row) => runLabel(row) === match.label);
       return found.length === 1 ? found[0] : undefined;
-    }),
+    }, Effect.orDie),
     /** Runs that hold a slot of their recipe: a chat is running or being stopped. */
     active: (origin: string, recipe: string) =>
       count(sql<{ n: number }>`SELECT COUNT(*) AS n FROM banneret_recipe_runs
@@ -435,12 +435,12 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       thread: ThreadId;
       project: ProjectId;
       context: RecipeContext | undefined;
-    }) => Effect.Effect<unknown, unknown>;
+    }) => Effect.Effect<unknown, Effect.Error<ReturnType<typeof loadRecipeRunContext>>>;
     readonly report: (input: {
       row: RunRow;
       target: NonNullable<RecipeContext["reportTo"]>;
       text: string;
-    }) => Effect.Effect<void, unknown>;
+    }) => Effect.Effect<void, Effect.Error<ReturnType<typeof writeRecipeReport>>>;
   },
 ) {
   const store = yield* makeRecipeRunStore;

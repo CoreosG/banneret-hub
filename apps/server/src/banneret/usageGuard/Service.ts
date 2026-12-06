@@ -1,6 +1,8 @@
 // Banneret Hub: the usage guard service. It re-reads the provider usage T3 already holds, applies
 // the rules in evaluate.ts, keeps what it decided in one JSON file under the state dir (no
 // migration), and answers "is new work for this account held in this workspace?".
+// @effect-diagnostics nodeBuiltinImport:off - stable random id for each persisted switch application.
+import * as NodeCrypto from "node:crypto";
 import {
   ModelSelection,
   noUsageSwitchOptions,
@@ -118,6 +120,7 @@ const SwitchRecordSchema = Schema.Struct({
     "unavailable",
   ]),
   windowEndsAt: Schema.optionalKey(Schema.String),
+  applyNonce: Schema.optionalKey(Schema.String),
   target: Schema.optionalKey(ModelSelection),
   preview: Schema.optionalKey(UsageSwitchPreview),
   moved: Schema.optionalKey(MovedRecord),
@@ -255,8 +258,8 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
         ),
     });
 
-  const switchKey = (accountKey: string, workspaceId: string, record?: SwitchRecord) =>
-    `usage-guard:${accountKey}:${workspaceId}:${record?.windowEndsAt ?? "open"}`;
+  const switchKey = (accountKey: string, workspaceId: string, record: SwitchRecord) =>
+    `usage-guard:${accountKey}:${workspaceId}:${record.windowEndsAt ?? "open"}${record.applyNonce ? `:${record.applyNonce}` : ""}`;
 
   /** Writes one record, or removes it. Callers hold the lock. */
   const writeRecord = (accountKey: string, workspaceId: string, record: SwitchRecord | undefined) =>
@@ -296,6 +299,7 @@ export const makeUsageGuard = Effect.fn("UsageGuard.make")(function* (deps: {
     const moved = yield* plannedMoves({ ports, workspaceId, preview: plan });
     yield* writeRecord(accountKey, workspaceId, {
       status: "applying",
+      applyNonce: NodeCrypto.randomUUID(),
       ...(windowEndsAt ? { windowEndsAt } : {}),
       target: plan.target,
       preview: plan,

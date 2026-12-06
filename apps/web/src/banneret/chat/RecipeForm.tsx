@@ -439,6 +439,10 @@ export function RecipeForm({
                   </span>
                 </label>
               </div>
+              <p className="text-muted-foreground text-xs">
+                Anyone who can wake this recipe can ask it to repeat what it reads from memory,
+                skills, or files, and “Post right away” posts its reply.
+              </p>
               <label className="grid gap-1 text-sm">
                 <span className="font-medium">Report to</span>
                 <select

@@ -303,12 +303,17 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
 - A run defaults to This chat and caps its selected memory boxes at the workspace rules before its first turn.
   It resolves the named skills with the run's access and reads the selected files inside its project. The run
-  receives references as quoted data. An unavailable or unsafe reference keeps the run waiting inside its start window.
+  receives references as quoted data. Missing skills are skipped with a note in the run. Secret file names are
+  refused before the file is read. An unavailable or unsafe file keeps the run waiting inside its start window.
+  The form warns that anyone who can wake a recipe can ask it to repeat what it reads and Post right away posts
+  the reply.
 - **Report to** picks no report, the main orchestrator, or a project orchestrator on this machine in the same
   workspace. A finished run records one local report addressed to that role. The report opens in Work and can be
-  dismissed by a verified person. It neither sends a turn nor changes the run's public result.
+  dismissed by a verified person. It holds the output as nonce-delimited quoted data, without sending a turn or
+  changing the run's public result.
 - The usage guard's switch preview includes recipes on the stopped account. Switch and Undo compare the saved
-  model before each change and affect future runs. A recipe that inherits its project model moves with the project.
+  model before each change and affect future runs. Each switch application stores a fresh receipt identifier,
+  reused by retries and paired with its Undo. A recipe that inherits its project model moves with the project.
 - **Not shipped:** Keep for the orchestrator's approval, a kept result in Needs you, guided setup chat, and an
   orchestrator-drafted description or brief, and the brief on inbox items other than an ask's answer turn.
 
