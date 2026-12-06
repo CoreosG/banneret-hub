@@ -373,7 +373,11 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     const undo =
       options?.track && threadId && change.tool === "tasks_claim"
         ? (yield* holdThreadLease(leased, threadId).pipe(
-            Effect.mapError(() => unavailable("The Hub could not record this claim. Try again.")),
+            Effect.mapError((error) =>
+              Schema.is(TaskLeaseError)(error)
+                ? error
+                : unavailable("The Hub could not record this claim. Try again."),
+            ),
           )).pipe(Effect.ignoreCause({ log: true }))
         : Effect.void;
     let repeated = entry === earlier;

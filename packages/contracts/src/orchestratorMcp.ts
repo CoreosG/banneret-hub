@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
+import { HandoffSourceFields } from "./banneretHandoff.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -702,6 +703,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
     environmentId: EnvironmentId,
     threadId: ThreadId,
     handoffId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+    ...HandoffSourceFields,
   }),
   projectId: ProjectId,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),

@@ -987,7 +987,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // and applying one moved here (t3_thread_import).
   Layer.provide(
     Layer.merge(
-      ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      BanneretRoutes.threadHandoffLayer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),

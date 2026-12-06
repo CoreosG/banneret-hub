@@ -16,7 +16,7 @@ import { Fragment, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { SidebarGroup, SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { readThreadShell, useQuietThreadShell } from "../state/entities";
@@ -210,11 +210,23 @@ it("keeps a folder whose only thread is its orchestrator when the row takes the 
   const folder = page.getByTestId("sidebar-project-folder");
   await expect.element(folder).toBeVisible();
 
+  const element = folder.element();
+  const removed = vi.fn();
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.removedNodes) if (node.contains(element)) removed();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  using _timers = fakeTimers();
+
   await page.getByRole("button", { name: "Open folders" }).click();
   await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).toBeVisible();
-  await expect.element(folder).toBeVisible();
-  // It stays put: the folder is not removed and re-added while the row takes the thread.
-  await expect.element(folder).toBeVisible();
+  // It stays put: no cycle of the folder going and coming back, even after the timers it set run.
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  observer.disconnect();
+  expect(removed).not.toHaveBeenCalled();
+  expect(folder.element()).toBe(element);
 });
 
 it("leaves a thread that is also the main orchestrator to the main orchestrator's row", async () => {
