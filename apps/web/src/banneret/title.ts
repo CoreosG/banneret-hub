@@ -27,10 +27,12 @@ export function title(router: AppRouter) {
   let isDraft = readDraft();
   return {
     read: () => (isDraft ? m(msg("New thread")) : null),
-    update: (onChange: () => void) => {
-      const wasDraft = isDraft;
-      isDraft = readDraft();
-      if (wasDraft !== isDraft) onChange();
-    },
+    /** Calls `onChange` once a rendered route has turned into a draft, or out of one. */
+    watch: (onChange: () => void) =>
+      router.subscribe("onRendered", () => {
+        const wasDraft = isDraft;
+        isDraft = readDraft();
+        if (wasDraft !== isDraft) onChange();
+      }),
   };
 }

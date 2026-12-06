@@ -2,6 +2,8 @@ import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type ManagedPolicySummary,
+  ProviderDriverKind,
   ProviderInstanceId,
   ServerConfig,
 } from "@t3tools/contracts";
@@ -16,7 +18,7 @@ import type { EnvironmentPresentation } from "../state/environments";
 
 const environmentId = EnvironmentId.make("default-row");
 const decodeConfig = Schema.decodeSync(ServerConfig);
-const configFor = (settings: object) =>
+const configFor = (settings: object, managedPolicy?: ManagedPolicySummary) =>
   decodeConfig({
     environment: {
       environmentId,
@@ -45,6 +47,7 @@ const configFor = (settings: object) =>
       otlpMetricsEnabled: false,
     },
     settings,
+    ...(managedPolicy ? { managedPolicy } : {}),
   });
 const environmentsFor = (config: ReturnType<typeof configFor>): EnvironmentPresentation[] => [
   {
@@ -69,8 +72,8 @@ const environmentsFor = (config: ReturnType<typeof configFor>): EnvironmentPrese
 ];
 let config = configFor({});
 let environments = environmentsFor(config);
-const serve = (settings: object) => {
-  config = configFor(settings);
+const serve = (settings: object, managedPolicy?: ManagedPolicySummary) => {
+  config = configFor(settings, managedPolicy);
   environments = environmentsFor(config);
 };
 
@@ -141,4 +144,19 @@ it("names the built-in model while its provider can run", async () => {
   serve({});
   const text = await defaultRow();
   expect(text).toContain(builtInModel);
+});
+
+it("counts the administrator's driver limits as the server does", async () => {
+  // Codex is enabled but not allowed, so the server hands out the Claude fallback it picked.
+  serve(
+    { textGenerationModelSelection: claude },
+    {
+      organization: "Example",
+      lockedSettings: [],
+      limits: { providers: { allowedDrivers: [ProviderDriverKind.make("claudeAgent")] } },
+    },
+  );
+  const text = await defaultRow();
+  expect(text).toContain("claude");
+  expect(text).not.toContain(builtInModel);
 });

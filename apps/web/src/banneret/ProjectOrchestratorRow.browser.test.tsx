@@ -12,15 +12,18 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
+import { Fragment, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { SidebarGroup, SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import { useQuietThreadShell } from "../state/entities";
+import { readThreadShell, useQuietThreadShell } from "../state/entities";
+import { groupSidebarThreadsByProject } from "../components/Sidebar.logic";
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { keepEmptyFolder } from "./projectOrchestrators";
 import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
 import { SidebarProjectFolderHeader } from "./setupSync/SidebarProjectSetupSync";
 
@@ -90,6 +93,40 @@ function Folder(props: { collapsed: boolean; threads: ReadonlyArray<Shell> }) {
   );
 }
 
+/** The sidebar's folder building: the list without shown orchestrators, grouped, empty folders kept. */
+function Folders(props: { threads: ReadonlyArray<Shell> }) {
+  const [collapsed, setCollapsed] = useState(true);
+  const listed = useWithoutShownOrchestrators(props.threads);
+  const folders = groupSidebarThreadsByProject([group], listed, (candidate) =>
+    keepEmptyFolder(candidate, false),
+  );
+  return (
+    <SidebarProvider>
+      <button type="button" onClick={() => setCollapsed(false)}>
+        Open folders
+      </button>
+      <SidebarGroup>
+        <SidebarMenu aria-label="Projects">
+          {folders.map((folder) => (
+            <Fragment key={folder.group.projectKey}>
+              <SidebarProjectFolderHeader
+                group={folder.group}
+                collapsed={collapsed}
+                hiddenThreads={[]}
+                onToggle={() => undefined}
+                onNewThread={() => undefined}
+                onContextMenu={() => undefined}
+              />
+              {!collapsed &&
+                folder.threads.map((thread) => <li key={thread.id}>{thread.title}</li>)}
+            </Fragment>
+          ))}
+        </SidebarMenu>
+      </SidebarGroup>
+    </SidebarProvider>
+  );
+}
+
 const app = (view: React.ReactNode) =>
   createRouter({
     routeTree: createRootRoute({ component: () => view }),
@@ -101,12 +138,14 @@ function designate(designations: Partial<OrchestratorDesignations>, threadShell:
     byRelay: { [relayKey(target)]: { main: null, projects: {}, ...designations } },
   });
   vi.mocked(useQuietThreadShell).mockReturnValue(threadShell);
+  vi.mocked(readThreadShell).mockReturnValue(threadShell);
 }
 
 const cleanUp = (): Disposable => ({
   [Symbol.dispose]: () => {
     useOrchestrators.setState({ byRelay: {} });
     vi.mocked(useQuietThreadShell).mockRestore();
+    vi.mocked(readThreadShell).mockRestore();
   },
 });
 
@@ -162,4 +201,33 @@ it("gives a project without an orchestrator no row", async () => {
     .element(page.getByRole("list", { name: "Threads" }).getByText("Notes planning"))
     .toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).not.toBeInTheDocument();
+});
+
+it("keeps a folder whose only thread is its orchestrator when the row takes the thread", async () => {
+  using _clean = cleanUp();
+  designate({ projects: { [projectId]: orchestrator } }, shell(orchestrator, "Notes planning"));
+  await using _screen = await mount(<Folders threads={[shell(orchestrator, "Notes planning")]} />);
+  const folder = page.getByTestId("sidebar-project-folder");
+  await expect.element(folder).toBeVisible();
+
+  await page.getByRole("button", { name: "Open folders" }).click();
+  await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).toBeVisible();
+  await expect.element(folder).toBeVisible();
+  // It stays put: no cycle of the folder going and coming back.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).toBeVisible();
+  await expect.element(folder).toBeVisible();
+});
+
+it("leaves a thread that is also the main orchestrator to the main orchestrator's row", async () => {
+  using _clean = cleanUp();
+  designate(
+    { main: orchestrator, projects: { [projectId]: orchestrator } },
+    shell(orchestrator, "Notes planning"),
+  );
+  await using _screen = await mount(<Folder collapsed={false} threads={threads()} />);
+  await expect.element(page.getByRole("button", { name: /^Orchestrator/ })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("list", { name: "Threads" }).getByText("Notes planning"))
+    .toBeVisible();
 });

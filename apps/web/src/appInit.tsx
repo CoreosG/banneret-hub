@@ -207,7 +207,6 @@ function startDocumentTitle(router: AppRouter): void {
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
     const nextOnGuestPage = readOnGuestPage();
-    draft.update(write);
     if (
       nextOnGuestPage === onGuestPage &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
@@ -225,7 +224,7 @@ function startDocumentTitle(router: AppRouter): void {
   subscribeClientSettings(write);
   subscribeI18n(write);
   router.subscribe("onResolved", updateOpenThread);
-  router.subscribe("onRendered", updateOpenThread);
+  draft.watch(write);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
 

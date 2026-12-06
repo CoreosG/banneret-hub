@@ -10,30 +10,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip"
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import { useQuietThreadShell } from "../state/entities";
 import { cn } from "../lib/utils";
-import { relayKey, useEnrolmentView } from "./enrolmentStore";
+import { useEnrolmentView } from "./enrolmentStore";
 import { useFeature } from "./featuresStore";
 import { orchestratorStatus } from "./MainOrchestratorRow";
 import { isInactiveDesignation } from "./OrchestratorMarker";
 import { useOrchestrators } from "./orchestratorStore";
+import { designationOf, SEPARATOR } from "./projectOrchestrators";
 import { useShowsOrchestrator } from "./sidebarOrchestrators";
-
-const SEPARATOR = "\u0001";
-
-/** The relay key and thread of the first member project that has an orchestrator, as one string. */
-function designationOf(
-  byRelay: ReturnType<typeof useOrchestrators.getState>["byRelay"],
-  group: SidebarProjectSnapshot,
-) {
-  for (const member of group.memberProjects) {
-    const prefix = relayKey({ environmentId: member.environmentId, relayOrigin: "" });
-    for (const [key, designations] of Object.entries(byRelay)) {
-      const threadId = key.startsWith(prefix) ? designations.projects[member.id] : undefined;
-      if (threadId)
-        return [member.environmentId, key.slice(prefix.length), threadId].join(SEPARATOR);
-    }
-  }
-  return null;
-}
 
 export function ProjectOrchestratorRow({ group }: { readonly group: SidebarProjectSnapshot }) {
   const found = useOrchestrators((state) => designationOf(state.byRelay, group));
