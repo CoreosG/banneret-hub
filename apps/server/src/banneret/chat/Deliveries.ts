@@ -458,6 +458,14 @@ export const makeDeliveries = Effect.gen(function* () {
       if (!(yield* featureEnabled("teamChat", relay.origin))) return;
       if (!(yield* featureEnabled(deliveryFeature(row), relay.origin))) continue;
       if (!row.wakes || Date.parse(row.expiresAt) <= (yield* Clock.currentTimeMillis)) continue;
+      // A recipe has no thread, and this Hub starts no recipe runs: say so now, so an ask ends unanswered at once.
+      if (row.threadRef === undefined) {
+        yield* call("POST", "deliveries/" + encodeURIComponent(row.id) + "/refuse", {
+          asHandle: row.handleId,
+          reason: "recipes_not_supported",
+        });
+        continue;
+      }
       if (row.reason === "ask" && row.message.ask && !(yield* mayStartReview(row.message.ask)))
         continue;
       const t = yield* target(relay, row.threadRef),

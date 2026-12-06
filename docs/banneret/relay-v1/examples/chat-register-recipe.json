@@ -1,0 +1,7 @@
+{
+  "kind": "recipe",
+  "name": "review-helper",
+  "provider": "example",
+  "machineId": "example_1",
+  "wake": "owner"
+}

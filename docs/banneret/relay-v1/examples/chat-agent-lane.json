@@ -1,0 +1,4 @@
+{
+  "agentLane": true,
+  "description": "person-a's billing orchestrator: reviews pull requests for export-api; warns person-a when a release breaks."
+}

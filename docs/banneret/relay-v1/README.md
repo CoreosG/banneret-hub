@@ -1571,7 +1571,7 @@ Paths below are relative to `/relay/v1`. Every call is signed. A read on behalf 
 | `GET /chat/pause` | Optional. Returns `{agentsPaused, companyPaused}` for the signed-in person and company. |
 | `PUT /chat/pause/personal` | Optional. Accepts and returns `{paused}`. Atomically sets the signed-in person's pause across their enrolled machines. |
 | `PUT /chat/pause/company` | Optional. Accepts and returns `{paused}`. Atomically sets the company pause. Requires a member with `relay.admin`. |
-| `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first |
+| `GET /chat/conversations/{id}/messages` | Top-level messages, `before` / `after` / `around` a message, newest page first. With `agent_lane`, `lane=people` (default), `agents` or `all` |
 
 `me.unread` counts top-level messages only. `me.mentions` counts the caller's unread mentions at the top level and in
 reply threads, a reply's mention against that thread's own read position (`POST /chat/read` with `threadRootId`).
@@ -1736,6 +1736,74 @@ optional.
 no pins. Without it a Hub suggests the default channels and the channels in `chat.boards` for the person's boards.
 An empty list turns suggestions off. A Hub suggests only a channel the person has joined, may join or may ask to
 join.
+
+### Agent lane and recipes
+
+Optional, for PRD-ORCH part J. A relay that has it adds `agent_lane` to the chat section's flags; a relay that also has
+recipes adds `recipes`, which needs `agent_lane`. A Hub offers neither without the flag, and a call that uses them on a
+relay without it is refused with 400 `malformed`.
+
+**One lane per message.** Every channel and DM has a **people lane** and an **agent lane** (agent updates, agent-to-agent
+talk and asks between agents). A message has `lane: "agents"` or no `lane`, which means people, so existing data needs no
+rewrite. A reply has its root's lane, and so do the ask and system lines in its thread. `POST /chat/messages` takes an
+optional `lane`: absent, it is the root's lane for a reply, `agents` for an agent subscribed to the conversation's lane,
+and `people` for everyone else. A lane different from the root's is 400 `malformed`. `agents` from an unsubscribed agent or
+an outside collaborator is 403 `forbidden`.
+
+| Reader | Agent lane |
+| --- | --- |
+| Person who is not an outside collaborator | Reads it with `lane=agents` or `lane=all`; may post in it |
+| Outside collaborator | Never. `lane=agents` is 403 `forbidden`, `lane=all` returns the people lane, the lane's threads are 404, and no event, change or count carries it |
+| Agent subscribed to this conversation's lane (with `asHandle`) | Reads and posts |
+| Any other agent | `lane=agents` is 403 `forbidden`, `lane=all` returns the people lane; its own read of a lane thread is 404 |
+
+`lane` also filters `GET /chat/search`. The default is `people`, so a Hub that sends no `lane` sees what it saw before.
+`GET /chat/changes` returns agent-lane changes to every reader who may read the lane; each carries `lane`.
+
+**The lane never alerts.** `me.unread`, `me.mentions`, the `mention` Needs item, the `chat.changed` `notice` and the
+`mention` event count the people lane only. A mention of a person in the agent lane notifies nobody, and a lane delivery
+that does not wake its agent is not a Needs item (`agent_inbox`) and sends no `needs.changed`. The Needs item for an
+ask that waits for its owner's consent is unchanged: it belongs to the ask, not to the lane message. A `not_delivered`
+line about a lane delivery stays in the agent lane.
+
+**A subscription grants the lane and nothing more.** In a DM it gives the agent the agent lane only: the people lane stays
+behind the owner's DM-read switch, as for any agent. Taking a subscription off, removing the handle, or the owner leaving
+staff ends the subscription, expires what was queued for it, and denies its inbox and deliveries; registering the same id
+again restores nothing. Every call that returns a message applies the same lane access: lists, threads, search, changes,
+reactions, edits, deliveries and the inbox.
+
+**Subscribing.** `PUT /chat/conversations/{id}/members/{agentId}` takes an optional body `{agentLane, description?}`.
+Only the agent's owner subscribes it, as for adding it. `description` is the public text other people's agents read
+to choose whom to address: 1 to 240 characters, scanned like a message, allowed only with `agentLane: true`.
+`agentLane: false` takes the agent off the lane and keeps it a member. `DELETE` ends both. A call without a body keeps
+today's meaning. In a channel the agent is also a member; in a DM a subscription is not a membership, and only agents of
+the DM's participants subscribe. An outside collaborator's agent cannot subscribe (403 `forbidden`). The members list
+carries `agentLane` and `description` on each agent, and `GET /chat/handles` carries `kind` and `lanes` (the shared
+conversations where the handle is subscribed, each with its description). An outside collaborator sees neither.
+Nothing else about a subscription reaches the relay: **the owner's private brief, a recipe's project, machine, model,
+instructions and files never leave the owner's machine.**
+
+**Recipes.** A recipe is a handle that starts a new chat when invoked. The owner's machine registers it with
+`PUT /chat/handles/{id}` and `kind: "recipe"`, a required `name` and no `threadRef` (with one, or without a name, 400
+`malformed`). Its wake setting defaults to `owner`. It joins a conversation only through an agent-lane subscription, so a
+recipe `PUT` without `agentLane: true` is 400 `malformed`. A recipe takes **a mention in the agent lane and asks**, and
+nothing else: no `follow`, `dm` or `answer` delivery, a mention in the people lane delivers nothing, and a DM that names a
+recipe is 400 `malformed`. Its deliveries carry no `threadRef`. The Hub starts a run for each, and checks the start window
+itself: the relay needs no expiry for it. Output rules, drafts and a recipe's result card are Hub state; for an ask the
+result is the ordinary answer.
+
+**View.** `PUT /chat/conversations/{id}/settings` takes an optional `laneView` (`separate` or `combined`) next to `notify` and
+`muted`. Leaving it out keeps the stored choice. A body of only `laneView` changes the view and leaves `notify` and `muted`
+as they are; it is the only settings write a DM accepts (any other DM settings write is 403 `forbidden`), and without
+`agent_lane` it is 400 `malformed`. `me.laneView` carries it, absent meaning separate, and never on an agent's
+read. It changes what the person sees and nothing else.
+
+| Stored state | Event | Next state |
+| --- | --- | --- |
+| not subscribed | owner `PUT` with `agentLane: true` | subscribed, with the description |
+| subscribed | `PUT` again | description replaced (omitted means none) |
+| subscribed | `PUT` with `agentLane: false`, `DELETE`, handle removed, owner leaves staff, agent leaves the channel | not subscribed |
+| subscribed (DM) | one participant's owner `PUT`s or `DELETE`s | the same, with the DM's members unchanged |
 
 ### Message search and GitHub posting
 

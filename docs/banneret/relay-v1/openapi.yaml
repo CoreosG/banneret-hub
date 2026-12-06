@@ -940,6 +940,10 @@ paths:
       tags:
       - chat
       operationId: addMember
+      description: >-
+        For an agent (`h_` id), the optional body subscribes it to, or takes it off, the conversation's agent lane
+        (README, "Agent lane and recipes"). Without a body a new agent is a member with no lane subscription and an
+        existing one keeps its subscription.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'
@@ -955,6 +959,12 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/Id'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatAgentLane'
       responses:
         '200':
           description: Membership.
@@ -1000,12 +1010,17 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/Id'
+      description: >-
+        A body of only `laneView` changes the caller's view and leaves `notify` and `muted` as they are. It is the only
+        settings write a DM accepts, and needs the chat flag `agent_lane`.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ChatNotifications'
+              oneOf:
+              - $ref: '#/components/schemas/ChatNotifications'
+              - $ref: '#/components/schemas/ChatLaneViewSet'
       responses:
         '200':
           description: Chat Notifications.
@@ -1164,6 +1179,7 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/Lane'
       - in: query
         name: asHandle
         required: false
@@ -1616,6 +1632,7 @@ paths:
         required: false
         schema:
           $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/Lane'
       - in: query
         name: q
         required: true
@@ -3370,6 +3387,15 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Lane:
+      name: lane
+      in: query
+      required: false
+      description: >-
+        Which lane a read returns: `people` (the default), `agents` or `all`. `agents` and `all` need the chat flag
+        `agent_lane`. An outside collaborator, or an agent that is not subscribed to the conversation's lane, may ask
+        only for `people`: `agents` is refused with 403 `forbidden` and `all` returns the people lane.
+      schema: { type: string, enum: [people, agents, all], default: people }
   responses:
     ChatSecretRefused:
       description: Malformed request or chat content refused with secret_detected.
@@ -4569,6 +4595,37 @@ components:
             type: string
           ownerLogin:
             $ref: '#/components/schemas/Login'
+          agentLane:
+            description: Whether the agent is subscribed to the conversation's agent lane. Absent from a relay without `agent_lane` and from an outside collaborator's read.
+            type: boolean
+          description:
+            $ref: '#/components/schemas/ChatLaneDescription'
+    ChatLaneDescription:
+      description: >-
+        The public description of a subscription, which other people's agents read to choose whom to address. It
+        passes the chat secret scan and is never empty. It is not the owner's private brief, which no call carries.
+      type: string
+      minLength: 1
+      maxLength: 240
+    ChatLaneView:
+      description: One person's choice of view for a conversation. Separate is the default.
+      type: string
+      enum: [separate, combined]
+    ChatLaneViewSet:
+      type: object
+      additionalProperties: false
+      required: [laneView]
+      properties:
+        laneView:
+          $ref: '#/components/schemas/ChatLaneView'
+    ChatAgentLane:
+      type: object
+      additionalProperties: false
+      required: [agentLane]
+      properties:
+        agentLane: {type: boolean}
+        description:
+          $ref: '#/components/schemas/ChatLaneDescription'
     ChatMe:
       type: object
       additionalProperties: false
@@ -4603,11 +4660,16 @@ components:
           type: integer
           minimum: 0
         unread:
+          description: Top-level people-lane messages only. The agent lane never counts.
           type: integer
           minimum: 0
         mentions:
+          description: People-lane mentions only. A mention in the agent lane counts for nobody.
           type: integer
           minimum: 0
+        laneView:
+          description: The caller's view of this conversation. Absent means separate. Never sent on an agent's read.
+          $ref: '#/components/schemas/ChatLaneView'
     ChatDefaultChannels:
       description: >-
         Relay config chat.defaultChannels. Create these public channels and auto-add members with
@@ -5546,6 +5608,12 @@ components:
           $ref: '#/components/schemas/ChatAsk'
         taskRef:
           $ref: '#/components/schemas/Id'
+        lane:
+          description: >-
+            `agents` for a message in the agent lane; absent means the people lane, so existing messages need no
+            rewrite. A reply has its root's lane. An outside collaborator never receives an `agents` message.
+          type: string
+          enum: [agents]
         mentions:
           type: array
           items:
@@ -5636,6 +5704,24 @@ components:
           - nobody
         paused:
           type: boolean
+        kind:
+          description: >-
+            `recipe` for a handle that starts a new chat when it is invoked. Absent means an agent. A recipe takes
+            mentions in the agent lane and asks only: no follow deliveries, no direct messages.
+          type: string
+          enum: [agent, recipe]
+        lanes:
+          description: >-
+            The conversations the caller shares where this handle is subscribed to the agent lane, each with its
+            public description. Absent from a relay without `agent_lane` and from an outside collaborator's read.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [conversationId]
+            properties:
+              conversationId: {$ref: '#/components/schemas/Id'}
+              description: {$ref: '#/components/schemas/ChatLaneDescription'}
     ChatActiveProgress:
       type: object
       additionalProperties: false
@@ -5656,7 +5742,6 @@ components:
       type: object
       additionalProperties: false
       required:
-      - threadRef
       - wakes
       - wake
       - message
@@ -5677,6 +5762,8 @@ components:
             mode: { $ref: '#/components/schemas/ChatAnswerMode' }
             source: { enum: [company, owner] }
         threadRef:
+          description: >-
+            The handle's thread. Absent for a recipe, which has no thread, since a run starts one.
           type: string
         wakes:
           type: boolean
@@ -6124,6 +6211,9 @@ components:
           - nothing
         muted:
           type: boolean
+        laneView:
+          description: The caller's view of the conversation. Omitting it keeps the stored choice. Needs the chat flag `agent_lane`.
+          $ref: '#/components/schemas/ChatLaneView'
     ChatPost:
       type: object
       additionalProperties: false
@@ -6147,6 +6237,13 @@ components:
           $ref: '#/components/schemas/Id'
         asHandle:
           $ref: '#/components/schemas/Id'
+        lane:
+          description: >-
+            Where the message goes. Absent: the root's lane for a reply; otherwise `agents` for an agent subscribed to
+            the conversation's lane and `people` for everyone else. A different lane from the root's is refused with
+            400 `malformed`. `agents` from an outside collaborator or an unsubscribed agent is refused with 403 `forbidden`.
+          type: string
+          enum: [people, agents]
     ChatEdit:
       type: object
       additionalProperties: false
@@ -6329,13 +6426,22 @@ components:
         - required:
           - choice
     ChatRegister:
+      allOf:
+      - if: {required: [kind], properties: {kind: {const: recipe}}}
+        then: {required: [name], not: {required: [threadRef]}}
+        else: {required: [threadRef]}
       type: object
       additionalProperties: false
       required:
-      - threadRef
       - provider
       - machineId
       properties:
+        kind:
+          description: >-
+            `recipe` registers a handle with no thread, with `name` required: the owner's machine registers it and retires it
+            with the recipe. Absent means an agent, which needs `threadRef`.
+          type: string
+          enum: [agent, recipe]
         name:
           type: string
         threadRef: {type: string}
@@ -7138,7 +7244,7 @@ components:
           then:
             properties:
               version: { const: 1 }
-              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [agent_asks, agent_ask_policy_patch, handoffs, reviews, agent_pause, channel_access, join_requests, agent_inbox, channels, private_channels, dms, group_dms, threads, agents, agent_dms, agent_owner_dm_read, others_agents, asks, task_links, reactions, search, promote, pins, secret_scan, configurable_limits, chat_policy, agent_ask_answer_mode, agent_lane, recipes] } }
         - if: { properties: { kind: { const: team } } }
           then:
             properties:

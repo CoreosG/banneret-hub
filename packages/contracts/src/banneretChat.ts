@@ -31,6 +31,20 @@ export const ChatAccess = Schema.Struct({
       (a.post === "roles" ? !!a.postRoles?.length : a.postRoles === undefined),
   ),
 );
+export const ChatLaneDescription = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(240),
+);
+export const ChatLaneView = Schema.Literals(["separate", "combined"]);
+export type ChatLaneView = typeof ChatLaneView.Type;
+export const ChatLaneViewSet = Schema.Struct({ laneView: ChatLaneView });
+export type ChatLaneViewSet = typeof ChatLaneViewSet.Type;
+export const ChatAgentLane = Schema.Struct({
+  agentLane: Schema.Boolean,
+  description: Schema.optionalKey(ChatLaneDescription),
+});
+export type ChatAgentLane = typeof ChatAgentLane.Type;
+
 export const ChatMember = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["person"]),
@@ -44,6 +58,8 @@ export const ChatMember = Schema.Union([
     id: Schema.String,
     handle: Schema.String,
     ownerLogin: Schema.String,
+    agentLane: Schema.optionalKey(Schema.Boolean),
+    description: Schema.optionalKey(ChatLaneDescription),
   }),
 ]);
 export type ChatMember = typeof ChatMember.Type;
@@ -68,6 +84,7 @@ export const ChatMe = Schema.Struct({
   readSeq: Schema.Int,
   unread: Schema.Int,
   mentions: Schema.Int,
+  laneView: Schema.optionalKey(ChatLaneView),
 });
 export type ChatMe = typeof ChatMe.Type;
 
@@ -449,6 +466,7 @@ export const ChatMessage = Schema.Struct({
   progress: Schema.optionalKey(ChatProgress),
   ask: Schema.optionalKey(ChatAsk),
   taskRef: Schema.optionalKey(Schema.String),
+  lane: Schema.optionalKey(Schema.Literals(["agents"])),
   mentions: Schema.Array(
     Schema.Struct({ kind: Schema.Literals(["person", "agent"]), id: Schema.String }),
   ),
@@ -476,6 +494,15 @@ export const ChatHandle = Schema.Struct({
   reachable: Schema.Boolean,
   wake: Schema.Literals(["everyone", "owner", "nobody"]),
   paused: Schema.Boolean,
+  kind: Schema.optionalKey(Schema.Literals(["agent", "recipe"])),
+  lanes: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        conversationId: Schema.String,
+        description: Schema.optionalKey(ChatLaneDescription),
+      }),
+    ),
+  ),
 });
 export type ChatHandle = typeof ChatHandle.Type;
 
@@ -488,7 +515,7 @@ export const ChatActiveProgress = Schema.Struct({
 
 export const ChatDelivery = Schema.Struct({
   answerMode: Schema.optionalKey(EffectiveChatAnswerMode),
-  threadRef: Schema.String,
+  threadRef: Schema.optionalKey(Schema.String),
   wake: ChatWake,
   wakes: Schema.Boolean,
   message: ChatMessage,
@@ -748,6 +775,7 @@ export const RelayPauseCapability = Schema.Struct({
 export const ChatNotifications = Schema.Struct({
   notify: Schema.Literals(["all", "mentions", "nothing"]),
   muted: Schema.Boolean,
+  laneView: Schema.optionalKey(ChatLaneView),
 });
 export type ChatNotifications = typeof ChatNotifications.Type;
 
@@ -759,6 +787,7 @@ export const ChatPost = Schema.Struct({
   taskRef: Schema.optionalKey(Schema.String),
   key: Schema.String,
   asHandle: Schema.optionalKey(Schema.String),
+  lane: Schema.optionalKey(Schema.Literals(["people", "agents"])),
 });
 export type ChatPost = typeof ChatPost.Type;
 
@@ -868,8 +897,9 @@ export const ChatAnswer = Schema.Union([
 export type ChatAnswer = typeof ChatAnswer.Type;
 
 export const ChatRegister = Schema.Struct({
+  kind: Schema.optionalKey(Schema.Literals(["agent", "recipe"])),
   name: Schema.optionalKey(Schema.String),
-  threadRef: Schema.String,
+  threadRef: Schema.optionalKey(Schema.String),
   provider: Schema.String,
   machineId: Schema.String,
   wake: Schema.optionalKey(ChatWake),

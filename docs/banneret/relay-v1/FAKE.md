@@ -323,3 +323,8 @@ project, and the conversion repository is visible only to viewers with its repos
 Use `chat.configurableLimits` to advertise `configurable_limits` with an effective values fixture. Use
 `chat.agentAsks.answerMode` with agent asks enabled to exercise the answer-mode flag and owner settings.
 These extension fields appear only in the enrolled capabilities response.
+
+With chat on, the fake advertises `agent_lane` and `recipes` (README, "Agent lane and recipes"). Set
+`chat: { agentLane: false }` to exercise a relay without either: no flags, and `lane`, `laneView`, a lane subscription
+body and recipe registration are refused with 400 `malformed`. The lane cases in the conformance suite run against any
+relay that advertises `agent_lane`.
