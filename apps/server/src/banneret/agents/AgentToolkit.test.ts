@@ -4682,6 +4682,28 @@ describe("agent lease tools against the fake relay", () => {
                   changeable: true,
                 },
               });
+              // A pick that is not one of this person's agents in this workspace previews nothing.
+              const strangers = yield* Effect.forEach(
+                ["h_not_an_agent", handleId(COMPANY_THREAD) + "x"],
+                (pick) =>
+                  deliveries.askRoute(
+                    device,
+                    { kind: "askRoute", id: String(ask.askId), pick },
+                    taskKey,
+                  ),
+              );
+              for (const refused of strangers)
+                expect(refused).toEqual({ ok: false, message: "This question is unavailable." });
+              expect(
+                yield* deliveries.askRoute(
+                  device,
+                  { kind: "askRoute", id: String(ask.askId), pick: handleId(COMPANY_THREAD) },
+                  taskKey,
+                ),
+              ).toMatchObject({
+                ok: true,
+                value: { current: { handle: handleId(COMPANY_THREAD), why: "chosen" } },
+              });
               // Between one owner's own agents no click is needed, so the Hub sets the route at once.
               yield* deliveries.reconcile(device, taskKey);
               expect(yield* stored()).toMatchObject({

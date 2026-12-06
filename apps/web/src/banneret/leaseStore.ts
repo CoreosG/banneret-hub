@@ -45,6 +45,10 @@ const projectProblemsCommand = createEnvironmentRpcCommand(connectionAtomRuntime
   label: "environment-data:banneret-lease:project-problems",
   tag: TASK_LEASE_WS_METHODS.projectProblems,
 });
+const takeChoiceCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret-lease:take-choice",
+  tag: TASK_LEASE_WS_METHODS.takeChoice,
+});
 export const takeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-lease:take",
   tag: TASK_LEASE_WS_METHODS.take,
@@ -102,6 +106,15 @@ export const leaseRpc = {
         environmentId,
         input: { relayOrigin },
       }),
+    ),
+
+  /** The choice this person made last in this workspace on this machine, and whether the session is theirs. */
+  takeChoice: ({
+    environmentId,
+    relayOrigin,
+  }: RelayTarget): Promise<LeaseCall<{ person: boolean; last: TakeChoice | null }>> =>
+    call(
+      runAtomCommand(appAtomRegistry, takeChoiceCommand, { environmentId, input: { relayOrigin } }),
     ),
 
   check: (
@@ -530,6 +543,11 @@ export interface LeaseConfirmTarget {
   readonly triggerId?: string | undefined;
   readonly project?: BoardLeaseContext | undefined;
   readonly handoffId?: string;
+  /** A hand-off's note and branch, shown above the choices when the person continues it. */
+  readonly handoff?: {
+    readonly note: { readonly goal: string; readonly done: string; readonly next: string };
+    readonly branch?: string | undefined;
+  };
   readonly source?: string | undefined;
   readonly openDestination?: boolean | undefined;
   readonly relay: RelayTarget;

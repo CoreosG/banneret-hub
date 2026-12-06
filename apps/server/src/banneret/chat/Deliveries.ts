@@ -406,7 +406,7 @@ export const makeDeliveries = Effect.gen(function* () {
     FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig
   >();
   /** The owner's asks in one state, in full: the owner's own views carry the chosen agent. */
-  const ownerAsks = (relay: RelayEnrolment, state: "waiting_owner" | "open") =>
+  const ownerAsks = (relay: RelayEnrolment, state: "waiting_owner" | "open" | "draft") =>
     pages((q) =>
       relay.signedChat("GET", "asks" + q + "&role=owner&state=" + state).pipe(
         Effect.flatMap((r) => readAsks(r.body)),
@@ -417,6 +417,8 @@ export const makeDeliveries = Effect.gen(function* () {
     const found: ReadonlyArray<ChatAsk> = [
       ...(yield* ownerAsks(relay, "waiting_owner")),
       ...(yield* ownerAsks(relay, "open")),
+      // A rule that lets an agent draft keeps the ask as a draft, and its route is still the owner's to see.
+      ...(yield* ownerAsks(relay, "draft")),
     ];
     const ask = found.find((row) => row.id === id);
     if (!ask || ask.to.kind !== "routed") return yield* invalid("This question is unavailable.");
@@ -510,6 +512,12 @@ export const makeDeliveries = Effect.gen(function* () {
     const { facts, handles, state, me } = yield* routingFacts(relay, taskKey);
     const route = yield* routeAsk(askNaming(ask), facts);
     const snapshot = yield* threads.getShellSnapshot({ location: "active" });
+    // A pick comes from the client: it previews only one of this person's own agents in this workspace.
+    if (pick !== undefined) {
+      const chosen = snapshot.threads.find((t) => handleId(t.id) === pick);
+      if (!chosen || !(yield* target(relay, chosen.id)))
+        return yield* invalid("This question is unavailable.");
+    }
     // The home channel: whether it admits agents, and which of the owner's agents are in it.
     const home = ask.to.conversationId;
     const channel = home

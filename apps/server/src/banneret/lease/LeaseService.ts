@@ -1908,7 +1908,7 @@ export const rpcHandlers = {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
   [TASK_LEASE_WS_METHODS.takeChoice]: (input: { readonly relayOrigin: string }) =>
-    takeChoiceOf(input.relayOrigin),
+    takeChoiceOf(input.relayOrigin).pipe(Effect.map((last) => ({ person: true, last }))),
   [TASK_LEASE_WS_METHODS.check]: Effect.fn("LeaseService.rpc.check")(function* (
     input: TaskLeaseRef,
   ) {
@@ -1983,6 +1983,13 @@ export const sessionHandlers = (
         });
       return yield* takeRpc(input, is);
     }),
+    // Only the person has a choice to remember: another kind of session is told so and shown no choices.
+    [TASK_LEASE_WS_METHODS.takeChoice]: Effect.fn("LeaseService.session.takeChoice")(
+      function* (input: { readonly relayOrigin: string }) {
+        if (!(yield* person)) return { person: false, last: null };
+        return yield* rpcHandlers[TASK_LEASE_WS_METHODS.takeChoice](input);
+      },
+    ),
     ...personOnly(person),
     "memory.workflow": Effect.fn(function* (
       input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0],
