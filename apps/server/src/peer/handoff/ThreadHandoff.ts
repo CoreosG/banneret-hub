@@ -416,7 +416,6 @@ const make = Effect.gen(function* () {
             environmentId: hereId,
             threadId,
             handoffId: handoff.handoffId,
-            workspaceId: null,
           },
           projectId,
           title: thread.title,

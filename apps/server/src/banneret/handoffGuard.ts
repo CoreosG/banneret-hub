@@ -291,7 +291,7 @@ export const importLayer = Layer.effect(
         if (Option.isSome(project))
           yield* guardHandoffImport(
             project.value,
-            { environmentId: sender, workspaceId: input.source.workspaceId },
+            { environmentId: sender, workspaceId: input.source.workspaceId ?? null },
             { environmentId },
           );
       }).pipe(

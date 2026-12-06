@@ -1720,7 +1720,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
               redirectUri: `http://127.0.0.1/t3code-peer-link?environment=${SENDER}`,
             });
           }).pipe(Effect.provideContext(database));
-          const importFrom = (claimed: EnvironmentId, workspaceId: string | null) =>
+          const importFrom = (claimed: EnvironmentId, workspaceId?: string | null) =>
             Effect.gen(function* () {
               const service = yield* ThreadImportService;
               return yield* service.importThread({
@@ -1728,7 +1728,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
                   environmentId: claimed,
                   threadId: id("there"),
                   handoffId: "h",
-                  workspaceId,
+                  ...(workspaceId === undefined ? {} : { workspaceId }),
                 },
                 projectId: company,
                 linkOrigin: { sessionId: "link", label: "Link" },
