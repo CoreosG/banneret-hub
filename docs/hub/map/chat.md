@@ -298,6 +298,26 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   owner with **Post**, **Edit** and **Discard**. Edit opens an inline editor. Post records the edited draft and
   claims the post in one update. Cancel edit keeps the original draft. Kept drafts remain in Needs you independently
   of the recent run history. [apps/web/src/banneret/chat/RecipeDraft.tsx]
+- **Recipe approvals and setup.** The approver accepted the four product directions. The review of their
+  wording and implementation belongs to this change's pull request.
+  - **Orchestrator approval.** The owner can choose **Keep for the orchestrator's approval** and a main or
+    project orchestrator in this workspace. The server stores one private draft for that role. The role resolves
+    against the current designation. A missing designation returns the draft to the owner. In its owner's
+    conversation, the assigned role can post, edit or discard with Read and write access, or pass at any tool
+    level. A pass returns the draft to the person. **Keep for my approval** always routes to the person.
+    [apps/server/src/banneret/agents/recipeApproval.ts]
+  - **Ask drafts.** When a relay delivers an ask in draft mode, the Hub stages its answer privately on the
+    relay and retains a local copy. An ask already opened in direct mode keeps a local draft if the recipe
+    holds its reply. The Hub confirms an active relay draft through the recipe approval controls. If the relay
+    says the ask expired, an approved draft posts to the same lane from the recipe handle, with **Answer to
+    an expired ask** and the original question quoted on its card. [apps/server/src/banneret/chat/RecipeRuns.ts]
+  - **Guided setup.** The approved direction uses a dedicated setup chat in the selected project's workspace.
+    The local setup service accepts a proposal from that chat and only the verified person can read it into the
+    unsaved form and save. The form entry and return path need their UX mockup review before implementation.
+    [apps/server/src/banneret/chat/RecipeSetup.ts]
+  - **Panel draft link.** The approved direction keeps the Work tab's Needs you row as **Open** and takes the
+    owner to the exact draft in the panel's Company chat surface. This navigation needs its UX mockup review
+    before implementation.
 - **Auto-accept budgets** (part K). When a budget lives on this machine (a usage guard account that is on, a recipe's
   account list, or a daily cap) the Hub sets the policy's `autoDecision` to `owner_machine`, and back to `relay` when
   none is left. The relay then keeps a question that matched an auto rule waiting, marked `ruleMatch`, and this machine

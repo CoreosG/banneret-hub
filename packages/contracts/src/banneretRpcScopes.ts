@@ -80,6 +80,8 @@ export const banneretRpcScopes = {
   [BANNERET_RECIPE_WS_METHODS.save]: AuthOrchestrationOperateScope,
   [BANNERET_RECIPE_WS_METHODS.remove]: AuthOrchestrationOperateScope,
   [BANNERET_RECIPE_WS_METHODS.decide]: AuthOrchestrationOperateScope,
+  [BANNERET_RECIPE_WS_METHODS.startSetup]: AuthOrchestrationOperateScope,
+  [BANNERET_RECIPE_WS_METHODS.readSetup]: AuthOrchestrationReadScope,
   // The budget handlers also refuse any session that is not a person's.
   [BANNERET_AUTO_BUDGET_WS_METHODS.get]: AuthOrchestrationReadScope,
   [BANNERET_AUTO_BUDGET_WS_METHODS.waits]: AuthOrchestrationReadScope,

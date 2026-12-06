@@ -34,6 +34,7 @@ import {
   useChatRead,
 } from "./client";
 import { decodeAsksPage } from "./lenient";
+import { recipes, recipesOffered } from "./recipes";
 
 const settings = Schema.decodeUnknownSync(ChatSettings);
 const decodeRoute = Schema.decodeUnknownSync(AskRouteView);
@@ -628,14 +629,17 @@ function WaitingAsksContent({
             await chatRpc.run(target, { kind: "ownerAsks", state, ...(cursor ? { cursor } : {}) }),
           ),
         );
-      const [waiting, drafts, agents, current] = await Promise.all([
+      const [waiting, drafts, agents, current, localRecipes] = await Promise.all([
         load("waiting_owner"),
         load("draft"),
         handles(target),
         chatRpc.run(target, { kind: "dmSettings" }),
+        recipesOffered(feed.chatFlags ?? []) ? recipes(target).catch(() => []) : [],
       ]);
       const policy = settings(current).agentAsks;
-      const asks = [...waiting, ...drafts].filter((a) =>
+      const recipeHandles = new Set(localRecipes.map((recipe) => recipe.handleId));
+      const otherDrafts = drafts.filter((ask) => !recipeHandles.has(askHandle(ask) ?? ""));
+      const asks = [...waiting, ...otherDrafts].filter((a) =>
         item.kind === "review_request"
           ? a.kind === "review" && a.id === item.id
           : a.kind === "question" && a.from.owner.login === item.owner?.login,

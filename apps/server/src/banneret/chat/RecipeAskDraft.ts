@@ -6,7 +6,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { readAsks } from "./lenient.ts";
 
-const readRecipeAsk = Effect.fn("RecipeRuns.readAsk")(function* (
+export const readRecipeAsk = Effect.fn("RecipeRuns.readAsk")(function* (
   relay: RelayEnrolment,
   id: string,
   state?: "draft",
@@ -66,4 +66,11 @@ const askReadError = new RelayCallError({
   code: "bad_response",
   message: "Could not read the recipe's ask.",
   retryable: true,
+});
+
+export const askUnavailable = new RelayCallError({
+  status: 409,
+  code: "ask_unavailable",
+  message: "The original ask is unavailable.",
+  retryable: false,
 });

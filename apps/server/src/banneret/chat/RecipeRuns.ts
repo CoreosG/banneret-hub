@@ -48,6 +48,7 @@ import { modelForNewThread } from "../Orchestrator.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { runReceipt } from "./AnswerTurn.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
+import { askUnavailable, readRecipeAsk } from "./RecipeAskDraft.ts";
 import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
 import type { writeRecipeReport } from "./RecipeReport.ts";
 import type { loadRecipeRunContext } from "./RecipeRunContext.ts";
@@ -111,7 +112,7 @@ export interface RunRow {
   readonly invoker: string | null;
   readonly invocation: string | null;
   readonly project: string;
-  readonly posting: "now" | "keep";
+  readonly posting: "now" | "keep" | "orchestrator";
   readonly thread: string | null;
   readonly run: string | null;
   readonly started: number | null;
@@ -160,6 +161,10 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     origin TEXT NOT NULL, delivery TEXT NOT NULL, configuration TEXT NOT NULL,
     PRIMARY KEY (origin, delivery)
   )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_run_ask_drafts (
+    origin TEXT NOT NULL, delivery TEXT NOT NULL,
+    PRIMARY KEY (origin, delivery)
+  )`.pipe(Effect.orDie);
   const configuration = (row: RunRow) =>
     sql<{ configuration: string }>`SELECT configuration
     FROM banneret_recipe_run_context WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
@@ -181,6 +186,12 @@ export const makeRecipeRunStore = Effect.gen(function* () {
   return {
     get,
     configuration,
+    relayDraft: (row: Pick<RunRow, "origin" | "delivery">) =>
+      sql<{ present: number }>`SELECT 1 AS present FROM banneret_recipe_run_ask_drafts
+        WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
+        Effect.orDie,
+        Effect.map((rows) => rows.length > 0),
+      ),
     snapshot: Effect.fn("RecipeRuns.snapshot")(function* (
       row: RunRow,
       context: RecipeContext | undefined,
@@ -201,6 +212,11 @@ export const makeRecipeRunStore = Effect.gen(function* () {
         WHERE origin = ${origin} AND ask = ${askId}
           AND state IN ('drafting', 'kept', 'reviewing', 'posting_approved', 'discarding')`).pipe(
         Effect.map((n) => n > 0),
+      ),
+    reviewing: (origin: string) =>
+      sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
+        AND state = 'reviewing' AND posting = 'orchestrator' ORDER BY created DESC`.pipe(
+        Effect.orDie,
       ),
     pending: (origin: string) =>
       sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
@@ -231,19 +247,26 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     /** Runs that still need something done by this machine. */
     open: (origin: string) =>
       sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
-        AND state IN ('queued', 'awaiting_ok', 'running', 'stopping', 'posting')`.pipe(
+        AND state IN ('queued', 'awaiting_ok', 'running', 'stopping', 'drafting', 'posting', 'posting_approved', 'discarding', 'reviewing')`.pipe(
         Effect.orDie,
       ),
-    insert: (row: NewRow, now: number) =>
-      sql`INSERT OR IGNORE INTO banneret_recipe_runs
+    insert: (row: NewRow, now: number, relayDraft = false) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT OR IGNORE INTO banneret_recipe_runs
         (origin, delivery, handle, recipe, name, conversation, root, message, ask, state, created, expires,
          window_ms, invoker, invocation, project, posting, updated)
         VALUES (${row.origin}, ${row.delivery}, ${row.handle}, ${row.recipe}, ${row.name}, ${row.conversation},
           ${row.root}, ${row.message}, ${row.ask}, ${row.state}, ${row.created}, ${row.expires},
-          ${row.window_ms}, ${row.invoker}, ${row.invocation}, ${row.project}, ${row.posting}, ${now})`.pipe(
-        Effect.orDie,
-        Effect.asVoid,
-      ),
+          ${row.window_ms}, ${row.invoker}, ${row.invocation}, ${row.project}, ${row.posting}, ${now})`;
+            if (relayDraft) {
+              yield* sql`INSERT OR IGNORE INTO banneret_recipe_run_ask_drafts (origin, delivery)
+            VALUES (${row.origin}, ${row.delivery})`;
+            }
+          }),
+        )
+        .pipe(Effect.orDie),
     /** Counts a relay post begun, before the call, so a retry knows the first may have landed. */
     attempt: (row: Pick<RunRow, "origin" | "delivery">) =>
       sql`UPDATE banneret_recipe_runs SET attempts = attempts + 1
@@ -308,9 +331,35 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
   text: string,
   retry: boolean,
   receipt?: unknown,
+  relayDraft = false,
 ) {
   const body = text.slice(0, RECIPE_DRAFT_MAX);
-  if (row.ask !== null) {
+  let expired = false;
+  if (row.ask !== null && row.state === "posting_approved") {
+    const ask = yield* readRecipeAsk(relay, row.ask);
+    if (ask?.state === "answered" && ask.answer?.by === row.handle) return;
+    if (!ask || ask.to.kind === "person" || ask.to.handle !== row.handle)
+      return yield* askUnavailable;
+    if (ask.state === "expired") {
+      expired = true;
+    } else if (ask?.state === "draft" && relayDraft) {
+      yield* relay.signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/confirm", {
+        post: true,
+        text: body,
+      });
+      return;
+    } else if (ask.state === "open") {
+      // A refused staging write can be corrected by the owner's edited answer.
+      const path = "asks/" + encodeURIComponent(row.ask);
+      yield* relay.signedChat("POST", path + "/answer", { asHandle: row.handle, text: body });
+      if (ask.mode === "draft") {
+        yield* relay.signedChat("POST", path + "/confirm", { post: true, text: body });
+      }
+      return;
+    } else {
+      return yield* askUnavailable;
+    }
+  } else if (row.ask !== null) {
     const answered = yield* relay
       .signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/answer", {
         asHandle: row.handle,
@@ -334,7 +383,10 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
     card: {
       title: "Recipe run",
       tone: "ok",
-      fields: [{ label: "Run", value: runLabel(row) }],
+      fields: [
+        { label: "Run", value: runLabel(row) },
+        ...(expired ? [{ label: "Answer to an expired ask", value: row.invocation ?? "" }] : []),
+      ],
       links: [],
     },
   });
@@ -374,6 +426,53 @@ const refuseDelivery = (relay: RelayEnrolment, row: RunRow, reason: string) =>
     })
     .pipe(Effect.ignore);
 
+const finishRelayDraft = Effect.fn("RecipeRuns.finishRelayDraft")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  row: RunRow,
+  action: "stage" | "discard",
+  stageTo: "kept" | "reviewing" = "kept",
+) {
+  if (row.ask === null) return;
+  const ask = yield* readRecipeAsk(relay, row.ask);
+  const target = ask?.to.kind !== "person" && ask?.to.handle === row.handle;
+  const active = target && (ask.state === "open" || ask.state === "draft");
+  const path = "asks/" + encodeURIComponent(row.ask);
+  const now = yield* Clock.currentTimeMillis;
+  const from = action === "stage" ? "drafting" : "discarding";
+  if (active) {
+    const change =
+      action === "stage"
+        ? ask.state === "open" && ask.mode === "draft"
+          ? relay.signedChat("POST", path + "/answer", {
+              asHandle: row.handle,
+              text: row.draft ?? "",
+            })
+          : Effect.void
+        : ask.state === "draft"
+          ? relay.signedChat("POST", path + "/confirm", { post: false })
+          : relay.signedChat("POST", path + "/answer", {
+              asHandle: row.handle,
+              none: true,
+              reason: "discarded",
+            });
+    const result = yield* change.pipe(Effect.result);
+    if (result._tag === "Failure") {
+      const error = result.failure;
+      if (error.retryable || closed(error)) return;
+      yield* store.move(row, [from], "kept", now, { reason: "post_refused:" + error.code });
+      return;
+    }
+  }
+  const state =
+    ask?.state === "answered" && ask.answer?.by === row.handle
+      ? "posted"
+      : action === "stage"
+        ? stageTo
+        : "discarded";
+  yield* store.move(row, [from], state, now);
+});
+
 /**
  * One relay post of a result held in `posting`. Done: posted. Refused for good (a secret, a limit): kept for
  * the owner. Unreachable: stays `posting` and is tried again.
@@ -386,13 +485,15 @@ const sendPosting = Effect.fn("RecipeRuns.sendPosting")(function* (
 ) {
   const now = yield* Clock.currentTimeMillis;
   yield* store.attempt(row);
-  yield* postResult(relay, row, row.draft ?? "", row.attempts >= 1, receipt).pipe(
+  const relayDraft = row.state === "posting_approved" && (yield* store.relayDraft(row));
+  const pending = row.state === "posting_approved" ? "posting_approved" : "posting";
+  yield* postResult(relay, row, row.draft ?? "", row.attempts >= 1, receipt, relayDraft).pipe(
     Effect.matchEffect({
-      onSuccess: () => store.move(row, ["posting"], "posted", now),
+      onSuccess: () => store.move(row, [pending], "posted", now),
       onFailure: (e) =>
-        e.retryable === true
+        e.retryable === true || (pending === "posting_approved" && e.code === "ask_closed")
           ? Effect.void
-          : store.move(row, ["posting"], "kept", now, {
+          : store.move(row, [pending], "kept", now, {
               reason: "post_refused:" + (e.code ?? "error"),
             }),
     }),
@@ -412,18 +513,58 @@ export const settleKept = Effect.fn("RecipeRuns.settleKept")(function* (
 ) {
   const row = yield* store.get(relay.origin, delivery);
   if (!row || row.state !== "kept") return false;
+  return yield* decideDraft(store, relay, row, "kept", decision, editedText);
+});
+
+export const settleOrchestratorDraft = Effect.fn("RecipeRuns.settleOrchestratorDraft")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  row: RunRow,
+  decision: "post" | "discard" | "edit" | "pass",
+  editedText?: string,
+) {
+  // A run routed to the person cannot be taken over, even with its delivery id.
+  if (row.origin !== relay.origin || row.posting !== "orchestrator" || row.state !== "reviewing") {
+    return false;
+  }
+  if (decision === "edit" || decision === "pass") {
+    if (decision === "edit" && !editedText?.trim()) return false;
+    const now = yield* Clock.currentTimeMillis;
+    return yield* store.move(
+      row,
+      ["reviewing"],
+      decision === "pass" ? "kept" : "reviewing",
+      now,
+      decision === "edit" && editedText !== undefined ? { draft: editedText } : {},
+    );
+  }
+  return yield* decideDraft(store, relay, row, "reviewing", decision);
+});
+
+const decideDraft = Effect.fn("RecipeRuns.decideDraft")(function* (
+  store: RunStore,
+  relay: RelayEnrolment,
+  row: RunRow,
+  from: "kept" | "reviewing",
+  decision: "post" | "discard",
+  editedText?: string,
+) {
   const now = yield* Clock.currentTimeMillis;
+  const draftOnRelay = row.ask !== null && (yield* store.relayDraft(row));
+  const next = decision === "post" ? "posting_approved" : draftOnRelay ? "discarding" : "discarded";
   const won = yield* store.move(
     row,
-    ["kept"],
-    decision === "post" ? "posting" : "discarded",
+    [from],
+    next,
     now,
     decision === "post" && editedText !== undefined ? { draft: editedText } : {},
   );
   if (!won) return false;
   if (decision === "post") {
-    const posting = (yield* store.get(relay.origin, delivery)) ?? row;
+    const posting = (yield* store.get(row.origin, row.delivery)) ?? row;
     yield* sendPosting(store, relay, posting);
+  } else if (next === "discarding") {
+    yield* finishRelayDraft(store, relay, row, "discard").pipe(Effect.ignore);
   } else yield* endAsk(relay, row, "discarded");
   return true;
 });
@@ -461,6 +602,10 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       project: ProjectId;
       context: RecipeContext | undefined;
     }) => Effect.Effect<unknown, Effect.Error<ReturnType<typeof loadRecipeRunContext>>>;
+    readonly approver?: (
+      row: RunRow,
+      target: NonNullable<RecipeContext["approvalTo"]>,
+    ) => Effect.Effect<ThreadId | undefined>;
     readonly report: (input: {
       row: RunRow;
       target: NonNullable<RecipeContext["reportTo"]>;
@@ -666,7 +811,8 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
         : d.message.text
       ).slice(0, INVOCATION_MAX),
       project: recipe.project_id,
-      posting: recipe.posting === "keep" ? "keep" : "now",
+      posting:
+        recipe.posting === "keep" || recipe.posting === "orchestrator" ? recipe.posting : "now",
       thread: null,
       run: null,
       started: null,
@@ -674,7 +820,7 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       reason: null,
       draft: null,
     };
-    if (!saved) yield* store.insert(row, now);
+    if (!saved) yield* store.insert(row, now, row.ask !== null && d.message.ask?.mode === "draft");
     if (row.state === "awaiting_ok") return "wait" as const;
     const outcome = yield* start(relay, row, recipe, d).pipe(
       Effect.catchCause((cause) =>
@@ -735,10 +881,27 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
     yield* stopped(relay, row, now);
   });
 
+  const reviewDestination = Effect.fn("RecipeRuns.reviewDestination")(function* (row: RunRow) {
+    if (row.posting !== "orchestrator") return "kept" as const;
+    const target = (yield* store.configuration(row))?.approvalTo;
+    const approver =
+      target && contextPorts?.approver && (yield* contextPorts.approver(row, target));
+    return approver ? ("reviewing" as const) : ("kept" as const);
+  });
+
   /** A run in motion: settled once, by the move that changes its state. */
   const finish = Effect.fn("RecipeRuns.finish")(function* (relay: RelayEnrolment, row: RunRow) {
     const now = yield* Clock.currentTimeMillis;
-    if (row.state === "posting") return yield* sendPosting(store, relay, row);
+    if (row.state === "posting" || row.state === "posting_approved")
+      return yield* sendPosting(store, relay, row);
+    if (row.state === "reviewing") {
+      if ((yield* reviewDestination(row)) === "kept")
+        yield* store.move(row, ["reviewing"], "kept", now);
+      return;
+    }
+    if (row.state === "drafting")
+      return yield* finishRelayDraft(store, relay, row, "stage", yield* reviewDestination(row));
+    if (row.state === "discarding") return yield* finishRelayDraft(store, relay, row, "discard");
     const thread = ThreadId.make(row.thread ?? "");
     const run = (yield* threads.getThreadRecords(thread, ["runs"], {
       runIds: [RunId.make(row.run ?? "")],
@@ -765,11 +928,15 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
       return;
     }
     const draft = output.result.slice(0, RECIPE_DRAFT_MAX);
-    if (row.posting === "keep" || output.keep) {
-      yield* store.move(row, ["running"], "kept", now, {
+    const relayDraft = row.ask !== null && (yield* store.relayDraft(row));
+    if (row.posting !== "now" || output.keep || relayDraft) {
+      const destination = yield* reviewDestination(row);
+      const won = yield* store.move(row, ["running"], relayDraft ? "drafting" : destination, now, {
         draft,
         reason: output.keep ? (output.keepReason ?? "kept_by_run") : "kept_by_rule",
       });
+      if (won && relayDraft)
+        yield* finishRelayDraft(store, relay, { ...row, draft }, "stage", destination);
       return;
     }
     // The result is recorded as being posted before the relay is called.

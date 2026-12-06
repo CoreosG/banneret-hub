@@ -1,5 +1,5 @@
 import { loadRecipeRunContext } from "./RecipeRunContext.ts";
-import { writeRecipeReport } from "./RecipeReport.ts";
+import { resolveRecipeOrchestrator, writeRecipeReport } from "./RecipeReport.ts";
 import { registerAnswerGrant } from "./turnPolicy.ts";
 import { featureEnabled } from "../Features.ts";
 import {
@@ -464,6 +464,12 @@ export const makeDeliveries = Effect.gen(function* () {
     >();
   const recipeRuns = yield* makeRecipeRuns(projectRelay, autoAccept.store.choiceOf, {
     load: (input) => loadRecipeRunContext(input).pipe(Effect.provideContext(recipeContext)),
+    approver: (row, target) =>
+      resolveRecipeOrchestrator(row, target, projectRelay, workspaceRelay).pipe(
+        Effect.provideContext(recipeContext),
+        Effect.map((destination) => destination?.thread),
+        Effect.orElseSucceed(() => undefined),
+      ),
     report: (input) =>
       writeRecipeReport(input, projectRelay, workspaceRelay).pipe(
         Effect.provideContext(recipeContext),

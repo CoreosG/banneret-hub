@@ -22,16 +22,12 @@ const reportId = (row: RunRow) =>
     .digest("hex")
     .slice(0, 24);
 
-export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
-  input: {
-    row: RunRow;
-    target: NonNullable<RecipeContext["reportTo"]>;
-    text: string;
-  },
+export const resolveRecipeOrchestrator = Effect.fn("RecipeRuns.resolveOrchestrator")(function* (
+  row: RunRow,
+  target: NonNullable<RecipeContext["reportTo"]>,
   projectRelay: RelayResolvers["projectRelay"],
   workspaceRelay: RelayResolvers["workspaceRelay"],
 ) {
-  const { row, target } = input;
   const source = ProjectId.make(row.project);
   if (
     (yield* projectRelay(source)) !== row.origin ||
@@ -57,6 +53,22 @@ export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
     (target.kind === "project" && record.projectId !== project)
   )
     return;
+  return { scope, project, thread };
+});
+
+export const writeRecipeReport = Effect.fn("RecipeRuns.report")(function* (
+  input: {
+    row: RunRow;
+    target: NonNullable<RecipeContext["reportTo"]>;
+    text: string;
+  },
+  projectRelay: RelayResolvers["projectRelay"],
+  workspaceRelay: RelayResolvers["workspaceRelay"],
+) {
+  const { row, target } = input;
+  const destination = yield* resolveRecipeOrchestrator(row, target, projectRelay, workspaceRelay);
+  if (!destination) return;
+  const { scope, project, thread } = destination;
   yield* (yield* makeOpenItems).create({
     id: reportId(row),
     holder: {
