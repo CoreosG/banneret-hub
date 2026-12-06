@@ -98,6 +98,8 @@ const reviewNote = Schema.Struct({
   flaggedBy: Schema.String,
   reason: Schema.String,
   version: Schema.String,
+  /** The workspace store and project this row was read from, so a screen drops rows from another place. */
+  place: Schema.optional(Schema.String),
   /** Set on a proposal that came through the funnel: where it came from and why it is in the queue. */
   funnel: Schema.optional(
     Schema.Struct({
@@ -116,6 +118,7 @@ const reviewNote = Schema.Struct({
 });
 export type MemoryReviewNote = typeof reviewNote.Type;
 const droppedCandidate = Schema.Struct({
+  place: Schema.String,
   key: Schema.String,
   text: Schema.String,
   kind: Schema.String,
@@ -409,6 +412,10 @@ export const MEMORY_RPCS = [
         ),
         /** Keys held in two boxes: the thread follows the more specific one until the person chooses. */
         layerConflicts: Schema.optional(Schema.Array(contradiction)),
+        /** Where these counts were read: the workspace store and project, from server state. */
+        place: Schema.optional(Schema.String),
+        /** True only for a server-verified person's session: the only one that may confirm or change notes. */
+        person: Schema.optional(Schema.Boolean),
         /** Proposals this chat sent to its orchestrator, and candidates its orchestrator dropped (the person's view). */
         sent: Schema.optional(Schema.Int),
         dropped: Schema.optional(Schema.Int),

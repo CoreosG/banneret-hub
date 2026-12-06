@@ -888,3 +888,29 @@ it.effect(
       expect(yield* as("desktop-bootstrap")["memory.dropped"]({ threadId })).toEqual([]);
     }).pipe(Effect.provide(layers)),
 );
+
+it.effect(
+  "tells the client whether the session is a verified person's, and where the counts were read",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      yield* hookText;
+      const as = (subject: string) =>
+        sessionHandlers(
+          { sessionId: "session-1" } as never,
+          {
+            listClientSessions: () =>
+              Effect.succeed([{ current: true, subject, client: { deviceType: "desktop" } }]),
+          } as never,
+        );
+      const person = yield* as("desktop-bootstrap")["memory.summary"]({ threadId });
+      const agent = yield* as("cli-issued-session")["memory.summary"]({ threadId });
+      expect(person).toMatchObject({ person: true, place: expect.stringContaining(":") });
+      expect(agent).toMatchObject({ person: false });
+      // The same place for both: it names the workspace store and the thread's project, from server state.
+      expect(agent?.place).toBe(person?.place);
+      const listed = yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
+      expect(listed.length).toBeGreaterThan(0);
+      for (const note of listed) expect(note.place).toBe(person?.place);
+    }).pipe(Effect.provide(layers)),
+);

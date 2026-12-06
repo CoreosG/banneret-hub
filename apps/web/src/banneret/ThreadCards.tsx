@@ -42,13 +42,20 @@ function decisionBanner(
   memory: ReturnType<typeof useMemoryStrip>["pending"],
   showNow: boolean,
 ): ComposerBannerStackItem | null {
-  const count = approvals.length + memory.count;
-  if (count === 0 && !memory.canUndo) return null;
+  // Memory never adds to this count: it counts exact-call approvals only. A memory proposal alone gets a
+  // banner with no number.
+  const count = approvals.length;
+  if (count === 0 && memory.count === 0 && !memory.canUndo) return null;
   return {
     id: "thread-decisions",
     variant: "warning",
     icon: <KeyRoundIcon />,
-    title: count > 0 ? `${count} waiting for your decision` : "Memory proposals confirmed",
+    title:
+      count > 0
+        ? `${count} waiting for your decision`
+        : memory.count > 0
+          ? "Memory proposals to review"
+          : "Memory proposals confirmed",
     actions: (
       <DecisionReview defaultOpen={showNow}>
         <div className="max-h-[50dvh] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">

@@ -912,6 +912,12 @@ function notes(
       const keys = new Set(proposals.map(({ key }) => key));
       if (!keys.size || keys.size !== proposals.length) throw new Error("Proposal list changed.");
       if (!orchestrator) throw new Error("Unavailable proposal.");
+      // Several at once only when each is a project note: anything that reaches further is confirmed on its
+      // own. Every item is checked before any is applied, so a refusal changes nothing.
+      if (proposals.length > 1)
+        for (const { key } of proposals)
+          if (notes(db, reviewProject(key, main), now, scan).read(key).scope !== "project")
+            throw new Error("A Personal or Workspace proposal is confirmed on its own.");
       const undo = proposalUndo(db, thread, now);
       const confirmation = { id: NodeCrypto.randomUUID(), expiresAt: now + 5000 };
       undo.expire();

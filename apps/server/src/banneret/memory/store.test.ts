@@ -616,3 +616,41 @@ it("flags a key held in two layers once per thread and honours the person's choi
     expect(store.layerConflicts("t")).toHaveLength(0);
   });
 });
+
+it("confirms several proposals only when each is a project note, and refuses all before applying any", () => {
+  const file = fixture();
+  withNotes(file, "app", 1, (store) => {
+    for (const [key, scope] of [
+      ["p1", "project"],
+      ["p2", "project"],
+      ["w1", "workspace"],
+    ] as const)
+      store.propose({
+        key,
+        text: `Rule ${key} is distinct.`,
+        kind: "feedback",
+        scope,
+        source: "chat",
+      });
+  });
+  const versions = (keys: readonly string[]) =>
+    withNotes(file, "app", 2, (store) =>
+      keys.map((key) => ({ key, version: store.list(true).find((n) => n.key === key)!.version })),
+    );
+  const confirm = (keys: readonly string[]) => {
+    const seen = versions(keys);
+    return withNotes(file, "app", 3, (store) => store.confirmProposals("t", true, true, seen));
+  };
+  // A workspace proposal in the group refuses the whole group, and the project ones stay pending.
+  expect(() => confirm(["p1", "w1"])).toThrow("on its own");
+  expect(withNotes(file, "app", 4, (s) => s.list(true).map((n) => [n.key, n.trust]))).toEqual(
+    expect.arrayContaining([
+      ["p1", "proposed"],
+      ["p2", "proposed"],
+      ["w1", "proposed"],
+    ]),
+  );
+  // Project notes together are fine, and a workspace one is confirmed on its own.
+  expect(confirm(["p1", "p2"]).id).toBeTruthy();
+  expect(confirm(["w1"]).id).toBeTruthy();
+});

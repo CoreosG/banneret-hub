@@ -375,7 +375,9 @@ forEachViewport(
     const approval = Deferred.makeUnsafe<readonly CallApproval[]>();
     stack.use(installFakeEnvironment([thread]));
     stack.use(
-      answerRpc("memory.summary", () => Effect.succeed({ total: 0, proposed: 0, disputed: 0 })),
+      answerRpc("memory.summary", () =>
+        Effect.succeed({ total: 0, proposed: 0, disputed: 0, place: "p", person: true }),
+      ),
     );
     stack.use(
       answerRpc("plugins.approvals", () =>
@@ -1315,9 +1317,11 @@ it("references a foreign proposal in the decision banner and omits it from histo
     trust: "proposed",
   };
   stack.use(
-    answerRpc("memory.summary", () => Effect.succeed({ total: 1, proposed: 1, disputed: 0 })),
+    answerRpc("memory.summary", () =>
+      Effect.succeed({ total: 1, proposed: 1, disputed: 0, place: "p", person: true }),
+    ),
   );
-  stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
+  stack.use(answerRpc("memory.list", () => Effect.succeed([{ ...note, place: "p" }])));
   stack.use(
     answerRpc("memory.review", () =>
       Effect.sync(() => {
@@ -1327,16 +1331,14 @@ it("references a foreign proposal in the decision banner and omits it from histo
   );
   await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText("Orchestrator: question 0", { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByText("1 waiting for your decision", { exact: true }))
-    .toBeVisible();
+  await expect.element(page.getByText("Memory proposals to review", { exact: true })).toBeVisible();
   expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await expect.element(page.getByText(`From ${source.title}`, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect
-    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .element(page.getByText("Memory proposals to review", { exact: true }))
     .not.toBeInTheDocument();
   expect(page.getByText(note.text, { exact: true }).query()).toBeNull();
 });
@@ -1360,10 +1362,18 @@ function mockProposalReview(stack: DisposableStack, thread: FakeThread, count: n
   stack.use(installFakeEnvironment([thread], { acceptCommands: true }));
   stack.use(
     answerRpc("memory.summary", () =>
-      Effect.succeed({ total: pending.length, proposed: pending.length, disputed: 0 }),
+      Effect.succeed({
+        total: pending.length,
+        proposed: pending.length,
+        disputed: 0,
+        place: "p",
+        person: true,
+      }),
     ),
   );
-  stack.use(answerRpc("memory.list", () => Effect.succeed(pending)));
+  stack.use(
+    answerRpc("memory.list", () => Effect.succeed(pending.map((n) => ({ ...n, place: "p" })))),
+  );
   const review = vi.fn(({ key }: { key: string }) =>
     Effect.sync(() => {
       pending = pending.filter((note) => note.key !== key);
@@ -1547,7 +1557,7 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   );
   stack.use(
     answerRpc("memory.summary", () =>
-      Effect.succeed({ total: 1, proposed: 1, disputed: 0, cardsOnly: true }),
+      Effect.succeed({ total: 1, proposed: 1, disputed: 0, place: "p", person: true }),
     ),
   );
   const note = {
@@ -1564,7 +1574,7 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
     captureBatch: "card-order-batch",
     origin: { threadId: thread.id, title: thread.title, turn: thread.runs[0]!.id },
   };
-  stack.use(answerRpc("memory.list", () => Effect.succeed([note])));
+  stack.use(answerRpc("memory.list", () => Effect.succeed([{ ...note, place: "p" }])));
   stack.use(
     answerRpc("memory.confirmProposals", (input) =>
       Effect.sync(() => {
@@ -1582,6 +1592,10 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   const proposal = page.getByText(note.text, { exact: true });
   const card = page.getByRole("region", { name: "Exact call approval" });
   await expect.element(first).toBeVisible();
+  // One exact call is waiting and one memory proposal: memory adds nothing to the count.
+  await expect
+    .element(page.getByText("1 waiting for your decision", { exact: true }))
+    .toBeVisible();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await card.getByRole("button", { name: "Approve once" }).click();
   await expect.element(card.getByText(/Decision saved/)).toBeVisible();
@@ -1594,9 +1608,7 @@ it("keeps resolved call approvals and notes above the next prompt and reply", as
   await first.click();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect
-    .element(page.getByText("1 waiting for your decision", { exact: true }))
-    .toBeVisible();
+  await expect.element(page.getByText("Memory proposals to review", { exact: true })).toBeVisible();
   await first.click();
   await page.getByRole("button", { name: "Review decisions" }).click();
   await expect.element(batch.getByText(note.text, { exact: true })).toBeVisible();

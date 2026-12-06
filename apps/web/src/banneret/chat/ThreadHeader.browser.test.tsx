@@ -293,12 +293,14 @@ async function open({
                     proposed: personalMain ? 1 : 0,
                     disputed: 0,
                     main: personalMain,
+                    place: "p",
+                    person: true,
                   },
             );
           case TASK_LEASE_WS_METHODS.orchestrator:
             return success({ main: personalMain ? thread.threadId : null, projects: {} });
           case "memory.list":
-            return success(notes);
+            return success(notes.map((note) => ({ ...note, place: "p" })));
           case "plugins.levels":
             return success([{ source: "banneret", level: toolLevel }]);
           case "plugins.setLevel":
