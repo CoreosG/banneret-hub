@@ -1,6 +1,8 @@
 // Banneret Hub: in Settings, Environments, says when the desktop app uses a server it did not
 // start. Also the page's entry for the cross-workspace grants list.
 import { SettingsRow } from "../components/settings/settingsLayout";
+import { CrossWorkspaceAccess } from "./CrossWorkspaceAccess";
+import { PairedDevices } from "./PairedDevices";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { usePrimaryEnvironment } from "../state/environments";
 import { attachedServerOf } from "./attachedServer";
@@ -33,4 +35,12 @@ export function BackgroundServiceRow() {
   );
 }
 
-export { CrossWorkspaceAccess as PeerGrants } from "./CrossWorkspaceAccess";
+/** What follows the connection lists in Settings: devices still to confirm, and cross-workspace grants. */
+export function PeerGrants() {
+  return (
+    <>
+      <PairedDevices />
+      <CrossWorkspaceAccess />
+    </>
+  );
+}
