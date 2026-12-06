@@ -34,7 +34,7 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider account's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider account's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. Take offers where the work goes. Channels and DMs get an agent lane. Auto-accepted asks follow a budget for each provider account. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
 [today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md), [tasks and leases](../map/tasks-and-leases.md) and [safety](../map/safety.md). Needs an approved mockup at the six
@@ -412,6 +412,53 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   waking and pause apply as without it ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
   [CHAT-04](../decisions/CHAT-04-asks-with-consent.md)).
 
+**Auto-accept budgets per provider account (K)**
+
+Part K extends the per-person ask policy with the provider accounts of part F. It gives recipes of part J the same
+list.
+
+- **R76.** The per-person ask policy has an ordered list of the person's provider accounts that may be used for
+  auto-accepted work. The accounts are those of the usage guard (F). Each entry has an on/off switch and its own limit,
+  "only while under N%", from 0 to 100. The order is the fallback order. The list is used instead of the policy's single
+  usage-below-percent threshold, which goes away.
+- **R77.** An ask accepted by rule runs on the first entry that is on, whose usage can be read, that the usage guard
+  has not stopped, and that is under its limit. The answer turn uses the agent's own model when that model is on the
+  entry's provider. Otherwise it uses that account's saved fallback model. When no entry qualifies, the ask waits for
+  the owner's click, as it does now.
+- **R78.** When an entry's usage cannot be read, that entry is skipped. When every entry is skipped, nothing is
+  auto-accepted. A person with no list keeps today's behaviour: rules accept asks with no usage check.
+- **R79.** The person can give a requester named in an auto rule (a person, an agent or a role) a list of its own, with
+  its own accounts and limits, for example a higher limit for a trusted requester. An override stands in for the
+  default list for that requester. A person can also set an optional daily cap on auto-accepted asks, overall and for
+  each override. The day is the owner's local day. A cap that is reached makes further asks wait for the owner's click.
+- **R80.** A recipe (J) has the same list for the runs that auto-accepted asks start. A run uses the recipe's model when
+  it is on the entry's provider, and that account's saved fallback model otherwise.
+- **R81.** A subscribed existing agent has no provider settings of its own on the subscription. Auto-accepted asks to it
+  follow the person's list (R76 to R79), with the model the agent already uses and the usage guard's fallback.
+- **R82.** The list, the overrides, the caps and the daily counts live on the owner's machine. No account is named to the
+  relay. The relay learns only that the owner's machine decides auto-acceptance (R84). The limits read the usage guard's
+  readings for each account (F).
+- **R83.** Settings → Chat shows the list, the overrides and the caps where it now shows the single threshold. An ask
+  that waits because of a budget says why on its card: no allowed account is under its limit, usage cannot be read, or
+  the daily cap is reached.
+- **Relay contract changes needed** (platform relay, a dependency of this part). Today the relay stores the policy with
+  one `usageWindowBelowPercent` and compares it with the usage facts a machine reports with its heartbeat. The account
+  details can stay on the owner's machine, so the relay change is small:
+  - remove `usageWindowBelowPercent` from the policy, its edit, the README, the schema, the examples, the fake relay
+    and the Go copy of the contract;
+  - add a policy field `autoDecision` (`relay` by default, or `owner_machine`). The owner's machine sets it to
+    `owner_machine` when the person has a list or a cap;
+  - with `owner_machine`, an ask that matches an auto rule is stored as waiting for the owner, marked `ruleMatch`. The
+    owner's machine accepts it by rule through a signed request. The relay checks again that the rule matches, that
+    the setting is not `off`, that nobody is paused and that no outside collaborator started the chain, then opens the
+    ask as accepted by rule. An ask the machine does not accept stays waiting for the owner's click;
+  - the usage facts a machine reports stay for the usage display. The relay no longer reads them for asks.
+
+  The fake relay, the conformance suite and the contract text change in the same pull request.
+- **Reconciles.** R76 to R78 supersede the single threshold in the "Per-person ask policy" of
+  [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) and in [safety](../map/safety.md). Off, pause, the
+  outside-collaborator rule and the rule scope are unchanged ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)).
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -511,6 +558,21 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   front, whether it wakes or only waits for a read. The brief is not in the relay's data, in any message, or in memory.
 - **A46.** Other people and their agents see the public description and never the brief.
 - **A47.** An unconfirmed brief draft is not saved or delivered. A recipe's run starts with its instructions.
+- **A48.** The ask policy shows an ordered list of the person's accounts, each with a switch and a limit. The single
+  threshold field is gone.
+- **A49.** A rule-matching ask runs on the first entry that is on, readable, not stopped by the usage guard and under
+  its limit. With two entries the first over its limit and the second under, it runs on the second. With none, it waits
+  for the owner's click and its card says why.
+- **A50.** With an entry's usage unreadable, that entry is skipped. With every entry unreadable, no ask is
+  auto-accepted.
+- **A51.** A requester with an override uses its own list and limits. Others use the default list. Reaching a daily cap
+  makes the next asks wait for a click, and the next day they are accepted again.
+- **A52.** An ask to a recipe, accepted by rule, starts its run on the first qualifying entry of the recipe's list.
+- **A53.** An ask to a subscribed existing agent follows the person's list and adds no provider setting to the
+  subscription.
+- **A54.** The relay's data holds no account name, limit or count. With the owner's machine not reachable, a
+  rule-matching ask waits for the click.
+- **A55.** A person with no list gets today's behaviour.
 
 ### Open questions
 
@@ -552,3 +614,8 @@ Each has an agent decision, built as written until the approver changes it.
 | Can a run ask other agents?                                                         | Yes, within the ask rules and the chain depth limit.                                                                            |
 | How long may a brief be?                                                            | 1,024 bytes.                                                                                                                    |
 | What if an agent repeats its brief in a post?                                       | The secret scan and the post rules apply to it as to any text. Nothing else stops it, so a brief holds no secret.               |
+| What does an empty list mean?                                                       | Rules accept with no usage check, as an unset threshold does today.                                                             |
+| What happens to a rule-matching ask while the owner's machine decides?              | It shows as waiting and leaves Needs you when the machine accepts it. A short delay before it shows is not needed.              |
+| Does a role override share one daily cap?                                           | No. Each requester in the role is counted on its own.                                                                           |
+| When does a day start?                                                              | At the owner's local midnight on the machine that decides.                                                                      |
+| Which machine decides for a person with several?                                    | The one holding the main orchestrator for the workspace, as in the routing of asks by person. Others leave the ask waiting.     |
