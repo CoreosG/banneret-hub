@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - isolated SQLite fixtures.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -33,12 +37,14 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { put } from "../Workspaces.ts";
 import { memoryAccess, personalStoreName } from "./access.ts";
 import { agentAccess, agentMemoryBoxes, readsNotes } from "./agentAccess.ts";
-import { chooseProposalBox } from "./layers.ts";
+import { chooseProposalBox, inNoteLayer, searchLayers } from "./layers.ts";
 import { chatMemory } from "./chatMemory.ts";
 import { chatMemoryDir, forgetDeletedThread, setupChatMemory } from "./chatSummary.ts";
 import { setupIndexHook } from "./indexDelivery.ts";
 import { memorySettingsHandlers } from "./settings.ts";
-import { standingRulesLabel, type NoteStore, type Proposal } from "./store.ts";
+import { standingRulesLabel, withNotes, type NoteStore, type Proposal } from "./store.ts";
+import { scanMemory } from "./files.ts";
+import { rpcHandlers } from "../lease/LeaseService.ts";
 import { skillCatalog } from "../skills/catalog.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { capturedScope } from "./capture.ts";
@@ -53,6 +59,8 @@ type Item = { type: string; runId: RunId; ordinal: number; status: string; text?
 let runs: Array<{ id: RunId; ordinal: number; providerInstanceId: string; status: string }> = [];
 let turnItems: Item[] = [];
 let guestShare = false;
+/** The turn the thread is running, when a test starts one. */
+let running: { id: RunId; userMessageId: string; providerInstanceId: string } | null = null;
 const summaries: string[] = [];
 const prompts: string[] = [];
 /** Runs inside the summary model call, to stand in for something that happens meanwhile. */
@@ -100,15 +108,15 @@ const layers = Layer.mergeAll(
   ServerSettings.layerTest(),
   Layer.mock(ThreadManagementService)({
     getThreadShell: () =>
-      Effect.succeed(
-        skillSwitches === undefined
-          ? shell
-          : { ...shell, toolOverrides: { skills: skillSwitches } },
-      ),
+      Effect.succeed({
+        ...shell,
+        activeRunId: running?.id ?? null,
+        ...(skillSwitches === undefined ? {} : { toolOverrides: { skills: skillSwitches } }),
+      }),
     getThreadRecords: () =>
       Effect.succeed({
         ...idleThreadProjection(shell),
-        runs,
+        runs: running ? [...runs, running] : runs,
         turnItems,
         messages: runs.map((run) => ({
           id: `ask-${run.ordinal}`,
@@ -173,6 +181,7 @@ const world = (role: MemoryRole) =>
     runs = [];
     turnItems = [];
     guestShare = false;
+    running = null;
     duringSummary = undefined;
     summaries.length = 0;
     prompts.length = 0;
@@ -384,6 +393,9 @@ it.effect("follows the most specific box on a key held in two, and flags it in t
       a: { key: "dotfiles", layer: "workspace" },
       b: { key: "dotfiles", layer: "personal" },
     });
+    // The Personal note is a local reference only: its text is never copied into the workspace's store.
+    expect(cards[0]!.b).toMatchObject({ text: "", source: "" });
+    expect(JSON.stringify(cards)).not.toContain("private repo");
     // The hook runs every turn, and the thread still has one card.
     yield* hookText;
     expect(yield* agent.open((store) => store.layerConflicts(threadId))).toHaveLength(1);
@@ -644,4 +656,156 @@ it.effect(
       expect(report?.proposalKey).toMatch(/^captured-/);
       expect(report).not.toHaveProperty("paused");
     }).pipe(Effect.provide(layers)),
+);
+
+it.effect.each([
+  { message: "agent-ask:ask1:delivery1", relay: true },
+  { message: "chat-dm:origin:handle:1", relay: true },
+  { message: "chat-origin:handle:2", relay: true },
+  { message: "message-from-the-person", relay: false },
+])("a turn started by $message reads Personal: $relay is relay", ({ message, relay }) =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    running = { id: RunId.make("run-1"), userMessageId: message, providerInstanceId: "codex" };
+    const { boxes } = yield* agentMemoryBoxes(threadId, environmentId);
+    // The company relay's asks and answers never get the person's own notes, in any way they read.
+    expect(boxes.includes("personal")).toBe(!relay);
+    const text = yield* hookText;
+    expect(text.includes('"key":"plain"')).toBe(!relay);
+    expect(text.includes('"key":"dotfiles"')).toBe(true);
+    const access = yield* agentAccess(threadId, environmentId);
+    expect(access.personal).toBe(!relay);
+    if (relay)
+      expect(yield* Effect.flip(access.openPersonal((store) => store.list(false)))).toMatchObject({
+        code: "capability_denied",
+      });
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect("reads and searches honour the person's choice on a key held in two boxes", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    const access = yield* memoryAccess(threadId, environmentId);
+    yield* access.openPersonal(
+      (store) => {
+        store.propose({
+          key: "dotfiles",
+          text: "Dotfiles live in a private repo.",
+          kind: "reference",
+          scope: "personal",
+          source: "chat",
+        });
+        store.review("dotfiles", store.list(true).find((n) => n.key === "dotfiles")!.version, {
+          kind: "confirm",
+        });
+      },
+      undefined,
+      false,
+    );
+    const agent = yield* agentAccess(threadId, environmentId);
+    const read = () =>
+      inNoteLayer(agent, "dotfiles", (store) => String(store.read("dotfiles").text));
+    const search = () =>
+      searchLayers(agent, "Dotfiles", { thread: "t" }).pipe(
+        Effect.map((found) => found.map((note) => String(note.text))),
+      );
+    // By default the more specific box wins: the workspace's note.
+    expect(yield* read()).toContain("home repo");
+    expect(yield* search()).toEqual([expect.stringContaining("home repo")]);
+    // After the person chooses Personal, reads and searches follow it.
+    yield* access.open((store) => store.settleLayers("dotfiles", "personal"));
+    expect(yield* read()).toContain("private repo");
+    expect(yield* search()).toEqual([expect.stringContaining("private repo")]);
+  }).pipe(Effect.provide(layers)),
+);
+
+it.effect(
+  "shows a card for a key held in two boxes only while both are ticked, reading Personal at display",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      const access = yield* memoryAccess(threadId, environmentId);
+      yield* access.openPersonal(
+        (store) => {
+          store.propose({
+            key: "dotfiles",
+            text: "Dotfiles live in a private repo.",
+            kind: "reference",
+            scope: "personal",
+            source: "chat",
+          });
+          store.review("dotfiles", store.list(true).find((n) => n.key === "dotfiles")!.version, {
+            kind: "confirm",
+          });
+        },
+        undefined,
+        false,
+      );
+      yield* hookText;
+      const summary = yield* rpcHandlers["memory.summary"]({ threadId });
+      expect(summary?.layerConflicts).toHaveLength(1);
+      // The Personal text arrives from the Personal store at display time.
+      expect(summary?.layerConflicts?.[0]?.b.text).toContain("private repo");
+      expect(
+        JSON.stringify(yield* access.open((store) => store.layerConflicts(threadId))),
+      ).not.toContain("private repo");
+      // With Personal unticked, no summary returns the Personal note.
+      yield* saveThreadMemory(threadId, ["chat", "workspace"]);
+      const after = yield* rpcHandlers["memory.summary"]({ threadId });
+      expect(JSON.stringify(after)).not.toContain("private repo");
+    }).pipe(Effect.provide(layers)),
+);
+
+it("imports a note marked personal into the Personal store only, never another box", () => {
+  const note = "---\nkey: habit\nkind: user\nscope: personal\n---\nPrefer small patches.";
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "import-personal-"));
+  try {
+    const file = NodePath.join(dir, "workspace.sqlite");
+    const own = NodePath.join(dir, "personal.sqlite");
+    const shared = withNotes(file, "app", 1, (store) => ({
+      result: store.importFile("habit.md", note, "batch"),
+      notes: store.list(false).map((n) => n.key),
+    }));
+    expect(shared.result).toMatchObject({ proposed: 0 });
+    expect(shared.notes).toEqual([]);
+    const mine = withNotes(
+      own,
+      "",
+      1,
+      (store) => ({
+        result: store.importFile(
+          "habit.md",
+          note,
+          "batch",
+          undefined,
+          (scope) => scope === "personal",
+        ),
+        notes: store.list(false).map((n) => [n.key, n.scope]),
+      }),
+      undefined,
+      true,
+      scanMemory,
+      undefined,
+      true,
+    );
+    expect(mine.result).toMatchObject({ proposed: 1 });
+    expect(mine.notes).toEqual([["habit", "personal"]]);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.effect("a capture writes only where the boxes allow when it writes, not when it started", () =>
+  Effect.gen(function* () {
+    yield* world("globalOrchestrator");
+    // Personal was ticked when the model started; by the time it writes it is gone.
+    expect(capturedScope("feedback", ["chat", "workspace", "personal"])).toBe("personal");
+    yield* saveThreadMemory(threadId, ["chat", "workspace"]);
+    const now = yield* agentMemoryBoxes(threadId, environmentId);
+    expect(capturedScope("feedback", now.boxes)).toBe("workspace");
+    yield* saveThreadMemory(threadId, ["chat"]);
+    expect(
+      capturedScope("feedback", (yield* agentMemoryBoxes(threadId, environmentId)).boxes),
+    ).toBeUndefined();
+  }).pipe(Effect.provide(layers)),
 );

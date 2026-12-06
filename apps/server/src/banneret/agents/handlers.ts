@@ -24,7 +24,7 @@ import { skillCatalog, describeSkill } from "../skills/catalog.ts";
 import { hubServes, memoryAccess, unavailable } from "../memory/access.ts";
 import { readPointer } from "../memory/pointer.ts";
 import { agentAccess } from "../memory/agentAccess.ts";
-import { acrossNoteLayers, chooseProposalBox, inNoteLayer } from "../memory/layers.ts";
+import { chooseProposalBox, inNoteLayer, searchLayers } from "../memory/layers.ts";
 import type { MemoryBox } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ModelNoteScope, NoteStore, Proposal } from "../memory/store.ts";
@@ -575,16 +575,7 @@ const make = Effect.gen(function* () {
       ),
     ),
     banneret_memory_search: McpToolAccess.readsAsCaller(({ query }) =>
-      memoryModel((access, scope) =>
-        Effect.gen(function* () {
-          const seen = new Set<string>();
-          // A note found in a higher layer hides the same key in a lower one.
-          return (yield* acrossNoteLayers(access, (store) => store.search(query, scope)))
-            .flatMap(({ value }) => value)
-            .filter((note) => !seen.has(String(note.key)) && !!seen.add(String(note.key)))
-            .slice(0, 20);
-        }),
-      ),
+      memoryModel((access, scope) => searchLayers(access, query, scope)),
     ),
     banneret_memory_use: McpToolAccess.actsAsCaller(({ key }) =>
       memory(key, (s, scope) => {

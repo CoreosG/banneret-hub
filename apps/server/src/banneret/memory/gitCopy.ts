@@ -115,6 +115,8 @@ export async function verifyRepo(url: string, lookup = repositoryVisibility) {
 export interface CopyContext {
   scan?: () => Promise<MemoryScan>;
   file: string;
+  /** The person's own Personal store. It syncs through their own repository, never a company's copy. */
+  personalFile?: string | undefined;
   now: () => number;
   project: string;
   workspace: string;
@@ -127,6 +129,8 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
   const scan = (await ctx.scan?.()) ?? scanMemory;
   const open = <T>(f: (s: NoteStore) => T) =>
     withNotes(ctx.file, ctx.project, ctx.now(), f, undefined, true, scan);
+  const openPersonal = <T>(f: (s: NoteStore) => T) =>
+    withNotes(ctx.personalFile!, "", ctx.now(), f, undefined, true, scan, undefined, true);
   const { url, projects } = open((s) => s.repo.setting());
   if (!url) return "Choose a private repository in Memory settings.";
   const check = async () => {
@@ -164,11 +168,18 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
     if (head) await git(["read-tree", head]);
     const issues = new Set<string>();
     let dirty = false;
-    const records: { folder: string; key: string; digest: string }[] = [];
-    for (const scope of ["workspace", "project"] as const) {
+    const records: { folder: string; key: string; digest: string; personal: boolean }[] = [];
+    const scopes = ctx.personalFile
+      ? (["workspace", "project", "personal"] as const)
+      : (["workspace", "project"] as const);
+    for (const scope of scopes) {
       if (scope === "project" && ctx.enterprise && !projects) continue;
+      // Personal notes sit in a folder of their own, outside any workspace's.
       const folder =
-        ctx.workspace + "/" + (scope === "workspace" ? scope : "project/" + ctx.projectFolder);
+        scope === "personal"
+          ? "personal"
+          : ctx.workspace + "/" + (scope === "workspace" ? scope : "project/" + ctx.projectFolder);
+      const store = scope === "personal" ? openPersonal : open;
       const blobs = new Map<string, string>();
       if (head) {
         for (const entry of (await git(["ls-tree", "-z", head, folder + "/"])).split("\0")) {
@@ -180,7 +191,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           blobs.set(name.slice(5, -3), await git(["cat-file", "blob", match[1]!]));
         }
       }
-      const updates = open((s) => {
+      const updates = store((s) => {
         const base = s.repo.baseline(url, folder);
         const notes = new Map(
           s
@@ -266,7 +277,7 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           await stage(path, value);
           blobs.set(key, value);
         }
-        records.push({ folder, key, digest: hash(value) });
+        records.push({ folder, key, digest: hash(value), personal: scope === "personal" });
       }
       if (updates.size) {
         dirty = true;
@@ -290,10 +301,16 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
         ])
       ).trim();
       await git(["push", "origin", commit + ":" + ref]);
-      open((s) => {
-        for (const { folder, key, digest } of records)
-          s.repo.remember(url, folder, key, digest, digest);
-      });
+      for (const [personal, run] of [
+        [false, open],
+        [true, openPersonal],
+      ] as const)
+        if (records.some((r) => r.personal === personal))
+          run((s) => {
+            for (const r of records)
+              if (r.personal === personal)
+                s.repo.remember(url, r.folder, r.key, r.digest, r.digest);
+          });
     }
     return [...issues].join(" ") || "Memory synced.";
   } finally {

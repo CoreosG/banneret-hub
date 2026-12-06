@@ -121,7 +121,7 @@ export const MemoryRole = Schema.Literals([
 export type MemoryRole = typeof MemoryRole.Type;
 
 /** Role defaults when nothing else is set. */
-export const builtinMemoryBoxes: Readonly<Record<MemoryRole, ReadonlyArray<MemoryBox>>> = {
+const builtinMemoryBoxes: Readonly<Record<MemoryRole, ReadonlyArray<MemoryBox>>> = {
   ordinary: ["chat"],
   projectOrchestrator: ["chat", "project", "personal"],
   globalOrchestrator: ["chat", "workspace", "personal"],
@@ -173,6 +173,18 @@ export const memoryAllowed = (
 /** The boxes a person can tick: the allowed ones, without `project` when there is no project. */
 export const memoryChoices = (layers: Pick<MemoryLayers, "company" | "hasProject">) =>
   memoryAllowed(layers.company).filter((box) => layers.hasProject || box !== "project");
+
+/**
+ * Which box wins a key held in more than one: the person's choice when it is one of them, otherwise the
+ * most specific (chat, project, workspace, personal). Differently keyed notes that disagree are a
+ * judgement for the memory models, which are not built; this covers only the same key.
+ */
+export function resolveClash(
+  held: ReadonlyArray<MemoryBox>,
+  chosen?: MemoryBox | undefined,
+): MemoryBox {
+  return chosen !== undefined && held.includes(chosen) ? chosen : normalizeBoxes(held)[0]!;
+}
 
 /** A request capped by every limit in turn: what is left, and what was dropped. */
 export function capMemoryBoxes(

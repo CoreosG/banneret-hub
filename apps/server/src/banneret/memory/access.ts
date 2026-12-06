@@ -181,6 +181,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const repo = repoCommands({
       file,
+      personalFile: path.join(dir, personalStoreName),
       now: () => clock.currentTimeMillisUnsafe(),
       scan: () => run(secretScan),
       delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
@@ -267,7 +268,8 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
               "",
               now,
               run,
-              undefined,
+              // A change to a Personal note schedules only the person's own Git copy, never a relay copy.
+              mode === "watcher" ? undefined : repo.schedule,
               mode !== "watcher",
               scan,
               agent ? {} : undefined,

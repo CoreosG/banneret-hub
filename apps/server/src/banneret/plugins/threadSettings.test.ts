@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,6 +35,7 @@ import { ProjectService } from "../../project/ProjectService.ts";
 import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
 import { Features, type FeatureService } from "../Features.ts";
 import * as Workspaces from "../Workspaces.ts";
+import { claimedBoxes, refuseMemory, withPendingGrant } from "../memory/memoryGrant.ts";
 import {
   callSetting,
   forgetThreadMemorySetting,
@@ -43,6 +45,7 @@ import {
   rpcHandlers,
   threadMemoryBoxes,
   grantCreatedMemory,
+  storedThreadMemory,
 } from "./threadSettings.ts";
 import { saveDesignations } from "../OrchestratorState.ts";
 
@@ -847,3 +850,51 @@ it.effect("a company-locked tool stays listed even when the thread is not offere
     { tools: { banneret_lease_release: { value: "ask", locked: true } } },
   );
 });
+
+const olderThanAnyCall = DateTime.makeUnsafe(-1000);
+const madeDuringCall = DateTime.makeUnsafe(1000);
+
+it.effect(
+  "a thread made during a creation call reads its grant, or nothing, before it is saved",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const read = (name: string) => claimedBoxes(ThreadId.make(name));
+        const asks = [["chat", "project"]] as const;
+        // No call in flight: nothing is claimed and the role's boxes stand.
+        expect(yield* read("child")).toBeUndefined();
+        yield* withPendingGrant(
+          "person",
+          asks,
+          Effect.gen(function* () {
+            // A thread that already existed is not touched by the call.
+            expect(yield* read("old")).toBeUndefined();
+            // The new thread takes its grant atomically, so its first read is already right.
+            expect(yield* read("child")).toEqual(["chat", "project"]);
+            expect(yield* storedThreadMemory(ThreadId.make("child"))).toEqual(["chat", "project"]);
+          }),
+        );
+        // Two requests could be its own: it reads nothing until the call has saved each by thread.
+        yield* withPendingGrant(
+          "person",
+          [["chat"], ["project"]],
+          Effect.gen(function* () {
+            expect(yield* read("other")).toEqual([]);
+            expect(yield* storedThreadMemory(ThreadId.make("other"))).toBeUndefined();
+          }),
+        );
+        // A grant that cannot be saved leaves the thread with no memory, not a wider default.
+        refuseMemory("failed");
+        expect(yield* read("failed")).toEqual([]);
+        // After the call, the call no longer shapes a thread.
+        expect(yield* read("late")).toBeUndefined();
+      }),
+      {
+        old: { creationSource: "mcp", createdAt: olderThanAnyCall },
+        child: { creationSource: "mcp", createdAt: madeDuringCall },
+        other: { creationSource: "mcp", createdAt: madeDuringCall },
+        failed: { creationSource: "mcp", createdAt: madeDuringCall },
+        late: { creationSource: "mcp", createdAt: madeDuringCall },
+      },
+    ),
+);

@@ -546,7 +546,7 @@ it("delivers only confirmed, undisputed Personal rules as standing rules", () =>
   });
   personal(file, true, (store) => {
     expect(store.index().parts.join("\n")).not.toContain("pending-rule");
-    expect(store.liveKeys()).toEqual(["plain"]);
+    expect(store.liveKeys()).toEqual([{ key: "plain", layer: "personal" }]);
   });
 });
 

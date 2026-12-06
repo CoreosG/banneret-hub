@@ -131,10 +131,13 @@ export const setupCapture = Effect.gen(function* () {
       if (current.storeId !== access.storeId) return;
       const turn = event.type === "run.updated" ? event.payload.id : (user ?? human.at(-1))?.runId;
       const origin = { threadId: thread, title: shell.title, ...(turn ? { turn } : {}) };
+      // The boxes may have changed while the model ran (the person unticked one, or the company stopped
+      // allowing it), so the destination is chosen from what is ticked and allowed now.
+      const { boxes: nowBoxes } = yield* agentMemoryBoxes(thread, environment);
       const captured = result.notes
         .filter(({ source, text }) => sources.has(source) && !!text.trim())
         .flatMap(({ source, kind, text }) => {
-          const scope = capturedScope(kind, boxes);
+          const scope = capturedScope(kind, nowBoxes);
           return scope ? [{ kind, text: text.trim(), source, scope }] : [];
         });
       const own = captured.filter(({ scope }) => scope === "personal");

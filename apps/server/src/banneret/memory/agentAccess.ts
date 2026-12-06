@@ -9,7 +9,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
+import { claimedBoxes } from "./memoryGrant.ts";
 import { hubServes, memoryAccess, unavailable } from "./access.ts";
 import type { NoteScope, NoteStore } from "./store.ts";
 
@@ -20,8 +22,33 @@ export const agentMemoryBoxes = Effect.fn("BanneretMemory.agentBoxes")(function*
 ) {
   if (!(yield* hubServes(thread, environment, "memory")))
     return { boxes: [] as ReadonlyArray<MemoryBox>, role: "ordinary" as MemoryRole };
-  return yield* threadMemoryBoxes(thread, environment);
+  const resolved = yield* threadMemoryBoxes(thread, environment);
+  // A creation call in flight may still owe this new thread its boxes; until then it reads nothing.
+  const claimed = yield* claimedBoxes(thread, environment).pipe(Effect.orElseSucceed(() => []));
+  const boxes = claimed ?? resolved.boxes;
+  // A turn the company relay started (an ask, an answer, a message from someone else) never reads
+  // the person's own Personal notes, whatever the thread ticks.
+  return {
+    boxes: (yield* relayTurn(thread)) ? boxes.filter((box) => box !== "personal") : boxes,
+    role: resolved.role,
+  };
 });
+
+/** Message ids the company relay starts a turn with: chat messages and answers to an ask. */
+export const relayMessageId = (messageId: string | undefined) =>
+  messageId !== undefined && /^(chat-|agent-ask:)/.test(messageId);
+
+/** Whether the thread's running turn was started by the company relay. */
+const relayTurn = Effect.fn("BanneretMemory.relayTurn")(
+  function* (thread: ThreadId) {
+    const threads = yield* ThreadManagementService;
+    const active = (yield* threads.getThreadShell(thread))?.activeRunId;
+    if (!active) return false;
+    const run = (yield* threads.getThreadRecords(thread, ["runs"], { runIds: [active] })).runs[0];
+    return relayMessageId(run?.userMessageId);
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** Which layers of the workspace's store these boxes read; undefined when neither is ticked. */
 export const notesFor = (boxes: ReadonlyArray<MemoryBox>): NoteScope | undefined =>

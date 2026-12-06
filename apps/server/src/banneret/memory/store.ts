@@ -361,9 +361,16 @@ function notes(
           content: formatNote({ ...read(String(key)), ...scopeFor(String(key)) }),
         }));
     },
-    importFile(name: string, content: string, batch: string, provider?: string) {
+    /** `accept` keeps each store to its own layers: a Personal note is never imported into a workspace store. */
+    importFile(
+      name: string,
+      content: string,
+      batch: string,
+      provider?: string,
+      accept: (scope: Proposal["scope"]) => boolean = (scope) => scope !== "personal",
+    ) {
       try {
-        const proposals = parseImport(name, content, scan);
+        const proposals = parseImport(name, content, scan).filter((note) => accept(note.scope));
         let proposed = 0;
         for (const note of proposals) {
           if (db.prepare("select 1 from notes where key=?").get(note.key)) continue;
@@ -569,10 +576,13 @@ function notes(
     liveKeys() {
       return db
         .prepare(
-          `select key from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed')`,
+          `select key,${layer} as layer from notes where ${visible} and (${trust}) in ('pinned','trusted','confirmed')`,
         )
         .all(params)
-        .map(({ key }) => String(key));
+        .map((row) => ({
+          key: String(row.key),
+          layer: String(row.layer) as "project" | "workspace" | "personal",
+        }));
     },
     /** The layer the person chose to win a key held in two layers, if they chose one. */
     layerWinner(key: string) {

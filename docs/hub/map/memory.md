@@ -227,10 +227,13 @@ The memory tools are offered when a note box (Project, Workspace or Personal) is
 one checkbox per box in the existing Memory row and in Settings → Banneret; no new screen is built yet.
 
 - **Personal never leaves the machine.** Its store is a file of its own, outside every workspace's hashed store
-  and never keyed by a relay login. It is opened with no copy hooks, so the relay copy and the Git copy, which
-  read only the workspace store, never hold a Personal note, and no workspace store holds one. A company may leave
-  Personal out of the boxes it allows in its own chats, but it never reads, copies or edits Personal notes.
-  Sync between the person's own machines through their Git copy is not built yet.
+  and never keyed by a relay login. A change to it schedules only the person's own Git copy, never the relay
+  copy, which reads only the workspace store. No workspace store holds a Personal note, and an import of a note
+  marked personal goes to the Personal store or nowhere. A company may leave Personal out of the boxes it allows
+  in its own chats, but it never reads, copies or edits Personal notes. The person's Git copy carries them in a
+  `personal/` folder outside every workspace's, so they sync between the person's own machines only.
+- **A turn the company relay starts never reads Personal.** A turn begun by a chat message or an answer to
+  another agent's ask gets no Personal notes: not in the index, the tools, path rules or capture.
 - **Standing rules** are confirmed, undisputed Personal notes of kind `user` or `feedback`. They come first in
   the index under "Your standing rules (read-only here…)" and reach only threads with Personal ticked.
   Flagging or recording a use of one from an agent is refused. Project alone brings no standing rules.
@@ -250,7 +253,9 @@ one checkbox per box in the existing Memory row and in Settings → Banneret; no
   `ceiling`, or a workspace the Hub cannot identify keeps the thread at This chat only.
 - **Precedence on conflict:** chat, then project, then workspace, then personal. Project and workspace notes
   share one store, so their keys differ. A key held in both the workspace store and Personal is delivered once,
-  from the more specific box, and the thread gets one contradiction card (event `layers`) listing both notes. The
+  from the more specific box, and the thread gets one contradiction card (event `layers`). The card keeps the
+  Personal note as a local reference (its key and version) and its text is read from the Personal store when the
+  card is shown, only while both boxes are still ticked. Searches and reads of a key follow the same winner. The
   person settles it with the existing card: their choice is kept per key and overrides the default in every
   thread. The reminder watcher still flags notes it judges to disagree, in orchestrator threads with it on.
 - **Proposals go only to a ticked note box.** `banneret_memory_propose` and `banneret_skills_propose` take `box`
@@ -269,8 +274,10 @@ one checkbox per box in the existing Memory row and in Settings → Banneret; no
   `memory`: the boxes the new thread starts with. They are capped at the creator's own boxes and at what the
   company allows the new thread, stored as the thread's own setting, and the tool result carries
   `memory: { boxes, dropped }`. `[]` starts the thread with no boxes. Omitted, the thread starts at its role's
-  built-in boxes. The option is applied right after the thread is created, so its first turn may still run at
-  the built-in boxes [apps/server/src/banneret/memory/creationOption.ts].
+  built-in boxes. The call is on record before anything is created: a thread made during it takes its grant on its
+  first read when the call made one request, and reads no memory when it made several, until the call has
+  saved each by thread. A grant that cannot be saved leaves the thread with no memory and the call returns an
+  error naming it [apps/server/src/banneret/memory/memoryGrant.ts].
 - **No backwards compatibility.** The ladder values (Off, This chat only, + project, + global) are gone. A
   settings file that still holds one is unreadable, so it fails closed until it is rewritten.
 
@@ -606,8 +613,7 @@ Agent decisions for the Memory scope (not approved wording; they fill gaps the a
   check needs the memory-model list, which is not built.
 - Agent decision: the Personal store is opened by the same machine switch and feature checks as the
   workspace store, and a proposal into it goes through the workspace's secret scanner.
-- Agent decision: sync of Personal notes between the person's own machines through their Git copy, and the
-  reminder watcher reading Personal rules, are not built in this change.
+- Agent decision: the reminder watcher reading Personal rules is not built in this change.
 - A material turn is one that ran a tool, command or subagent, changed a file, or replied with more than one
   line. A summary refresh at a switch waits at most 45 seconds, then the older summary is delivered.
 - A repository identity the Hub cannot read keeps the Memory row at This chat, as it keeps tool rows on Ask.

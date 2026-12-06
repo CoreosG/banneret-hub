@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
+import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
 import { makePauseStore } from "../PauseStore.ts";
@@ -1611,7 +1612,19 @@ export const rpcHandlers = {
     batch: string;
   }) {
     const access = yield* reviewAccess(threadId);
-    return yield* access.open((s) => s.importFile(name, content, batch));
+    // Each store takes only its own layers, so a note marked personal goes to the Personal store and
+    // never into the workspace's.
+    const shared = yield* access.open((s) => s.importFile(name, content, batch));
+    const own = yield* access.openPersonal(
+      (s) => s.importFile(name, content, batch, undefined, (scope) => scope === "personal"),
+      undefined,
+      false,
+    );
+    return {
+      proposed: shared.proposed + own.proposed,
+      skipped: shared.skipped + own.skipped,
+      reason: shared.reason || own.reason,
+    };
   }, Effect.mapError(memoryRpcError)),
   "memory.exportFiles": Effect.fn("BanneretMemory.exportFiles")(function* ({
     threadId,
@@ -1719,8 +1732,22 @@ export const rpcHandlers = {
     const own = access.orchestrator
       ? yield* access.openPersonal((store) => store.counts(access.main), "watcher", false)
       : undefined;
+    // A card for a key held in two boxes shows only while both boxes are still ticked. Its Personal
+    // side is a local reference, so its text is read from the Personal store here and not before.
+    const ticked = (yield* threadMemoryBoxes(threadId, environmentId)).boxes;
+    const layerConflicts = yield* Effect.gen(function* () {
+      const cards = (yield* access.open((store) => store.layerConflicts(threadId))).filter((c) =>
+        [c.a, c.b].every((side) => ticked.includes(side.layer)),
+      );
+      return yield* Effect.forEach(cards, (card) =>
+        card.b.layer === "personal"
+          ? access
+              .openPersonal((s) => s.conflictSide(card.b.key), "watcher", false)
+              .pipe(Effect.map((side) => ({ ...card, b: side })))
+          : Effect.succeed(card),
+      );
+    }).pipe(Effect.orElseSucceed(() => []));
     return yield* access.open((store) => {
-      const layerConflicts = store.layerConflicts(threadId);
       const clashes = layerConflicts.length ? { layerConflicts } : {};
       if (access.orchestrator) {
         const watcher = store.reminders(threadId);

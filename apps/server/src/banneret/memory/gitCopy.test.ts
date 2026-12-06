@@ -169,3 +169,55 @@ it("keeps a newly matched key out of the git copy status", async () => {
   expect(status).toContain("token, password or private key");
   expect(status).not.toContain(key);
 });
+
+it("syncs Personal notes between the person's own machines through their own repository", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-personal-test-"));
+  dirs.push(dir);
+  const url = NodePath.join(dir, "remote.git");
+  NodeChildProcess.execFileSync("git", ["init", "--quiet", "--bare", "-b", "main", url]);
+  const machine = (name: string) => {
+    const file = NodePath.join(dir, name);
+    const personalFile = NodePath.join(dir, name + "-personal");
+    const open = <T>(f: (s: NoteStore) => T) => withNotes(file, "project", 123, f);
+    const own = <T>(f: (s: NoteStore) => T) =>
+      withNotes(personalFile, "", 123, f, undefined, true, undefined, undefined, true);
+    open((s) => s.repo.configure(url, false));
+    const ctx = {
+      file,
+      personalFile,
+      now: () => 123,
+      project: "project",
+      workspace: "common",
+      projectFolder: "repo",
+      enterprise: false,
+      allowed: async () => true,
+    };
+    return { own, open, sync: () => syncCopy(ctx, async () => {}) };
+  };
+  const a = machine("a");
+  const b = machine("b");
+  a.own((s) => {
+    s.propose({
+      scope: "personal",
+      key: "plain",
+      text: "Plain language.",
+      kind: "feedback",
+      source: "me",
+    });
+    s.review("plain", s.list(true)[0]!.version, { kind: "confirm" });
+  });
+  await a.sync();
+  const files = NodeChildProcess.execFileSync(
+    "git",
+    ["--git-dir", url, "ls-tree", "-r", "--name-only", "HEAD"],
+    { encoding: "utf8" },
+  )
+    .trim()
+    .split("\n");
+  // Personal sits in a folder of its own, outside any workspace's.
+  expect(files).toEqual(["personal/MEMORY.md", "personal/note-plain.md"]);
+  await b.sync();
+  // It arrives on the other machine as a Personal proposal to confirm, and never in a workspace store.
+  expect(b.own((s) => s.list(false).map((n) => [n.key, n.scope]))).toEqual([["plain", "personal"]]);
+  expect(b.open((s) => s.list(false))).toEqual([]);
+});

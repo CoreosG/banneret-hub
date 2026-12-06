@@ -406,6 +406,10 @@ export const threadMemoryBoxes = Effect.fn("ThreadSettings.memoryBoxes")(
   })),
 );
 
+/** The boxes a thread's own setting holds, or undefined when it has none. */
+export const storedThreadMemory = (threadId: ThreadId) =>
+  Effect.map(read, (stored) => stored.memoryThreads?.[threadId]);
+
 /** Sets or clears (null) a thread's own boxes. `[]` is Off and stays distinct from no value. */
 export const saveThreadMemory = Effect.fn("ThreadSettings.saveThreadMemory")(function* (
   threadId: ThreadId,

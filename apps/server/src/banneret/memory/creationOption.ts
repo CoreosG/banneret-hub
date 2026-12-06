@@ -12,6 +12,7 @@ import { McpSchema, type McpServer } from "effect/ai";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { grantCreatedMemory } from "../plugins/threadSettings.ts";
+import { refuseMemory, withPendingGrant } from "./memoryGrant.ts";
 
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 type Json = Record<string, unknown>;
@@ -107,12 +108,22 @@ export function withMemoryOption(options: Registration): Registration {
       const { rest, asked } = split(name, args);
       if (asked.some(({ memory }) => !isMemory(memory)))
         return yield* fail("`memory` takes a list of boxes: chat, project, workspace, personal.");
-      const result = yield* options.handle(rest);
+      const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+      // The request is on record before anything is created, so a thread's first turn cannot run
+      // at a wider default while the grant is being saved.
+      const result =
+        asked.length === 0
+          ? yield* options.handle(rest)
+          : yield* withPendingGrant(
+              scope?.thread?.threadId ?? "person",
+              asked.map(({ memory }) => memory as MemoryBoxes),
+              options.handle(rest),
+            );
       if (asked.length === 0 || !isResult(result) || result.isError) return result;
       const created = isRecord(result.structuredContent) ? result.structuredContent : undefined;
       if (!created) return result;
-      const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
       const outcomes = new Map<number, Json>();
+      const failed: string[] = [];
       for (const { index, memory } of asked) {
         const target = shape.list
           ? (created[shape.list] as unknown[] | undefined)?.[index]
@@ -138,14 +149,12 @@ export function withMemoryOption(options: Registration): Registration {
             return { boxes: granted.boxes, dropped: granted.dropped } as Json;
           }).pipe(
             Effect.provideContext(services),
-            // The thread keeps its role's boxes when the option cannot be saved, and the result says so.
-            Effect.catchCause(() =>
-              Effect.succeed({
-                boxes: [],
-                dropped: requested,
-                note: "The option could not be saved; the thread keeps its default boxes.",
-              } as Json),
-            ),
+            // A grant that cannot be saved leaves the thread with no memory, never a wider default.
+            Effect.catchCause(() => {
+              refuseMemory(id);
+              failed.push(id);
+              return Effect.succeed({ boxes: [], dropped: requested } as Json);
+            }),
           ),
         );
       }
@@ -160,6 +169,16 @@ export function withMemoryOption(options: Registration): Registration {
               ),
             }
           : { ...value, memory: outcomes.get(0) };
+      if (failed.length > 0)
+        return new McpSchema.CallToolResult({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Refused the memory option: thread ${failed.join(", ")} was created, but its boxes could not be saved, so it has no memory.`,
+            },
+          ],
+        });
       return new McpSchema.CallToolResult({
         ...result,
         structuredContent: annotate(created),

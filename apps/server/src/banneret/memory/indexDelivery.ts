@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import type { setupChatMemory } from "./chatSummary.ts";
-import { readsNotes } from "./agentAccess.ts";
+import { readsNotes, relayMessageId } from "./agentAccess.ts";
 import { layeredIndex } from "./layers.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { inlineIndexDrivers, type PromptHook } from "./promptHook.ts";
@@ -34,6 +34,7 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
     return {
       instance,
       driver,
+      relay: relayMessageId(runs.find(({ id }) => id === run)?.userMessageId),
       index:
         done.findLast(
           (item) =>
@@ -57,6 +58,8 @@ export const setupIndexHook = Effect.fn("BanneretMemory.setupIndexHook")(functio
             access,
             { thread, driver: epoch.driver },
             "watcher",
+            // A turn the company relay started never receives Personal notes.
+            { personal: !epoch.relay },
           );
           const updatedAt = DateTime.formatIso(yield* DateTime.now);
           return parts.map((text, i) => ({

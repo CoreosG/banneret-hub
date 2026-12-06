@@ -135,7 +135,8 @@ export function parseNote(filename: string, content: string, scan = scanMemory) 
     key,
     text,
     kind,
-    scope: meta.scope === "workspace" ? "workspace" : "project",
+    scope:
+      meta.scope === "personal" ? "personal" : meta.scope === "workspace" ? "workspace" : "project",
     source: typeof meta.source === "string" ? meta.source.slice(0, 512) : filename,
     why: "Imported from " + filename,
     ...(Array.isArray(meta.pathGlobs) && meta.pathGlobs.every((glob) => typeof glob === "string")
