@@ -83,6 +83,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
@@ -5076,8 +5077,29 @@ describe("agent lease tools against the fake relay", () => {
             tracker,
             Effect.gen(function* () {
               yield* joinWithBoard(fake, relay);
+              // Admission trusts a capabilities read only once a heartbeat names its version, and the
+              // fake bumps that version without an event when people or access change.
+              const heartbeatCaughtUp = Effect.gen(function* () {
+                const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+                const { etag } = yield* device.signedGet("/relay/v1/capabilities");
+                yield* device.capabilitiesVersion.pipe(
+                  Effect.repeat({
+                    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- only the next heartbeat carries the version, and nothing signals that one was handled; this is a local read.
+                    schedule: Schedule.spaced("20 millis"),
+                    until: (version) => `"${version}"` === etag,
+                  }),
+                  Effect.timeoutOrElse({
+                    duration: 5000,
+                    orElse: () => Effect.die(new Error("no heartbeat named " + etag)),
+                  }),
+                );
+              });
+              const admitted = (
+                name: "banneret_lease_take" | "banneret_lease_release",
+                params: object,
+              ) => Effect.andThen(heartbeatCaughtUp, call(name, params));
               const taskId = "t_free";
-              expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
+              expect(yield* admitted("banneret_lease_take", { taskId })).toMatchObject({
                 reason: "refused",
                 detail: expect.stringContaining("pool.sandboxes.required"),
               });
@@ -5132,11 +5154,11 @@ describe("agent lease tools against the fake relay", () => {
               const booking = yield* call("banneret_sandbox_request", { ...launch, taskId });
               expect(booking).toMatchObject({ taskId, state: "waiting", place: 1 });
               const sandboxId = booking.id;
-              expect(yield* call("banneret_lease_take", { taskId })).toMatchObject({
+              expect(yield* admitted("banneret_lease_take", { taskId })).toMatchObject({
                 code: "capability_denied",
                 message: expect.stringContaining("pool.sandboxes.required"),
               });
-              expect(yield* call("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
+              expect(yield* admitted("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
                 code: "capability_denied",
               });
               expect(tracker.writes).toEqual([]);
@@ -5156,11 +5178,11 @@ describe("agent lease tools against the fake relay", () => {
                   reason,
                 });
               expect((yield* update("starting", null)).status).toBe(200);
-              expect(yield* call("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
+              expect(yield* admitted("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
                 code: "capability_denied",
               });
               expect((yield* update("running", view.machineId!)).status).toBe(200);
-              expect(yield* call("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
+              expect(yield* admitted("banneret_lease_take", { taskId, sandboxId })).toMatchObject({
                 outcome: "taken",
               });
               expect(tracker.writes[0]).toContain("comment claim: " + ME + "/sandbox-");
@@ -5178,22 +5200,29 @@ describe("agent lease tools against the fake relay", () => {
                 sandboxNotices.filter((text) => text.includes("Release the sandbox claim")),
               ).toHaveLength(1);
               const release = { taskId, sandboxId, reason: "out_of_usage" };
-              expect(yield* call("banneret_lease_release", release)).toMatchObject({
+              expect(yield* admitted("banneret_lease_release", release)).toMatchObject({
                 code: "invalid_request",
               });
               const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
               const writesBeforeRelease = [...tracker.writes];
               expect(
-                yield* call("banneret_lease_release", { taskId, sandboxId, reason: "done", note }),
+                yield* admitted("banneret_lease_release", {
+                  taskId,
+                  sandboxId,
+                  reason: "done",
+                  note,
+                }),
               ).toMatchObject({ code: "invalid_request" });
               expect(tracker.writes).toEqual(writesBeforeRelease);
               expect(
-                yield* call("banneret_lease_release", { ...release, sandboxId: "wrong", note }),
+                yield* admitted("banneret_lease_release", { ...release, sandboxId: "wrong", note }),
               ).toMatchObject({ reason: "refused" });
-              expect(yield* call("banneret_lease_release", { ...release, note })).toMatchObject({
-                outcome: "released",
-                status: { lastRelease: { freeToContinue: true, note } },
-              });
+              expect(yield* admitted("banneret_lease_release", { ...release, note })).toMatchObject(
+                {
+                  outcome: "released",
+                  status: { lastRelease: { freeToContinue: true, note } },
+                },
+              );
 
               const cancellable = yield* call("banneret_sandbox_request", launch);
               const activeId = String(cancellable.id);
@@ -5211,6 +5240,7 @@ describe("agent lease tools against the fake relay", () => {
               expect((yield* activeState("starting")).status).toBe(200);
               expect((yield* activeState("running", view.machineId!)).status).toBe(200);
               fake.setFeatureLocks({ sharedMachines: { enabled: false } });
+              yield* heartbeatCaughtUp;
               yield* device.signedGet("/relay/v1/capabilities");
               const featureContext = yield* Layer.build(FeatureSettings.layer);
               const features = yield* FeatureSettings.Features.pipe(
