@@ -6905,6 +6905,41 @@ describe("chat contract", () => {
       );
     });
 
+    it("refuses an accept by rule on /target when there is no mark, or the rule has since gone, and keeps the pick", async () => {
+      const t = await sharedAskThread();
+      if (!(await offered(t))) return;
+      const patch = (edit: object) =>
+        call(t.answerer, "PATCH", t.chat + "me/settings", { agentAskPolicyEdit: edit });
+      const rule = { from: { person: t.from.owner }, kinds: ["question"] };
+      expect((await patch({ kind: "autoDecision", value: "owner_machine" })).status).toBe(200);
+      const byRule = (ask: AskRow) =>
+        call(t.answerer, "POST", t.chat + "asks/" + ask.id + "/target", {
+          handle: t.to.id,
+          byRule: true,
+        });
+      const mine = async (ask: AskRow) =>
+        (
+          (await call(t.answerer, "GET", t.chat + "asks?role=owner&state=waiting_owner")).body as {
+            items: AskRow[];
+          }
+        ).items.find((a) => a.id === ask.id);
+      // No rule matched when it was made: there is no mark to accept.
+      const unmarked = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+      expectError(await byRule(unmarked), 403, "auto_accept_scope");
+      expect(await mine(unmarked)).toMatchObject({ state: "waiting_owner" });
+      await call(t.asker, "POST", t.chat + "asks/" + unmarked.id + "/cancel");
+      // A rule matched, then went: the mark stays, the accept is refused, and the pick alone still works.
+      expect((await patch({ kind: "rule", add: true, rule })).status).toBe(200);
+      const marked = (
+        await call(t.asker, "POST", t.chat + "asks", toPerson(t, { question: "Marked?" }))
+      ).body as AskRow;
+      expect(await mine(marked)).toMatchObject({ ruleMatch: true });
+      expect((await patch({ kind: "rule", add: false, rule })).status).toBe(200);
+      expectError(await byRule(marked), 403, "auto_accept_scope");
+      const picked = await target(t, marked, t.to.id);
+      expect(picked.body).toMatchObject({ state: "waiting_owner", to: { handle: t.to.id } });
+    });
+
     it("reads consent again when the agent is chosen: a rule that is gone no longer opens the ask", async () => {
       const t = await sharedAskThread();
       if (!(await offered(t))) return;

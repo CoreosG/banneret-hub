@@ -5973,7 +5973,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 });
               const policy = policyFor(person.id);
               const asker = people.get(a.from.owner.id);
-              if (policy.default === "off")
+              if (!agentAsksEnabled || policy.default === "off")
                 throw new RelayError(
                   "agent_ask_off",
                   "This owner does not take questions from other agents.",
