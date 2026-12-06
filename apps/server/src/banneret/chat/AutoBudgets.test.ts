@@ -73,28 +73,23 @@ it("a reached daily cap comes first, overall or an override's", () => {
 });
 
 const own = (
-  requireReadable: boolean,
   state: { reading: Reading; stopped: boolean },
   caps: Array<{ scope: string; cap: number | undefined; count: number }> = [],
 ) =>
   planAuto({
     caps,
     mode: "own",
-    requireReadable,
     accountKey: "a",
     selection: model("a1"),
     ...state,
   });
 
-it("an agent that is not a recipe waits when its usage cannot be read or its account is stopped", () => {
-  expect(own(true, { reading: none, stopped: false })).toEqual({ kind: "wait", reason: "unreadable" });
-  expect(own(true, { reading: read(99), stopped: true })).toEqual({ kind: "wait", reason: "stopped" });
-  expect(own(true, { reading: read(99), stopped: false }).kind).toBe("accept");
-  // A recipe with no list runs on its own account within the guard: unreadable is not a reason.
-  expect(own(false, { reading: none, stopped: false }).kind).toBe("accept");
-  expect(own(false, { reading: none, stopped: true })).toEqual({ kind: "wait", reason: "stopped" });
-  // The cap applies to both.
-  expect(own(true, { reading: read(1), stopped: false }, [{ scope: "overall", cap: 1, count: 1 }])).toEqual({
+it("fails closed: with usage that cannot be read nothing is accepted, for an agent or a recipe with no list", () => {
+  expect(own({ reading: none, stopped: false })).toEqual({ kind: "wait", reason: "unreadable" });
+  expect(own({ reading: read(99), stopped: true })).toEqual({ kind: "wait", reason: "stopped" });
+  expect(own({ reading: read(99), stopped: false }).kind).toBe("accept");
+  // The cap applies too, and comes first.
+  expect(own({ reading: read(1), stopped: false }, [{ scope: "overall", cap: 1, count: 1 }])).toEqual({
     kind: "wait",
     reason: "daily_cap",
   });

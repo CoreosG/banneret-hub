@@ -124,7 +124,6 @@ export const makeAutoAccept = Effect.fn("AutoAccept.make")(function* (world: Aut
             plan: planAuto({
               caps,
               mode: "own",
-              requireReadable: false,
               accountKey,
               selection: base,
               reading: reading(accountKey ?? ""),
@@ -167,7 +166,6 @@ export const makeAutoAccept = Effect.fn("AutoAccept.make")(function* (world: Aut
         plan: planAuto({
           caps,
           mode: "own",
-          requireReadable: true,
           accountKey,
           selection: thread.modelSelection,
           reading: reading(accountKey ?? ""),

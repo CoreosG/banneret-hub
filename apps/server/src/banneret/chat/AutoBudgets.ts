@@ -52,11 +52,10 @@ export type AutoPlanInput = {
     }
   | {
       /**
-       * A recipe with no list runs on its own model and account within the usage guard (R78). A subscribed
-       * agent also needs its usage readable, or nothing is accepted for it (R81).
+       * A recipe with no list runs on its own model and account within the usage guard (R78), and a subscribed
+       * agent on its own (R81). Both fail closed: with usage that cannot be read, nothing is accepted.
        */
       readonly mode: "own";
-      readonly requireReadable: boolean;
       readonly accountKey: string | undefined;
       readonly selection: ModelSelection | undefined;
       readonly reading: Reading;
@@ -69,8 +68,7 @@ export const planAuto = (input: AutoPlanInput): AutoPlan => {
   if (input.caps.some(({ cap, count }) => cap !== undefined && count >= cap))
     return { kind: "wait", reason: "daily_cap" };
   if (input.mode === "own") {
-    if (input.requireReadable && input.reading.kind !== "percent")
-      return { kind: "wait", reason: "unreadable" };
+    if (input.reading.kind !== "percent") return { kind: "wait", reason: "unreadable" };
     if (input.stopped) return { kind: "wait", reason: "stopped" };
     return {
       kind: "accept",

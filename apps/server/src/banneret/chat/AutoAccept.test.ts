@@ -317,3 +317,18 @@ it.effect("a subscribed agent whose account reads fine is accepted, and an agent
     guardWith({ [A]: percent(99) }),
   );
 });
+
+it.effect("a recipe with no list fails closed too: unreadable usage accepts nothing", () =>
+  run(
+    (calls) =>
+      Effect.gen(function* () {
+        const auto = yield* makeAutoAccept(world());
+        yield* (yield* makeRecipes).put(recipe());
+        calls.waiting = [ask("n-1")];
+        yield* auto.pass(relayOf(calls));
+        expect(calls.posts).toEqual([]);
+        expect(yield* auto.store.waits(origin)).toEqual([{ askId: "n-1", reason: "unreadable" }]);
+      }),
+    guardWith({ [A]: { kind: "unreadable" } }),
+  ),
+);

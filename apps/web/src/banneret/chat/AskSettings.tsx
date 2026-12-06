@@ -18,6 +18,13 @@ export function AskSettings({
   const [capRevision, setCapRevision] = useState(0);
   const [capError, setCapError] = useState("");
   const budgets = useChatRead(() => autoBudgets(enterprise.target), capRevision);
+  // A budget exists here; it only applies once the relay lets this machine decide (`owner_machine`).
+  const hasBudget =
+    budgets.value !== undefined &&
+    (budgets.value.dailyCap !== undefined ||
+      budgets.value.recipes.some(
+        (r) => r.accounts.length > 0 || r.overrides.some((o) => o.accounts.length > 0 || o.dailyCap),
+      ));
   const people = enterprise.feed.team?.value?.people ?? [];
   const configurable = enterprise.feed.chatFlags?.includes("chat_policy");
   const sources = configurable ? people : people.filter((p) => p.admission !== "outside");
@@ -71,6 +78,12 @@ export function AskSettings({
         </label>
         <button>Save limits</button>
       </form>
+      {hasBudget && policy.autoDecision !== "owner_machine" && (
+        <p role="status" data-limits-inactive>
+          Limits not active yet. Your daily cap and account lists apply once this machine decides
+          for the relay, which only the machine that holds your main orchestrator does.
+        </p>
+      )}
       <form
         key={"cap:" + (budgets.value?.dailyCap ?? "none")}
         className="grid gap-1"
@@ -101,7 +114,8 @@ export function AskSettings({
           questions a day
         </label>
         <small>
-          Your local day. Today {budgets.value?.today.overall ?? 0} accepted by a rule. When it is
+          Your local day, counted on {enterprise.enrolment.label ?? "this machine"}, the machine that
+          decides. Today {budgets.value?.today.overall ?? 0} accepted by a rule. When it is
           reached, further questions wait for your click.
         </small>
         <button>Save daily cap</button>

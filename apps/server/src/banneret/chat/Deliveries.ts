@@ -807,8 +807,9 @@ export const makeDeliveries = Effect.gen(function* () {
         )
         .pipe(
           Effect.flatMap((outcome) =>
-            // Not allowed, or not this machine's: the agent is still chosen, and the owner's click decides.
-            outcome === "accepted" || outcome === "refused"
+            // Not allowed, refused by the relay, or not this machine's: the agent stays chosen and the question
+            // waits for the owner's click.
+            outcome === "accepted"
               ? Effect.void
               : chooseAgent(relay, ask.id, handle, true).pipe(Effect.ignore),
           ),
@@ -1080,6 +1081,25 @@ export const makeDeliveries = Effect.gen(function* () {
       yield* call("POST", path + "/consume", body);
     }
   });
+  const deciderChecked = new Map<string, { at: number; holds: boolean }>();
+  /**
+   * Whether this Hub decides an auto rule's questions: the one that holds the workspace's main orchestrator,
+   * the same rule as ask routing. Other Hubs never write `autoDecision` and never accept by rule. Kept for 30 s.
+   */
+  const decidesAuto = Effect.fn("Chat.decidesAuto")(function* (
+    relay: RelayEnrolment,
+    taskKey: TaskKey | undefined,
+  ) {
+    if (!taskKey) return false;
+    const now = yield* Clock.currentTimeMillis;
+    const kept = deciderChecked.get(relay.origin);
+    if (kept && now - kept.at < 30_000) return kept.holds;
+    const facts = yield* routingFacts(relay, taskKey).pipe(Effect.option);
+    const main = Option.isSome(facts) ? (facts.value.state?.main ?? undefined) : undefined;
+    const holds = main !== undefined && !!(yield* target(relay, main));
+    deciderChecked.set(relay.origin, { at: now, holds });
+    return holds;
+  });
   const decisionChecked = new Map<string, number>();
   /**
    * The relay decides an auto rule's questions unless a budget lives here: a usage guard account that is on, a
@@ -1101,8 +1121,9 @@ export const makeDeliveries = Effect.gen(function* () {
   });
   /** This machine's part of an auto rule's questions: say who decides, then accept what a budget allows. */
   const autoPass = Effect.fn("Chat.autoPass")(
-    function* (relay: RelayEnrolment) {
+    function* (relay: RelayEnrolment, taskKey: TaskKey | undefined) {
       if (!(yield* featureEnabled("asks", relay.origin))) return;
+      if (!(yield* decidesAuto(relay, taskKey))) return;
       yield* ensureAutoDecision(relay);
       yield* autoAccept.pass(relay);
     },
@@ -1132,7 +1153,7 @@ export const makeDeliveries = Effect.gen(function* () {
     }
     // Asks that name a person are routed only on a relay that takes them.
     if (taskKey) yield* routeWithoutClick(relay, taskKey);
-    yield* autoPass(relay);
+    yield* autoPass(relay, taskKey);
     yield* recipeRuns.reconcile(relay);
     yield* drain(relay);
   });
@@ -1233,7 +1254,7 @@ export const makeDeliveries = Effect.gen(function* () {
             .reconcile(relay, true)
             .pipe(
               Effect.andThen(taskKey ? routeWithoutClick(relay, taskKey) : Effect.void),
-              Effect.andThen(autoPass(relay)),
+              Effect.andThen(autoPass(relay, taskKey)),
             ),
         )
         .pipe(Effect.catchCause((c) => Effect.logWarning("Could not read changed asks", c))),

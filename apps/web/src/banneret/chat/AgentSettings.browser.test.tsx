@@ -107,6 +107,7 @@ it("offers no outside collaborator or their agent as an auto-accept rule", async
   });
   const enterprise = {
     environmentId: env,
+    enrolment: { label: "Desk" },
     target: { environmentId: env, relayOrigin: "https://relay.test" },
     feed: { team: { value: { people: [person("ada", "member"), person("olivia", "outside")] } } },
   } as unknown as Parameters<typeof AskSettings>[0]["enterprise"];
@@ -348,6 +349,45 @@ it("shows the daily cap where the usage threshold was, with today's count, and s
   const enterprise = {
     environmentId: env,
     target: { environmentId: env, relayOrigin: "https://relay.test" },
+    enrolment: { label: "Desk" },
+    feed: { team: { value: { people: [] } } },
+  } as unknown as Parameters<typeof AskSettings>[0]["enterprise"];
+  await using screen = await render(
+    <AskSettings
+      enterprise={enterprise}
+      policy={{
+        default: "approve",
+        auto: [],
+        maxTokens: 200000,
+        maxSeconds: 900,
+        autoDecision: "relay",
+      }}
+      save={() => {}}
+    />,
+  );
+  // No usage threshold any more.
+  expect(screen.getByText(/only below usage/i).elements()).toHaveLength(0);
+  const cap = screen.getByRole("spinbutton", { name: /Auto-accept at most/ });
+  await expect.element(cap).toHaveValue(5);
+  await expect.element(screen.getByText(/Today 2 accepted by a rule/)).toBeVisible();
+  await expect.element(screen.getByText(/counted on Desk, the machine that decides/)).toBeVisible();
+  // With the cap set and the relay still deciding, the owner is told the limits are not active yet.
+  await expect.element(screen.getByText(/Limits not active yet/)).toBeVisible();
+  await cap.fill("3");
+  await screen.getByRole("button", { name: "Save daily cap" }).click();
+  await vi.waitFor(() => expect(caps.saved).toEqual([3]));
+  await cap.fill("");
+  await screen.getByRole("button", { name: "Save daily cap" }).click();
+  await vi.waitFor(() => expect(caps.saved).toEqual([3, null]));
+});
+
+it("shows no 'not active yet' line once the relay lets this machine decide, nor when no limit is set", async () => {
+  using _rpc = vi.spyOn(chatRpc, "run").mockImplementation(async () => ({ items: [], nextCursor: null }));
+  const env = EnvironmentId.make("desk");
+  const enterprise = {
+    environmentId: env,
+    target: { environmentId: env, relayOrigin: "https://relay.test" },
+    enrolment: { label: "Desk" },
     feed: { team: { value: { people: [] } } },
   } as unknown as Parameters<typeof AskSettings>[0]["enterprise"];
   await using screen = await render(
@@ -363,15 +403,6 @@ it("shows the daily cap where the usage threshold was, with today's count, and s
       save={() => {}}
     />,
   );
-  // No usage threshold any more.
-  expect(screen.getByText(/only below usage/i).elements()).toHaveLength(0);
-  const cap = screen.getByRole("spinbutton", { name: /Auto-accept at most/ });
-  await expect.element(cap).toHaveValue(5);
   await expect.element(screen.getByText(/Today 2 accepted by a rule/)).toBeVisible();
-  await cap.fill("3");
-  await screen.getByRole("button", { name: "Save daily cap" }).click();
-  await vi.waitFor(() => expect(caps.saved).toEqual([3]));
-  await cap.fill("");
-  await screen.getByRole("button", { name: "Save daily cap" }).click();
-  await vi.waitFor(() => expect(caps.saved).toEqual([3, null]));
+  expect(screen.getByText(/Limits not active yet/).elements()).toHaveLength(0);
 });

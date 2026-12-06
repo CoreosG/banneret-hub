@@ -289,11 +289,14 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   when that model is on the account's provider and on the account's saved fallback otherwise (no list: its own model
   within the guard). An override stands in for the list for one requester an auto rule names, with its own accounts
   and an optional daily cap (person, then agent, then role when several name the requester). A subscribed agent keeps
-  its own model and guard; nothing is accepted for it while its usage cannot be read. The overall daily cap counts
+  its own model and guard. The overall daily cap counts
   questions accepted by a rule in the owner's local day on this machine; each is counted once, after the relay
   accepted it. Lists, overrides, caps, counts and reasons stay on this machine and are written only by a person
-  (server-verified). The decider is the Hub that owns the question's agent, or the one that routes it. Two machines
-  of one owner count their days apart. [apps/server/src/banneret/chat/AutoBudgets.ts]
+  (server-verified). Only the Hub that holds the workspace's main orchestrator (the one that routes asks) writes
+  `autoDecision`, decides and counts, so the cap is counted on that one machine and its label says so; another Hub
+  never accepts by rule, and a recipe or agent on another machine waits for a click. Until the relay's setting
+  is `owner_machine`, Settings says "Limits not active yet". Usage that cannot be read accepts nothing, for a recipe
+  with no list too. [apps/server/src/banneret/chat/AutoBudgets.ts]
   [apps/server/src/banneret/chat/AutoAccept.ts] [apps/web/src/banneret/chat/AutoBudgetEditor.tsx]
 - **Not shipped:** the recipe's skills and files and memory boxes, choosing a model in the form, **Report to** an orchestrator and **Keep for the orchestrator's approval**, the card's link to the run's chat,
   a kept result in Needs you (a run waiting for its OK is there), the usage guard's Switch for a recipe, the guided setup chat, an
