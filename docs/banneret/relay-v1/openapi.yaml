@@ -3655,7 +3655,7 @@ components:
       type: object
       required: [directives]
       properties:
-        flags: {type: array, uniqueItems: true, items: {enum: [queue_policy, missing_sign_ins, oom_kill]}}
+        flags: {type: array, uniqueItems: true, items: {enum: [queue_policy, missing_sign_ins, oom_kill, sandbox_control]}}
         directives: { $ref: '#/components/schemas/PoolDirectives' }
       allOf: [{ $ref: '#/components/schemas/PoolLimitsPolicy' }]
       unevaluatedProperties: false
@@ -3667,6 +3667,12 @@ components:
         limits: { $ref: "#/components/schemas/PoolHostLimits" }
         sizes: { $ref: "#/components/schemas/PoolSizes" }
         queuePolicy: {$ref: '#/components/schemas/PoolRuntimePolicy'}
+        control: {$ref: '#/components/schemas/PoolControlModes'}
+    PoolControlMode: {type: string, enum: [inside, outside]}
+    PoolControlModes:
+      type: array
+      uniqueItems: true
+      items: {$ref: '#/components/schemas/PoolControlMode'}
     PoolDurationLimit: {type: string, pattern: '^(none|[1-9][0-9]*[smh])$'}
     PoolRuntimePolicy:
       type: object
@@ -3706,6 +3712,7 @@ components:
                 disk: {type: string, pattern: '^[1-9][0-9]{0,8}[KMG]$'}
                 tasks: {type: integer, minimum: 0}
         sandbox_slots: {$ref: '#/components/schemas/PoolSlots'}
+        noSeatBookings: {$ref: '#/components/schemas/PoolSwitch'}
     PoolWarnings:
       type: object
       additionalProperties: false
@@ -3759,6 +3766,7 @@ components:
         oom_kill: {type: boolean}
         missing_sign_ins: {type: boolean}
         queue_policy: {type: boolean}
+        sandbox_control: {type: boolean}
         enabled: {type: boolean}
         hosts: {type: array, items: {$ref: '#/components/schemas/PoolHostLimits'}}
         warnings: {$ref: '#/components/schemas/PoolWarnings'}
@@ -3776,6 +3784,7 @@ components:
             idle_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
             wait_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
             extension: {enum: [never, when_line_empty, always]}
+            control: {$ref: '#/components/schemas/PoolControlModes'}
             required: {$ref: '#/components/schemas/PoolSwitch'}
             extend: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
             per_person:
@@ -3953,7 +3962,10 @@ components:
       allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
       unevaluatedProperties: false
       required: [taskId, place, waitSeconds]
+      if: {required: [control], properties: {control: {const: outside}}}
+      then: {not: {required: [missingSignIns]}}
       properties:
+        control: {$ref: '#/components/schemas/PoolControlMode'}
         missingSignIns: {$ref: '#/components/schemas/PoolMissingSignIns'}
         proposedEndsAt: {$ref: '#/components/schemas/Timestamp'}
         taskId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
@@ -4047,6 +4059,7 @@ components:
       additionalProperties: false
       required: [hostId, size, image]
       properties:
+        control: {$ref: '#/components/schemas/PoolControlMode'}
         hostId: {$ref: '#/components/schemas/Id'}
         size: { $ref: '#/components/schemas/PoolSizeName' }
         image: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
@@ -4057,6 +4070,12 @@ components:
       additionalProperties: false
       required: [limits, sizes, contention, workspaces, running]
       properties:
+        control: {$ref: '#/components/schemas/PoolControlModes'}
+        mappedOwners:
+          description: People with a host-local mapped account. Only the relay sees this list. It contains no account names.
+          type: array
+          uniqueItems: true
+          items: {$ref: '#/components/schemas/Id'}
         limits: {$ref: '#/components/schemas/PoolHostLimits'}
         sizes: { $ref: "#/components/schemas/PoolSizeCeilings" }
         contention: {$ref: '#/components/schemas/HostContention'}

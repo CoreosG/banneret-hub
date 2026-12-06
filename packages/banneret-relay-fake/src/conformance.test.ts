@@ -11431,6 +11431,99 @@ describe.skipIf(external)("shared machines", () => {
     );
   });
 
+  it("admits only offered sandbox modes and keeps the mode in the signed request", async () => {
+    const facts = readExample("pool-facts.json") as PoolHostFacts;
+    const hostId = facts.limits.id;
+    await onOwnFake(
+      {
+        pool: {
+          ...poolExample,
+          enabled: true,
+          sandbox_control: true,
+          missing_sign_ins: true,
+          hosts: [{ ...facts.limits, noSeatBookings: "on" }],
+        },
+      },
+      async () => {
+        const owner = await enrol({ role: "founder" });
+        const prefix = "/relay/v1/pool";
+        const hub = (method: string, route: string, body?: unknown) =>
+          call(owner, method, prefix + route, body);
+        const key = generateMachineKey();
+        const enrolHost = (action: string, body: unknown) =>
+          client.send(key, "POST", prefix + "/hosts/enroll/" + action, { body });
+        const pairing = (
+          await enrolHost("start", { machine: machineFacts(hostId), publicKey: key.publicKey })
+        ).body as { pairingId: string; confirmCode: string };
+        expect(
+          (
+            await hub("POST", "/founder", {
+              action: "confirm",
+              pairingId: pairing.pairingId,
+              code: pairing.confirmCode,
+            })
+          ).status,
+        ).toBe(200);
+        const host = (await enrolHost("poll", { pairingId: pairing.pairingId })).body as {
+          machineId: string;
+          token: string;
+        };
+        const hostCall = (route: string, body: unknown) =>
+          client.send(key, "POST", prefix + route, {
+            token: host.token,
+            device: host.machineId,
+            body,
+          });
+        const report = (control: string[], noSeatBookings: "on" | "off") =>
+          hostCall("/hosts/facts", {
+            ...facts,
+            workspaces: [],
+            control,
+            limits: { ...facts.limits, noSeatBookings },
+          });
+        const request = {
+          hostId,
+          size: "small",
+          image: poolExample.sandboxes.images[0]!.digest,
+          control: "outside",
+        };
+        expect((await report(["inside"], "on")).body).toMatchObject({ control: ["inside"] });
+        expectError(await hub("POST", "/sandboxes", request), 403, "not_offered");
+        expect((await report(["outside"], "off")).body).toMatchObject({
+          control: ["outside"],
+          limits: { noSeatBookings: "off" },
+        });
+        expectError(await hub("POST", "/sandboxes", request), 403, "not_offered");
+        expect((await report(["outside"], "on")).body).toMatchObject({
+          control: ["outside"],
+          limits: { noSeatBookings: "on" },
+        });
+        const receipt = (await hub("POST", "/sandboxes", request)).body as PoolSandbox;
+        expectSchema("PoolSandbox", receipt);
+        expect(receipt).toMatchObject({ control: "outside", state: "waiting" });
+        const offer = ((await hostCall("/hosts/next", { size: "small" })).body as PoolNextResponse)
+          .offer!;
+        expect(offer.id).toBe(receipt.id);
+        expect(JSON.parse(Buffer.from(offer.bodyBase64, "base64").toString())).toEqual(request);
+        expectError(
+          await hostCall("/sandboxes/" + receipt.id + "/state", {
+            offerId: offer.offerId,
+            state: "starting",
+            machineId: null,
+            reason: null,
+            missingSignIns: [],
+          }),
+          400,
+          "malformed",
+        );
+        expect((await hub("GET", "/sandboxes/" + receipt.id)).body).toMatchObject({
+          control: "outside",
+          state: "offered",
+        });
+      },
+    );
+  });
+
   it("binds host facts and sandbox offers to host credentials and serves quota only to its owner", async () => {
     const owner = await enrol({ poolHostId: "dev" });
     const colleague = await enrol({ role: "staff" });

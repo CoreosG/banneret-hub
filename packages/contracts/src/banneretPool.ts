@@ -1,5 +1,8 @@
 // Shared machine wire types. The canonical schemas live in relay-v1/openapi.yaml.
 
+export const poolControlModes = ["inside", "outside"] as const;
+export type PoolControlMode = (typeof poolControlModes)[number];
+
 export type PoolSlots = Readonly<Record<string, number>>;
 
 type PoolSwitches = {
@@ -20,6 +23,7 @@ export type PoolHostLimits = PoolSwitches & {
     };
   };
   readonly sandbox_slots: PoolSlots;
+  readonly noSeatBookings?: "on" | "off";
 };
 
 export type PoolWarnings = {
@@ -39,7 +43,7 @@ export type PoolWarnings = {
   };
 };
 
-export type PoolFlag = "queue_policy" | "missing_sign_ins" | "oom_kill";
+export type PoolFlag = "queue_policy" | "missing_sign_ins" | "oom_kill" | "sandbox_control";
 
 export type PoolRuntimePolicy = {
   readonly time_limit?: string;
@@ -63,10 +67,12 @@ export type PoolConfig = {
   readonly queue_policy?: boolean;
   readonly missing_sign_ins?: boolean;
   readonly oom_kill?: boolean;
+  readonly sandbox_control?: boolean;
   readonly hosts: ReadonlyArray<PoolHostLimits>;
   readonly warnings: PoolWarnings;
   readonly sandboxes: PoolQueuePolicy & {
     readonly required?: "on" | "off";
+    readonly control?: readonly PoolControlMode[];
     readonly sizes: Readonly<
       Record<string, { readonly cpu: number; readonly memory: string; readonly disk: string }>
     >;
@@ -164,6 +170,7 @@ export const poolSignInProviders = ["claudeAgent", "codex", "cursor"] as const;
 export type PoolMissingSignIns = ReadonlyArray<(typeof poolSignInProviders)[number]>;
 
 export type PoolSandbox = {
+  readonly control?: PoolControlMode;
   readonly missingSignIns?: PoolMissingSignIns;
   readonly proposedEndsAt?: string;
   readonly taskId: string | null;
@@ -205,6 +212,7 @@ export type PoolPolicy = PoolLimitsPolicy & {
 };
 
 export type PoolLimitsPolicy = {
+  readonly control?: readonly PoolControlMode[];
   readonly queuePolicy?: PoolRuntimePolicy;
   readonly limits: PoolHostLimits;
   readonly sizes: PoolConfig["sandboxes"]["sizes"];
@@ -250,6 +258,7 @@ export type PoolWorkspaceRequest = {
 };
 
 export type PoolSandboxRequest = {
+  readonly control?: PoolControlMode;
   readonly hostId: string;
   readonly size: string;
   readonly image: string;
@@ -257,6 +266,8 @@ export type PoolSandboxRequest = {
 };
 
 export type PoolHostFacts = {
+  readonly control?: readonly PoolControlMode[];
+  readonly mappedOwners?: readonly string[];
   readonly limits: PoolHostLimits;
   readonly sizes: PoolConfig["sandboxes"]["sizes"];
   readonly contention: HostContention;
