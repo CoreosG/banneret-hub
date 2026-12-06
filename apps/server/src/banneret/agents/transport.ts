@@ -8,21 +8,21 @@ import { holdWrite, layer, pluginRoute, withSkillResources } from "./mcp.ts";
 
 export { holdWrite, withSkillResources };
 
+/**
+ * Upstream's tool registrations see each caller's own scheduled tasks, workflows and milestones;
+ * the Hub's agent tools are registered beside them.
+ */
 export const withAgentTools =
   (
     transport: typeof McpHttpServer.layerMcpTransport,
     register: typeof McpHttpServer.toolkitRegistration,
   ) =>
-  (
-    tools: typeof McpHttpServer.layerTools,
-    search: typeof McpHttpServer.layerToolSearch,
-    milestones: typeof McpHttpServer.layerMilestoneEvents,
-  ) =>
+  <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
     transport(
       Layer.mergeAll(
-        tools.pipe(Layer.provide(Layer.mergeAll(scopedScheduledTasks, scopedWorkflows))),
-        search,
-        milestones.pipe(Layer.provide(scopedMilestoneHub)),
-        layer(register),
-      ).pipe(Layer.provide(ToolFailures.layer)),
+        registrations.pipe(
+          Layer.provide(Layer.mergeAll(scopedScheduledTasks, scopedWorkflows, scopedMilestoneHub)),
+        ),
+        layer(register).pipe(Layer.provide(ToolFailures.layer)),
+      ),
     ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));
