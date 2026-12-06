@@ -217,6 +217,8 @@ account. It verifies the container ID, image, mount destination, read-only flag,
 inode before launch and during recovery. A mismatch ends the booking. When the relay advertises `missing_sign_ins`, the host returns provider IDs
 at the running acknowledgement and the booking person sees the names on the Booking card.
 An empty mount map mounts nothing. See the [host guide](../../banneret/pool-host.md#sandbox-runner).
+Use the [Linux host setup and attended integration checklist](../../../scripts/banneret/pool/HOST-SETUP.md)
+for the runtime packages, quota filesystem, fixture image store and real-host validation.
 
 **Booking states.** Relay states are stored in `pool_bookings`; host phases in `/var/lib/banneret-pool/bookings.json`.
 

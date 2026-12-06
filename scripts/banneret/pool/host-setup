@@ -1,0 +1,255 @@
+#!/usr/bin/python3
+"""Prepare the Linux pool host runtime, quota filesystem and offline fixture store."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+DATA = Path('/srv/banneret-data')
+HOMES = Path('/srv/banneret-homes')
+BACKING = DATA / 'member-homes.xfs'
+STORES = DATA / 'pool-fixture-images'
+PATH = '/usr/sbin:/usr/bin:/sbin:/bin'
+BINARIES = {
+    'podman': 'podman', 'conmon': 'conmon', 'runsc': 'runsc',
+    'fuse-overlayfs': 'fuse-overlayfs', 'newuidmap': 'uidmap', 'newgidmap': 'uidmap',
+    'slirp4netns': 'slirp4netns', 'netavark': 'netavark', 'nft': 'nftables', 'ip': 'iproute2',
+    'xfs_quota': 'xfsprogs', 'mkfs.xfs': 'xfsprogs', 'setfacl': 'acl',
+}
+DIGEST = re.compile(r'[0-9a-f]{64}')
+REFERENCE = re.compile(r'[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9_./-]*@sha256:[0-9a-f]{64}')
+
+
+def command(*args, optional=False, env=None):
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, check=False, env=env)
+    if result.returncode and not (optional and result.returncode == 1):
+        raise RuntimeError(f'{args[0]} failed ({result.returncode})')
+    return result.stdout.strip()
+
+
+def trusted_directory(path, *, shared=False):
+    for directory in (path, *path.parents):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError(f'Expected a root-controlled directory at {directory}')
+        if shared and not info.st_mode & stat.S_IXOTH:
+            raise ValueError(f'Fixture accounts need to traverse {directory}')
+
+
+def data_filesystem():
+    if command('findmnt', '-rn', '-M', DATA, '-o', 'FSTYPE', optional=True) != 'ext4':
+        return False
+    trusted_directory(DATA, shared=True)
+    return True
+
+
+def mount_ready(size):
+    from provision import mounted
+
+    if BACKING.is_symlink() or HOMES.is_symlink():
+        raise ValueError('Pool filesystem paths must be real paths')
+    if BACKING.exists():
+        info = BACKING.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError(f'Expected a root-controlled image file at {BACKING}')
+        if info.st_size != int(size[:-1]) * 1024**3:
+            raise ValueError('Existing XFS image differs from the requested size')
+    if HOMES.exists():
+        trusted_directory(HOMES)
+    if not mounted(command, BACKING, HOMES):
+        if HOMES.exists() and any(HOMES.iterdir()):
+            raise ValueError(f'Refusing to cover existing files at {HOMES}')
+        return False
+    options = command('findmnt', '-rn', '-M', HOMES, '-o', 'OPTIONS').split(',')
+    if not {'nodev', 'nosuid'}.issubset(options):
+        raise ValueError(f'{HOMES} needs nodev and nosuid mount options')
+    return True
+
+
+def image_store_ready(store, reference, *, shared=True):
+    if not store.exists() and not store.is_symlink():
+        return False
+    trusted_directory(store, shared=shared)
+    marker = store / '.banneret-fixture'
+    index = store / 'overlay-images/images.json'
+    trusted_directory(index.parent, shared=shared)
+    for path in (marker, index):
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+                or (shared and not info.st_mode & stat.S_IROTH)):
+            raise ValueError(f'Expected root-controlled readable fixture metadata at {path}')
+    if marker.read_text().strip() != reference:
+        raise ValueError(f'Fixture store already contains a different image reference at {store}')
+    digest = reference.rsplit('@', 1)[1]
+    images = json.loads(index.read_text())
+    if len(images) != 1 or not any(
+            digest in (entry.get('big-data-digests') or {}).values() or digest == entry.get('digest')
+            for entry in images):
+        raise ValueError(f'Fixture image digest is missing from {store}')
+    return True
+
+
+def copy_archive(source, target, expected):
+    # Load the exact bytes that were verified, even if the input path changes later.
+    checksum = hashlib.sha256()
+    fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as original, target.open('xb') as copy:
+        if not stat.S_ISREG(os.fstat(original.fileno()).st_mode):
+            raise ValueError('The fixture archive must be a regular file')
+        for block in iter(lambda: original.read(1024 * 1024), b''):
+            checksum.update(block)
+            copy.write(block)
+    if checksum.hexdigest() != expected:
+        raise ValueError('Fixture archive checksum does not match')
+
+
+def publish_store(store, reference, archive, checksum):
+    try:
+        store.parent.mkdir(mode=0o755)
+    except FileExistsError:
+        pass
+    else:
+        store.parent.chmod(0o755)
+    trusted_directory(store.parent, shared=True)
+    with tempfile.TemporaryDirectory(prefix='.stage-', dir=store.parent) as stage:
+        stage = Path(stage)
+        verified = stage / 'fixture.oci'
+        copy_archive(archive, verified, checksum)
+        graph = stage / 'graph'
+        config = stage / 'storage.conf'
+        config.write_text(
+            '[storage]\ndriver = "overlay"\n'
+            f'graphroot = "{graph}"\nrunroot = "{stage / "run"}"\n'
+            '[storage.options.overlay]\nforce_mask = "shared"\n'
+            'mount_program = "/usr/bin/fuse-overlayfs"\n')
+        env = {'CONTAINERS_STORAGE_CONF': str(config), 'PATH': PATH,
+               'HOME': str(stage), 'TMPDIR': str(stage)}
+        command('/usr/bin/podman', 'load', '--input', verified, env=env)
+        actual = command('/usr/bin/podman', 'image', 'inspect', '--format', '{{.Digest}}', reference, env=env)
+        if actual != reference.rsplit('@', 1)[1]:
+            raise ValueError('Loaded fixture does not match the pinned image reference')
+        (graph / '.banneret-fixture').write_text(reference + '\n')
+        # Only the staged fixture is published. Preserve layer permission xattrs and
+        # make files readable without leaving writes or set-ID bits for host users.
+        for parent, directories, files in os.walk(graph):
+            for name in (*directories, *files):
+                item = Path(parent) / name
+                info = item.lstat()
+                mode = info.st_mode
+                if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+                    # Layer entries may be owned by UIDs also used by the host.
+                    if (info.st_uid, info.st_gid) != (0, 0):
+                        os.chown(item, 0, 0, follow_symlinks=False)
+                    item.chmod(0o755 if stat.S_ISDIR(mode) or mode & 0o111 else 0o644)
+                elif not stat.S_ISLNK(mode) and not (stat.S_ISCHR(mode) and info.st_rdev == 0):
+                    raise ValueError('Fixture contains a special file outside the supported overlay format')
+        graph.chmod(0o755)
+        image_store_ready(graph, reference, shared=False)
+        graph.rename(store)
+        trusted_directory(store, shared=True)
+
+
+def cgroups_ready():
+    controllers = Path('/sys/fs/cgroup/cgroup.controllers')
+    return (Path('/run/systemd/system').is_dir() and controllers.is_file()
+            and {'cpu', 'memory', 'pids'}.issubset(controllers.read_text().split()))
+
+
+def missing_packages():
+    helpers = PATH + ':/usr/libexec/podman:/usr/lib/podman'
+    return sorted({package for binary, package in BINARIES.items()
+                   if not shutil.which(binary, path=helpers if binary == 'netavark' else PATH)})
+
+
+def report(args, store):
+    missing = missing_packages()
+    present = {
+        'Runtime packages': not missing,
+        'systemd and cgroup v2 controllers': cgroups_ready(),
+        f'Ext4 mount at {DATA}': data_filesystem(),
+        f'XFS project quotas at {HOMES}': mount_ready(args.size),
+        f'Fixture image store at {store}': image_store_ready(store, args.image),
+    }
+    for label, ready in present.items():
+        print(f'{label} [{"OK" if ready else "missing"}]')
+    if missing:
+        print('Missing packages: ' + ' '.join(missing))
+    for tool in ('podman', 'conmon', 'runsc'):
+        path = shutil.which(tool, path=PATH)
+        if path:
+            print(command(path, '--version'))
+    return all(present.values())
+
+
+def apply(args, store):
+    from provision import filesystem
+
+    if os.geteuid() != 0:
+        raise ValueError('Use a root administrator shell for --apply')
+    if not cgroups_ready() or not data_filesystem():
+        raise ValueError('Mount the dedicated ext4 data disk and boot systemd with cgroup v2 before setup')
+    # Lock the existing data mount without creating a lock file or changing fstab.
+    directory = os.open(DATA, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        mounted = mount_ready(args.size)
+        loaded = image_store_ready(store, args.image)
+        if not loaded and (args.archive is None or not args.archive.is_file()):
+            raise ValueError('Provide the approved fixture archive and its checksum for a new image store')
+        missing = missing_packages()
+        if missing:
+            # Resolve packages using only the host's configured APT repositories.
+            subprocess.run(['apt-get', '-s', 'install', '--no-install-recommends', *missing], check=True)
+            subprocess.run(['apt-get', 'install', '--no-install-recommends', *missing], check=True)
+        if missing_packages():
+            raise ValueError('Some runtime commands are still missing after package installation')
+        if not mounted:
+            filesystem(Path('/'), args.size)
+        if not loaded:
+            publish_store(store, args.image, args.archive, args.archive_sha256)
+    finally:
+        os.close(directory)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--check', action='store_true', help='check without writing, exit 1 if incomplete')
+    modes.add_argument('--apply', action='store_true', help='install missing packages, mount and load the fixture')
+    parser.add_argument('--size', required=True, help='quota image size in GiB, for example 64G')
+    parser.add_argument('--image', required=True, help='approved fixture image reference (registry/repo@sha256:…)')
+    parser.add_argument('--archive', type=Path, help='local, tagged OCI fixture archive')
+    parser.add_argument('--archive-sha256', help='SHA-256 of the approved archive')
+    args = parser.parse_args()
+    if not re.fullmatch(r'[1-9][0-9]{0,5}G', args.size) or not REFERENCE.fullmatch(args.image):
+        parser.error('specify a positive GiB size and a fully qualified, digest-pinned image')
+    if (args.archive is None) != (args.archive_sha256 is None) or (
+            args.archive_sha256 is not None and not DIGEST.fullmatch(args.archive_sha256)):
+        parser.error('supply the archive and its 64-character lowercase checksum together')
+    os.environ['PATH'] = PATH
+    store = STORES / args.image.rsplit(':', 1)[1]
+    if args.apply:
+        apply(args, store)
+    elif not args.check:
+        print('Dry run. Apply would install missing runtime packages, mount the quota image and load the fixture.')
+    ready = report(args, store)
+    return 0 if ready or not (args.check or args.apply) else 1
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as error:
+        print(f'Pool host setup: {error}', file=sys.stderr)
+        sys.exit(1)
