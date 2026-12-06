@@ -51,6 +51,12 @@ import { listExamples, loadSpec, readExample } from "./spec.ts";
 const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
 
+const parseTeamFeatures = (value: string) =>
+  value
+    .split(",")
+    .map((feature) => feature.trim())
+    .filter(Boolean) as NonNullable<FakeRelayOptions["teamFeatures"]>;
+
 /** The code host the fake's board lives on, as a review ask names it. */
 const CODE_HOST = { tracker: "github", host: "github.com" };
 
@@ -63,6 +69,11 @@ const {
 
 let fake: FakeRelay | undefined;
 let client: RelayClient;
+
+it("parses external Team features in configured order, ignoring whitespace and empty entries", () => {
+  expect(parseTeamFeatures(" meeting_links , , presence ")).toEqual(["meeting_links", "presence"]);
+  expect(parseTeamFeatures(" , ")).toEqual([]);
+});
 
 beforeAll(async () => {
   if (external) {
@@ -4295,9 +4306,7 @@ describe("team", () => {
     },
   );
   // An external relay was started with its own list: name it in BANNERET_RELAY_TEAM_FEATURES (none by default).
-  const externalTeamFeatures = (process.env.BANNERET_RELAY_TEAM_FEATURES ?? "")
-    .split(",")
-    .filter(Boolean) as NonNullable<FakeRelayOptions["teamFeatures"]>;
+  const externalTeamFeatures = parseTeamFeatures(process.env.BANNERET_RELAY_TEAM_FEATURES ?? "");
   it.each(external ? [[externalTeamFeatures]] : ([[[]], [["presence", "meeting_links"]]] as const))(
     "advertises only the Team features the company turned on: %j",
     async (features) => {
