@@ -34,7 +34,7 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
 [today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md) and [safety](../map/safety.md). Needs an approved mockup at the six
@@ -172,6 +172,38 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **R33.** In a company workspace the guard acts only on that workspace's projects and threads, using the person's
   own provider accounts. It never changes Personal or another workspace (R8).
 
+**Project orchestrator offer and reporting (G)**
+
+- **R34.** The main orchestrator offers a project orchestrator only when a project gets heavy: it has started several
+  agents there, the work spans days, or the project has its own tests and pull requests to watch. It never offers on
+  every request. It offers at most once for a project until the person answers **Not now** and the project grows
+  heavier again.
+- **R35.** The offer is a card with four choices: **Use an existing chat** (a picker of that project's chats),
+  **Create one**, **Not now** and **Never for this project**. **Never** is kept per person, workspace and project, and
+  the project's thread menu offers a way to turn offers back on.
+- **R36.** A main-orchestrator tool raises the offer. Only the person's click on the card designates the chat. No
+  agent designates, whatever its tool access. The tool is refused in project, linked and shared threads. It follows
+  [ORCH-01](../decisions/ORCH-01-personal-main-orchestrator.md) points 2 and 3.
+- **R37.** A project orchestrator reports to the main orchestrator only: finished results, blockers, decisions that
+  need the person, and impact on other projects. It does not stream progress. Each report is an open item (R17)
+  tagged with the project, in the main orchestrator's list on the same machine. The main reads the project thread
+  for details when it needs them.
+- **R38.** The main orchestrator's Work tab lists its project orchestrators, each with its status, its agent count and
+  the time of its last report. Opening one goes to that thread.
+- **R39.** When a project has had no agents running and no report for a while, the main orchestrator suggests
+  demoting that project's orchestrator, with **Demote** and **Keep**. Demoting leaves the thread as an ordinary
+  thread.
+- **R40.** A project orchestrator has its own icon: the main orchestrator's mark with a folder badge, tinted with the
+  project's colour. It is used everywhere an orchestrator shows: the sidebar, the panel, the thread header, Move to…
+  and the new-thread picker. The "Project orchestrator" marker beside the title stays.
+- **Reconciles.** R34 to R36 add an offer on top of the designation rules and change none of them: a project may
+  have one orchestrator, designation is the person's explicit choice, and no agent creates one. R36 and R35 take over
+  from the sentence in the `banneret_route_task` prompt that tells the main orchestrator to agree with the person
+  where to create a project orchestrator and ask them to mark it. The one-line explanation and the link on the setup
+  card ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md) R6) stay. R39 uses the menu word **Demote** from ORCH-01 point 6,
+  not "retire". [PRD-ORCH-personas](PRD-ORCH-personas.md) covers company personas and has no project orchestrator
+  rule to change.
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -205,20 +237,34 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
 - **A15.** With no usage reading, the guard takes no action and the chip and settings say usage cannot be read.
 - **A16.** The settings screen and the Setup tab show bars and states for each provider and account, and no money
   figure anywhere.
+- **A17.** A project with one quick request gets no offer. A project that passes the heaviness test gets one offer
+  card with the four choices. **Not now** closes it. **Never for this project** stops offers until turned back on.
+- **A18.** Choosing an existing chat or **Create one** designates that chat as the project's orchestrator. Closing the
+  card without a click designates nothing, and nothing an agent does designates one.
+- **A19.** A project orchestrator's finished result, blocker, decision and cross-project impact each appear as an open
+  item tagged with the project in the main orchestrator's list. Routine progress appears nowhere in it.
+- **A20.** The main's Work tab lists each project orchestrator with status, agent count and last report time. A
+  quiet project gets one suggestion to demote its orchestrator.
+- **A21.** The project orchestrator icon shows in the sidebar, the panel, the thread header, Move to… and the
+  new-thread picker, tinted with the project's colour, readable in light and dark themes and at the six sizes.
 
 ### Open questions
 
 Each has an agent decision, built as written until the approver changes it.
 
-| Question                                            | Recommended answer                                                                                                              |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Shortcut for the new launcher entries?              | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
-| Where does the remembered panel state live?         | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
-| Can Approve on an open item run the action itself?  | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
-| Do open items count in the sidebar Needs you badge? | Yes, as a local count with neutral titles.                                                                                      |
-| Default mode settings when Proactive is turned on?  | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
-| How many tools, and what name?                      | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
-| Default thresholds?                                 | Warn 80 percent, Stop 95 percent, Switch off until a fallback list is set.                                                      |
-| Does Without asking default on?                     | No. The approval card shows unless the person turns it on.                                                                      |
-| Which models start the fallback list?               | The saved fallback model, then the entries the person adds. The list is empty and Switch does nothing until one exists.         |
-| Do the three switch options default on?             | Switch back on reset: on. Running chats and the orchestrator itself: off.                                                       |
+| Question                                                               | Recommended answer                                                                                                              |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Shortcut for the new launcher entries?                                 | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
+| Where does the remembered panel state live?                            | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
+| Can Approve on an open item run the action itself?                     | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
+| Do open items count in the sidebar Needs you badge?                    | Yes, as a local count with neutral titles.                                                                                      |
+| Default mode settings when Proactive is turned on?                     | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
+| How many tools, and what name?                                         | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
+| Default thresholds?                                                    | Warn 80 percent, Stop 95 percent, Switch off until a fallback list is set.                                                      |
+| Does Without asking default on?                                        | No. The approval card shows unless the person turns it on.                                                                      |
+| Which models start the fallback list?                                  | The saved fallback model, then the entries the person adds. The list is empty and Switch does nothing until one exists.         |
+| Do the three switch options default on?                                | Switch back on reset: on. Running chats and the orchestrator itself: off.                                                       |
+| What makes a project heavy?                                            | Three or more agents started there, or work across two or more days, or its own tests or pull requests to watch.                |
+| When does a quiet project get the demote suggestion?                   | After 14 days with no running agent and no report.                                                                              |
+| Where do reports go if the project orchestrator is on another machine? | Not covered here. Reports reach the main's open items on the same machine only.                                                 |
+| What colour does a project without a colour use?                       | The neutral folder tint of the theme.                                                                                           |

@@ -773,8 +773,9 @@ Besides "Moving a thread", what ships:
 - Planned, not built: orchestrator panel surfaces (Work, Memory and Setup entries in the "Open a surface" menu, the
   Memory strip moving into the panel, company chat inside a surface), Needs you items that open their source
   directly, orchestrator modes (Reactive and Proactive, with a watcher that uses no model usage), and open items with
-  accumulating briefings and their orchestrator tools, and a usage guard that warns, stops new work or switches
-  projects to a fallback provider by usage percent
+  accumulating briefings and their orchestrator tools, a usage guard that warns, stops new work or switches
+  projects to a fallback provider by usage percent, and an offer of a project orchestrator for heavy projects, with
+  project reports as tagged open items and a distinct project orchestrator icon
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 
 ## Decisions
