@@ -117,6 +117,31 @@ describe("readWorkflow", () => {
     }),
   );
 
+  it.effect("a running outside booking cannot claim through the inside admission path", () =>
+    Effect.gen(function* () {
+      const fixture = sandboxPolicyFixture(
+        { sandboxes: { required: "on" } },
+        { id: "sb_1", taskId: "t_1", ref },
+      );
+      const relay = {
+        ...fixture,
+        status: fixture.status!,
+        sandbox: (action: Parameters<typeof fixture.sandbox>[0]) =>
+          Effect.map(fixture.sandbox(action), (booking) => ({
+            ...booking,
+            control: "outside" as const,
+          })),
+      };
+      const rejected = yield* Effect.flip(
+        requireSandboxAdmission({ taskId: "t_1", ...ref }, relay, { bookingId: "sb_1" }),
+      );
+      expect(rejected).toMatchObject({
+        reason: "refused",
+        detail: "The outside sandbox tool connection is unavailable.",
+      });
+    }),
+  );
+
   it("reads nothing from capabilities without a document", () => {
     expect(readWorkflow({ displayName: "Acme" })).toEqual(NO_WORKFLOW);
     expect(readWorkflow({ workflow: {} })).toEqual(NO_WORKFLOW);
