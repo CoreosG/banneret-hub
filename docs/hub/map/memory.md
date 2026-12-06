@@ -553,6 +553,17 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
 - Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
   are fixed in code and cannot be changed by a company or person.
+- Planned, not built. The Memory row is a ladder, and the approved direction replaces it with three boxes (This
+  chat, Project, Personal) ticked in any combination, with allowed boxes per role from the company. See
+  [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
+- Planned, not built. The most specific note wins when notes conflict (chat, then project, then personal), and
+  the conflict is flagged in every thread. Today the reminder watcher flags contradictions, only in orchestrator
+  threads with it on.
+- Planned, not built. `t3_thread_launch`, `delegate_task` and `create_threads` take no memory option today. The
+  approved direction adds one, capped at the creator's boxes and the company's allowed boxes.
+- Planned, not built. Memory work uses the chat's own provider (summaries) or the generator chosen per
+  orchestrator (reminders). The approved direction replaces both with one ordered list of memory models in
+  Settings › Memory, with fallback across providers and a same-provider-only privacy option.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 
