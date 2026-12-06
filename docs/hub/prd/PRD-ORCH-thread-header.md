@@ -2,7 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-02. Mockup approved by the approver, 2026-12-02.
+Header (Requirements, Settled points, Acceptance): approved PRD · 2026-12-02. Mockup approved by the approver,
+2026-12-02.
+
+Orchestrator panel (last section): draft. The approver gave the direction on 2026-12-06. The wording is approved
+when this pull request merges. Nothing in it is built. Its defaults and the choices under "Open questions" are
+agent decisions.
 
 ## Requirements
 
@@ -25,3 +30,145 @@ Approved PRD · 2026-12-02. Mockup approved by the approver, 2026-12-02.
 - An ordinary thread retains its available actions and has no Memory item. A designated orchestrator can open and close Memory. The empty and populated views are readable.
 - Tool access loads and saves levels. Wake settings follows the relay's capability. Closing a dialog restores focus.
 - Pause and Resume each take one step when the workspace is known. Cancel or Escape from Stop all leaves work running. Confirm sends a stop request for the intended machine. Waiting, unavailable and read-only states follow the underlying permissions and machine state.
+
+## Orchestrator panel
+
+An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
+doing, what needs the person, and how it is set up. They take over from the Memory strip above the thread.
+
+Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
+[today and Needs you](../map/today-and-needs-you.md) and [chat](../map/chat.md). Needs an approved mockup at the six
+sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
+
+### How it is built
+
+The panel is T3's existing right panel. Its "Open a surface" launcher (Browser, Terminal, Files, Diff, Pull
+request, Linked items, Device, Side chat) opens each surface as a tab in the tab strip. The right-panel store keeps
+the open tabs, the active tab and the panel state for each thread, and the fork already adds its own surface kinds
+(Ports, Task, Person). The new surfaces are more kinds of the same sort, with a tab title and icon like the others.
+The panel shows inline on wide windows and as a popover below the inline breakpoint. No new panel system is built.
+
+### Requirements
+
+**Surfaces**
+
+- **R1.** In orchestrator threads (main and project, company and Personal) the "Open a surface" menu offers the
+  entries below, in three groups: Work, Memory, Setup. Each opens as a tab. Several can be open at once. Ordinary
+  threads do not get these entries.
+- **R2.** Work holds:
+  - **Agents and chats:** the agents and chats this orchestrator started, each with a status: running, stuck,
+    waiting or done. Opening one goes to that thread.
+  - **Needs you:** the person's Needs you items. Each opens its source (R11).
+  - **Open items:** items waiting on the person, with briefings (R17 to R21).
+  - **Pull requests:** the pull requests of the orchestrator's work.
+  - **Company chat:** company workspaces only (R10).
+- **R3.** Memory holds everything the Memory strip and the `/memory` card do today: notes, filters, preferences,
+  reviews, the storage notice, and Review my workflow where it is offered. The strip above the thread is
+  removed. The thread menu's Memory item and the Memory chip open and close this tab. Closing it returns focus to the
+  thread.
+- **R4.** Setup holds:
+  - **Scheduled:** the scheduled work bound to this orchestrator, and its mode (R12 to R16).
+  - **Machines:** the machines this orchestrator can use, with load and disk warnings.
+  - **Access:** the access this orchestrator has been given and the access it has given, each with a **Remove** action.
+  - **Rules and skills:** the rules and skills in force, each with its source (the layer it comes from).
+- **R5.** A section with nothing in it is hidden. A surface with nothing to show says so in one line.
+- **R6.** The panel remembers the open tabs, the active tab and the width for each person on this device. Nothing is
+  sent to the relay.
+- **R7.** On narrow windows the panel opens as a sheet over the thread. The same applies on mobile once
+  orchestrators exist there.
+- **R8.** Company surfaces read company data from the relay. Personal surfaces read the person's own machines. A
+  company control acts on company data only. It never changes a person's own devices or Personal settings. The
+  panel shows no human activity, such as when a colleague was last active ([UI-01](../decisions/UI-01-no-human-activity-tracking.md)).
+- **R9.** Each surface keeps the permissions of the part it shows. A control the person may not use is absent or
+  disabled with its reason.
+
+**Company chat (B)**
+
+- **R10.** From a company orchestrator thread the person can browse company channels and direct messages, read them
+  and reply, inside a surface, without leaving the orchestrator thread. The surface follows the chat rules and
+  permissions ([chat](../map/chat.md)). A reply is the person's own message. The entry is absent where the relay does
+  not offer chat.
+
+**Needs you deep-links (C)**
+
+- **R11.** Every Needs you item, in the sidebar, on Today and in the panel, opens its source directly:
+  - a mention or message: the channel or direct message, scrolled to the message and highlighting it;
+  - an agent's question: the thread, at the question;
+  - an approval: the approval card;
+  - a review: the review.
+
+  Opening an item never lands on a Needs you page. When the source no longer exists, the item says so and offers
+  **Dismiss**.
+
+**Orchestrator modes (D)**
+
+- **R12.** Each orchestrator has a mode. **Reactive** is the default: the orchestrator works only when spoken to.
+  **Proactive** is off until the person turns it on for that orchestrator. The shipped template pack and a company's
+  configuration never turn it on for a person ([CHAT-03](../decisions/CHAT-03-waking-optional.md),
+  [RELAY-05](../decisions/RELAY-05-opt-in-features-safety-on.md)).
+- **R13.** In Proactive mode a watcher runs scheduled checks. The watcher is not an agent and uses no model usage.
+  The checks are: mentions, asks, failing checks, stuck tasks, approvals and machine state. When nothing changed
+  since the last check, nothing happens.
+- **R14.** When a check finds a change, the watcher wakes the orchestrator with a short note of what changed. The
+  orchestrator reviews it and acts within its access mode. It does the work it is allowed to do on its own. For
+  anything else it posts an open item or a message and pings the person.
+- **R15.** The person sets the interval, which checks run, quiet hours, the most wakes per hour, and whether to be
+  notified. Changes found during quiet hours, or beyond the hourly cap, are kept and sent as one wake when the limit
+  lifts.
+- **R16.** Setup › Scheduled shows the last check, the next check and the reason for the last wake. Pause new work
+  and Stop all stop the watcher's wakes. A mention from another owner stays information and wakes nothing
+  ([CHAT-03](../decisions/CHAT-03-waking-optional.md)).
+- **Reuse.** The watcher reuses the fork's existing scheduled-task and wake machinery, and upstream's wake work
+  (#47307) where it fits.
+
+**Open items with briefings (E)**
+
+- **R17.** An orchestrator has tools to create and update an open item that waits on the person. An item has a
+  title, a state and a briefing. The briefing has: what happened, findings, options with a recommendation, actions
+  already taken, and links.
+- **R18.** The briefing accumulates. An update adds to it. The orchestrator updates the item instead of asking the
+  person again.
+- **R19.** Open items show in Work › Open items, newest change first, with an **Updated** marker until the person
+  opens the item. In the thread they show as expandable cards.
+- **R20.** The person answers from the panel or the card: **Answer**, **Approve**, **Decide later** or
+  **Dismiss**. The orchestrator receives the person's choice as a normal turn. **Decide later** keeps the item open
+  and clears the marker. A dismissed or answered item moves to Closed and can be reopened.
+- **R21.** Items live in local state on the machine, for Personal and for each company. They are never
+  sent to the relay. A Personal item never shows in a company panel, or the other way round.
+- **R22.** The tools need Read and write tool access. A read-only thread cannot create or update items.
+
+### Acceptance
+
+- **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
+  Memory and Setup entries. In an ordinary thread it lists none of them.
+- **A2.** Opening three surfaces gives three tabs. Closing the panel, reloading and reopening the thread restores the
+  tabs, the active tab and the width on that device. A second device starts with none.
+- **A3.** With the Memory tab open there is no Memory strip above the thread. Every Memory action that the
+  strip offered works in the tab, and `/memory` opens it.
+- **A4.** An empty section does not show. A surface with nothing in it shows one line.
+- **A5.** In a Personal thread no company data and no company control shows. In a company thread, Remove on an access
+  entry changes company access only.
+- **A6.** From a company orchestrator thread, the person can open a channel and a direct message, read, and send a
+  reply, and the orchestrator thread stays open.
+- **A7.** A Needs you item for a mention opens its channel at the message, highlighted. Items for a subagent
+  question, an approval and a review open the thread, card or review. None opens a Needs you page.
+- **A8.** A new orchestrator is Reactive. In Proactive mode a changed check wakes the orchestrator once with the
+  change. An unchanged check wakes nothing and the check uses no model usage. Quiet hours and the hourly cap delay
+  wakes. Setup › Scheduled shows the last check, the next check and the last wake reason.
+- **A9.** An orchestrator creates an item, then updates it twice. One item shows, with all three briefing entries,
+  at the top of Open items, with the Updated marker. The four actions behave as R20 says. A reload keeps the items.
+- **A10.** At all six viewport sizes, including 900 × 700 and device scale 2, the panel, its tabs and the sheet are
+  readable with no clipped controls.
+
+### Open questions
+
+Each has an agent decision, built as written until the approver changes it.
+
+| Question                                            | Recommended answer                                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Shortcut for the new launcher entries?              | Each entry takes the next free letter key the launcher shows. No global keybinding.                                             |
+| Where does the remembered panel state live?         | In the existing right-panel store on the device, with the width in the existing panel width setting. Nothing goes to the relay. |
+| Can Approve on an open item run the action itself?  | No. Approve sends the choice to the orchestrator, which acts within its access mode. Exact-call approvals stay as they are.     |
+| Do open items count in the sidebar Needs you badge? | Yes, as a local count with neutral titles.                                                                                      |
+| Default mode settings when Proactive is turned on?  | Every check on, an interval of 10 minutes, no quiet hours until set, at most 4 wakes an hour, notifications on.                 |
+| How many tools, and what name?                      | One tool, `banneret_open_item`, with the actions create, update, list and close.                                                |
