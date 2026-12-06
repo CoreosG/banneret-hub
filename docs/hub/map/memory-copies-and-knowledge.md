@@ -78,9 +78,10 @@ The [relay copy contract](../../banneret/relay-v1/memory-copies.md) defines sign
 a list and note resource scoped to the authenticated person ID, and a versioned ciphertext envelope. The fake relay implements
 the contract for conformance.
 
-Settings → Memory → an orchestrator → **Memory copies** lists the copy destinations: **Company relay** (only when
-the relay's signed capabilities have `memory.relayCopy` true and envelope version 1), **Private Git repository**
-(labelled _Unencrypted_), and **Recovery** while the relay copy is off.
+Settings → Memory → **Memory copies** lists the copy destinations: **Company relay**, **Private Git repository**
+(labelled _Unencrypted_), and **Recovery** while the relay copy is off. The section shows before an orchestrator
+is chosen, with no actions until one is. The relay copy can be set up only when the relay's signed capabilities
+have `memory.relayCopy` true and envelope version 1; otherwise its row says it is not offered.
 
 - **Setup.** If the relay already holds notes for this person, setup refuses and points to **Restore copy**.
   Otherwise the Hub generates a recovery phrase (30 symbols from a 32-symbol alphabet, 150 bits, in six groups),

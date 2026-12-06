@@ -22,8 +22,9 @@ import {
   useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "../state/environments";
-import { peerLinkEnvironment, useLinkedEnvironments } from "../state/peerLinks";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { useEnvironmentQuery } from "../state/query";
+import { linkHealth } from "./pickerLinkHealth";
 import { noProjectName } from "./sidebarProjectSnapshots";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
@@ -64,6 +65,8 @@ export interface PickerMachine {
   readonly primary: boolean;
   /** When this client first found the machine silent; null while it answers. */
   readonly silentSince: number | null;
+  /** The machine it is linked through, when this client knows it only by a link. */
+  readonly via?: string;
 }
 
 type Row = CommandPaletteGroup["items"][number];
@@ -155,7 +158,10 @@ export function notHeardFromRow(machine: PickerMachine, now: number): CommandPal
     value: `${NOT_HEARD_FROM}${machine.environmentId}`,
     searchTerms: [],
     title: notHeardFromText(machine.silentSince ?? now, now),
-    description: "Its projects show here again when it reconnects.",
+    description:
+      machine.via === undefined
+        ? "Its projects show here again when it reconnects."
+        : `Linked through ${machine.via}; not answering.`,
     icon: <EnvironmentMachineIcon aria-hidden kind="server" className="size-4 opacity-60" />,
     disabled: true,
     run: async () => undefined,
@@ -167,7 +173,8 @@ const silentSince = new Map<string, number>();
 /**
  * The machines this machine links to that this client has not added: known only through a link.
  * Whether each answers comes from listing the links, which asks every linked machine, so it is read
- * only while grouping is switched on; until then each counts as answering.
+ * only while grouping is switched on, and reused for a while (pickerLinkHealth.ts); until then each
+ * counts as answering.
  */
 function useLinkOnlyMachines(withHealth: boolean) {
   const identities = useEnvironmentIdentities();
@@ -175,7 +182,7 @@ function useLinkOnlyMachines(withHealth: boolean) {
   const names = useLinkedEnvironments(primary);
   const list = useEnvironmentQuery(
     withHealth && primary !== null && names.size > 0
-      ? peerLinkEnvironment.list({ environmentId: primary, input: {} })
+      ? linkHealth({ environmentId: primary, input: {} })
       : null,
   );
   const added = new Set<string>(identities.map((entry) => entry.environmentId));
@@ -197,21 +204,25 @@ export function usePickerMachines(): { readonly machines: PickerMachine[]; reado
   const linkOnly = useLinkOnlyMachines(useGroupByMachineStore((state) => state.on));
   // Read once per picker, so the line does not tick while the person reads it.
   const [now] = useState(Date.now);
-  const machine = (environmentId: string, label: string, answering: boolean) => {
+  const name = (environmentId: string, label: string) =>
+    label.trim() || (environmentId === primary ? "This machine" : "Unnamed machine");
+  const via = name(primary ?? "", identities.find((e) => e.environmentId === primary)?.label ?? "");
+  const machine = (environmentId: string, label: string, answering: boolean, linked = false) => {
     if (answering) silentSince.delete(environmentId);
     else if (!silentSince.has(environmentId)) silentSince.set(environmentId, now);
     return {
       environmentId,
-      label: label.trim() || (environmentId === primary ? "This machine" : "Unnamed machine"),
+      label: name(environmentId, label),
       primary: environmentId === primary,
       silentSince: silentSince.get(environmentId) ?? null,
+      ...(linked ? { via } : {}),
     };
   };
   const machines = [
     ...identities.map(({ environmentId, label }) =>
       machine(environmentId, label, connected.includes(environmentId)),
     ),
-    ...linkOnly.map((link) => machine(link.environmentId, link.label, link.answering)),
+    ...linkOnly.map((link) => machine(link.environmentId, link.label, link.answering, true)),
   ];
   return { machines, now };
 }

@@ -50,12 +50,11 @@ vi.mock("../state/peerLinks", async (original) => {
   return {
     ...actual,
     useLinkedEnvironments: () => new Map(state.links.map((l) => [l.environmentId, l.label])),
-    peerLinkEnvironment: {
-      ...actual.peerLinkEnvironment,
-      list: () => Atom.make(AsyncResult.success({ links: state.links })),
-    },
   };
 });
+vi.mock("./pickerLinkHealth", () => ({
+  linkHealth: () => Atom.make(AsyncResult.success({ links: state.links })),
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => state.projects,
@@ -285,6 +284,11 @@ describe("New thread picker, grouped by machine", () => {
     expect(list.match(/Not heard from for/g)).toHaveLength(1);
     expect(list.indexOf("Spare builder")).toBeGreaterThan(list.indexOf("Personal app"));
     expect(list.indexOf("Not heard from")).toBeGreaterThan(list.indexOf("Spare builder"));
+    // This app never lists a link-only machine's projects, so the line promises none.
+    await expect
+      .element(page.getByText("Linked through Workstation; not answering."))
+      .toBeVisible();
+    expect(list).not.toContain("show here again");
     // The machine that answers has no projects here and no No project home this client can reach.
     await expect.element(page.getByText("Spare builder", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Build server", { exact: true })).not.toBeInTheDocument();

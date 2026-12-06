@@ -156,8 +156,11 @@ it("updates the sidebar when another window retires its still-active main", asyn
   await page.viewport(900, 700);
   await using _screen = await openThread();
   const personal = page.getByRole("list", { name: "Personal", exact: true });
-  const oldMain = personal.getByRole("button", { name: thread.title, exact: true });
+  const oldMain = personal.getByRole("button", { name: /^Orchestrator/ });
+  const listed = () => document.querySelector(`[data-thread-item$="${thread.id}"]`);
   await expect.element(oldMain).toBeVisible();
+  // The row shows the main, so the thread list leaves it out until it is retired.
+  expect(listed()).toBeNull();
 
   // The fake server retires the designation while keeping the thread shell active.
   await act(() => {
@@ -167,6 +170,7 @@ it("updates the sidebar when another window retires its still-active main", asyn
   });
   await expect.element(personal.getByRole("button", { name: "Set up orchestrator" })).toBeVisible();
   await expect.element(oldMain).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(listed()).not.toBeNull());
   await expect
     .element(page.getByRole("button", { name: `Thread actions for ${thread.title}` }))
     .toBeVisible();

@@ -2,13 +2,13 @@
 export { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 export { threadMenuFor } from "./threadMenu";
 export { useBanneretThreadMenu } from "./chat/headerMenu";
-export {
-  useWorkspaceScopedThreads,
-  useWorkspaceScopeProjectKeys as useScope,
-} from "./useWorkspaceScopedThreads";
+export { useWorkspaceScopeProjectKeys as useScope } from "./useWorkspaceScopedThreads";
 export { WorkspaceNoThreads } from "./WorkspaceNoThreads";
 export { projectSetupMenu } from "./setupSync/SidebarProjectSetupSync";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useWithoutShownOrchestrators } from "./sidebarOrchestrators";
+import { useWorkspaceScopedThreads as useScopedThreads } from "./useWorkspaceScopedThreads";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 
@@ -19,3 +19,10 @@ export function useStartFolderThread(handleNewThread: NewThreadHandler) {
 }
 
 export { useSidebarDraftWorkspaceFilter } from "./useWorkspaceScopedThreads";
+
+/** The sidebar's threads: the workspace's own, without the main orchestrator its row above shows. */
+export function useWorkspaceScopedThreads<T extends EnvironmentThreadShell>(
+  threads: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  return useWithoutShownOrchestrators(useScopedThreads(threads));
+}

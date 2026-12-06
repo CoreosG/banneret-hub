@@ -42,12 +42,13 @@ Each person has one main orchestrator for Personal and one for each company they
 in a thread's menu to make the thread your main orchestrator for a workspace, to use it as its project's
 orchestrator, or to retire, replace or demote one. Replacing asks whether to settle the old thread or keep both.
 
-The first time you open **Main orchestrator** (or **Set up orchestrator** after you said not now) in the sidebar, a
+The first time you open **Orchestrator** (or **Set up orchestrator** after you said not now) in the sidebar, a
 card asks you to set it up: the model, who can wake it (in a company), its tool access and Banneret memory for the
 machine. Nothing is made until you press **Create my main orchestrator** or pick **Use an existing thread**; **Not
 now** and **I don't want one** are answers too, and Escape changes nothing. **Orchestrator setup…** in the main
 orchestrator's menu reopens the card with its current values. Personal has the same card and row, without the wake
-setting. Mobile does not have the card.
+setting. Mobile does not have the card. Once set, the row stays at the top of the sidebar with the thread's
+status (Working, Waiting or Needs you) and its title in the tooltip; the thread list below leaves that thread out.
 
 T3's automatic settlement never settles a thread that holds an orchestrator role. Archiving or settling it by hand
 ends the role.

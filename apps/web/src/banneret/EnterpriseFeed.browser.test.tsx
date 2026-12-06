@@ -575,7 +575,7 @@ describe("Enterprise Today and Needs you", () => {
         .getByRole("button")
         .elements()
         .map((row) => row.textContent),
-    ).toEqual(["Main orchestrator"]);
+    ).toEqual(["Orchestrator"]);
     expect(spies.subscribe).not.toHaveBeenCalled();
 
     // The Enterprise workspace before this machine has finished joining: still nothing.
@@ -608,7 +608,7 @@ describe("Enterprise Today and Needs you", () => {
         .getByRole("button")
         .elements()
         .map((row) => row.textContent),
-    ).toEqual(["Main orchestrator"]);
+    ).toEqual(["Orchestrator"]);
   });
 
   it("shows configured dashboards independently and hides alarms when health is withdrawn", async () => {
