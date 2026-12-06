@@ -6904,6 +6904,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (resource === "search" && method === "GET") {
         if (options.search === false)
           throw new RelayError("forbidden", "Message search is unavailable.");
+        // A caller that can read no agent lane anywhere (an agent subscribed to none, an outside
+        // collaborator) is refused `lane=agents`, as a read of one conversation is.
+        if (
+          query.get("lane") === "agents" &&
+          agentLaneEnabled &&
+          (reader ? ![...channels.values()].some((c) => mayLane(c)) : outside(person.id))
+        )
+          throw new RelayError("forbidden", "The agent lane is not open to you.");
         const q = query.get("q") ?? "";
         if (Buffer.byteLength(q) > 256 || q.split(/[\s\u0085]+/u).filter(Boolean).length > 16)
           throw new RelayError("search_query_too_long", "Search for fewer words.");
