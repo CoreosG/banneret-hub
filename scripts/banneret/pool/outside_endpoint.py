@@ -19,10 +19,18 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 PREFIX = "/outside/v1/"
 CHALLENGE_SECONDS = 15
+CLOCK_SKEW_SECONDS = 5
+IDLE_SECONDS = 1.5
+CONNECTION_SECONDS = 8
 MAX_REQUESTS = 16
 MAX_CHALLENGES = 256
 ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 HEX = re.compile(r"[0-9a-f]{64}")
+TIMESTAMP = re.compile(r"[0-9]{1,12}")
+# A valid public key gives unknown bookings the same signature-verification path.
+UNKNOWN_BOOKING_KEY = base64.b64encode(bytes.fromhex(
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+)).decode("ascii")
 PRIVATE_NETWORKS = tuple(map(ipaddress.ip_network, (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7",
 )))
@@ -32,12 +40,33 @@ class Refused(Exception):
     pass
 
 
+def signing_context(origin, fingerprint, booking):
+    return (origin, fingerprint, booking["bookingId"], booking["requestingMachineId"],
+            booking["sandboxMachineId"])
+
+
+def request_signing_input(origin, fingerprint, request):
+    return "\n".join((
+        "banneret-outside/v1/challenge", *signing_context(origin, fingerprint, request),
+        request["requestedAt"], request["requestNonce"],
+    )).encode("ascii")
+
+
 def signing_input(origin, fingerprint, challenge):
     return "\n".join((
-        "banneret-outside/v1", origin, fingerprint, challenge["bookingId"],
-        challenge["requestingMachineId"], challenge["sandboxMachineId"],
+        "banneret-outside/v1/connect", *signing_context(origin, fingerprint, challenge),
         challenge["target"], challenge["nonce"],
     )).encode("ascii")
+
+
+def verify_signature(public_key, signature, payload):
+    if not isinstance(signature, str) or len(signature) != 88:
+        raise Refused()
+    try:
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key, validate=True))
+        key.verify(base64.b64decode(signature, validate=True), payload)
+    except (InvalidSignature, ValueError) as error:
+        raise Refused() from error
 
 
 class BookingProof:
@@ -46,6 +75,7 @@ class BookingProof:
         self.origin, self.fingerprint = origin, fingerprint
         self.probe, self.now = probe, now
         self.pending = {}
+        self.seen_requests = {}
         self.lock = threading.Lock()
 
     def booking(self, booking_id, source):
@@ -66,19 +96,40 @@ class BookingProof:
         return matching[0]
 
     def issue(self, request):
-        booking_id, source = request.get("bookingId"), request.get("requestingMachineId")
-        job = self.booking(booking_id, source)
-        if request.get("sandboxMachineId") != job["machine"]:
+        booking_id, source, sandbox = (request.get(key) for key in
+                                       ("bookingId", "requestingMachineId", "sandboxMachineId"))
+        if any(not isinstance(value, str) or not ID.fullmatch(value) for value in (booking_id, source, sandbox)):
+            raise Refused()
+        requested_at, request_nonce = request.get("requestedAt"), request.get("requestNonce")
+        if (not isinstance(requested_at, str) or not TIMESTAMP.fullmatch(requested_at)
+                or not isinstance(request_nonce, str) or not HEX.fullmatch(request_nonce)):
+            raise Refused()
+        expires = int(requested_at) + CHALLENGE_SECONDS
+        now = self.now()
+        if now >= expires or int(requested_at) > now + CLOCK_SKEW_SECONDS:
+            raise Refused()
+        try:
+            job = self.booking(booking_id, source)
+        except Refused:
+            job = None
+        # The lookup result affects neither the response nor whether we try one signature verification.
+        verify_signature(job["requesting_key"] if job else UNKNOWN_BOOKING_KEY,
+                         request.get("signature"), request_signing_input(self.origin, self.fingerprint, request))
+        if job is None or sandbox != job["machine"]:
             raise Refused()
         with self.lock:
             now = self.now()
             self.pending = {nonce: item for nonce, item in self.pending.items() if item[0] > now}
-            if len(self.pending) >= MAX_CHALLENGES:
+            self.seen_requests = {key: expiry for key, expiry in self.seen_requests.items() if expiry > now}
+            request_key = (booking_id, request_nonce)
+            if (now >= expires or request_key in self.seen_requests
+                    or len(self.seen_requests) >= MAX_CHALLENGES * 4 or len(self.pending) >= MAX_CHALLENGES
+                    or any(item[1]["bookingId"] == booking_id for item in self.pending.values())):
                 raise Refused()
             nonce = secrets.token_hex(32)
             challenge = dict(bookingId=booking_id, requestingMachineId=source,
-                             sandboxMachineId=job["machine"], target=self.target(job, nonce),
-                             nonce=nonce)
+                             sandboxMachineId=sandbox, target=self.target(job, nonce), nonce=nonce)
+            self.seen_requests[request_key] = expires
             self.pending[nonce] = (now + CHALLENGE_SECONDS, challenge)
             return challenge
 
@@ -95,11 +146,8 @@ class BookingProof:
         booking_id, source = challenge["bookingId"], challenge["requestingMachineId"]
         job = self.booking(booking_id, source)
         self.check_target(challenge, job)
-        try:
-            key = Ed25519PublicKey.from_public_bytes(base64.b64decode(job["requesting_key"], validate=True))
-            key.verify(base64.b64decode(signature, validate=True), signing_input(self.origin, self.fingerprint, challenge))
-        except (InvalidSignature, ValueError, KeyError) as error:
-            raise Refused() from error
+        verify_signature(job["requesting_key"], signature,
+                         signing_input(self.origin, self.fingerprint, challenge))
         self.probe(job)
         self.check_target(challenge, self.booking(booking_id, source))
         return {"bookingId": booking_id, "sandboxMachineId": job["machine"]}
@@ -114,6 +162,16 @@ class BookingProof:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    server_version = "Banneret"
+    sys_version = ""
+
+    def version_string(self):
+        return self.server_version
+
+    def send_error(self, code, message=None, explain=None):
+        error = {403: "forbidden", 404: "not_found", 503: "unavailable"}.get(code, "bad_request")
+        self.reply(code, {"error": error})
+
     def log_message(self, *_):
         pass
 
@@ -127,7 +185,11 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "-1"))
             if not 0 < length <= 2048 or self.headers.get("Transfer-Encoding"):
                 raise Refused()
-            request = json.loads(self.rfile.read(length))
+            try:
+                raw = self.rfile.read(length)
+            except OSError:
+                return
+            request = json.loads(raw)
             if not isinstance(request, dict):
                 raise Refused()
             response = run(request)
@@ -137,20 +199,28 @@ class _Handler(BaseHTTPRequestHandler):
         except (RuntimeError, OSError, subprocess.SubprocessError):
             self.send_error(503)
             return
+        self.reply(200, response)
+
+    def reply(self, status, response):
         raw = json.dumps(response, separators=(",", ":")).encode("ascii")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(raw)
+        except OSError:
+            pass
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, tls, proof):
+    def __init__(self, address, tls, proof, *, idle_seconds=IDLE_SECONDS, connection_seconds=CONNECTION_SECONDS):
         self.tls, self.proof = tls, proof
+        self.idle_seconds, self.connection_seconds = idle_seconds, connection_seconds
         self.slots = threading.BoundedSemaphore(MAX_REQUESTS)
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
@@ -168,13 +238,26 @@ class _Server(ThreadingHTTPServer):
 
     def process_request_thread(self, connection, address):
         try:
-            connection.settimeout(4)
-            with self.tls.wrap_socket(connection, server_side=True) as secured:
-                super().process_request_thread(secured, address)
+            with self.tls.wrap_socket(connection, server_side=True, do_handshake_on_connect=False) as secured:
+                secured.settimeout(self.idle_seconds)
+                deadline = threading.Timer(self.connection_seconds, self.expire_connection, args=(secured,))
+                deadline.start()
+                try:
+                    secured.do_handshake()
+                    super().process_request_thread(secured, address)
+                finally:
+                    deadline.cancel()
         except OSError:
             self.shutdown_request(connection)
         finally:
             self.slots.release()
+
+    @staticmethod
+    def expire_connection(connection):
+        try:
+            connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 def root_file(value, *, private=False):

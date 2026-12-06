@@ -103,9 +103,10 @@ for the selected machine. A confirmed person session can change it.
 
 A configured host offers one TLS endpoint on its private network. To verify the direct
 connection, the Hub reads the owner’s running booking, checks the host’s certificate pin
-and answers a fresh challenge with the enrolled machine key from the signed booking.
-The host checks that the booking still names the same running sandbox before and after the
-probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
+and uses the enrolled machine key from the signed booking to request and answer a fresh
+challenge. The host verifies the request signature before creating the challenge and rejects
+reused requests. It checks that the booking still names the same running sandbox before and
+after the probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
 
 ### Offering a shared machine (joining a shared machine)
 
