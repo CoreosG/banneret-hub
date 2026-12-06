@@ -6711,6 +6711,64 @@ describe("chat contract", () => {
       expectError(await target(t, ask, t.to.id), 403, "agent_ask_off");
     });
 
+    it("refuses to choose an agent on a chain an outsider started when the owner's asks are off", async () => {
+      const { t, helper, direct } = await outsiderChain();
+      if (!(await offered(t))) return;
+      // The owner's own agent asks its owner's person, on the outsider's chain: the click is still the owner's.
+      const created = await call(t.answerer, "POST", t.chat + "asks", {
+        ...toPerson(t),
+        asHandle: t.to.id,
+        parentAskId: direct.id,
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const ask = created.body as AskRow;
+      await setAsksOff(t, t.answerer);
+      expectError(await target(t, ask, helper), 403, "agent_ask_off");
+      expect((await call(t.answerer, "GET", t.chat + "asks?role=owner")).body).toMatchObject({
+        items: expect.arrayContaining([
+          expect.objectContaining({ id: ask.id, state: "waiting_owner" }),
+        ]),
+      });
+    });
+
+    it.skipIf(external)(
+      "names no agent or owner in the line for a routed ask that could not be delivered",
+      async () => {
+        let aged = false;
+        await onOwnFake(
+          {
+            chat: { agentAsks: { enabled: true } },
+            deliveryClock: () => (aged ? Date.parse("2999-01-01T00:00:00Z") : 0),
+          },
+          async () => {
+            const t = await sharedAskThread();
+            expect(await offered(t)).toBe(true);
+            const ask = (await call(t.asker, "POST", t.chat + "asks", toPerson(t))).body as AskRow;
+            expect((await target(t, ask, t.to.id)).status).toBe(200);
+            const decided = await call(
+              t.answerer,
+              "POST",
+              t.chat + "asks/" + ask.id + "/decision",
+              {
+                allow: "once",
+              },
+            );
+            expect(decided.body).toMatchObject({ state: "open" });
+            aged = true;
+            await call(t.answerer, "GET", t.chat + "deliveries");
+            const thread = (await call(t.asker, "GET", t.chat + "threads/" + t.threadRootId))
+              .body as { items: { systemEvent?: string; text: string }[] };
+            const lines = thread.items.filter((line) => line.systemEvent === "not_delivered");
+            expect(lines).toHaveLength(1);
+            expect(lines[0]!.text).toBe("Not delivered: the agent could not be reached.");
+            // The line and its facts name neither the agent the owner picked nor the owner.
+            expect(JSON.stringify(lines[0])).not.toContain(t.to.id);
+            expect(JSON.stringify(lines[0])).not.toContain(t.to.owner.login);
+          },
+        );
+      },
+    );
+
     it("shows the asker no agent in the answer to a cancel", async () => {
       const t = await sharedAskThread();
       if (!(await offered(t))) return;
@@ -7470,7 +7528,7 @@ describe("chat contract", () => {
         ...extra,
       });
     const onward = () => ownAsk({ parentAskId: direct.id });
-    return { t, helper, ownAsk, onward };
+    return { t, helper, direct, ownAsk, onward };
   };
 
   it("waits for the owner's click between one owner's agents on a chain an outsider started", async () => {
