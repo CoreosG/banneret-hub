@@ -8,7 +8,7 @@
 
 Three things that sit next to the [memory](memory.md) store.
 
-- **Relay copy:** a person may keep an encrypted copy of their personal notes on their company relay, when the
+- **Relay copy:** a person may keep an encrypted copy of their workspace notes on their company relay, when the
   relay offers it. It is opt-in per store and encrypted on the Hub with a key derived from a recovery phrase that
   the Hub never keeps.
 - **Git copy:** a person may copy their notes to a private Git repository they own, and back. It is opt-in per
@@ -50,7 +50,7 @@ Setting it up [docs/banneret/agents.md:523-530], [apps/server/src/banneret/memor
 
 What is copied [apps/server/src/banneret/memory/gitCopy.ts:166-276]:
 
-- Personal notes go to `<storeHash>/personal/note-<key>.md`.
+- Workspace notes go to `<storeHash>/personal/note-<key>.md`.
 - Project notes go to `<storeHash>/project/<projectHash>/note-<key>.md`. In a company workspace they are
   copied only when the person ticks project notes.
 - Each folder gets a `MEMORY.md` index of links.
@@ -91,7 +91,7 @@ have `memory.relayCopy` true and envelope version 1; otherwise its row says it i
 - **The phrase.** Never stored (file, database, log or secret store) and never sent to the relay. It crosses only
   the Hub's own RPC, typed as a redacted value. The secret store holds the 32-byte derived key, named by a hash of
   the store, relay and salt.
-- **What is copied.** Confirmed personal notes, each sealed with envelope v1 under a note ID assigned once. The
+- **What is copied.** Confirmed workspace notes, each sealed with envelope v1 under a note ID assigned once. The
   plaintext is the same Markdown-with-frontmatter as the Git copy. Proposals and project notes stay local.
 - **Restore.** The person types the phrase; the Hub reads the salt from a relay note, derives the key and
   previews: notes to restore, already here, differing (to memory review), only here (to upload), unreadable.
@@ -177,7 +177,7 @@ or turning on. Syncs of one store are serialised.
   recovery phrase are not built. See
   [Encrypt memory copies with a recovery phrase](../prd/PRD-MEM-encrypted-memory-copies.md).
 - The derived key sits in the Hub's own secret store (a private folder), not an operating system keychain.
-- The relay copy holds personal notes only. Agent decision: project notes belong to the project's own copies.
+- The relay copy holds workspace notes only. Agent decision: project notes belong to the project's own copies.
 - The relay knowledge browser downloads a fixed repository name from the configured organisation
   [relay internal/hub/github/kb_archive.go:34], and its link parser and head read use a fixed organisation and
   repository [relay internal/hub/knowledge/index.go:252],

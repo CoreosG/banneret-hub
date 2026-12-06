@@ -66,7 +66,7 @@ Table `notes` [apps/server/src/banneret/memory/store.ts:51-53]:
 | `key`                                                                                                   | Primary key. Lowercase words joined by hyphens, at most 96 characters [apps/server/src/banneret/agents/tools.ts:421-424] |
 | `text`                                                                                                  | 1 to 4,096 characters [apps/server/src/banneret/memory/store.ts:416], [apps/server/src/banneret/memory/files.ts:91-100]  |
 | `kind`                                                                                                  | `user`, `feedback`, `project`, `reference` or `skill` [apps/server/src/banneret/memory/store.ts:34]                      |
-| `projectId`                                                                                             | Null for a personal note; the thread's project for a project note [apps/server/src/banneret/memory/store.ts:254]         |
+| `projectId`                                                                                             | Null for a workspace note; the thread's project for a project note [apps/server/src/banneret/memory/store.ts:254]         |
 | `source`, `createdAt`, `confirmedAt`, `lastUsedAt`, `useCount`, `disputedAt`, `disputeReason`, `pinned` | As named                                                                                                                 |
 
 Other tables in the same file: `review` (a version id per note, the proposal's reason, who flagged it),
@@ -75,7 +75,7 @@ Other tables in the same file: `review` (a version id per note, the proposal's r
 [apps/server/src/banneret/memory/store.ts:54-74], [apps/server/src/banneret/memory/reminders.ts:7-13],
 [apps/server/src/banneret/memory/WorkflowReview.ts:5-9], [apps/server/src/banneret/memory/syncState.ts:4-9].
 
-Visibility: a chat sees personal notes plus the project notes of its own project
+Visibility: a chat sees workspace notes plus the project notes of its own project
 [apps/server/src/banneret/memory/store.ts:19]. The main orchestrator also sees correction proposals from every
 project [apps/server/src/banneret/memory/store.ts:18, 299].
 
@@ -215,41 +215,45 @@ Each thread has a Memory value in [Banneret settings](safety.md#banneret-setting
 turn hook delivers, which memory tools the agent gets, and where a proposal may write. Every model-facing read
 goes through it; the person's own screens (Memory panel, review, import, export) still see the whole store.
 
-| Value               | The agent reads                                                     | Proposals write to | Tools    |
-| ------------------- | ------------------------------------------------------------------- | ------------------ | -------- |
-| Off                 | nothing                                                             | nothing            | none     |
-| This chat only      | chat memory                                                         | nowhere            | none     |
-| This chat + project | chat memory, the thread's project notes, standing rules (read-only) | project, forced    | all five |
-| This chat + global  | chat memory, the workspace's personal notes (`projectId` null)      | personal, forced   | all five |
+| Value                 | The agent reads                                                     | Proposals write to | Tools    |
+| --------------------- | ------------------------------------------------------------------- | ------------------ | -------- |
+| Off                   | nothing                                                             | nothing            | none     |
+| This chat             | chat memory                                                         | nowhere            | none     |
+| This chat + Project   | chat memory, the thread's project notes, standing rules (read-only) | project, forced    | all five |
+| This chat + Workspace | chat memory, the workspace's notes (`projectId` null)               | workspace, forced  | all five |
 
-- **Standing rules** are confirmed, undisputed personal notes of kind `user` or `feedback`; a pending proposal
-  is not one. Under "+ project" they come last in the index under "Your standing rules (read-only here…)", and
-  flagging or recording a use of one is refused. They reach only "+ project" and "+ global".
+The values are the boxes This chat, Project and Workspace in the combinations the ladder allows. The Personal box
+is planned (see Known gaps). The screen still shows the older labels "This chat only", "+ project" and
+"+ global" for the last three values.
+
+- **Standing rules** are confirmed, undisputed workspace notes of kind `user` or `feedback`; a pending proposal
+  is not one. Under "This chat + Project" they come last in the index under "Your standing rules (read-only here…)", and
+  flagging or recording a use of one is refused. They reach only "This chat + Project" and "This chat + Workspace".
 - **Stored skills** are notes, so the agent's skill list and `banneret_skills_get` follow the same value:
-  built-in, company and repository skills only under Off and This chat only, the project's skill notes under
-  "+ project", the personal ones under "+ global". The person's own skills screen sees them all.
+  built-in, company and repository skills only under Off and This chat, the project's skill notes under
+  "This chat + Project", the workspace ones under "This chat + Workspace". The person's own skills screen sees them all.
 - **Path rules** and the reminder watcher follow the same value; reminders and workflow review keep their
   orchestrator checks.
-- **Resolution:** company ceiling → this thread → personal default → company default → built-in. Defaults and
-  ceilings are kept per role: ordinary chat (built-in This chat only), project orchestrator (This chat +
-  project) and main orchestrator (This chat + global). Delegated, linked and agent-made threads skip the two
-  defaults. "+ project" is not offered in a chat with no project and falls back to This chat only.
+- **Resolution:** company ceiling → this thread → the person's own default → company default → built-in. Defaults and
+  ceilings are kept per role: ordinary chat (built-in This chat), project orchestrator (This chat +
+  Project) and main orchestrator (This chat + Workspace). Delegated, linked and agent-made threads skip the two
+  defaults. "This chat + Project" is not offered in a chat with no project and falls back to This chat.
 - **The company sets a ceiling**, not a value: `workflow.memoryPolicy` gives each role an optional `default` and
   `ceiling` ([relay contract](../../banneret/relay-v1/README.md#memory-policy)). Anything above the ceiling is
   lowered to it and shows `Capped by <company>`; the person can choose anything at or below it. An unreadable
-  policy, or a workspace the Hub cannot identify, keeps the thread at This chat only. The ceiling applies
-  before availability, so a chat with no project never resolves to "+ project".
+  policy, or a workspace the Hub cannot identify, keeps the thread at This chat. The ceiling applies
+  before availability, so a chat with no project never resolves to "This chat + Project".
 - **Unreadable local settings** (`banneret-settings.json` exists but cannot be read) fail closed: Memory is
-  This chat only (or lower under a ceiling), tool rows ask unless a company locks them, the settings screens
+  This chat (or lower under a ceiling), tool rows ask unless a company locks them, the settings screens
   show a warning, and every change is refused so the file is never overwritten.
 - A value the person set on a thread survives the thread being designated or undesignated.
 - **Off never changes provider launch mode** ([Workspace memory mode](#workspace-memory-mode)): Banneret-only
-  still turns off provider auto memory, so an ordinary chat on This chat only is fully isolated.
+  still turns off provider auto memory, so an ordinary chat on This chat is fully isolated.
 - **Correction capture** ([Model capture](#model-capture)) runs whatever the value. Its proposals no longer
   appear as cards in the chat they came from: they wait in the main orchestrator's review, and the person
   confirms them there. Capture adds nothing to any turn.
 - **No backwards compatibility.** Existing ordinary chats lost the index and memory tools on their next turn;
-  project orchestrators lost personal facts, and the main orchestrator lost its own project's notes, unless
+  project orchestrators lost workspace facts, and the main orchestrator lost its own project's notes, unless
   the person changes the row.
 
 ### Chat memory
@@ -280,7 +284,7 @@ about 2 KB.
 ### Agent tools
 
 Visible to a chat only when the machine switch is on, the Hub serves memory to that thread, and its Memory
-value is "+ project" or "+ global" ([Memory scope](#memory-scope)) [apps/server/src/banneret/agents/mcp.ts].
+value is "This chat + Project" or "This chat + Workspace" ([Memory scope](#memory-scope)) [apps/server/src/banneret/agents/mcp.ts].
 The value is checked again on every call, and `banneret_memory_propose` writes to the scope the value forces,
 whatever `scope` the agent sent. A thread opened from a link, a guest share, a deleted or an
 archived thread gets "Private memory is unavailable for this thread." [apps/server/src/banneret/memory/access.ts:28-32, 94-95].
@@ -318,7 +322,7 @@ With the machine switch on, the shipped defaults check at task end and after eve
 The turn provider supplies its default text-generation model when it has one. A machine can override triggers
 and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
 source message IDs are retained as capture output. Preferences, and corrections from any chat but a project
-orchestrator, are proposed as personal notes; project facts and references, and a project orchestrator's own
+orchestrator, are proposed as workspace notes; project facts and references, and a project orchestrator's own
 corrections, as project notes. Captured proposals wait in the main orchestrator's review
 (the Memory panel's pending list there), not in the chat they came from. The review shows file pointers and their path and provider
 restrictions before confirmation. Secret matches in review fields stay redacted.
@@ -413,8 +417,8 @@ Reports store the approval request count. A legacy report starts with zero count
 
 The counts go to the chat's own model as a queued turn with an output schema
 [apps/server/src/banneret/memory/workflowModel.ts:82-117]. The prompt names at most two note keys; it is
-sent only when the main chat's Memory value covers them (a personal note needs "+ global", a project note
-"+ project" in that project). Otherwise the review shows "Review paused: memory scope" and nothing is sent.
+sent only when the main chat's Memory value covers them (a workspace note needs "This chat + Workspace", a project note
+"This chat + Project" in that project). Otherwise the review shows "Review paused: memory scope" and nothing is sent.
 The answer `WorkflowJudgment` holds `summary`
 (≤ 1,200), `setup` and `rule` (≤ 512 or null), and `draft` (title ≤ 120, body ≤ 1,200, or null)
 [packages/contracts/src/banneretMemory.ts:87-92]. If the provider is unavailable, the counts show with a
@@ -534,7 +538,7 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 | Index size 6,144 bytes, 256 rows, 128-character excerpts         | safety (context size)  | as listed                                                                                        | code                                                  | [apps/server/src/banneret/memory/store.ts:532-543]              |
 | Note text 4,096; key 96; source and reason 512                   | safety                 | as listed                                                                                        | code                                                  | [apps/server/src/banneret/agents/tools.ts:420-424, 521-545]     |
 | Secret refusal                                                   | safety                 | on, uses the shared list                                                                         | code                                                  | [apps/server/src/banneret/memory/files.ts:11-24]                |
-| Memory per role (ordinary / project / main orchestrator)         | default                | This chat only / This chat + project / This chat + global; a company may set default and ceiling | Banneret settings; `workflow.memoryPolicy`            | [packages/contracts/src/banneretThreadSettings.ts]              |
+| Memory per role (ordinary / project / main orchestrator)         | default                | This chat / This chat + Project / This chat + Workspace; a company may set default and ceiling | Banneret settings; `workflow.memoryPolicy`            | [packages/contracts/src/banneretThreadSettings.ts]              |
 | Chat memory cadence and size                                     | default, fixed in code | every 3 material turns; about 2 KB; 45-second refresh at a switch                                | code                                                  | [apps/server/src/banneret/memory/chatMemory.ts]                 |
 | Watcher limits: 1,500 ms, 2 per run, 10 min repeat               | safety                 | as listed                                                                                        | code                                                  | [apps/server/src/banneret/memory/reminders.ts:124-151, 222-227] |
 | Correction evidence window                                       | default, fixed in code | 90 days                                                                                          | code                                                  | [apps/server/src/banneret/memory/store.ts:153-154]              |
@@ -560,8 +564,9 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. Today an agent's proposal reaches the person as a card in its own chat or in the main
   orchestrator's review. The approved direction sends proposals from subagents and ordinary chats to their
-  orchestrator as candidates, triaged there, with one **To review** queue at the main orchestrator and no
-  interruptions. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
+  orchestrator as candidates, triaged there, with one **To review** queue at the main orchestrator (in the panel's
+  Memory tab, replacing the memory strip) and no interruptions. A Memory page manages notes by hand. The amended
+  MEM-02 records this. See [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
 - Planned, not built. The approved direction adds a per-chat memory budget (warn near 5% of the context window,
   index only past about 10%), learning from idle chats, settable fade times, matching of notes against
   providers' own files so that a note is not delivered twice, and a Memory page with **+ New note**. The "New
@@ -581,27 +586,27 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 ## Decisions
 
 - [MEM-01 Memory is an added layer](../decisions/MEM-01-memory-is-an-added-layer.md)
-- [MEM-02 Memory is reviewed in the orchestrator thread](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
+- [MEM-02 Memory is reviewed at the main orchestrator](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
 
 Agent decisions for the Memory scope (not approved wording; they fill gaps the approved design left open):
 
 - Correction capture runs under every Memory value, Off included; it only proposes, and the person confirms in
   the main orchestrator's review.
 - `banneret_skills_propose` follows the Memory value like `banneret_memory_propose`: not offered under Off or
-  This chat only, and its scope is forced.
+  This chat, and its scope is forced.
 - A material turn is one that ran a tool, command or subagent, changed a file, or replied with more than one
   line. A summary refresh at a switch waits at most 45 seconds, then the older summary is delivered.
-- A repository identity the Hub cannot read keeps the Memory row at This chat only, as it keeps tool rows on Ask.
-- Delegated, linked and agent-made threads skip the personal and company defaults and start at their role's
+- A repository identity the Hub cannot read keeps the Memory row at This chat, as it keeps tool rows on Ask.
+- Delegated, linked and agent-made threads skip the person's own and company defaults and start at their role's
   built-in; they still get chat memory unless guest-shared or linked.
 - Unreadable local settings refuse every change, tool-source switches included, until the file reads again.
 - The person's own skills screen (`memory.skills`) still lists every stored skill.
-- `banneret_memory_use` on a standing rule under "+ project" is refused rather than ignored.
+- `banneret_memory_use` on a standing rule under "This chat + Project" is refused rather than ignored.
 - A run's chat-memory eligibility is judged when it starts and when it finishes; a run whose start the Hub
   did not see is left out.
-- A correction captured outside a project orchestrator goes to personal memory, not to a project, so the main
-  orchestrator's "+ global" review can name it. The existing code has no routing to a project orchestrator's
-  review, so none was added. A captured project fact still pauses a "+ global" review when it is the newest
+- A correction captured outside a project orchestrator goes to workspace memory, not to a project, so the main
+  orchestrator's "This chat + Workspace" review can name it. The existing code has no routing to a project orchestrator's
+  review, so none was added. A captured project fact still pauses a "This chat + Workspace" review when it is the newest
   proposal.
 - Workflow review pauses rather than dropping an out-of-scope note key, so the counts are never sent without
   the note they point at.

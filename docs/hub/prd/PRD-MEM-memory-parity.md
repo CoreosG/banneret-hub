@@ -7,7 +7,8 @@ Approved PRD · 2026-12-01. Implementation in review for #206, including the app
 The section "Memory scopes and memory models" is an approved direction, 2026-12-06. Not built. It replaces the
 Memory row ladder (Off, This chat only, + project, + global) described in
 [map/memory.md](../map/memory.md#memory-scope). The ladder stays in the map until this section ships. No
-decision record carries the ladder, so the replacement is recorded here, not as a superseded record.
+decision record carries the ladder, so the replacement is recorded here. The review place and the Memory page are
+recorded in the amended [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md).
 
 ## Current behaviour
 
@@ -179,10 +180,11 @@ The proposal funnel
   the notes list. This keeps [MEM-01](../decisions/MEM-01-memory-is-an-added-layer.md) point 6.
 - S31. Candidates and the queue stay on the person's machine. A relay and a company never receive them. A
   contradiction (S10) is not a candidate: it stays a card in the thread where it arises.
-- S32. This changes where review happens. [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
-  points 2 and 3 say review happens in an orchestrator thread (main or project) and that an ordinary thread
-  shows its own correction proposals. When this ships, review happens only at the main orchestrator, and an
-  ordinary thread shows none. MEM-02 is amended in the pull request that ships it.
+- S32. This changes where review happens. Review happens only at the main orchestrator: its panel, then the
+  **Memory** tab, then **To review** (S26). The memory strip moves into that tab. Ordinary threads show no
+  proposal cards, only a "Sent to orchestrator" line. The amended
+  [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md) records this, and the map follows when
+  it ships.
 
 Design basis
 
@@ -230,9 +232,10 @@ Screens
   on the main orchestrator's panel and on the page makes a note from a layer, text, kind and optional paths. The
   person can edit a note, mark it pinned, delete it with **Undo**, and search the notes. A note the person makes is
   confirmed at once and shows "added by you". The company cannot stop the person making a Personal note.
-- S45. This adds a memory page, which [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
-  rejected for reviewing proposals. The page is for managing notes. Review still happens only in **To review**
-  (S26). MEM-02 is amended in the pull request that ships it.
+- S45. The Memory page is approved. It is reached from the main orchestrator's panel and from Settings › Memory.
+  It is the manual management view and not a review screen: review stays in **To review** (S26). The amended
+  [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md) records the page, replacing its earlier
+  rejection of one.
 
 ### Acceptance criteria
 
@@ -270,8 +273,8 @@ Screens
     source message. The store holds no field about when or how long the person worked.
 21. A pending proposal shows its target layer. **Change** lists only the layers the thread ticks and the company
     allows, and picking one moves the proposal there before it is confirmed.
-22. A subagent in a project that has a project orchestrator proposes a note. The person sees no card and no
-    notice. The project orchestrator's candidates keep it. With no project orchestrator, the main
+22. A subagent in a project that has a project orchestrator proposes a note. The person sees no card. The
+    subagent's chat shows only a "Sent to orchestrator" line. The project orchestrator's candidates keep it. With no project orchestrator, the main
     orchestrator's candidates keep it.
 23. A project orchestrator forwards a candidate. It appears in **To review** at the main orchestrator with its
     origin chain, target layer, count and one-line reason. A candidate the project orchestrator discards never
@@ -286,8 +289,8 @@ Screens
     "you said it 2×". The orchestrator can merge it with a repeat but has no way to discard it.
 28. An agent that calls confirm on any item is refused. Only the person's own confirm in **To review** makes a
     proposal a note.
-29. With no main orchestrator designated, a candidate waits in the thread's own Review popover, as proposals do
-    today.
+29. With no main orchestrator designated, the thread's "Sent to orchestrator" line says none is set up and links
+    to **Set up orchestrator**. No proposal card appears in the thread.
 30. A chat with 40 notes receives its standing rules in full and a title index for the rest. An agent opens one
     note by its title, and the note's text arrives in that turn.
 31. A chat whose memory costs 5% of its context window shows a warning, and one past 10% sends only the index.
@@ -328,14 +331,14 @@ Each recommendation is an agent decision.
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Does correction capture (R4) use the memory model list too?                               | Yes. It is memory work, and it keeps one place to choose models.                                            |
 | Is a local model allowed when **Same provider only** is on?                               | Yes. Local models run on the person's own machine, so no text goes to another provider.                     |
-| Where does the conflict card show in an ordinary thread, which has no Memory strip?       | In that thread as a card, and in the main orchestrator's review. MEM-02 then needs an edit when this ships. |
+| Where does the conflict card show in an ordinary thread, which has no Memory strip?       | In that thread as a card, and in the main orchestrator's review. MEM-02 is amended for this. |
 | Is the model list set per machine or per workspace?                                       | Per machine. Sign-ins and local models belong to a machine.                                                 |
 | May a company limit which providers memory models can use?                                | Not in this change. Add it when a company asks.                                                             |
 | What happens to the confirmed `user` and `feedback` notes already in a workspace store?   | Nothing moves on its own. The person gets one card to promote chosen notes to Personal, because a note from a company workspace may not be theirs to carry elsewhere. |
 | Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
 | What does the source link do when the message is no longer on this machine?              | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace. |
 | How long do dropped candidates stay visible?                                              | Seven days, then they are removed. A person or company may change the time.                                 |
-| What if a thread has no orchestrator above it and no main orchestrator is designated?     | The candidate waits in that thread's own Review popover, as proposals do today.                             |
+| What if a thread has no orchestrator above it and no main orchestrator is designated?     | The thread's "Sent to orchestrator" line says none is set up and links to **Set up orchestrator**.          |
 | May the orchestrator change a candidate's target layer?                                   | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.         |
 | What happens to standing rules past the 10% limit, when only the index is sent?            | Their titles stay in the index, marked as rules to open before acting. The cost is small and the rule is not lost. |
 | What is the budget when the model's context window size is not given?                              | Show tokens only, and keep the existing index size limits (R3).                                            |
