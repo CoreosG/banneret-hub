@@ -4,6 +4,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -12,6 +13,8 @@ import {
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
+  FIRST_DEVICE_CHANGES_WS_METHOD,
+  type PersonDeviceStates,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -21,6 +24,8 @@ import { AppText as Text } from "../components/ui/AppText";
 import { ListActionRow } from "../components/ui/ListActionRow";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
+import { useRemoteConnections } from "../state/use-remote-environment-registry";
+import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { SettingsSection } from "../features/settings/components/SettingsSection";
 
 const peerGrantCommands = {
@@ -57,14 +62,35 @@ type Loaded =
       readonly waiting: number;
     };
 
+const firstDeviceChanges = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "First paired device",
+  tag: FIRST_DEVICE_CHANGES_WS_METHOD,
+  idleTtlMs: 0,
+});
+
 export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const environmentLabel = useRemoteConnections().connectedEnvironments.find(
+    (entry) => entry.environmentId === environmentId,
+  )?.environmentLabel;
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const canRevoke = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
-  const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const [loadedSnapshot, setLoadedSnapshot] = useState<{
+    environmentId: EnvironmentId;
+    confirmedAt: number | null | undefined;
+    value: Loaded;
+  } | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const canSeeDevices = useAtomValue(peerGrantCommands.devices.permissionAtom(environmentId));
-  const [waiting, setWaiting] = useState(0);
+  const [deviceState, setDeviceState] = useState<PersonDeviceStates | null>(null);
+  const event = useAtomValue(firstDeviceChanges({ environmentId, input: {} }));
+  const challenge = AsyncResult.isSuccess(event) ? event.value.challenge : undefined;
+  const confirmedAt = AsyncResult.isSuccess(event) ? event.value.confirmedAt : undefined;
+  const waiting = deviceState?.unconfirmed ?? 0;
+  const loaded: Loaded =
+    loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
+      ? loadedSnapshot.value
+      : { kind: "loading" };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine how many paired devices wait
   useEffect(() => {
     if (!canSeeDevices) return;
@@ -74,12 +100,17 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       input: { action: "list" },
     }).then((reply) => {
       // A count that cannot be read shows nothing: it is a hint, not a state.
-      if (current && AsyncResult.isSuccess(reply)) setWaiting(reply.value.unconfirmed);
+      if (current && AsyncResult.isSuccess(reply))
+        setDeviceState(
+          challenge === null || confirmedAt != null
+            ? { ...reply.value, firstDeviceCode: null }
+            : reply.value,
+        );
     });
     return () => {
       current = false;
     };
-  }, [canSeeDevices, environmentId]);
+  }, [canSeeDevices, environmentId, challenge, confirmedAt]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
   useEffect(() => {
     if (!canRead) return;
@@ -87,8 +118,10 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     const request = { environmentId, input: {} };
     void runAtomCommand(appAtomRegistry, peerGrantCommands.list, request).then((reply) => {
       if (!current) return;
-      setLoaded(
-        AsyncResult.isFailure(reply)
+      setLoadedSnapshot({
+        environmentId,
+        confirmedAt,
+        value: AsyncResult.isFailure(reply)
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
           : {
               kind: "ready",
@@ -96,12 +129,12 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
               person: reply.value.person,
               waiting: reply.value.waiting,
             },
-      );
+      });
     });
     return () => {
       current = false;
     };
-  }, [canRead, environmentId]);
+  }, [canRead, environmentId, confirmedAt]);
   if (!canRead) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
@@ -117,9 +150,17 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       setProblem(failure(reply, "Could not revoke the grant."));
       return;
     }
-    setLoaded((previous) =>
-      previous.kind === "ready"
-        ? { ...previous, grants: previous.grants.filter((row) => grantKey(row) !== key) }
+    setLoadedSnapshot((previous) =>
+      previous?.environmentId === environmentId &&
+      previous.confirmedAt === confirmedAt &&
+      previous.value.kind === "ready"
+        ? {
+            ...previous,
+            value: {
+              ...previous.value,
+              grants: previous.value.grants.filter((row) => grantKey(row) !== key),
+            },
+          }
         : previous,
     );
   };
@@ -187,7 +228,26 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           );
         })
       )}
-      {waiting === 0 ? null : (
+      {deviceState?.firstDeviceAvailable ? (
+        <View className="gap-1 p-4">
+          <Text className="text-base text-foreground">
+            No confirmed device on {environmentLabel ?? "this machine"}.
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            Run banneret device confirm-first on that machine.
+          </Text>
+          <ListActionRow
+            icon="doc.on.doc"
+            label="Copy command"
+            onPress={() => void copyTextWithHaptic("banneret device confirm-first")}
+          />
+          {deviceState.firstDeviceCode === null ? null : (
+            <Text selectable className="text-base text-foreground">
+              First-device confirmation code {deviceState.firstDeviceCode}
+            </Text>
+          )}
+        </View>
+      ) : waiting === 0 ? null : (
         <View className="gap-1 p-4">
           <Text className="text-base text-foreground">
             {waiting === 1
@@ -199,6 +259,9 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           </Text>
         </View>
       )}
+      {confirmedAt !== null && confirmedAt !== undefined ? (
+        <Text className="p-4 text-sm text-foreground-muted">First device confirmed.</Text>
+      ) : null}
       {problem === null ? null : (
         <Text selectable className="p-4 text-sm text-danger-foreground">
           {problem}

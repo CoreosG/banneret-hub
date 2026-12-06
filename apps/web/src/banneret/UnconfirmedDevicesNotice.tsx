@@ -7,8 +7,11 @@ import { useEffect } from "react";
 import { toastManager } from "../components/ui/toast";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { askDevices } from "./PairedDevices";
+import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { settingsScopeEnvironmentLabel } from "../components/settings/settingsScopeAxis";
 
-export const UNCONFIRMED_NOTICE_KEY = "banneret.unconfirmedDevicesNotice.v1";
+export const UNCONFIRMED_NOTICE_KEY = "banneret.unconfirmedDevicesNotice.v2";
 
 const seen = () => {
   try {
@@ -24,6 +27,27 @@ const markSeen = () => {
     // The notice may show again; nothing else depends on it.
   }
 };
+
+const notified = new Set<string>();
+
+function FirstDeviceNotice({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- show the server's first-device confirmation notice
+  useEffect(() => {
+    if (!confirmedAt || Date.now() - confirmedAt > 5 * 60 * 1000) return;
+    const event = `${environmentId}:${confirmedAt}`;
+    if (notified.has(event)) return;
+    notified.add(event);
+    toastManager.add({ type: "success", title: `First device confirmed on ${label}` });
+  }, [confirmedAt, environmentId, label]);
+  return null;
+}
 
 export function UnconfirmedDevicesNotice() {
   // The environments Settings → Access manages: the notice looks where that page does, and opens it there.
@@ -41,7 +65,23 @@ export function UnconfirmedDevicesNotice() {
       for (const environmentId of key.split(",") as typeof connected) {
         const states = await askDevices(environmentId, { action: "list" });
         if (!current || seen()) return;
-        if (states === null || states.unconfirmed === 0) continue;
+        if (states === null || (states.unconfirmed === 0 && !states.firstDeviceAvailable)) continue;
+        if (states.firstDeviceAvailable) {
+          const label =
+            candidates.find((candidate) => candidate.environmentId === environmentId)?.label ??
+            "this machine";
+          markSeen();
+          toastManager.add({
+            type: "warning",
+            title: `No confirmed device on ${label}.`,
+            description: `Run \`${FIRST_DEVICE_COMMAND}\` on that machine.`,
+            actionProps: {
+              children: "Copy command",
+              onClick: () => void navigator.clipboard.writeText(FIRST_DEVICE_COMMAND),
+            },
+          });
+          return;
+        }
         markSeen();
         const id = toastManager.add({
           type: "warning",
@@ -66,6 +106,17 @@ export function UnconfirmedDevicesNotice() {
     return () => {
       current = false;
     };
-  }, [key, navigate]);
-  return null;
+  }, [key, navigate, candidates]);
+  return connected.map((environmentId) => {
+    const environment = candidates.find((candidate) => candidate.environmentId === environmentId);
+    return (
+      <FirstDeviceNotice
+        key={environmentId}
+        environmentId={environmentId}
+        label={
+          environment ? settingsScopeEnvironmentLabel(environment, candidates) : "this machine"
+        }
+      />
+    );
+  });
 }

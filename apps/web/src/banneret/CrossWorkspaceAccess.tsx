@@ -19,6 +19,7 @@ import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { useFirstDeviceStatus } from "./firstDeviceStatus";
 
 const peerGrantCommands = {
   list: createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -71,9 +72,18 @@ export function CrossWorkspaceAccess() {
 }
 
 export function PeerGrantsSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const canAct = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
-  const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
+  const [loadedSnapshot, setLoadedSnapshot] = useState<{
+    environmentId: EnvironmentId;
+    confirmedAt: number | null | undefined;
+    value: Loaded;
+  } | null>(null);
+  const loaded: Loaded =
+    loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
+      ? loadedSnapshot.value
+      : { kind: "loading" };
   const [revoking, setRevoking] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -82,12 +92,12 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     if (!canRead) return;
     let current = true;
     void ask(environmentId).then((next) => {
-      if (current) setLoaded(next);
+      if (current) setLoadedSnapshot({ environmentId, confirmedAt, value: next });
     });
     return () => {
       current = false;
     };
-  }, [canRead, environmentId]);
+  }, [canRead, environmentId, confirmedAt]);
   if (!canRead) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
@@ -103,7 +113,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
       setProblem(failure(reply.cause, "Could not revoke the grant."));
       return;
     }
-    setLoaded(await ask(environmentId));
+    setLoadedSnapshot({ environmentId, confirmedAt, value: await ask(environmentId) });
   };
 
   const decide = async (request: BanneretPersonRequest, decision: "confirm" | "decline") => {
@@ -124,7 +134,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     setDeciding(null);
     if (reply._tag !== "Success") setProblem(failure(reply.cause, "Could not record that answer."));
     else if (reply.value?.refusal) setProblem(reply.value.refusal);
-    setLoaded(await ask(environmentId));
+    setLoadedSnapshot({ environmentId, confirmedAt, value: await ask(environmentId) });
   };
 
   return (

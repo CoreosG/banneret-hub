@@ -18,6 +18,9 @@ import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
+import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
+import { namedClipboardTarget, useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus";
 
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:person-devices",
@@ -45,6 +48,13 @@ export function PairedDevices({ environmentId }: { readonly environmentId: Envir
 
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const canRead = useAtomValue(devices.permissionAtom(environmentId));
+  const status = useFirstDeviceStatus(environmentId);
+  const challenge = status?.challenge;
+  const confirmedAt = status?.confirmedAt;
+  const { label } = useAccessEnvironment(environmentId);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("confirm-first command"),
+  });
   const [states, setStates] = useState<PersonDeviceStates | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -53,14 +63,39 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     if (!canRead) return;
     let current = true;
     void askDevices(environmentId, { action: "list" }).then((reply) => {
-      if (current) setStates(reply);
+      if (current)
+        setStates(
+          reply && (challenge === null || confirmedAt != null)
+            ? { ...reply, firstDeviceCode: null }
+            : reply,
+        );
     });
     return () => {
       current = false;
     };
-  }, [canRead, environmentId]);
+  }, [canRead, environmentId, challenge, confirmedAt]);
   const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
-  if (!canRead || states === null || states.unconfirmed === 0) return null;
+  if (!canRead || states === null) return null;
+  if (states.firstDeviceAvailable)
+    return (
+      <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+        <SettingsRow
+          title={`No confirmed device on ${label ?? "this machine"}.`}
+          description={`Run \`${FIRST_DEVICE_COMMAND}\` on that machine.`}
+        >
+          <Button size="xs" onClick={() => copyToClipboard(FIRST_DEVICE_COMMAND, undefined)}>
+            {isCopied ? "Copied" : "Copy command"}
+          </Button>
+        </SettingsRow>
+        {states.firstDeviceCode === null ? null : (
+          <SettingsRow
+            title="First-device confirmation code"
+            description={states.firstDeviceCode}
+          />
+        )}
+      </SettingsSection>
+    );
+  if (states.unconfirmed === 0) return null;
   // A device that does not count itself is told how many wait, not who they are.
   if (!states.canConfirm)
     return (

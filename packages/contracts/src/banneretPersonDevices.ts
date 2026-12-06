@@ -1,5 +1,4 @@
-// Banneret Hub: a device paired by a link counts as the person's only after the person confirms it on a
-// device that already does. The desktop app's own launch and T3 Connect need no confirmation.
+// Banneret Hub: the server decides which paired devices count as the person’s.
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
@@ -8,11 +7,12 @@ import { AuthSessionId } from "./baseSchemas.ts";
 
 /** One call to read the devices and to confirm one, to stay under the server's RPC type-depth limit. */
 export const PERSON_DEVICE_WS_METHOD = "server.banneretPersonDevices" as const;
+export const FIRST_DEVICE_CHANGES_WS_METHOD = "server.banneretFirstDeviceChanges" as const;
 
 export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
   "PersonDeviceError",
   {
-    code: Schema.Literals(["not_person", "not_found", "not_confirmable"]),
+    code: Schema.Literals(["not_person", "not_found", "not_confirmable", "unavailable"]),
     message: Schema.String,
   },
 ) {}
@@ -21,6 +21,8 @@ export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
 export const PersonDeviceStates = Schema.Struct({
   /** This session counts, so it may confirm another. */
   canConfirm: Schema.Boolean,
+  firstDeviceAvailable: Schema.Boolean,
+  firstDeviceCode: Schema.NullOr(Schema.String),
   /** How many paired devices wait for a confirmation. */
   unconfirmed: Schema.Int,
   /** Names and session ids: only for a session that counts. Any other gets the count alone. */
@@ -58,5 +60,20 @@ export const personDeviceRpc = Rpc.make(PERSON_DEVICE_WS_METHOD, {
 });
 
 /** Reading needs access:read; the handler also asks access:write and a counted device to confirm. */
-export const PERSON_DEVICE_RPC_SCOPES = { [PERSON_DEVICE_WS_METHOD]: AuthAccessReadScope } as const;
-export const PERSON_DEVICE_RPC_AGGREGATES = { [PERSON_DEVICE_WS_METHOD]: "orchestration" } as const;
+export const firstDeviceChangesRpc = Rpc.make(FIRST_DEVICE_CHANGES_WS_METHOD, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({
+    confirmedAt: Schema.NullOr(Schema.Int),
+    challenge: Schema.NullOr(Schema.String),
+  }),
+  error: Schema.Union([EnvironmentAuthorizationError, PersonDeviceError]),
+  stream: true,
+});
+export const PERSON_DEVICE_RPC_SCOPES = {
+  [PERSON_DEVICE_WS_METHOD]: AuthAccessReadScope,
+  [FIRST_DEVICE_CHANGES_WS_METHOD]: AuthAccessReadScope,
+} as const;
+export const PERSON_DEVICE_RPC_AGGREGATES = {
+  [PERSON_DEVICE_WS_METHOD]: "orchestration",
+  [FIRST_DEVICE_CHANGES_WS_METHOD]: "orchestration",
+} as const;

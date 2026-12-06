@@ -2,12 +2,15 @@ export { makeScratchLaunch } from "./scratchCreation.ts";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
   PERSON_DEVICE_WS_METHOD,
+  FIRST_DEVICE_CHANGES_WS_METHOD,
+  PersonDeviceError,
   setupSyncMethod,
   type PersonDeviceRequest,
   type SetupSyncInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
@@ -21,7 +24,11 @@ import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
 import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
-import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
+import {
+  firstDeviceChanges,
+  isVerifiedPersonSession,
+  personDevicesHandler,
+} from "./personSession.ts";
 import { autoBudgetRpcHandlers } from "./chat/AutoBudgets.ts";
 import { makeRecipeAccess, recipeRpcHandlers } from "./chat/RecipeRpc.ts";
 import { openItemRpcHandlers } from "./OpenItemsRpc.ts";
@@ -92,11 +99,32 @@ export const handlers = Effect.fnUntraced(function* (
     ...LeaseService.sessionHandlers(session, serverAuth, person),
     ...(yield* crossWorkspaceRpcHandlers(person)),
     ...OrchestratorWatch.rpcHandlers(person),
+    [FIRST_DEVICE_CHANGES_WS_METHOD]: () =>
+      firstDeviceChanges(session, serverAuth).pipe(
+        Stream.provideContext(personContext),
+        Stream.mapError(
+          () =>
+            new PersonDeviceError({
+              code: "unavailable",
+              message: "Could not read paired devices.",
+            }),
+        ),
+      ),
     [PERSON_DEVICE_WS_METHOD]: (input: PersonDeviceRequest) =>
       personDevicesHandler(
         session,
         serverAuth,
-      )(input).pipe(Effect.provideContext(personContext), Effect.orDie),
+      )(input).pipe(
+        Effect.provideContext(personContext),
+        Effect.mapError((cause) =>
+          cause instanceof PersonDeviceError
+            ? cause
+            : new PersonDeviceError({
+                code: "unavailable",
+                message: "Could not read paired devices.",
+              }),
+        ),
+      ),
   };
 });
 

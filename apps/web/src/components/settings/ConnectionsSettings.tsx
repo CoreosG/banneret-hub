@@ -47,6 +47,7 @@ import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { BackgroundServiceRow, PeerGrants, ownsBackend } from "../../banneret/BackgroundServiceRow";
 import { PairedDevices } from "../../banneret/PairedDevices";
+import { PeerGrantsSection } from "../../banneret/CrossWorkspaceAccess";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1796,6 +1797,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         </SettingsSection>
       )}
       <PairedDevices environmentId={accessEnvironmentId} />
+      {accessEnvironmentId !== null && accessEnvironmentId !== primaryEnvironmentId ? (
+        <PeerGrantsSection key={accessEnvironmentId} environmentId={accessEnvironmentId} />
+      ) : null}
     </>
   );
 

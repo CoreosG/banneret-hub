@@ -236,7 +236,13 @@ it.effect("a session that does not count gets the number of waiting devices, not
       row("phone", "one-time-token", "mobile"),
     ];
     const seen = yield* call(devices("agent", rows), { action: "list" });
-    expect(seen).toEqual({ canConfirm: false, unconfirmed: 2, devices: [] });
+    expect(seen).toEqual({
+      canConfirm: false,
+      firstDeviceAvailable: false,
+      firstDeviceCode: null,
+      unconfirmed: 2,
+      devices: [],
+    });
     expect(JSON.stringify(seen)).not.toContain("phone");
     const mine = yield* call(devices("root", rows), { action: "list" });
     expect(mine.unconfirmed).toBe(2);

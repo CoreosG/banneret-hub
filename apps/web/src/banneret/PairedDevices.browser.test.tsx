@@ -75,6 +75,8 @@ const device = (
 /** The machine's devices, which a test may change. */
 type State = {
   canConfirm: boolean;
+  firstDeviceAvailable: boolean;
+  firstDeviceCode: string | null;
   unconfirmed: number;
   devices: Array<PersonDeviceStates["devices"][number]>;
 };
@@ -82,6 +84,8 @@ type State = {
 function machine(canConfirm: boolean) {
   const state: State = {
     canConfirm,
+    firstDeviceAvailable: false,
+    firstDeviceCode: null,
     unconfirmed: 2,
     devices: [
       device("desk", "Desktop app", "Desktop · macOS", {
@@ -277,4 +281,22 @@ it("raises no notice again once seen, and none when every device counts", async 
   await Promise.resolve();
   expect(document.body.textContent).not.toContain("Some paired devices aren't confirmed");
   expect(globalThis.localStorage.getItem(UNCONFIRMED_NOTICE_KEY)).toBeNull();
+});
+
+it("guides a first device to the host terminal and shows the code returned for it", async () => {
+  const local = machine(false);
+  local.firstDeviceAvailable = true;
+  local.firstDeviceCode = "004729";
+  access.connected = true;
+  canRead.value = true;
+  const clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  try {
+    await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
+    await expect.element(page.getByText("No confirmed device on this machine.")).toBeVisible();
+    await expect.element(page.getByText("004729")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Copy command" }));
+    expect(clipboard).toHaveBeenCalledWith("banneret device confirm-first");
+  } finally {
+    clipboard.mockRestore();
+  }
 });
