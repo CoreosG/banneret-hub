@@ -10,7 +10,6 @@ import { HttpRouter } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import { readScratchOwners } from "./ScratchOwnership.ts";
 import { makeScratchOwnersRepairRoute, SCRATCH_OWNERS_REPAIR_ROUTE } from "./scratchOwnersRoute.ts";
 import { workspacesFilePath } from "./Workspaces.ts";
 
@@ -29,7 +28,6 @@ const session = (over: Partial<EnvironmentAuth.McpClientSession>) =>
     label: "client",
     access: "full-access",
     peerLink: false,
-    localCli: true,
     ...over,
   }) as EnvironmentAuth.McpClientSession;
 
@@ -72,7 +70,7 @@ const call = (client: EnvironmentAuth.McpClientSession | null, body: unknown = {
     };
   });
 
-it.effect("answers only the person's own local CLI session", () =>
+it.effect("previews for a full-access local client and never applies a repair", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -81,11 +79,7 @@ it.effect("answers only the person's own local CLI session", () =>
     yield* fs.writeFileString(file, "{broken");
     const none = yield* call(null);
     expect(none.status).toBe(401);
-    for (const refused of [
-      session({ localCli: false }),
-      session({ peerLink: true }),
-      session({ access: "approval-required" }),
-    ])
+    for (const refused of [session({ peerLink: true }), session({ access: "approval-required" })])
       expect((yield* call(refused)).status).toBe(403);
     expect((yield* call(session({}), { assign: "no" })).status).toBe(400);
     expect(yield* fs.readFileString(file)).toBe("{broken");
@@ -93,10 +87,16 @@ it.effect("answers only the person's own local CLI session", () =>
     const preview = yield* call(session({}));
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ state: "preview", unassigned: [{ threadId: lost }] });
-    const applied = yield* call(session({}), { confirm: preview.body.fingerprint });
-    expect(applied.body.state).toBe("repaired");
-    expect(yield* readScratchOwners).toEqual({ [lost]: "unassigned" });
-    const stale = yield* call(session({}), { confirm: "stale" });
-    expect(stale.status).toBe(409);
+    // A repair is the person's, in the app: the route refuses it, whatever the fingerprint, and writes nothing.
+    for (const apply of [
+      { confirm: preview.body.fingerprint },
+      { confirm: preview.body.fingerprint, assign: { [lost]: "personal" } },
+      { confirm: "stale" },
+    ]) {
+      const refused = yield* call(session({}), apply);
+      expect(refused.status).toBe(403);
+      expect(refused.body.message).toContain("Repair it in the app");
+    }
+    expect(yield* fs.readFileString(file)).toBe("{broken");
   }).pipe(Effect.provide(platform), Effect.scoped),
 );

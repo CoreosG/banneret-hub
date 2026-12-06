@@ -1,12 +1,12 @@
-// Banneret Hub: the route `t3 thread scratch-owners repair` calls. The server stays the one writer of
-// the ownership file, so the CLI holds no copy of it. Only the person's own local CLI session may call it.
+// Banneret Hub: the route `t3 thread scratch-owners repair` calls, for the preview alone. The server stays the
+// one writer of the ownership file, and a person repairs it in the app: this route applies nothing, for
+// the CLI is not a person.
 import { ScratchOwnersRepairInput, ScratchOwnersRepairResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { isLocalCliPerson } from "./personSession.ts";
 import { repairScratchOwners } from "./ScratchOwnership.ts";
 
 export const SCRATCH_OWNERS_REPAIR_ROUTE = "/api/banneret/scratch-owners/repair";
@@ -29,10 +29,13 @@ export const makeScratchOwnersRepairRoute = (listing?: Parameters<typeof repairS
         Effect.option,
       );
       if (client._tag === "None") return refuse(401, "Sign in as the local CLI.");
-      if (!isLocalCliPerson(client.value))
-        return refuse(403, "Only a person's local CLI can repair this.");
+      if (client.value.access !== "full-access" || client.value.linked === true)
+        return refuse(403, "Only a full-access local client may read this.");
       const input = yield* request.json.pipe(Effect.flatMap(decodeInput), Effect.option);
       if (input._tag === "None") return refuse(400, "That request is not valid.");
+      // A repair writes ownership: it is the person's, from the app, so a client of this route only previews.
+      if (input.value.confirm !== undefined || input.value.assign !== undefined)
+        return refuse(403, "Repair it in the app: only a person can change ownership.");
       return yield* repairScratchOwners(input.value, listing).pipe(
         Effect.map((result) =>
           HttpServerResponse.jsonUnsafe(encodeResult(result), { headers: noStore }),

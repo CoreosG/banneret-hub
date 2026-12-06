@@ -5,17 +5,21 @@
 import {
   BanneretCrossWorkspaceError,
   type BanneretPeerGrant,
-  type BanneretPeerGrantRevokeInput,
+  type BanneretPeerGrantAct,
+  type BanneretPersonRequest,
   CROSS_WORKSPACE_WS_METHODS,
   type OrchestrationV2ThreadShell as ThreadShell,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
+import { personRequests, type PersonRequest } from "./personRequests.ts";
 
 /** What a linked peer did with a thread it named by ID. */
 export type PeerReachOp = "read" | "send" | "wait" | "interrupt" | "command";
@@ -74,15 +78,20 @@ export const makePeerReach = Effect.gen(function* () {
 
 const failed = (message: string) => () => new BanneretCrossWorkspaceError({ message });
 
+const isoOf = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
+
 /**
- * Settings reads and revokes linked threads' grants. Granting stays in the CLI. `personSession`:
- * whether the calling session is a person's at a device; only a person revokes.
+ * Settings reads, revokes and answers requests. Granting is the person's: the CLI only asks
+ * (personRequests.ts), and a request changes a grant only when `personSession`, whether the calling
+ * session is a person's at a device, confirms it here.
  */
 export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHandlers")(function* (
   personSession: Effect.Effect<boolean>,
 ) {
   const grants = yield* crossWorkspaceGrants;
+  const requests = yield* personRequests;
   const sessions = yield* linkSessions;
+  const threads = yield* Effect.serviceOption(ThreadManagementService);
   const links = yield* Effect.serviceOption(PeerLinks);
   const environmentNames = Option.match(links, {
     onNone: () => Effect.succeed(new Map<string, string>()),
@@ -94,37 +103,111 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         Effect.orElseSucceed(() => new Map<string, string>()),
       ),
   });
+  // The thread as this machine holds it, null when it is not here or is gone.
+  const localThread = (threadId: PersonRequest["threadId"]) =>
+    Option.match(threads, {
+      onNone: () => Effect.undefined,
+      onSome: (service) =>
+        service.getThreadShell(threadId).pipe(
+          Effect.map((shell) =>
+            shell === null || shell === undefined || shell.deletedAt ? null : shell,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
+  /** What a request shows, from the ids it holds and what the server knows of them: never CLI text. */
+  const described = Effect.fn("Banneret.describePersonRequests")(function* (
+    all: ReadonlyArray<PersonRequest>,
+  ) {
+    const linked = yield* sessions.labels(all.flatMap((row) => row.linkId ?? []));
+    return yield* Effect.forEach(all, (row) =>
+      Effect.gen(function* () {
+        const shell = row.linkId === null ? yield* localThread(row.threadId) : null;
+        const session = row.linkId === null ? undefined : linked.get(row.linkId);
+        return {
+          id: row.id,
+          action: row.action,
+          threadId: row.threadId,
+          threadTitle: shell?.title ?? null,
+          linkId: row.linkId,
+          linkLabel: session?.label ?? null,
+          environmentId: session?.environmentId ?? null,
+          createdAt: isoOf(row.createdAt),
+          expiresAt: isoOf(row.expiresAt),
+        } satisfies BanneretPersonRequest;
+      }),
+    );
+  });
+  /** Why a confirmation cannot apply now: the thread is gone, or the link session ended. */
+  const cannotApply = Effect.fn("Banneret.cannotApplyPersonRequest")(function* (
+    row: PersonRequest,
+  ) {
+    if (row.action === "revoke") return undefined;
+    if (row.linkId !== null)
+      return (yield* sessions.live(row.linkId)) === undefined
+        ? "That link session has ended, so the grant would reach nothing. Decline this request."
+        : undefined;
+    return (yield* localThread(row.threadId)) === null
+      ? "That thread no longer exists. Decline this request."
+      : undefined;
+  });
+  const check = (row: PersonRequest) =>
+    cannotApply(row).pipe(
+      Effect.orElseSucceed(
+        () => "This could not be checked now. Try again, or decline this request.",
+      ),
+    );
   return {
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
         yield* grants.ready;
+        yield* requests.ready;
         const rows = yield* grants.listLinks;
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
-        return rows.map((row): BanneretPeerGrant => {
-          const session = linked.get(row.linkId);
-          const environmentId = session?.environmentId ?? null;
-          return {
-            ...row,
-            linkLabel: session?.label ?? null,
-            environmentId,
-            environmentLabel: environmentId === null ? null : (names.get(environmentId) ?? null),
-          };
-        });
+        const open = yield* requests.pending();
+        // The ask is the person's to read; another session learns only that one waits.
+        const shown = (yield* personSession) ? yield* described(open) : [];
+        return {
+          grants: rows.map((row): BanneretPeerGrant => {
+            const session = linked.get(row.linkId);
+            const environmentId = session?.environmentId ?? null;
+            return {
+              ...row,
+              linkLabel: session?.label ?? null,
+              environmentId,
+              environmentLabel: environmentId === null ? null : (names.get(environmentId) ?? null),
+            };
+          }),
+          requests: shown,
+          waiting: open.length,
+        };
       },
       Effect.mapError(failed("Could not read the cross-workspace grants.")),
     ),
-    [CROSS_WORKSPACE_WS_METHODS.revoke]: Effect.fn("Banneret.peerGrantRevoke")(function* (
-      input: BanneretPeerGrantRevokeInput,
+    [CROSS_WORKSPACE_WS_METHODS.act]: Effect.fn("Banneret.peerGrantAct")(function* (
+      input: BanneretPeerGrantAct,
     ) {
       if (!(yield* personSession))
         return yield* new BanneretCrossWorkspaceError({
-          message: "Only a person can revoke a grant, from the Hub on their device.",
+          message: "Only a person can do this, from the Hub on their device.",
         });
-      yield* grants.ready.pipe(
-        Effect.andThen(grants.revoke(input.threadId, input.linkId)),
-        Effect.mapError(failed("Could not revoke the grant.")),
-      );
+      if (input.kind === "revoke") {
+        yield* grants.ready.pipe(
+          Effect.andThen(grants.revoke(input.threadId, input.linkId)),
+          Effect.mapError(failed("Could not revoke the grant.")),
+        );
+        return null;
+      }
+      yield* requests.ready.pipe(Effect.mapError(failed("Could not read the requests.")));
+      const decided = yield* requests
+        .decide(input.id, input.decision, check)
+        .pipe(Effect.mapError(failed("Could not record that answer.")));
+      if (decided === undefined)
+        return yield* new BanneretCrossWorkspaceError({ message: "That request is gone." });
+      return decided.refusal === undefined
+        ? { state: decided.state }
+        : { state: decided.state, refusal: decided.refusal };
     }),
   };
 });

@@ -1,0 +1,193 @@
+// Banneret Hub: what the CLI may ask of a person. `thread cross-workspace grant` and `revoke` run in a shell,
+// and anyone who can run a shell can run them, so they apply nothing. They record a request here; a person
+// confirms or declines it in the app, and only that decision changes a grant.
+//
+//   pending --confirm, a verified person, before expiry--> confirmed   (the grant or revoke is written in the
+//                                                                      same transaction as this transition)
+//   pending --decline, a verified person-------------------> declined
+//   pending --24 hours pass---------------------------------> expired   (a row past `expires_at` reads as
+//                                                                      expired; nothing else writes it)
+//   confirmed, declined and expired are final.
+//
+// Each transition is one compare-and-set from `pending`, so two decisions never both apply. Nothing applies a
+// row because it says `confirmed`: only `decide` applies, and only after its own transition succeeds. A row an
+// agent wrote straight into the table therefore grants nothing.
+// @effect-diagnostics nodeBuiltinImport:off - a random request id.
+import * as NodeCrypto from "node:crypto";
+
+import { ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+
+const PERSON_REQUEST_TTL = Duration.hours(24);
+
+export type PersonRequestAction = "grant" | "revoke";
+export type PersonRequestState = "pending" | "confirmed" | "declined" | "expired";
+
+export interface PersonRequest {
+  readonly id: string;
+  readonly action: PersonRequestAction;
+  /** The thread the grant is for. */
+  readonly threadId: ThreadId;
+  /** The link session it calls through, for a thread on another machine. */
+  readonly linkId: string | null;
+  readonly state: PersonRequestState;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+interface Row {
+  readonly id: string;
+  readonly action: string;
+  readonly thread_id: string;
+  readonly link_id: string | null;
+  readonly state: string;
+  readonly created_at: number;
+  readonly expires_at: number;
+}
+
+const isAction = (value: string): value is PersonRequestAction =>
+  value === "grant" || value === "revoke";
+
+/** What a row says now: a pending row past its time is expired, whatever the table holds. */
+const stateOf = (row: Row, now: number): PersonRequestState =>
+  row.state === "pending"
+    ? row.expires_at <= now
+      ? "expired"
+      : "pending"
+    : row.state === "confirmed" || row.state === "declined"
+      ? row.state
+      : "expired";
+
+const requestOf = (row: Row, now: number): PersonRequest | undefined =>
+  isAction(row.action)
+    ? {
+        id: row.id,
+        action: row.action,
+        threadId: ThreadId.make(row.thread_id),
+        linkId: row.link_id,
+        state: stateOf(row, now),
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+      }
+    : undefined;
+
+export type Decision = "confirm" | "decline";
+
+export interface Decided {
+  readonly state: PersonRequestState;
+  /** True only when this call changed a grant. */
+  readonly applied: boolean;
+  /** Why a confirmation was held back: the request stays pending. */
+  readonly refusal?: string;
+}
+
+export const personRequests = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const grants = yield* crossWorkspaceGrants;
+  const ready = Effect.gen(function* () {
+    yield* grants.ready;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_person_requests (
+      id TEXT PRIMARY KEY NOT NULL,
+      action TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      link_id TEXT,
+      state TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      decided_at INTEGER
+    )`;
+    // One open request for one change, so a repeated command does not stack rows.
+    yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS banneret_person_requests_open
+      ON banneret_person_requests (action, thread_id, ifnull(link_id, ''))
+      WHERE state = 'pending'`;
+  });
+
+  const find = (id: string) =>
+    sql<Row>`SELECT * FROM banneret_person_requests WHERE id = ${id}`.pipe(
+      Effect.map((rows) => rows[0]),
+    );
+
+  const ask = Effect.fn("PersonRequests.ask")(function* (
+    action: PersonRequestAction,
+    threadId: ThreadId,
+    linkId?: string,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const id = NodeCrypto.randomUUID();
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        // A request past its time no longer holds the place of a new one.
+        yield* sql`UPDATE banneret_person_requests SET state = 'expired', decided_at = ${now}
+          WHERE state = 'pending' AND expires_at <= ${now}`;
+        yield* sql`INSERT OR IGNORE INTO banneret_person_requests
+          (id, action, thread_id, link_id, state, created_at, expires_at)
+          VALUES (${id}, ${action}, ${threadId}, ${linkId ?? null}, 'pending', ${now},
+            ${now + Duration.toMillis(PERSON_REQUEST_TTL)})`;
+        const open = yield* sql<Row>`SELECT * FROM banneret_person_requests
+          WHERE state = 'pending' AND action = ${action} AND thread_id = ${threadId}
+            AND ifnull(link_id, '') = ${linkId ?? ""}`;
+        return open[0]!.id;
+      }),
+    );
+  });
+
+  const pending = Effect.fn("PersonRequests.pending")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const rows = yield* sql<Row>`SELECT * FROM banneret_person_requests
+      WHERE state = 'pending' AND expires_at > ${now} ORDER BY created_at, rowid`;
+    return rows.flatMap((row) => requestOf(row, now) ?? []);
+  });
+
+  const state = Effect.fn("PersonRequests.state")(function* (id: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const row = yield* find(id);
+    return row === undefined ? undefined : stateOf(row, now);
+  });
+
+  const decide = Effect.fn("PersonRequests.decide")(function* (
+    id: string,
+    decision: Decision,
+    check: (request: PersonRequest) => Effect.Effect<string | undefined>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* find(id);
+        const request = row === undefined ? undefined : requestOf(row, now);
+        if (row === undefined || request === undefined) return undefined;
+        if (request.state !== "pending") {
+          if (row.state === "pending")
+            yield* sql`UPDATE banneret_person_requests SET state = 'expired', decided_at = ${now}
+              WHERE id = ${id} AND state = 'pending'`;
+          return { state: request.state, applied: false } satisfies Decided;
+        }
+        if (decision === "confirm") {
+          const refusal = yield* check(request);
+          if (refusal !== undefined)
+            return { state: "pending", applied: false, refusal } satisfies Decided;
+        }
+        const next = decision === "confirm" ? "confirmed" : "declined";
+        const moved = yield* sql<{ readonly id: string }>`UPDATE banneret_person_requests
+          SET state = ${next}, decided_at = ${now}
+          WHERE id = ${id} AND state = 'pending' AND expires_at > ${now} RETURNING id`;
+        if (moved.length === 0) return { state: "expired", applied: false } satisfies Decided;
+        if (decision === "decline") return { state: "declined", applied: false } satisfies Decided;
+        yield* request.action === "grant"
+          ? grants.grant(request.threadId, request.linkId ?? undefined)
+          : grants.revoke(request.threadId, request.linkId ?? undefined);
+        return { state: "confirmed", applied: true } satisfies Decided;
+      }),
+    );
+  });
+
+  // `ask` records a request and changes no grant. `pending` lists what waits for a person, oldest first.
+  // `decide` is a person's answer: `check` runs on a confirmation, from what the server knows now, and
+  // returns why the request cannot be applied, which leaves it pending. A request that is not pending
+  // is answered with the state it is in.
+  return { ready, ask, pending, state, decide };
+});

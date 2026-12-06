@@ -1,13 +1,12 @@
-// Banneret Hub: who may reach threads in every workspace here: a signed local CLI session, and a
-// thread a person granted with `thread cross-workspace`. Grants are database rows, so no file an
-// agent can place grants anything. A linked thread's grant names the link session a person here
+// Banneret Hub: who may reach threads in every workspace here: a thread a person granted. `thread
+// cross-workspace` only asks (personRequests.ts); the person confirms in the app. Grants are database
+// rows, so no file an agent can place grants anything. A linked thread's grant names the link session a person here
 // approved and the thread calling through it (crossWorkspacePeers.ts).
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
-import { isLocalCliPerson } from "./personSession.ts";
 
 export interface LinkGrant {
   /** The link session here the thread calls through. */
@@ -80,7 +79,7 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
 
 /**
  * The one test for reaching every workspace on this machine. Peer links never pass: their thread
- * is not a local caller thread, and a linked client is never the local CLI. A failed read grants
+ * is not a local caller thread, and no client without a granted thread does. A failed read grants
  * nothing.
  */
 export const makeCrossWorkspaceScope = Effect.gen(function* () {
@@ -100,7 +99,7 @@ export const makeCrossWorkspaceScope = Effect.gen(function* () {
           ),
         );
     }
-    const client = caller.client;
-    return Effect.succeed(isLocalCliPerson(client));
+    // A client with no thread is never a person here, the local CLI included: it reaches its own workspace.
+    return Effect.succeed(false);
   };
 });

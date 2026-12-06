@@ -18,8 +18,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
       args[1].tag.startsWith("server.banneretPeerGrant")
         ? {
             tag: args[1].tag,
-            permissionAtom: () =>
-              Atom.make(args[1].tag.endsWith("Revoke") ? mayRevoke.value : true),
+            permissionAtom: () => Atom.make(args[1].tag.endsWith("Act") ? mayRevoke.value : true),
           }
         : original.createEnvironmentRpcCommand(...args),
     runAtomCommand: respond,
@@ -36,7 +35,24 @@ const grant = {
   title: "Plan the release",
 };
 
-function machine() {
+const waitingRequest = {
+  id: "r1",
+  action: "grant" as const,
+  threadId: ThreadId.make("local-orchestrator"),
+  threadTitle: "Orchestrator",
+  linkId: null,
+  linkLabel: null,
+  environmentId: null,
+  createdAt: "2026-12-06T10:00:00Z",
+  expiresAt: "2026-12-07T10:00:00Z",
+};
+const revokeRequest = { ...waitingRequest, id: "r2", action: "revoke" as const };
+
+/** `open` requests this session may read; `hidden` more that it may only count. */
+function machine(
+  open: ReadonlyArray<typeof waitingRequest | typeof revokeRequest> = [],
+  hidden = 0,
+) {
   const grants = [
     grant,
     {
@@ -47,15 +63,34 @@ function machine() {
       title: null,
     },
   ];
+  const requests = [...open];
   respond.mockReset();
   respond.mockImplementation(async (_registry, { tag }, { input }) => {
-    if (tag === CROSS_WORKSPACE_WS_METHODS.list) return { _tag: "Success", value: [...grants] };
-    if (tag === CROSS_WORKSPACE_WS_METHODS.revoke) {
-      grants.splice(
-        grants.findIndex((row) => row.threadId === input.threadId),
+    if (tag === CROSS_WORKSPACE_WS_METHODS.list)
+      return {
+        _tag: "Success",
+        value: {
+          grants: [...grants],
+          requests: [...requests],
+          waiting: requests.length + hidden,
+        },
+      };
+    if (tag === CROSS_WORKSPACE_WS_METHODS.act) {
+      if (input.kind === "revoke") {
+        grants.splice(
+          grants.findIndex((row) => row.threadId === input.threadId),
+          1,
+        );
+        return { _tag: "Success", value: null };
+      }
+      requests.splice(
+        requests.findIndex((row) => row.id === input.id),
         1,
       );
-      return { _tag: "Success", value: undefined };
+      return {
+        _tag: "Success",
+        value: { state: input.decision === "confirm" ? "confirmed" : "declined" },
+      };
     }
     throw new Error(tag);
   });
@@ -75,8 +110,8 @@ it("lists linked threads that hold a grant here and revokes one", async () => {
   await expect.element(page.getByText("Plan the release")).not.toBeInTheDocument();
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
-    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.revoke }),
-    { environmentId, input: { linkId: grant.linkId, threadId: grant.threadId } },
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
+    { environmentId, input: { kind: "revoke", linkId: grant.linkId, threadId: grant.threadId } },
   );
   await expect.element(page.getByText("t2", { exact: true })).toBeVisible();
 });
@@ -87,4 +122,45 @@ it("offers no Revoke without access rights", async () => {
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
   await expect.element(page.getByText("Plan the release")).toBeVisible();
   expect(page.getByRole("button", { name: "Revoke" }).elements()).toHaveLength(0);
+});
+
+it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers it", async () => {
+  machine([waitingRequest, revokeRequest]);
+  mayRevoke.value = true;
+  await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
+  const rows = page.getByTestId("person-request");
+  await expect.element(rows.first()).toBeVisible();
+  expect(rows.elements()).toHaveLength(2);
+  await expect.element(page.getByText("Waiting for you").first()).toBeVisible();
+  await expect.element(page.getByText("Give cross-workspace access: Orchestrator")).toBeVisible();
+  await expect
+    .element(page.getByText("Take away cross-workspace access: Orchestrator"))
+    .toBeVisible();
+  if (import.meta.env.VITE_LAYOUT_SHOTS)
+    await page.screenshot({
+      path: "../../../../.vitest-viewports/cross-workspace-waiting/settings-row.png",
+    });
+  await userEvent.click(page.getByRole("button", { name: "Confirm" }).first());
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
+    { environmentId, input: { kind: "decide", id: "r1", decision: "confirm" } },
+  );
+  await expect.poll(() => rows.elements().length).toBe(1);
+  await userEvent.click(page.getByRole("button", { name: "Decline" }));
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
+    { environmentId, input: { kind: "decide", id: "r2", decision: "decline" } },
+  );
+  await expect.poll(() => rows.elements().length).toBe(0);
+});
+
+it("says a request waits, and offers no buttons, to a session that is not the person's", async () => {
+  machine([], 1);
+  mayRevoke.value = false;
+  await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
+  await expect.element(page.getByText("1 request waiting for the person")).toBeVisible();
+  expect(page.getByTestId("person-request").elements()).toHaveLength(0);
+  expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
 });

@@ -492,24 +492,33 @@ establishing a common user identity across machines. Links paired below Full acc
 their own link session, subject to the same workspace filter. Linked sessions without a local thread get no workspace
 thread listing [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
-Two callers reach threads in **every workspace on this machine**, and the same workspace check decides both
+One caller reaches threads in **every workspace on this machine**, and the same workspace check decides it
 [apps/server/src/banneret/crossWorkspace.ts]:
 
-- **The machine's own `thread` CLI.** `thread list`, `show` and `send`, and the `workflow` and `feedback` commands
-  built on the same session, run as the machine's account, so they list, read, message and wait on threads in any
-  workspace. The CLI signs in with a session whose signed token says it was issued to the local CLI; the server reads
-  that from the authenticated session, never from a file. The session lasts five minutes, the CLI renews it each
-  minute while the command runs, and revokes it when the command ends, so a crashed command leaves at most five
-  minutes behind. Another full-access client on the same machine is not the CLI and keeps the usual workspace limit.
-- **A thread a person granted.** `thread cross-workspace grant <thread>` lets that one thread list, read, message
-  and wait on threads in every workspace here, and take every other thread action the workspace check guards, such
-  as interrupt, fork and merge back. `thread cross-workspace revoke <thread>` takes it back and
-  `thread cross-workspace list` shows the granted threads. The command is not shown in `thread --help`. It is off for
-  every thread until a person grants it on this machine. Grants are rows in the server's database, and each grant or
-  revoke is one statement, so a revoke that reports success is never undone by a grant running at the same time. No
-  MCP tool grants or revokes, so an agent cannot widen its own reach through MCP. Threads the granted thread starts
-  or delegates to are not granted. If the grants cannot be read, nothing is granted and each thread keeps its own
-  workspace.
+- **A thread a person granted.** `thread cross-workspace grant <thread>` asks for it; once a person confirms, that
+  one thread can list, read, message and wait on threads in every workspace here, and take every other thread action
+  the workspace check guards, such as interrupt, fork and merge back. `revoke <thread>` asks to take it back and
+  `list` shows the granted threads. The command is not shown in `thread --help`. It is off for every thread until a
+  person confirms a grant. Grants are rows in the server's database, and each grant or revoke is one statement, so a
+  revoke that reports success is never undone by a grant running at the same time. No MCP tool grants or revokes.
+  Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
+  granted and each thread keeps its own workspace.
+- **The CLI is not that caller.** `thread list`, `show` and `send`, and the `workflow` and `feedback` commands, run
+  with an ordinary session of the machine's account (30 days at most, revoked when the command ends). Anyone who can
+  run a shell can run them, so they reach the workspace the check gives any client with no thread, never every
+  workspace. **Agent decision.** Nothing in the server treats "can run the CLI" as proof of a person.
+
+**Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
+the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each
+open request as **Waiting for you** with **Confirm** and **Decline**. A request is `pending` and ends `confirmed`,
+`declined` or `expired` (24 hours after it was made), and then never changes. Confirming applies the grant or revoke in
+the same database transaction that marks the request confirmed, so nothing is half applied, and two confirmations at
+once apply it once. Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how
+many requests wait, not what they are. The request holds ids only: the thread's title and the link's name are read
+from the server when it is shown, never from the CLI. A confirmation is held back, and the request stays pending,
+when the thread no longer exists or the link session has ended. Asking again while one is open is the same request.
+**Agent decision.** An agent that can read and write the server's database can still edit the grants table
+directly: this closes the CLI path, not raw access to the database.
 
 Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
 message. Hidden threads cannot use up the message results: when the first search's message hits are cut off, it
@@ -529,9 +538,8 @@ apps/server/src/banneret/scopedRelatedThreads.ts]:
   its thread's workspace, and a local grant naming that thread does not widen it. **Agent decision.** A launch does
   not record the linked thread that asked for it, so no link grant applies to such an agent.
 
-Peer links never pass either test: a linked client is never the local CLI, and a local grant names a local thread.
-**Agent decision.** An agent with shell access on this machine runs as the machine's account and can run the CLI
-itself; the boundary is that agents get no MCP tool for it.
+Peer links never pass the test: a local grant names a local thread. An agent with shell access can run the CLI, which
+only asks; the person's confirmation in the app is the boundary.
 
 **Grants for linked threads.** A linked thread's grant names the link session on this machine that a person here
 approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link

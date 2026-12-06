@@ -11,7 +11,7 @@ import { Command } from "effect/cli";
 
 import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
 
-it.effect("refuses, and changes nothing, when no server runs", () =>
+it.effect("shows nothing and changes nothing when no server runs", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -22,7 +22,6 @@ it.effect("refuses, and changes nothing, when no server runs", () =>
 
     const error = yield* Command.runWith(scratchOwnersCommand, { version: "0.0.0" })([
       "repair",
-      "--yes",
       "--base-dir",
       baseDir,
     ]).pipe(Effect.flip);
