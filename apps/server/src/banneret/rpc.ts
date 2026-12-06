@@ -7,6 +7,8 @@ import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
 import * as BanneretFeatures from "./Features.ts";
+import { UsageGuard } from "./usageGuard/Guard.ts";
+import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { isPersonSession } from "./personSession.ts";
@@ -40,6 +42,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretFeatures.rpcHandlers,
+    ...UsageGuardService.rpcHandlers,
     ...ThreadSettings.rpcHandlers(isPersonSession(session, serverAuth)),
     ...BanneretEnrolment.rpcHandlers,
     ...BanneretRelayFeed.rpcHandlers,
@@ -62,6 +65,7 @@ export const sessionServices = Effect.gen(function* () {
   const workflowDocuments = yield* WorkflowDocuments;
   const worktreeJanitor = yield* WorktreeJanitor.WorktreeJanitor;
   const features = yield* BanneretFeatures.Features;
+  const usageGuard = yield* UsageGuard;
   const setupSync = yield* SetupSync;
   const pauseThreadRelay = yield* PauseThreadRelay;
   const directoryProjects = yield* DirectoryProjects;
@@ -75,6 +79,7 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(WorkflowDocuments, workflowDocuments),
     Layer.succeed(WorktreeJanitor.WorktreeJanitor, worktreeJanitor),
     Layer.succeed(BanneretFeatures.Features, features),
+    Layer.succeed(UsageGuard, usageGuard),
     Layer.succeed(PauseThreadRelay, pauseThreadRelay),
     Layer.succeed(DirectoryProjects, directoryProjects),
     Layer.succeed(SetupSync, setupSync),

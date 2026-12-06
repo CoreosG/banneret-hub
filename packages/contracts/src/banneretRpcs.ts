@@ -18,6 +18,7 @@ import { banneretWorktreeRpcs } from "./banneretWorktrees.ts";
 import { crossWorkspaceRpcs } from "./banneretCrossWorkspace.ts";
 import { banneretThreadMoveRpcs } from "./banneretThreadMove.ts";
 import { banneretFeatureRpcs } from "./banneretFeatures.ts";
+import { usageGuardRpcs } from "./banneretUsageGuard.ts";
 import { banneretSettingsRpcs } from "./banneretThreadSettings.ts";
 
 import { OrchestratorWatchRpc } from "./banneretOrchestratorWatch.ts";
@@ -38,6 +39,7 @@ export const banneretRpcs = [
   ...BANNERET_RELAY_RPCS,
   ...pauseRpcs,
   ...banneretFeatureRpcs,
+  ...usageGuardRpcs,
   ...banneretSettingsRpcs,
   ...banneretWorktreeRpcs,
   ...banneretThreadMoveRpcs,

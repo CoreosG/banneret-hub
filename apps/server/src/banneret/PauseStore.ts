@@ -17,6 +17,7 @@ import { WorkflowInputError } from "../workflows/Workflows.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { changeRelayPause, readRelayPause, type PauseRelay } from "./RelayPause.ts";
 import { PauseWorkspace } from "./PauseWorkspace.ts";
+import { UsageGuard } from "./usageGuard/Guard.ts";
 import type { ThreadManagementServiceShape } from "../orchestration-v2/ThreadManagementService.ts";
 
 // Saved switch | pause / Stop all -> paused | resume -> running | restart -> saved value.
@@ -54,6 +55,7 @@ export const makePauseStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const enrolment = yield* BanneretEnrolment;
   const projectScope = yield* PauseWorkspace;
+  const guard = yield* UsageGuard;
   yield* sql`CREATE TABLE IF NOT EXISTS banneret_pause (singleton INTEGER PRIMARY KEY)`.pipe(
     Effect.orDie,
   );
@@ -310,9 +312,18 @@ export const makePauseStore = Effect.gen(function* () {
       );
   const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
     project: string | null,
+    instanceId?: string,
   ): Effect.fn.Return<Admission> {
     const scope = project === null ? null : yield* projectScope(project);
-    if (scope !== undefined) return yield* admissionState(scope);
+    if (scope !== undefined) {
+      const state = yield* admissionState(scope);
+      // The usage guard holds new work on one stopped account; work on other accounts goes on.
+      const stopped =
+        state.kind === "running" && project !== null && instanceId !== undefined
+          ? yield* guard.blocked(project, instanceId)
+          : undefined;
+      return stopped === undefined ? state : { kind: "waiting", reason: stopped };
+    }
     if (yield* paused) return { kind: "paused" };
     return { kind: "waiting", reason: "Waiting for the relay to report its pause state." };
   });
@@ -320,7 +331,16 @@ export const makePauseStore = Effect.gen(function* () {
     whenRunning(start, Effect.fail(new WorkflowInputError({ problem: reason })), null);
   // A manual run ignores the pause. A paused webhook delivery fails with the caller's skip error;
   // any other paused trigger reports that it started nothing.
-  const scheduledRun = <A, E, R, T extends { readonly projectId: ProjectId }, F = never>(
+  const scheduledRun = <
+    A,
+    E,
+    R,
+    T extends {
+      readonly projectId: ProjectId;
+      readonly modelSelection?: { readonly instanceId: string };
+    },
+    F = never,
+  >(
     trigger: string,
     run: Effect.Effect<A, E, R>,
     task: T,
@@ -330,7 +350,7 @@ export const makePauseStore = Effect.gen(function* () {
       ? run
       : dispatch(
           Effect.flatMap(
-            automaticAdmission(task.projectId),
+            automaticAdmission(task.projectId, task.modelSelection?.instanceId),
             (
               state,
             ): Effect.Effect<A | { task: T; threadId: null; dispatchFailed: false }, E | F, R> =>

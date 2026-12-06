@@ -33,6 +33,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import { UsageGuard } from "../banneret/usageGuard/Guard.ts";
 import {
   isProjectPath,
   launchOnContinue,
@@ -223,6 +224,8 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      const heldBy = yield* (yield* UsageGuard).blocked(input.project, modelSelection.instanceId);
+      if (heldBy !== undefined) return yield* new WorkflowAgentError({ reason: heldBy });
       const launched = yield* launches
         .launch({
           commandId,
