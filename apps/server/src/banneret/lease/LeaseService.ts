@@ -1,7 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
-import { forwardCandidate, recoverForwards, roleKey } from "../memory/funnel.ts";
+import { forwardCandidate, newNoteKey, recoverForwards, roleKey } from "../memory/funnel.ts";
+import { changeTargets, holderOf, recoverMoves, retarget } from "../memory/retarget.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
@@ -1735,7 +1736,10 @@ export const rpcHandlers = {
       yield* (yield* ServerEnvironment).getEnvironmentId,
     );
     const timelineThread = forTimeline ? threadId : undefined;
-    if (access.orchestrator) yield* recoverForwards(access);
+    if (access.orchestrator) {
+      yield* recoverForwards(access);
+      yield* recoverMoves(access);
+    }
     const own = access.orchestrator
       ? yield* access.openPersonal(
           (s) => s.list(pendingOnly, access.main, timelineThread),
@@ -1759,7 +1763,21 @@ export const rpcHandlers = {
         );
     });
     const place = yield* placeOf(access, threadId);
-    return [...shared, ...own].map((note) => ({ ...note, place }));
+    const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    return yield* Effect.forEach([...shared, ...own], (note) =>
+      Effect.gen(function* () {
+        // Change offers the layers the sending chat ticked, which the server also checks on a change.
+        const changeTo =
+          access.orchestrator && note.trust === "proposed" && note.funnel
+            ? yield* changeTargets(note, environment).pipe(Effect.orElseSucceed(() => []))
+            : undefined;
+        return {
+          ...note,
+          place,
+          ...(note.funnel ? { funnel: { ...note.funnel, ...(changeTo ? { changeTo } : {}) } } : {}),
+        };
+      }),
+    );
   }, Effect.mapError(memoryRpcError)),
   "memory.dropped": Effect.fn("BanneretMemory.dropped")(function* ({
     threadId,
@@ -1784,6 +1802,96 @@ export const rpcHandlers = {
         expiresAt: c.expiresAt,
       })),
     );
+  }, Effect.mapError(memoryRpcError)),
+  /** Change: moves a queued proposal to a layer its sending chat ticked, refusing anything else. */
+  "memory.retarget": Effect.fn("BanneretMemory.retarget")(function* ({
+    threadId,
+    key,
+    version,
+    scope,
+  }: {
+    threadId: ThreadId;
+    key: string;
+    version: string;
+    scope: "project" | "workspace" | "personal";
+  }) {
+    const access = yield* reviewAccess(threadId);
+    yield* recoverMoves(access);
+    const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+    const note =
+      (yield* access.open((s) => s.queuedNote(key))) ??
+      (yield* access.openPersonal((s) => s.queuedNote(key), undefined, false));
+    if (!note?.funnel) return yield* unavailable();
+    const allowed = yield* changeTargets(note, environment);
+    if (!allowed.includes(scope))
+      return yield* new TaskLeaseError({
+        reason: "unavailable",
+        detail:
+          "That layer is not one the chat that sent it ticked, or your company does not allow it.",
+      });
+    yield* retarget(access, { key, version, scope });
+  }, Effect.mapError(memoryRpcError)),
+  /** + New note: a confirmed note the person wrote, whole or not at all. */
+  "memory.addNote": Effect.fn("BanneretMemory.addNote")(function* ({
+    threadId,
+    scope,
+    text,
+    kind,
+    pathGlobs,
+  }: {
+    threadId: ThreadId;
+    scope: "project" | "workspace" | "personal";
+    text: string;
+    kind: "rule" | "fact" | "preference";
+    pathGlobs?: readonly string[] | undefined;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    // A rule or a preference is a standing instruction; a fact is context and never one.
+    const stored = kind === "rule" ? "feedback" : kind === "preference" ? "user" : "reference";
+    const note = {
+      key: newNoteKey("note"),
+      scope,
+      text: text.trim(),
+      kind: stored,
+      pathGlobs,
+    } as const;
+    // The company cannot stop the person writing a Personal note: it lives in their own store.
+    const key =
+      scope === "personal"
+        ? yield* access.openPersonal((s) => s.addNote(note), undefined, false)
+        : yield* access.open((s) => s.addNote(note));
+    return { key };
+  }, Effect.mapError(memoryRpcError)),
+  /** Delete with Undo, step one: the note is kept for five seconds, gone from every read. */
+  "memory.deleteNote": Effect.fn("BanneretMemory.deleteNote")(function* ({
+    threadId,
+    key,
+    version,
+  }: {
+    threadId: ThreadId;
+    key: string;
+    version: string;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    const holder = yield* holderOf(access, key);
+    if (!holder) return yield* unavailable();
+    const undoId = newNoteKey("undo");
+    return yield* holder === "personal"
+      ? access.openPersonal((s) => s.trashNote(key, version, undoId), undefined, false)
+      : access.open((s) => s.trashNote(key, version, undoId));
+  }, Effect.mapError(memoryRpcError)),
+  /** Step two, the other way: the note comes back as it was, if the five seconds are not over. */
+  "memory.undoDelete": Effect.fn("BanneretMemory.undoDelete")(function* ({
+    threadId,
+    undoId,
+  }: {
+    threadId: ThreadId;
+    undoId: string;
+  }) {
+    const access = yield* reviewAccess(threadId);
+    if (yield* access.open((s) => s.hasTrash(undoId)))
+      return yield* access.open((s) => s.undoTrash(undoId));
+    return yield* access.openPersonal((s) => s.undoTrash(undoId), undefined, false);
   }, Effect.mapError(memoryRpcError)),
   /** The person puts a dropped candidate back into the queue, as a pending proposal to review. */
   "memory.restoreDropped": Effect.fn("BanneretMemory.restoreDropped")(function* ({
@@ -1951,6 +2059,10 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
     // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
     "memory.dropped": guard(rpcHandlers["memory.dropped"]),
+    "memory.retarget": guard(rpcHandlers["memory.retarget"]),
+    "memory.addNote": guard(rpcHandlers["memory.addNote"]),
+    "memory.deleteNote": guard(rpcHandlers["memory.deleteNote"]),
+    "memory.undoDelete": guard(rpcHandlers["memory.undoDelete"]),
     // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
     "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
       Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>

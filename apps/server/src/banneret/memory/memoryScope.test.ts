@@ -916,3 +916,107 @@ it.effect(
       for (const note of listed) expect(note.place).toBe(person?.place);
     }).pipe(Effect.provide(layers)),
 );
+
+it.effect(
+  "offers Change only the layers the sending chat ticked, and the server checks a change against them",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      // The chat that sent the proposal ticked This chat, Project and Workspace, not Personal.
+      const origin = ThreadId.make("sender-chat");
+      yield* saveThreadMemory(origin, ["chat", "project", "workspace"]);
+      const access = yield* memoryAccess(threadId, environmentId);
+      yield* access.open((s) => {
+        s.propose({
+          key: "queued",
+          text: "Keep the queue short.",
+          kind: "feedback",
+          scope: "workspace",
+          source: "chat",
+        });
+        s.queueItem({
+          key: "queued",
+          chain: [{ role: "chat", threadId: origin, title: "Sender" }],
+          seen: 1,
+          reason: "r",
+          kind: "candidate",
+          projectId: shell.projectId,
+        });
+      });
+      const find = () =>
+        rpcHandlers["memory.list"]({ threadId, pendingOnly: true }).pipe(
+          Effect.map((rows) => rows.find((row) => row.key === "queued")!),
+        );
+      const note = yield* find();
+      // Not Personal (unticked) and not where it already saves.
+      expect(note.funnel?.changeTo).toEqual(["project"]);
+      // A layer the chat did not tick is refused, and nothing moves.
+      const refused = yield* Effect.flip(
+        rpcHandlers["memory.retarget"]({
+          threadId,
+          key: "queued",
+          version: note.version,
+          scope: "personal",
+        }),
+      );
+      expect(refused).toMatchObject({ detail: expect.stringContaining("not one the chat") });
+      expect((yield* find()).scope).toBe("workspace");
+      // An allowed one moves it, and the old version is refused afterwards.
+      yield* rpcHandlers["memory.retarget"]({
+        threadId,
+        key: "queued",
+        version: note.version,
+        scope: "project",
+      });
+      const moved = yield* find();
+      expect(moved.scope).toBe("project");
+      expect(
+        yield* Effect.flip(
+          rpcHandlers["memory.retarget"]({
+            threadId,
+            key: "queued",
+            version: note.version,
+            scope: "workspace",
+          }),
+        ),
+      ).toBeDefined();
+    }).pipe(Effect.provide(layers)),
+);
+
+it.effect(
+  "writes a Memory page note, and deletes it with an Undo that works only inside five seconds",
+  () =>
+    Effect.gen(function* () {
+      yield* world("globalOrchestrator");
+      const { key } = yield* rpcHandlers["memory.addNote"]({
+        threadId,
+        scope: "personal",
+        text: "Answer in plain language.",
+        kind: "preference",
+      });
+      const own = () =>
+        memoryAccess(threadId, environmentId).pipe(
+          Effect.flatMap((access) => access.openPersonal((s) => s.list(false), undefined, false)),
+        );
+      const [added] = (yield* own()).filter((n) => n.key === key);
+      // A preference is a standing instruction, stored in Personal, confirmed and "added by you".
+      expect(added).toMatchObject({
+        kind: "user",
+        scope: "personal",
+        trust: "confirmed",
+        source: "added by you",
+      });
+      const gone = yield* rpcHandlers["memory.deleteNote"]({
+        threadId,
+        key,
+        version: added!.version,
+      });
+      expect(gone.expiresAt).toBeGreaterThan(0);
+      expect((yield* own()).some((n) => n.key === key)).toBe(false);
+      yield* rpcHandlers["memory.undoDelete"]({ threadId, undoId: gone.undoId });
+      expect((yield* own()).some((n) => n.key === key)).toBe(true);
+      expect(
+        yield* Effect.flip(rpcHandlers["memory.undoDelete"]({ threadId, undoId: gone.undoId })),
+      ).toBeDefined();
+    }).pipe(Effect.provide(layers)),
+);

@@ -1,0 +1,384 @@
+// Banneret Hub: the Memory page, where the person manages notes by hand: notes per layer, search,
+// + New note, edit, pin and delete with Undo. It is not a review screen (review is To review). Only a
+// server-verified person sees the controls that change a note. A deleted note is kept five seconds by
+// the server; Undo brings it back, and after that it is gone.
+import { ArrowLeftIcon, PlusIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../../components/ui/dialog";
+import { LayerBadge, layerLabel } from "../MemoryFunnel";
+import type { MemoryView, NewNote } from "../memoryView";
+import type { MemoryReviewNote } from "@t3tools/contracts";
+
+const LAYERS = ["project", "workspace", "personal"] as const;
+const KINDS = [
+  { value: "rule", label: "Rule" },
+  { value: "fact", label: "Fact" },
+  { value: "preference", label: "Preference" },
+] as const;
+
+const groupName = (layer: string) =>
+  layer === "personal" ? "Personal · all your workspaces" : layerLabel(layer);
+
+function NewNoteDialog(props: {
+  readonly open: boolean;
+  readonly hasProject: boolean;
+  readonly onClose: () => void;
+  readonly save: (note: NewNote) => Promise<void>;
+}) {
+  const [scope, setScope] = useState<NewNote["scope"]>(props.hasProject ? "project" : "workspace");
+  const [kind, setKind] = useState<NewNote["kind"]>("rule");
+  const [text, setText] = useState("");
+  const [paths, setPaths] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const layers = LAYERS.filter((layer) => props.hasProject || layer !== "project");
+  async function submit() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const pathGlobs = paths
+        .split(",")
+        .map((path) => path.trim())
+        .filter(Boolean);
+      await props.save({
+        scope,
+        kind,
+        text: text.trim(),
+        ...(pathGlobs.length ? { pathGlobs } : {}),
+      });
+      setText("");
+      setPaths("");
+      props.onClose();
+    } catch {
+      setFailed(true);
+    }
+    setBusy(false);
+  }
+  return (
+    <Dialog open={props.open} onOpenChange={(open) => !open && !busy && props.onClose()}>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>New note</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="grid gap-3 text-sm">
+            <fieldset className="grid gap-1">
+              <legend className="font-medium">Layer</legend>
+              {layers.map((layer) => (
+                <label key={layer} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="memory-layer"
+                    checked={scope === layer}
+                    onChange={() => setScope(layer)}
+                  />
+                  {groupName(layer)}
+                </label>
+              ))}
+              {scope === "personal" && (
+                <span className="text-muted-foreground text-xs">
+                  Applies in all your workspaces. Stays on your own machines.
+                </span>
+              )}
+            </fieldset>
+            <label className="grid gap-1">
+              Note
+              <textarea
+                className="min-h-20 rounded border p-2"
+                maxLength={4096}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </label>
+            <fieldset className="flex flex-wrap gap-3">
+              <legend className="font-medium">Kind</legend>
+              {KINDS.map((option) => (
+                <label key={option.value} className="flex items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="memory-kind"
+                    checked={kind === option.value}
+                    onChange={() => setKind(option.value)}
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </fieldset>
+            <label className="grid gap-1">
+              Only when touching these paths (optional, comma separated)
+              <input
+                className="rounded border p-2"
+                value={paths}
+                onChange={(event) => setPaths(event.target.value)}
+                placeholder="migrations/**"
+              />
+            </label>
+            {failed && (
+              <p role="alert">Could not save the note. Check it for secrets and try again.</p>
+            )}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button disabled={busy || !text.trim()} onClick={() => void submit()}>
+            Save note
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function Row(props: {
+  readonly note: MemoryReviewNote;
+  readonly writable: boolean;
+  readonly apply: MemoryView["apply"];
+  readonly remove: () => void;
+  readonly busy: boolean;
+}) {
+  const { note } = props;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note.text);
+  const [failed, setFailed] = useState(false);
+  async function run(action: Parameters<MemoryView["apply"]>[1]) {
+    setFailed(false);
+    try {
+      await props.apply(note, action);
+      setEditing(false);
+    } catch {
+      setFailed(true);
+    }
+  }
+  return (
+    <li className="grid min-w-0 gap-1 py-2 text-sm" data-memory-row={note.key}>
+      {editing ? (
+        <textarea
+          aria-label="Note text"
+          className="w-full rounded border p-2"
+          maxLength={4096}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      ) : (
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{note.text}</p>
+      )}
+      <p className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs [overflow-wrap:anywhere]">
+        <LayerBadge scope={note.scope} />
+        <span>{note.kind}</span>
+        <span>· {note.trust}</span>
+        <span>· {note.source}</span>
+      </p>
+      {props.writable && (
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {editing ? (
+            <>
+              <Button
+                size="xs"
+                disabled={!draft.trim()}
+                onClick={() => void run({ kind: "edit", text: draft.trim() })}
+              >
+                Save
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label={`${note.trust === "pinned" ? "Unpin" : "Pin"} ${note.key}`}
+                onClick={() => void run({ kind: note.trust === "pinned" ? "unpin" : "pin" })}
+              >
+                {note.trust === "pinned" ? "Unpin" : "Pin"}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label={`Edit ${note.key}`}
+                onClick={() => {
+                  setDraft(note.text);
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={props.busy}
+                aria-label={`Delete ${note.key}`}
+                onClick={props.remove}
+              >
+                Delete
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {failed && (
+        <p role="alert">Could not save. The note may have changed; reload and try again.</p>
+      )}
+    </li>
+  );
+}
+
+/** What Undo offers right after a delete, and for how long. */
+interface Deleted {
+  readonly undoId: string;
+  readonly expiresAt: number;
+  readonly text: string;
+}
+
+export function MemoryPage(props: {
+  readonly view: MemoryView;
+  readonly back?: (() => void) | undefined;
+}) {
+  const { view } = props;
+  const [query, setQuery] = useState("");
+  const [layer, setLayer] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [deleted, setDeleted] = useState<Deleted>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- end the Undo offer against the browser clock
+  useEffect(() => {
+    if (!deleted) return;
+    const timer = window.setTimeout(
+      () => setDeleted(undefined),
+      Math.min(5000, Math.max(0, deleted.expiresAt - Date.now())),
+    );
+    return () => window.clearTimeout(timer);
+  }, [deleted]);
+  // A page lists notes that are settled; proposals wait in To review.
+  const settled = view.notes.filter((note) => note.trust !== "proposed");
+  const shown = settled.filter(
+    (note) =>
+      (!layer || note.scope === layer) &&
+      (note.key + " " + note.text).toLowerCase().includes(query.toLowerCase()),
+  );
+  const counts = new Map<string, number>();
+  for (const note of settled) counts.set(note.scope, (counts.get(note.scope) ?? 0) + 1);
+  async function remove(note: MemoryReviewNote) {
+    setBusy(true);
+    setError(false);
+    try {
+      const receipt = await view.remove(note);
+      setDeleted({ ...receipt, text: note.text });
+    } catch {
+      setError(true);
+    }
+    setBusy(false);
+  }
+  return (
+    <div data-memory-page className="grid min-w-0 gap-3 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        {props.back && (
+          <Button size="xs" variant="outline" onClick={props.back}>
+            <ArrowLeftIcon aria-hidden className="size-3" />
+            Back
+          </Button>
+        )}
+        <h2 className="font-semibold">Memory page</h2>
+        {view.writable && (
+          <Button size="xs" className="ml-auto" onClick={() => setAdding(true)}>
+            <PlusIcon aria-hidden className="size-3" />
+            New note
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="search"
+          aria-label="Search notes"
+          placeholder="Search notes"
+          className="min-w-0 flex-1 basis-40 rounded border px-2 py-1"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <select
+          aria-label="Layer"
+          className="rounded border px-2 py-1"
+          value={layer}
+          onChange={(event) => setLayer(event.target.value)}
+        >
+          <option value="">All layers ({settled.length})</option>
+          {LAYERS.map((option) => (
+            <option key={option} value={option}>
+              {groupName(option)} ({counts.get(option) ?? 0})
+            </option>
+          ))}
+        </select>
+      </div>
+      {view.error && <p role="alert">Could not load notes.</p>}
+      {error && <p role="alert">Could not delete the note. It may have changed.</p>}
+      {LAYERS.filter((option) => !layer || option === layer).map((option) => {
+        const rows = shown.filter((note) => note.scope === option);
+        if (!rows.length) return null;
+        return (
+          <section
+            key={option}
+            aria-label={groupName(option)}
+            className="min-w-0 rounded-lg border bg-card p-3"
+          >
+            <h3 className="font-medium">
+              {groupName(option)}{" "}
+              <span className="text-muted-foreground text-xs">{rows.length}</span>
+            </h3>
+            {option === "personal" && (
+              <p className="text-muted-foreground text-xs">Stays on your own machines.</p>
+            )}
+            <ul className="mt-1 min-w-0 divide-y">
+              {rows.map((note) => (
+                <Row
+                  key={note.key + ":" + note.version}
+                  note={note}
+                  writable={view.writable}
+                  apply={view.apply}
+                  busy={busy}
+                  remove={() => void remove(note)}
+                />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {!shown.length && !view.error && <p>No matching notes.</p>}
+      {deleted && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3"
+        >
+          <span className="min-w-0 [overflow-wrap:anywhere]">Deleted a note.</span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={async () => {
+              try {
+                await view.undo(deleted.undoId);
+              } catch {
+                setError(true);
+              }
+              setDeleted(undefined);
+            }}
+          >
+            Undo
+          </Button>
+        </div>
+      )}
+      <NewNoteDialog open={adding} hasProject onClose={() => setAdding(false)} save={view.add} />
+    </div>
+  );
+}

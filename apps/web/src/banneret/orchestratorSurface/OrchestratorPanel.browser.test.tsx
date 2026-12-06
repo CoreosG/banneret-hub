@@ -187,6 +187,8 @@ it("hides empty sections and says so in one line when there is nothing", async (
   await expect.element(screen.getByTestId("work-empty")).toBeVisible();
   await expect.element(page.getByText("Needs you")).not.toBeInTheDocument();
   await page.getByRole("tab", { name: "Memory" }).click();
+  await expect.element(screen.getByTestId("memory-tab")).toBeVisible();
+  await page.getByRole("tab", { name: "Setup" }).click();
   await expect.element(screen.getByTestId("tab-quiet")).toBeVisible();
 });
 

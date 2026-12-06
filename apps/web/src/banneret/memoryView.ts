@@ -1,0 +1,161 @@
+// Banneret Hub: what a Memory screen shows and does for one orchestrator thread, read from the server.
+// Rows carry the workspace store and project they were read from; rows from another place are dropped,
+// and a failed read shows nothing. Whether this session is a verified person's comes from the server, never
+// from the session's grants.
+import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { MemoryReviewAction, MemoryReviewNote, ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { useState } from "react";
+
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useChatRead } from "./chat/client";
+import { useMemoryProposalReview } from "./MemoryReview";
+
+const summary = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-summary",
+  tag: "memory.summary",
+});
+const list = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-list",
+  tag: "memory.list",
+});
+const review = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-review",
+  tag: "memory.review",
+});
+const confirm = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:confirm-proposals",
+  tag: "memory.confirmProposals",
+});
+const retargetNote = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-retarget",
+  tag: "memory.retarget",
+});
+const addNote = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-add-note",
+  tag: "memory.addNote",
+});
+const deleteNote = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-delete-note",
+  tag: "memory.deleteNote",
+});
+const undoDelete = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:memory-undo-delete",
+  tag: "memory.undoDelete",
+});
+
+export type NewNote = {
+  readonly scope: "project" | "workspace" | "personal";
+  readonly text: string;
+  readonly kind: "rule" | "fact" | "preference";
+  readonly pathGlobs?: readonly string[];
+};
+
+export function useMemoryView({ environmentId, threadId }: ScopedThreadRef) {
+  const granted = useAtomValue(review.permissionAtom(environmentId));
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision((n) => n + 1);
+  const key = [environmentId, threadId, revision].join(":");
+  const counts = useChatRead(async () => {
+    const result = await runAtomCommand(appAtomRegistry, summary, {
+      environmentId,
+      input: { threadId },
+    });
+    if (result._tag !== "Success") throw new Error("Could not load memory.");
+    return result.value;
+  }, key);
+  const rows = useChatRead(async () => {
+    const result = await runAtomCommand(appAtomRegistry, list, {
+      environmentId,
+      input: { threadId, pendingOnly: false },
+    });
+    if (result._tag !== "Success") throw new Error("Could not load notes.");
+    return result.value;
+  }, key);
+  const place = counts.error ? undefined : counts.value?.place;
+  // Only what was read for this workspace and project, and nothing after a failed read.
+  const notes: readonly MemoryReviewNote[] =
+    rows.error || place === undefined || !Array.isArray(rows.value)
+      ? []
+      : rows.value.filter((note) => note.place === place);
+  const person = !counts.error && counts.value?.person === true;
+  const writable = granted && person;
+  const apply = async (
+    note: Pick<MemoryReviewNote, "key" | "version">,
+    action: MemoryReviewAction,
+  ) => {
+    const result = await runAtomCommand(appAtomRegistry, review, {
+      environmentId,
+      input: { threadId, key: note.key, version: note.version, action },
+    });
+    refresh();
+    if (result._tag !== "Success") throw new Error("Could not save note.");
+  };
+  const proposals = useMemoryProposalReview(
+    key.split(":").slice(0, 2).join(":"),
+    async (request) => {
+      const result = await runAtomCommand(appAtomRegistry, confirm, {
+        environmentId,
+        input:
+          "confirmationId" in request
+            ? { threadId, confirmationId: request.confirmationId }
+            : {
+                threadId,
+                notes: request.notes.map(({ key: k, version }) => ({ key: k, version })),
+              },
+      });
+      refresh();
+      if (result._tag !== "Success") throw new Error("Proposals changed.");
+      return result.value;
+    },
+  );
+  return {
+    ref: { environmentId, threadId },
+    counts: counts.error ? undefined : counts.value,
+    place,
+    notes,
+    error: counts.error ?? rows.error,
+    writable,
+    revision,
+    refresh,
+    apply,
+    proposals,
+    /** Change: move a queued proposal to another layer. The server checks it against the sender's boxes. */
+    async retarget(note: Pick<MemoryReviewNote, "key" | "version">, scope: NewNote["scope"]) {
+      const result = await runAtomCommand(appAtomRegistry, retargetNote, {
+        environmentId,
+        input: { threadId, key: note.key, version: note.version, scope },
+      });
+      refresh();
+      if (result._tag !== "Success") throw new Error("Could not change the layer.");
+    },
+    async add(note: NewNote) {
+      const result = await runAtomCommand(appAtomRegistry, addNote, {
+        environmentId,
+        input: { threadId, ...note },
+      });
+      refresh();
+      if (result._tag !== "Success") throw new Error("Could not save the note.");
+    },
+    /** Delete with Undo: returns what Undo needs, or throws if the note changed. */
+    async remove(note: Pick<MemoryReviewNote, "key" | "version">) {
+      const result = await runAtomCommand(appAtomRegistry, deleteNote, {
+        environmentId,
+        input: { threadId, key: note.key, version: note.version },
+      });
+      refresh();
+      if (result._tag !== "Success") throw new Error("Could not delete the note.");
+      return result.value;
+    },
+    async undo(undoId: string) {
+      const result = await runAtomCommand(appAtomRegistry, undoDelete, {
+        environmentId,
+        input: { threadId, undoId },
+      });
+      refresh();
+      if (result._tag !== "Success") throw new Error("The undo window ended.");
+    },
+  };
+}
+export type MemoryView = ReturnType<typeof useMemoryView>;

@@ -18,6 +18,7 @@ import {
 } from "./files.ts";
 
 import { proposalUndoTables, proposalUndo } from "./proposalUndo.ts";
+import { moveTables, putNote, takeNote, undoKeepMs, type NoteRows } from "./noteMoves.ts";
 
 import { sameRule, correctives } from "./corrections.ts";
 
@@ -93,6 +94,10 @@ export interface FunnelInfo {
   readonly chain: readonly ChainStep[];
   readonly seen: number;
   readonly reason: string;
+  /** The project a project-layer proposal belongs to, for Change; not sent to the screen. */
+  readonly projectId?: string | null | undefined;
+  /** The layers Change offers, added when a list is read; never stored. */
+  readonly changeTo?: ReadonlyArray<"project" | "workspace" | "personal"> | undefined;
 }
 /** A proposal an orchestrator holds before it decides what is worth the person's time. */
 export type Candidate = Omit<Proposal, "origin"> & {
@@ -162,7 +167,9 @@ export function withNotes<T>(
         origin text not null, createdAt integer not null, droppedAt integer, dropReason text,
         version integer not null default 1);
       create table if not exists funnel(key text primary key references notes(key) on delete cascade,
-        chain text not null, seen integer not null default 1, reason text not null default '', kind text not null);
+        chain text not null, seen integer not null default 1, reason text not null default '', kind text not null,
+        projectId text);
+      ${moveTables}
       create table if not exists note_scope(key text primary key, globs text, providers text, file text);
       create table if not exists note_path_delivery(thread text, key text, primary key(thread,key));
       create table if not exists captured_proposals(key text primary key, thread text not null, batch text not null);
@@ -204,10 +211,12 @@ function notes(
   personal = false,
 ) {
   const params = { project, now };
+  // A deleted note's last five seconds are over: nothing of it stays on disk.
+  db.prepare("delete from trashed_notes where expiresAt<=?").run(now);
   const visible = personal ? allVisible : readable(scope);
   const layer = personal
     ? "'personal'"
-    : "case when projectId is null then 'workspace' else 'project' end";
+    : "case when notes.projectId is null then 'workspace' else 'project' end";
   const fields = `notes.*, ${layer} as scope, ${trust} as trust`;
   const scopes = `left join note_scope on note_scope.key=notes.key`;
   const read = (key: string) => {
@@ -540,6 +549,7 @@ function notes(
         ${trust} as trust,source,coalesce(why,'') as why,coalesce(flaggedBy,'') as flaggedBy,
         coalesce(disputeReason,'') as reason,coalesce(version,'') as version from notes left join review using(key) left join imports using(key) left join repo_conflicts using(key) left join captured_proposals using(key) left join proposal_origins using(key)
         where (($main and ${correctionProposal}) or ${visible})
+          and notes.key not in (select key from retargets)
           and (confirmedAt is null or disputeReason is not null or ($pending=0 and
             ($thread is null or (proposal_origins.threadId=$thread and proposal_origins.turn is not null))))
         order by createdAt desc,notes.key`)
@@ -718,7 +728,7 @@ function notes(
       } else {
         const queued = db
           .prepare(
-            `select projectId,${layer} as scope from funnel join notes using(key) where key=? and confirmedAt is null`,
+            `select notes.projectId,${layer} as scope from funnel join notes using(key) where key=? and confirmedAt is null`,
           )
           .get(into);
         if (!queued) throw new Error("There is no such item to merge into.");
@@ -778,6 +788,7 @@ function notes(
         seen: candidate.seen,
         reason: candidate.reason,
         kind,
+        projectId: candidate.projectId,
       });
     },
     /** The whole forward into this store, in one transaction: claim, write, clear. */
@@ -826,13 +837,18 @@ function notes(
       seen: number;
       reason: string;
       kind: FunnelInfo["kind"];
+      /** The project a project-layer proposal belongs to, kept so Change can move it there. */
+      projectId?: string | null | undefined;
     }) {
-      db.prepare("insert or replace into funnel(key,chain,seen,reason,kind) values(?,?,?,?,?)").run(
+      db.prepare(
+        "insert or replace into funnel(key,chain,seen,reason,kind,projectId) values(?,?,?,?,?,?)",
+      ).run(
         input.key,
         JSON.stringify(input.chain),
         input.seen,
         input.reason,
         input.kind,
+        input.projectId ?? (project || null),
       );
     },
     funnelInfo(key: string): FunnelInfo | undefined {
@@ -843,6 +859,8 @@ function notes(
             chain: JSON.parse(String(row.chain)),
             seen: Number(row.seen),
             reason: masked(String(row.reason)),
+            projectId:
+              row.projectId === null || row.projectId === undefined ? null : String(row.projectId),
           }
         : undefined;
     },
@@ -868,6 +886,156 @@ function notes(
       const found = this.droppedCandidates(holder).find((c) => c.key === key);
       if (!found) throw new Error("That candidate is gone or was not dropped.");
       return found;
+    },
+    /**
+     * Change: the layer a queued proposal will save into. Between this store's layers (Project and
+     * Workspace) it is one update that refuses a stale read. A move to or from the Personal store is
+     * `beginRetarget`, a write in the other store and `finishRetarget`.
+     */
+    retargetHere(key: string, version: string, toScope: "project" | "workspace") {
+      const row = this.pendingFunnelNote(key, version);
+      if (row.scope === "personal")
+        throw new Error("Move a Personal proposal through its own store.");
+      const projectId = toScope === "project" ? (row.projectId ?? row.hint) : null;
+      if (toScope === "project" && !projectId)
+        throw new Error("That proposal has no project to move to.");
+      db.prepare("update notes set projectId=? where key=?").run(projectId, key);
+      db.prepare("update review set version=? where key=?").run(NodeCrypto.randomUUID(), key);
+    },
+    /** The layer and funnel details of a proposal waiting in this store's queue, for Change. */
+    queuedNote(key: string) {
+      const row = db
+        .prepare(
+          `select ${layer} as scope from notes join funnel using(key) where notes.key=? and confirmedAt is null`,
+        )
+        .get(key);
+      return row ? { scope: String(row.scope), funnel: this.funnelInfo(key) } : undefined;
+    },
+    /** A pending proposal that came through the funnel, at the version the person saw. */
+    pendingFunnelNote(key: string, version: string) {
+      const row = db
+        .prepare(
+          `select notes.key,notes.projectId,${layer} as scope,funnel.projectId as hint
+           from notes join funnel using(key) left join review using(key)
+           where notes.key=? and confirmedAt is null and coalesce(review.version,'')=?`,
+        )
+        .get(key, version);
+      if (!row) throw new Error("That proposal changed since you saw it.");
+      return {
+        scope: String(row.scope),
+        projectId: row.projectId === null ? null : String(row.projectId),
+        hint: row.hint === null ? null : String(row.hint),
+      };
+    },
+    /** Starts a move to the other store: records it, hides this copy and returns what to write there. */
+    beginRetarget(key: string, version: string, toScope: Proposal["scope"]) {
+      const held = this.pendingFunnelNote(key, version);
+      const snapshot = takeNote(db, key);
+      db.prepare("insert or replace into retargets(key,toScope,snapshot) values(?,?,?)").run(
+        key,
+        toScope,
+        JSON.stringify({ rows: snapshot, hint: held.hint ?? held.projectId }),
+      );
+      return { key, toScope, rows: snapshot, hint: held.hint ?? held.projectId };
+    },
+    /** Writes a moved proposal into this store as a pending proposal. Safe to repeat. */
+    acceptMoved(moved: {
+      key: string;
+      toScope: Proposal["scope"];
+      rows: NoteRows;
+      hint: string | null;
+    }) {
+      if (db.prepare("select 1 from notes where key=?").get(moved.key)) return;
+      putNote(db, moved.rows);
+      // The destination decides the layer: Personal has no project, the others take the hinted one.
+      const projectId = moved.toScope === "project" ? moved.hint : null;
+      db.prepare("update notes set projectId=? where key=?").run(projectId, moved.key);
+      db.prepare("update funnel set projectId=? where key=?").run(moved.hint, moved.key);
+      db.prepare("update review set version=? where key=?").run(NodeCrypto.randomUUID(), moved.key);
+    },
+    finishRetarget(key: string) {
+      db.prepare("delete from notes where key=?").run(key);
+      db.prepare("delete from retargets where key=?").run(key);
+    },
+    pendingRetargets() {
+      return db
+        .prepare("select key,toScope,snapshot from retargets")
+        .all()
+        .map((row) => {
+          const { rows, hint } = JSON.parse(String(row.snapshot)) as {
+            rows: NoteRows;
+            hint: string | null;
+          };
+          return {
+            key: String(row.key),
+            toScope: String(row.toScope) as Proposal["scope"],
+            rows,
+            hint,
+          };
+        });
+    },
+    /**
+     * A note the person wrote on the Memory page: confirmed at once, "added by you". One transaction, so it
+     * is a whole note or none.
+     */
+    addNote(input: {
+      key: string;
+      scope: Proposal["scope"];
+      text: string;
+      kind: Proposal["kind"];
+      pathGlobs?: readonly string[] | undefined;
+    }) {
+      this.propose({
+        key: input.key,
+        text: input.text,
+        kind: input.kind,
+        scope: input.scope,
+        source: "added by you",
+        pathGlobs: input.pathGlobs,
+      });
+      db.prepare("update notes set confirmedAt=?,lastUsedAt=? where key=?").run(
+        now,
+        now,
+        input.key,
+      );
+      return input.key;
+    },
+    /**
+     * Delete with Undo, step one: the whole note leaves every read and is kept for five seconds.
+     * States: live, trashed, then purged or live again. The version it was seen at must still hold.
+     */
+    trashNote(key: string, version: string, undoId: string) {
+      const row = db
+        .prepare(
+          `select notes.key from notes left join review using(key) where notes.key=? and confirmedAt is not null and coalesce(review.version,'')=?`,
+        )
+        .get(key, version);
+      if (!row) throw new Error("That note changed since you saw it.");
+      const expiresAt = now + undoKeepMs;
+      db.prepare("insert into trashed_notes(undoId,key,snapshot,expiresAt) values(?,?,?,?)").run(
+        undoId,
+        key,
+        JSON.stringify(takeNote(db, key)),
+        expiresAt,
+      );
+      db.prepare("delete from notes where key=?").run(key);
+      return { undoId, expiresAt };
+    },
+    /** Step two, the other way: the note comes back exactly as it was, if its five seconds are not over. */
+    undoTrash(undoId: string) {
+      const row = db
+        .prepare("select key,snapshot from trashed_notes where undoId=? and expiresAt>?")
+        .get(undoId, now);
+      if (!row) throw new Error("The undo window ended.");
+      if (db.prepare("select 1 from notes where key=?").get(String(row.key)))
+        throw new Error("A note with that key exists now.");
+      putNote(db, JSON.parse(String(row.snapshot)) as NoteRows);
+      db.prepare("delete from trashed_notes where undoId=?").run(undoId);
+    },
+    hasTrash(undoId: string) {
+      return !!db
+        .prepare("select 1 from trashed_notes where undoId=? and expiresAt>?")
+        .get(undoId, now);
     },
     sentFrom(thread: string) {
       const held = db.prepare("select count(*) as n from candidates where origin=?").get(thread);
