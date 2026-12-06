@@ -22,7 +22,7 @@ const restoreDropped = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 /** The layer a note saves into, as the review screens name it. */
-export function layerLabel(scope: string) {
+function layerLabel(scope: string) {
   switch (scope) {
     case "personal":
       return "Personal · all your workspaces";
@@ -45,11 +45,11 @@ const roleLabel = {
 type Funnel = NonNullable<MemoryReviewNote["funnel"]>;
 
 /** "Chat › Project orchestrator › Main orchestrator": who passed it on. */
-export const chainLabel = (chain: Funnel["chain"]) =>
+const chainLabel = (chain: Funnel["chain"]) =>
   chain.map((step) => `${roleLabel[step.role]} · ${step.title}`).join(" › ");
 
 /** How often it came up, in the person's own words for a correction they typed again. */
-export function seenLabel(funnel: Pick<Funnel, "kind" | "seen">) {
+function seenLabel(funnel: Pick<Funnel, "kind" | "seen">) {
   if (funnel.seen < 2) return undefined;
   return funnel.kind === "correction" ? `you said it ${funnel.seen}×` : `came up ${funnel.seen}×`;
 }
@@ -89,7 +89,7 @@ export function LayerBadge({ scope }: { scope: string }) {
   return (
     <span
       data-memory-layer-badge={scope}
-      className="inline-flex rounded border px-1 text-[11px] leading-4 text-muted-foreground"
+      className="inline-flex rounded border px-1 text-2xs leading-4 text-muted-foreground"
     >
       {scope === "personal" ? "Personal" : layerLabel(scope)}
     </span>

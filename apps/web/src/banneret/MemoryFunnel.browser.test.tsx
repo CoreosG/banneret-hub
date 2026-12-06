@@ -18,6 +18,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   runAtomCommand: rpc.run,
 }));
 
+/** A fixed moment, so days left and the kept time never depend on the machine's clock. */
+const NOW = Date.UTC(2026, 11, 6, 12);
 const base = {
   source: "chat",
   why: "",
@@ -92,7 +94,7 @@ it("shows where a queued proposal came from, how often, why, and the layer it sa
 });
 
 it("offers no bulk confirm for Personal or Workspace notes, and a confirm per item", async () => {
-  const confirm = vi.fn().mockResolvedValue({ id: "c1", expiresAt: Date.now() + 5000 });
+  const confirm = vi.fn().mockResolvedValue({ id: "c1", expiresAt: NOW + 5000 });
   await using screen = await render(
     <Queue
       expanded={false}
@@ -150,6 +152,11 @@ it("says only 'Sent to orchestrator' in a chat that sent proposals on, and nothi
   expect(none.getByText("Sent to orchestrator").query()).toBeNull();
 });
 
+/** Holds the clock at NOW until the test ends. */
+function fixedClock() {
+  vi.setSystemTime(NOW);
+  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+}
 const dropped = {
   place: "p",
   key: "idea",
@@ -159,12 +166,13 @@ const dropped = {
   why: "",
   reason: "Not a rule.",
   seen: 2,
-  chain: [...chain.slice(0, 2)],
-  droppedAt: Date.now() - 86400000,
-  expiresAt: Date.now() + 5.5 * 86400000,
+  chain: chain.slice(0, 2),
+  droppedAt: NOW - 86400000,
+  expiresAt: NOW + 5.5 * 86400000,
 };
 
 it("lists dropped candidates collapsed with the reason and days left, and restores one", async () => {
+  using _clock = fixedClock();
   rpc.run.mockResolvedValueOnce({ _tag: "Success", value: [dropped] });
   const refresh = vi.fn();
   await using screen = await render(
@@ -254,6 +262,7 @@ it("shows only dropped items read for this workspace and project, and nothing af
 });
 
 forEachViewport("memory queue with origin chains and the dropped list", async ({ screenshot }) => {
+  using _clock = fixedClock();
   // Long words with no break, in a reason and an origin title, must wrap and not widen the list.
   rpc.run.mockResolvedValue({
     _tag: "Success",
