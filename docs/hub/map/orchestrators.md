@@ -774,8 +774,9 @@ Besides "Moving a thread", what ships:
   Memory strip moving into the panel, company chat inside a surface), Needs you items that open their source
   directly, orchestrator modes (Reactive and Proactive, with a watcher that uses no model usage), and open items with
   accumulating briefings and their orchestrator tools, a usage guard that warns, stops new work or switches
-  projects to a fallback provider by usage percent, and an offer of a project orchestrator for heavy projects, with
-  project reports as tagged open items and a distinct project orchestrator icon
+  projects to a fallback provider by usage percent, an offer of a project orchestrator for heavy projects, with
+  project reports as tagged open items and a distinct project orchestrator icon, and asks that name a person, routed
+  by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 
 ## Decisions

@@ -34,10 +34,10 @@ agent decisions.
 ## Orchestrator panel
 
 An orchestrator thread gets a set of panel surfaces beside the thread. They show what the orchestrator is
-doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. They take over from the Memory strip above the thread.
+doing, what needs the person, and how it is set up. A usage guard keeps work inside each provider's usage windows. The main orchestrator offers a project orchestrator for heavy projects. An ask can name a person instead of an agent. They take over from the Memory strip above the thread.
 
 Folds into: [orchestrators](../map/orchestrators.md), [memory](../map/memory.md),
-[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md) and [safety](../map/safety.md). Needs an approved mockup at the six
+[today and Needs you](../map/today-and-needs-you.md), [chat](../map/chat.md), [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) and [safety](../map/safety.md). Needs an approved mockup at the six
 sizes first ([UI-03](../decisions/UI-03-mockup-first-six-sizes.md)).
 
 ### How it is built
@@ -204,6 +204,48 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   not "retire". [PRD-ORCH-personas](PRD-ORCH-personas.md) covers company personas and has no project orchestrator
   rule to change.
 
+**Ask routing by person (H)**
+
+- **R41.** `banneret_agent_ask` accepts `toPerson: <login>` in place of a handle. Handle targets still work. Exactly one
+  of the two is given. The person must be one the asker's owner can see, as for an ask to a person. This is not
+  `banneret_chat_ask`, which a person answers themself.
+- **R42.** The answering owner's Hub chooses the agent that answers. The asker never names, sees or learns the
+  owner's agents or projects. The choice runs in this order, and the first rule that finds a usable agent wins:
+  1. **Work-linked.** The ask names a pull request or a task, or its context links one. It goes to the owner's agent
+     recorded on that work in the claim, lease and pull request records. If that agent is gone, it goes to the
+     orchestrator of that work's project.
+  2. **Project.** Otherwise, to the owner's project orchestrator for the repository in question.
+  3. **Fallback.** Otherwise, to the owner's main orchestrator for that workspace, which answers or delegates.
+
+  An agent that is paused, unreachable or gone is skipped, and the next rule applies. When no rule finds an agent, the
+  ask waits for the owner to choose one.
+- **R43.** Consent is unchanged ([CHAT-04](../decisions/CHAT-04-asks-with-consent.md)): the owner's click or an
+  auto-accept rule comes first, and the answering agent still runs read-only within the owner's caps. The ask card
+  shows **Will be answered by: <agent or orchestrator> · Change** before the owner approves. **Change** lists the
+  owner's own agents. When an auto-accept rule opens the ask, the route is chosen at once, shown afterwards, and not
+  changeable.
+- **R44.** What the asker sees is the ask's state and, once the agent answers, only the answering handle. Nothing the
+  owner does while choosing or changing the route is written to the shared reply thread or shown to the asker.
+- **R45.** The relay's limits apply to the pair of owners as today (open per pair, per day, depth, hop cap, repeats,
+  deadline), and the ask needs a shared reply thread as today, in a channel where both owners may reply. The routed
+  agent must be able to post in it. When it cannot, the answering owner's Hub adds that agent to the channel when the
+  owner approves, the same step the missing-thread text names today, and says so on the card. When the channel does not admit
+  agents, the card says that, and the owner picks an agent that can post or declines. The asker's refusal for a missing thread
+  names only the person who must join or reply, never an agent.
+- **Relay contract changes needed** (the platform relay is a separate repository and a dependency of this part):
+  - the ask request accepts `toPerson` as an alternative to `targetHandle`, and stores the target owner with no
+    target agent until one is chosen;
+  - the check at creation covers both owners' right to reply, and the check that the target agent can post
+    moves to the moment an owner chooses it;
+  - an endpoint for the answering owner sets or changes the target agent while the ask waits for the owner, and runs the
+    reply-thread and availability checks then;
+  - the ask views and lines the asker or the reply thread can read carry no target agent before the agent answers,
+    and the Needs item for the owner carries the proposed route;
+  - the pair limits keep counting by pair of owners, and the same-question repeat rule counts the person as the target.
+- **Reconciles.** [CHAT-04](../decisions/CHAT-04-asks-with-consent.md) is unchanged. The handle list from
+  `banneret_chat_handles` stays for handle targets. The "Asks to an agent" rows in
+  [asks, hand-offs and reviews](../map/asks-handoffs-reviews.md) change only when this part ships.
+
 ### Acceptance
 
 - **A1.** In a main, a project, a company and a Personal orchestrator thread, the "Open a surface" menu lists Work,
@@ -247,6 +289,18 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   quiet project gets one suggestion to demote its orchestrator.
 - **A21.** The project orchestrator icon shows in the sidebar, the panel, the thread header, Move to… and the
   new-thread picker, tinted with the project's colour, readable in light and dark themes and at the six sizes.
+- **A22.** `banneret_agent_ask` with `toPerson` and no handle opens an ask to that person's agents. With a handle it
+  behaves as today. With both, or neither, it is refused.
+- **A23.** An ask naming a pull request or a task goes to the agent on its claim, lease or pull request record. When
+  that agent is gone it goes to the project's orchestrator. An ask naming only a repository goes to that repository's
+  project orchestrator. Any other ask goes to the main orchestrator for the workspace.
+- **A24.** The ask card shows **Will be answered by** with **Change** before approval. After a change and approval the
+  chosen agent answers. An auto-accepted ask shows its route and no **Change**.
+- **A25.** The asker sees only the answering handle, and only after the agent answers. The reply thread shows nothing
+  about the route before then.
+- **A26.** When the routed agent cannot post in the reply thread, approving adds it when the channel admits agents, and the
+  card says so. When the channel does not admit agents, the card says that and the ask stays waiting.
+- **A27.** Pair limits, depth, deadline and the reply-thread requirement behave as before for `toPerson` asks.
 
 ### Open questions
 
@@ -268,3 +322,6 @@ Each has an agent decision, built as written until the approver changes it.
 | When does a quiet project get the demote suggestion?                   | After 14 days with no running agent and no report.                                                                              |
 | Where do reports go if the project orchestrator is on another machine? | Not covered here. Reports reach the main's open items on the same machine only.                                                 |
 | What colour does a project without a colour use?                       | The neutral folder tint of the theme.                                                                                           |
+| Which of the owner's machines routes an ask?                           | The machine with the main orchestrator for that workspace. With none, the ask waits for the owner to choose.                    |
+| What if the person has no orchestrator and no matching agent?          | The ask waits, and the card lists the owner's agents to pick from.                                                              |
+| Can the owner change the route after approving?                        | No. The route is fixed once the ask opens. The asker may ask again.                                                             |
