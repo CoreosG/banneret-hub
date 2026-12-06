@@ -181,6 +181,7 @@ class SandboxTest(unittest.TestCase):
         with (patch.object(podman, "containers", return_value=[]),
               patch.object(podman, "command") as command,
               patch.object(podman, "verify"),
+              patch("sandbox.mount_directory", return_value=directory),
               patch("sandbox.open_mount_directory", return_value=directory),
               patch("sandbox.pin_mount", side_effect=bind),
               patch("sandbox.booking_account", return_value=account)):
@@ -277,6 +278,22 @@ class SandboxTest(unittest.TestCase):
         restarted.facts(facts, {"gpu": 1})
         self.assertEqual(facts["running"], [])
         self.assertEqual(restarted.jobs[key]["phase"], "report_cleanup")
+
+    def test_personal_booking_uses_only_the_enrolled_owner_account(self):
+        self.jobs.personal_owner = "p2"
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+        self.jobs.personal_owner = "p1"
+        with (patch("sandbox.os.getuid", return_value=3301),
+              patch("sandbox.os.geteuid", return_value=3301),
+              patch("sandbox.pwd.getpwuid", return_value=SimpleNamespace(pw_name="local", pw_uid=3301))):
+            self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        job = next(iter(self.jobs.jobs.values()))
+        self.assertEqual((job["personal"], job["login"], job["uid"]), ("dev", "local", 3301))
+        self.runtime.verify.side_effect = RuntimeError("Personal sandbox sign-in source changed")
+        self.jobs.step(next(iter(self.jobs.jobs)), [])
+        self.runtime.clean.assert_called_once()
+        self.assertEqual(self.report.call_args.args[1]["reason"], "runtime_failed")
 
     def test_idle_timeout_is_local(self):
         key=self.accept()

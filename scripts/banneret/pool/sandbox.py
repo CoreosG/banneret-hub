@@ -8,6 +8,7 @@ import re
 import stat
 from contextlib import ExitStack
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,13 +51,14 @@ def booking_account(job):
         account = pwd.getpwnam(job["login"])
     except KeyError as error:
         raise RuntimeError("Sandbox account missing") from error
-    if account.pw_uid != job["uid"] or account.pw_uid < 1000:
+    minimum_uid = 1 if job.get("personal") else 1000
+    if account.pw_uid != job["uid"] or account.pw_uid < minimum_uid:
         raise RuntimeError("Sandbox account changed")
     return account
 
 
-def sign_in_source(account, relative, stack):
-    home = Path(account.pw_dir)
+def sign_in_source(home, uid, relative, stack):
+    home = Path(home)
     parts = relative.split("/")
     if not home.is_absolute() or home == Path("/") or any(part in ("", ".", "..") for part in parts):
         return None
@@ -70,12 +72,12 @@ def sign_in_source(account, relative, stack):
                     return None
                 fd = os.open(part, DIR_FLAGS, dir_fd=fd)
                 opened.callback(os.close, fd)
-                if index >= depth and os.fstat(fd).st_uid != account.pw_uid:
+                if index >= depth and os.fstat(fd).st_uid != uid:
                     return None
             pinned = os.dup(fd)
             stack.callback(os.close, pinned)
             return pinned
-    except (FileNotFoundError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
         return None
 
 
@@ -112,8 +114,108 @@ def open_mount_directory(job):
     return directory
 
 
+def personal_runtime_root(uid):
+    runtime = Path("/run/user") / str(uid)
+    info = runtime.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
+        raise RuntimeError("Personal host needs an owner-only user runtime directory")
+    return runtime / "banneret-pool-mounts"
+
+
+def personal_mount_operation(action, name, home, payload):
+    if os.getuid() != 0 or not re.fullmatch(r"banneret-[0-9a-f]{64}", name):
+        raise RuntimeError("Invalid sandbox mount operation")
+    inside, uid, _ = map(int, Path("/proc/self/uid_map").read_text().splitlines()[0].split())
+    if inside != 0 or uid <= 0:
+        raise RuntimeError("Personal sign-ins require the rootless Podman namespace")
+    root = Path("/run/user") / str(uid) / "banneret-pool-mounts"
+    if action == "prepare":
+        root.mkdir(mode=0o700, exist_ok=True)
+    for path in (root, root / name):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise RuntimeError("Unsafe personal sign-in mount directory")
+    directory = root / name
+    if action == "clean":
+        remove_mounts(directory)
+        return
+    if action == "prepare":
+        directory.mkdir(mode=0o700)
+        return stage_sign_ins(home, 0, directory, payload)
+    if action == "verify":
+        with ExitStack() as opened:
+            for provider, (relative, identity) in payload.items():
+                fd = sign_in_source(home, 0, relative, opened)
+                source = directory / provider
+                if (fd is None or inode(os.fstat(fd)) != tuple(identity)
+                        or inode(source.lstat()) != tuple(identity)):
+                    raise RuntimeError("Personal sandbox sign-in source changed")
+        return
+    raise RuntimeError("Invalid sandbox mount operation")
+
+
+def stage_sign_ins(home, uid, directory, sign_ins):
+    identities, missing = {}, []
+    with ExitStack() as pinned:
+        for provider, relative in sign_ins.items():
+            fd = sign_in_source(home, uid, relative, pinned)
+            if fd is None:
+                missing.append(provider)
+                continue
+            pin_mount(fd, directory / provider)
+            identities[provider] = inode(os.fstat(fd))
+    return identities, missing
+
+
+def remove_mounts(directory):
+    if not directory.exists():
+        return
+    for provider in SIGN_IN_ENV:
+        source = directory / provider
+        if not source.exists():
+            continue
+        mounted = subprocess.run(["/usr/bin/mountpoint", "-q", source],
+                                 timeout=15, capture_output=True).returncode
+        if mounted == 0:
+            subprocess.run(["/usr/bin/umount", "--", source], timeout=15,
+                           capture_output=True, check=True)
+        elif mounted != 32:
+            raise RuntimeError("Cannot verify sandbox sign-in cleanup")
+        source.rmdir()
+    directory.rmdir()
+
+
 class Podman:
+    def personal_command(self, job, *args):
+        account = booking_account(job)
+        if account.pw_uid != os.getuid() or os.getuid() != os.geteuid():
+            raise RuntimeError("Personal sandboxes run as their host's owner")
+        runtime = personal_runtime_root(account.pw_uid).parent
+        env = {**os.environ, "HOME": account.pw_dir, "XDG_RUNTIME_DIR": str(runtime)}
+        try:
+            return subprocess.run(["/usr/bin/podman", *args], env=env, text=True,
+                                  capture_output=True, timeout=45, check=True).stdout.strip()
+        except subprocess.SubprocessError:
+            raise RuntimeError("Personal sandbox runtime command failed") from None
+
+    def personal_mounts(self, job, action, payload=None):
+        account = booking_account(job)
+        result = self.personal_command(job, "unshare", "/usr/bin/python3",
+                                       str(Path(__file__).resolve()), action,
+                                       job["name"], account.pw_dir, json.dumps(payload))
+        return json.loads(result) if result else None
+
+    def mount_source(self, job, provider):
+        if job.get("personal"):
+            return personal_runtime_root(job["uid"]) / job["name"] / provider
+        return mount_directory(job) / provider
+
     def command(self, job, *args):
+        if job.get("personal"):
+            return self.personal_command(job, "unshare", "/usr/bin/podman", *args)
         booking_account(job)
         result = subprocess.run(["systemd-run", "--user", "--machine", job["login"] + "@.host",
                                  "--quiet", "--pipe", "--wait", "--collect", "--", "/usr/bin/podman",
@@ -153,13 +255,19 @@ class Podman:
                 isinstance(mount, dict) for mount in mounts):
             raise RuntimeError("Sandbox sign-in mounts changed")
         by_destination = {mount.get("Destination"): mount for mount in mounts}
+        personal = job.get("personal")
         for provider, identity in expected.items():
-            source = mount_directory(job) / provider
+            source = self.mount_source(job, provider)
             target = f"{SIGN_IN_ROOT}/{provider}"
             mount = by_destination.get(target, {})
             if (mount.get("Source") != str(source) or mount.get("Type") != "bind"
-                    or mount.get("RW") is not False or inode(source.stat()) != tuple(identity)):
+                    or mount.get("RW") is not False
+                    or (not personal and inode(source.stat()) != tuple(identity))):
                 raise RuntimeError("Sandbox sign-in mount changed")
+        if personal and expected:
+            self.personal_mounts(job, "verify", {
+                provider: (configured[provider], identity) for provider, identity in expected.items()
+            })
 
     def start(self, job):
         try:
@@ -167,14 +275,22 @@ class Podman:
                 # A crash before recording the new ID cannot authorize a recovered container.
                 self.verify(job)
                 return job.get("missing_sign_ins", [])
-            with ExitStack() as pinned:
-                return self.create(job, pinned)
+            return self.create(job)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             self.clean(job)
             raise
 
-    def create(self, job, pinned):
+    def create(self, job):
         size = job["limits"]
+        if job.get("personal"):
+            account = booking_account(job)
+            store = self.personal_command(job, "info", "--format", "json")
+            info = json.loads(store)
+            graph = Path(info["store"]["graphRoot"]).resolve(strict=True)
+            home = Path(account.pw_dir).resolve(strict=True)
+            if (info["host"]["security"]["rootless"] is not True
+                    or not graph.is_relative_to(home) or graph == home):
+                raise RuntimeError("Personal Podman store must be rootless and inside the owner's home")
         host_until = job.get("host_until")
         timeout = []
         if host_until is not None:
@@ -185,17 +301,15 @@ class Podman:
         # Clear a bind left by a crash before Podman created the container.
         self.clean_mounts(job)
         mounts, missing, identities = [], [], {}
-        if job.get("sign_ins"):
-            account = booking_account(job)
-            directory = open_mount_directory(job)
-            for provider, relative in job["sign_ins"].items():
-                fd = sign_in_source(account, relative, pinned)
-                if fd is None:
-                    missing.append(provider)
-                    continue
-                source = directory / provider
-                pin_mount(fd, source)
-                identities[provider] = inode(os.fstat(fd))
+        if sign_ins := job.get("sign_ins"):
+            if job.get("personal"):
+                identities, missing = self.personal_mounts(job, "prepare", sign_ins)
+            else:
+                account = booking_account(job)
+                identities, missing = stage_sign_ins(account.pw_dir, account.pw_uid,
+                                                     open_mount_directory(job), sign_ins)
+            for provider in identities:
+                source = self.mount_source(job, provider)
                 target = f"{SIGN_IN_ROOT}/{provider}"
                 mounts.extend(["--volume", f"{source}:{target}:ro,nosuid,nodev,noexec",
                                "-e", f"{SIGN_IN_ENV[provider]}={target}"])
@@ -235,34 +349,29 @@ class Podman:
             ids.append(recorded)
         if ids:
             self.command(job, "rm", "--force", "--volumes", "--ignore", *ids)
-        if self.containers(job):
+        if self.containers(job) or (recorded and self.container_exists(job, recorded)):
             raise RuntimeError("Container still present")
         self.clean_mounts(job)
 
+    def container_exists(self, job, cid):
+        rows = self.command(job, "ps", "-a", "--no-trunc", "--filter",
+                            "id=" + cid, "--format", "{{.ID}}")
+        return cid in rows.splitlines()
+
     def clean_mounts(self, job):
-        directory = mount_directory(job)
-        if not directory.exists():
-            return
-        for provider in SIGN_IN_ENV:
-            source = directory / provider
-            if not source.exists():
-                continue
-            mounted = subprocess.run(["/usr/bin/mountpoint", "-q", source],
-                                     timeout=15, capture_output=True).returncode
-            if mounted == 0:
-                subprocess.run(["/usr/bin/umount", "--", source], timeout=15,
-                               capture_output=True, check=True)
-            elif mounted != 32:
-                raise RuntimeError("Cannot verify sandbox sign-in cleanup")
-            source.rmdir()
-        directory.rmdir()
+        if job.get("personal"):
+            if job.get("sign_ins"):
+                self.personal_mounts(job, "clean")
+        else:
+            remove_mounts(mount_directory(job))
 
 
 class Bookings:
-    def __init__(self, directory, config, runtime, report, boot, now=time.time):
+    def __init__(self, directory, config, runtime, report, boot, now=time.time, *, personal_owner=None):
         self.path = directory / "bookings.json"
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.config, self.runtime, self.report, self.boot, self.now = config, runtime, report, boot, now
+        self.personal_owner = personal_owner
         self.sign_ins = (config.get("runner") or {}).get("sign_ins", {})
         if not isinstance(self.sign_ins, dict) or any(
                 provider not in SIGN_IN_ENV or not isinstance(path, str) or any(
@@ -270,7 +379,15 @@ class Bookings:
                 ) for provider, path in self.sign_ins.items()):
             raise ValueError("runner.sign_ins must map built-in providers to directories relative to the seat home")
 
-        for key, job in self.jobs.items():
+        for key, job in list(self.jobs.items()):
+            if (self.personal_owner is not None and job.get("name")
+                    and job["phase"] != "quarantined"
+                    and (job.get("personal") != self.config["limits"]["id"]
+                         or job.get("person") != self.personal_owner)):
+                job["phase"] = "stale"
+                self.persist()
+                self.cleanup_ending(key)
+                continue
             if job["phase"] not in ("starting", "running"):
                 continue
             if job["boot"] != self.boot:
@@ -320,7 +437,12 @@ class Bookings:
         person = offer["personId"]
         accounts = cfg.get("accounts", {})
         seat = next((s for s in seats if s["person"] == person), None)
-        if not seat:
+        if self.personal_owner is not None:
+            if person != self.personal_owner or os.getuid() == 0 or os.getuid() != os.geteuid():
+                return
+            account = pwd.getpwuid(os.getuid())
+            seat = {"name": account.pw_name, "uid": account.pw_uid}
+        elif not seat:
             login = accounts.get(person)
             if login:
                 try:
@@ -330,7 +452,7 @@ class Bookings:
                 else:
                     if account.pw_uid >= 1000:
                         seat = {"name": account.pw_name, "uid": account.pw_uid}
-        if seat and self.sign_ins:
+        if seat and self.sign_ins and self.personal_owner is None:
             other_logins = {login for owner, login in accounts.items() if owner != person}
             other_logins.update(s["name"] for s in seats if s["person"] != person)
             for login in other_logins:
@@ -358,6 +480,8 @@ class Bookings:
                               size=size, limits=policy["sizes"][size], image=cfg["images"][digest]+"@"+digest,
                               name="banneret-"+key, origin=self.config["origin"], boot=self.boot, phase="offer",
                               machine=None, reason=None, until=self.now()+180, idle=self.now())
+        if self.personal_owner is not None:
+            self.jobs[key]["personal"] = host["id"]
         if self.sign_ins:
             self.jobs[key]["sign_ins"] = self.sign_ins
         if queue_policy is not None:
@@ -385,6 +509,18 @@ class Bookings:
             cpu = self.config["sizes"].get(size, {}).get("cpu", 0)
             facts["contention"]["freeSlots"][size] = max(0, slots-count) if cpu > 0 else 0
         facts["running"] = [j["id"] for j in self.jobs.values() if j["phase"]=="running"]
+
+    def retire_personal_host(self):
+        for key, job in list(self.jobs.items()):
+            if job["phase"] == "quarantined":
+                continue
+            if job.get("name"):
+                job["phase"] = "stale"
+                self.persist()
+                self.cleanup_ending(key)
+            else:
+                del self.jobs[key]
+                self.persist()
 
     def send(self, j, state, **extra):
         try:
@@ -480,11 +616,13 @@ class Bookings:
             self.persist()
         if j["phase"] == "running" and not self.expire(j):
             try:
+                if j.get("personal"):
+                    self.runtime.verify(j)
                 if self.runtime.has_work(j):
                     j["idle"]=now
                 elif j["idle_limit"] is not None and now-j["idle"] >= j["idle_limit"]:
                     j.update(phase="ending", reason="idle_limit")
-            except (RuntimeError, subprocess.SubprocessError):
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 j.update(phase="ending",reason="runtime_failed")
             self.persist()
         if j["phase"] in ("ending", "stale"):
@@ -515,3 +653,13 @@ class Bookings:
         else:
             job.update(phase="quarantined" if stale else "report_cleanup", outcome=outcome, stale=stale)
         self.persist()
+
+
+if __name__ == "__main__":
+    try:
+        action, name, home, data = sys.argv[1:]
+        result = personal_mount_operation(action, name, home, json.loads(data))
+        if result is not None:
+            print(json.dumps(result))
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        sys.exit("Personal sign-in mount operation failed")

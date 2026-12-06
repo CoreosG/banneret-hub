@@ -127,3 +127,24 @@ After correcting
 a cleanup failure, stop the agent and run `banneret pool cleanup SANDBOX_ID
 OFFER_ID --apply` using the kit executable. Restart the agent. Cleanup verifies
 container removal before releasing the slot.
+
+## Personal Linux runner
+
+The personal runner uses the machine owner's existing OS account, systemd user runtime directory, and
+rootless Podman store inside their home. Preload the approved image by digest into that store. The runner
+requires runsc and the same quota-capable storage as a shared runner.
+
+The host file uses the same `origin`, `limits`, `sizes`, `warnings` and `runner` as a shared host file.
+The runner reads its host ID from the personal host credential and sets `workspaces` and `showNames` off.
+Set the file to be writable by its owner only, and omit `runner.accounts`. The owner controls the machine
+that enforces these ceilings.
+
+After the personal host is registered, run `./banneret pool agent --personal HOST_FILE --apply` from the
+owner's account. Use the same `--personal HOST_FILE` argument on `pool cleanup` for a quarantined booking.
+The existing Pool lifecycle manages starting, running, ending and verified cleanup. It removes the
+booking's container and storage layer and leaves the owner's account and preloaded image available.
+
+Personal sign-in mounts use the rootless Podman mount namespace. The runner binds the opened owner directory
+to an owner-only path under `/run/user/UID`. It reopens the configured source to verify its identity before
+launch and during operation and recovery. The sandbox reads the mounted directory through its provider's
+normal sign-in setting. The owner signs in on the host.
