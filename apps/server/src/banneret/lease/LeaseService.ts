@@ -2,7 +2,6 @@
 import { agentAccess, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
 import { forwardCandidate, recoverForwards, roleKey } from "../memory/funnel.ts";
-import { isVerifiedPersonSession } from "../personSession.ts";
 import { threadMemoryBoxes } from "../plugins/threadSettings.ts";
 import type { NoteStore } from "../memory/store.ts";
 import * as NodeCrypto from "node:crypto";
