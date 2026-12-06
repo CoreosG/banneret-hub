@@ -24,7 +24,7 @@ reads **Copy here**. The copy starts from the conversation and the original stay
 A machine that a company relay lists cannot prove a thread is Personal. Into a project, that thread is refused:
 move it into **No project** instead, or move it after it arrives. Into **No project** it arrives **unassigned**:
 hidden from agents, peers and Personal lists, and shown in the workspace menu as "Moved here or lost its workspace".
-Its agent does not continue on its own. Choose **Assign…** there to give it a workspace, then send a message to continue.
+Its agent does not continue on its own, and the message the sending machine wrote to start it is held, not sent. Choose **Assign…** there to give it a workspace. The dialog then shows the held message with a **Continue** button, which sends it once; a person's click only, and the message is shown first because it came from another machine.
 
 ## Thread titles
 

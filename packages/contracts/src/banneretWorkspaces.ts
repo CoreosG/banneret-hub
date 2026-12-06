@@ -18,6 +18,7 @@ export const BANNERET_WORKSPACES_WS_METHODS = {
   put: "banneretWorkspaces.put",
   scratchOwners: "banneretWorkspaces.scratchOwners",
   scratchOwnersRepair: "server.banneretScratchOwnersRepair",
+  scratchOwnersContinue: "server.banneretScratchOwnersContinue",
 } as const;
 
 /** "enterprise" workspaces are made by the server when this environment joins a relay. */
@@ -218,6 +219,13 @@ export const ScratchOwnersRepairResult = Schema.Struct({
   targets: Schema.Array(ScratchOwnersRepairTarget),
   /** Where the unreadable file was copied before the repair replaced it. */
   backup: Schema.optional(Schema.String),
+  /**
+   * Threads this repair assigned whose hand-off held back its continuation prompt: Continue sends it.
+   * The prompt is shown to the person first; it came from another machine.
+   */
+  continuable: Schema.Array(
+    Schema.Struct({ threadId: ThreadId, title: Schema.String, prompt: Schema.String }),
+  ),
 });
 export type ScratchOwnersRepairResult = typeof ScratchOwnersRepairResult.Type;
 export const ScratchOwnersRepairInput = Schema.Struct({
@@ -276,3 +284,14 @@ export function scratchThreadWorkspaceId(
     ? (owner ?? null)
     : null;
 }
+
+/** Sends the continuation prompt a hand-off held back, once, after the person assigned the thread. */
+export const ScratchOwnersContinueInput = Schema.Struct({ threadId: ThreadId });
+export const WsScratchOwnersContinueRpc = Rpc.make(
+  BANNERET_WORKSPACES_WS_METHODS.scratchOwnersContinue,
+  {
+    payload: ScratchOwnersContinueInput,
+    success: Schema.Struct({ sent: Schema.Boolean }),
+    error: Schema.Union([ScratchOwnersRepairError, EnvironmentAuthorizationError]),
+  },
+);

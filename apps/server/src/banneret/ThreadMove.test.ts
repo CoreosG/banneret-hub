@@ -52,6 +52,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { heldContinuations } from "./HeldContinuations.ts";
 import { selection } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
@@ -1926,6 +1927,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
               workspaceId: null,
             },
             projectId,
+            title: "Moved thread",
             continuationPrompt: "Carry on.",
             linkOrigin: { sessionId: "link", label: "Link" },
           } as never);
@@ -1959,9 +1961,19 @@ describe("a thread handed to another machine keeps its workspace and its task", 
           // A failed import leaves no mark behind.
           yield* Effect.flip(importInto(scratch, "handoff-2"));
           expect(Object.values(yield* readScratchOwners)).not.toContain("unassigned");
+          expect(yield* heldContinuations([landedId])).toEqual([]);
 
           // Into No project: imported, and owned by nobody until a person chooses.
           yield* importInto(scratch);
+          // Its prompt is held for the person's Continue, with where the thread came from.
+          expect(yield* heldContinuations([landedId])).toEqual([
+            {
+              threadId: landedId,
+              prompt: "Carry on.",
+              title: "Moved thread",
+              from: { environmentId: "environment:laptop", threadId: "thread:on-the-laptop" },
+            },
+          ]);
           expect(rig.seenAtImport.at(-1)).toBe("unassigned");
           expect((yield* readScratchOwners)[landedId]).toBe("unassigned");
           expect([...(yield* unassignedScratchIds)]).toEqual([landedId]);

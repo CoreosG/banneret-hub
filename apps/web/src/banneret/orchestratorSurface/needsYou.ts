@@ -97,7 +97,7 @@ export function heldCallRows(
       label: "Approval",
       title: `Allow ${call.name}`,
       meta: `Exact call, held · ${call.threadTitle}`,
-      at: new Date(call.expiresAt).toISOString(),
+      at: new Date(call.created).toISOString(),
       source: { kind: "thread", environmentId, threadId: call.threadId, callId: call.id },
     }));
 }

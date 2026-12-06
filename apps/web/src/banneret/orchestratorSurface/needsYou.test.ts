@@ -73,7 +73,7 @@ describe("rows", () => {
         threadTitle: "Release",
         name: "banneret_chat_post",
         state,
-        expiresAt: 4_102_444_800_000,
+        created: 4_102_444_800_000,
       }) as never;
     const rows = heldCallRows("desk", [
       call("a", "pending"),

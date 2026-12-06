@@ -21,24 +21,18 @@ export interface HeldCall {
   context: string;
   allowAlways: boolean;
 }
-/** `dismiss` hides an expired call from its thread and Needs you; it decides nothing. */
+/** `dismiss` hides an expired call (its turn ended) from its thread; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
 /**
  * What let a call run: a person's decision on its card, an always rule, or its row set to Auto.
  * Empty while nobody has let it run.
  */
 export type Authorized = "" | "person" | "rule" | "auto";
-/** How long a held call waits for a person before it expires. */
-export const heldCallLifetimeMs = 86_400_000;
-/** What the agent reads when nobody decided its call in time. */
-export const expiredByAgeMessage = "This approval expired after 24 hours; ask again.";
 /** What the agent reads when the person denies a call without giving a reason. */
 export const deniedWithoutReason = "The person denied this call.";
 export interface Approval extends HeldCall {
   id: string;
   created: number;
-  /** When a pending call expires, on this machine's clock. */
-  expiresAt: number;
   state: "pending" | "running" | "ran" | "failed" | "unknown" | "refused" | "expired";
   actor: string;
   reason: string;
@@ -122,22 +116,14 @@ export function approvalStore(
     db.exec("ALTER TABLE calls ADD COLUMN decided INTEGER NOT NULL DEFAULT 0");
   const nextDecision = "(SELECT COALESCE(MAX(decided),0)+1 FROM calls)";
   const maskedCallKey = NodeCrypto.randomBytes(32);
-  // Only an age expiry gets this reason, which keeps it apart from a turn that ended.
-  function expireOld() {
-    db.prepare(
-      "UPDATE calls SET state='expired', reason=? WHERE state='pending' AND created<=unixepoch('subsec')*1000-?",
-    ).run(expiredByAgeMessage, heldCallLifetimeMs);
-  }
   function unpack(row: Record<string, unknown>) {
     return maskRow({
       ...row,
       sensitive: !!row.sensitive,
       allowAlways: !!row.allowAlways,
-      expiresAt: Math.round(Number(row.created)) + heldCallLifetimeMs,
     } as unknown as Approval);
   }
   function getRow(id: string) {
-    expireOld();
     const row = db.prepare("SELECT * FROM calls WHERE id=?").get(id);
     if (!row) throw new Error("Call approval not found.");
     return row;
@@ -146,7 +132,6 @@ export function approvalStore(
   return {
     get,
     list(thread?: string) {
-      expireOld();
       return (
         thread
           ? db
@@ -154,19 +139,8 @@ export function approvalStore(
                 "SELECT * FROM calls WHERE threadId=? AND (actor!='' OR state IN ('pending','expired')) AND id NOT IN (SELECT id FROM dismissed) ORDER BY created",
               )
               .all(thread)
-          : db
-              .prepare(
-                "SELECT * FROM calls WHERE (state='pending' OR (state='expired' AND reason=? AND id NOT IN (SELECT id FROM dismissed))) ORDER BY created",
-              )
-              .all(expiredByAgeMessage)
+          : db.prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created").all()
       ).map(unpack);
-    },
-    /** Pending calls, oldest first, for the expiry timer. */
-    pending() {
-      return db
-        .prepare("SELECT * FROM calls WHERE state='pending' ORDER BY created")
-        .all()
-        .map(unpack);
     },
     /**
      * `allowed`: the call's row is on Auto, so it runs like one an always rule matches.

@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { heldContinuations } from "./HeldContinuations.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import {
   existingThreadIds,
@@ -328,6 +329,7 @@ export const repairScratchOwners = (
         const result = (
           state: ScratchOwnersRepairResult["state"],
           left: ReadonlyArray<ThreadId>,
+          continuable: ScratchOwnersRepairResult["continuable"] = [],
         ): ScratchOwnersRepairResult => ({
           state,
           kept,
@@ -336,6 +338,7 @@ export const repairScratchOwners = (
           fingerprint,
           unassigned: unassigned(left),
           targets: listing.targets,
+          continuable,
         });
         if (!damaged && open.length === 0) return result("readable", []);
         if (input.confirm === undefined && input.assign === undefined)
@@ -367,10 +370,19 @@ export const repairScratchOwners = (
             ),
           ),
         );
+        // The hand-offs this repair assigned that held their continuation back: the person may send it now.
+        const held = yield* heldContinuations(open.filter((id) => assign[id] !== undefined)).pipe(
+          Effect.orElseSucceed(() => []),
+        );
         return {
           ...result(
             "repaired",
             open.filter((id) => assign[id] === undefined),
+            held.map(({ threadId, title, prompt }) => ({
+              threadId,
+              title: titles.get(threadId) ?? title,
+              prompt,
+            })),
           ),
           ...(backup === undefined ? {} : { backup }),
         };

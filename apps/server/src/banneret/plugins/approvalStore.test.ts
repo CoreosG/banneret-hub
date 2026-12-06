@@ -4,12 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
-import {
-  approvalStore,
-  deniedWithoutReason,
-  expiredByAgeMessage,
-  heldCallLifetimeMs,
-} from "./approvalStore.ts";
+import { approvalStore, deniedWithoutReason } from "./approvalStore.ts";
 
 const call = {
   threadId: "thread",
@@ -181,31 +176,27 @@ test("Needs you lists every thread's held calls until each is decided or expires
   expect(store.list("a")).toMatchObject([{ id: move.id, state: "running", actor: "Needs you" }]);
 });
 
-test("a held call carries its expiry, and one that expires by age waits in Needs you until dismissed", () => {
+test("a held call has no clock: only the end of its turn expires it, and then only its thread lists it", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const held = store.hold(call);
-  const created = db.prepare("SELECT created FROM calls WHERE id=?").get(held.id)?.created;
-  expect(held.expiresAt).toBe(Math.round(Number(created)) + heldCallLifetimeMs);
-  expect(store.list()[0]?.expiresAt).toBe(held.expiresAt);
+  expect(held).not.toHaveProperty("expiresAt");
   expect(() => store.decide(held.id, "dismiss", "Ana", "")).toThrow();
 
-  // A turn that ended is not an age expiry, so it never waits in Needs you.
+  // A turn that ended expires the call; it never waits in Needs you.
   const ended = store.hold({ ...call, name: "ended" });
   store.expire(ended.id);
   expect(store.get(ended.id)).toMatchObject({ state: "expired", reason: "" });
 
-  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(heldCallLifetimeMs, held.id);
-  expect(store.get(held.id)).toMatchObject({ state: "expired", reason: expiredByAgeMessage });
-  expect(store.pending()).toEqual([]);
+  // Held a year ago and still pending: no age expires it.
+  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(365 * 86_400_000, held.id);
+  expect(store.get(held.id)).toMatchObject({ state: "pending", reason: "" });
   expect(store.list().map((row) => row.id)).toEqual([held.id]);
   expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id, ended.id]);
 
-  expect(store.decide(held.id, "dismiss", "Ana", "").call.state).toBe("expired");
-  expect(store.list()).toEqual([]);
-  expect(store.list(call.threadId).map((row) => row.id)).toEqual([ended.id]);
-  store.decide(ended.id, "dismiss", "Ana", "");
-  expect(store.list(call.threadId)).toEqual([]);
+  expect(store.decide(ended.id, "dismiss", "Ana", "").call.state).toBe("expired");
+  expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id]);
+  expect(store.decide(held.id, "once", "Ana", "").won).toBe(true);
 });
 
 test("a Deny covers one call: the same call in a later turn is held again", () => {

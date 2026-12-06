@@ -18,6 +18,7 @@ import * as UsageGuardService from "./usageGuard/Service.ts";
 import * as ThreadSettings from "./plugins/threadSettings.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { orchestratorSetupRpcHandlers } from "./OrchestratorSetupTab.ts";
+import { scratchContinueRpcHandlers } from "./ScratchContinue.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { guardLaneChat, laneBriefRpcHandlers, makeLaneAccess } from "./chat/LaneBriefs.ts";
 import { isVerifiedPersonSession, personDevicesHandler } from "./personSession.ts";
@@ -61,6 +62,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...(yield* pauseRpcHandlers),
     ...BanneretWorkspaces.rpcHandlers,
     ...scratchOwnershipRpcHandlers(person),
+    ...scratchContinueRpcHandlers(person),
     ...BanneretFeatures.rpcHandlers,
     ...UsageGuardService.rpcHandlers(person),
     ...ThreadSettings.rpcHandlers(person),

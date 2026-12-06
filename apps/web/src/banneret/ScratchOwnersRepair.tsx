@@ -8,6 +8,7 @@ import {
   describeScratchOwnersRepair,
   type EnvironmentId,
   type ScratchOwnersRepairResult,
+  type ThreadId,
   UNASSIGNED_SCRATCH_OWNER,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -39,6 +40,10 @@ export const repairCommand = createEnvironmentRpcCommand(connectionAtomRuntime, 
   label: "banneret:scratch-owners:repair",
   tag: BANNERET_WORKSPACES_WS_METHODS.scratchOwnersRepair,
 });
+const continueCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "banneret:scratch-owners:continue",
+  tag: BANNERET_WORKSPACES_WS_METHODS.scratchOwnersContinue,
+});
 
 const LEAVE = "leave";
 type Row = {
@@ -47,6 +52,8 @@ type Row = {
   readonly message?: string;
   /** Thread id to the chosen owner; a thread without one stays unassigned. */
   readonly choices: Readonly<Record<string, string>>;
+  /** Thread id to where Continue stands: sent, or the words it could not. */
+  readonly continued?: Readonly<Record<string, "sending" | "sent" | { readonly message: string }>>;
 };
 export const useScratchOwnersRepair = create<{
   open: boolean;
@@ -54,7 +61,7 @@ export const useScratchOwnersRepair = create<{
   rows: ReadonlyArray<Row>;
 }>(() => ({ open: false, busy: false, rows: [] }));
 
-export const scratchOwnersRepairRpc = { call };
+export const scratchOwnersRepairRpc = { call, continueThread };
 
 async function call(
   environmentId: EnvironmentId,
@@ -76,6 +83,56 @@ async function call(
   } catch {
     return { message: "This machine could not be reached." };
   }
+}
+
+/** Sends the prompt a hand-off held back, once the person has assigned the thread. */
+async function continueThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Promise<{ readonly sent: boolean } | { readonly message: string }> {
+  try {
+    const outcome = await runAtomCommand(appAtomRegistry, continueCommand, {
+      environmentId,
+      input: { threadId },
+    });
+    if (outcome._tag === "Success") return outcome.value;
+    const error = Cause.squash(outcome.cause);
+    return {
+      message:
+        typeof error === "object" && error !== null && "message" in error
+          ? String(error.message)
+          : "The message could not be sent.",
+    };
+  } catch {
+    return { message: "This machine could not be reached." };
+  }
+}
+
+const setContinued = (
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: "sending" | "sent" | { readonly message: string },
+) =>
+  useScratchOwnersRepair.setState((state) => ({
+    rows: state.rows.map((row) =>
+      row.environmentId === environmentId
+        ? { ...row, continued: { ...row.continued, [threadId]: value } }
+        : row,
+    ),
+  }));
+
+async function sendContinue(environmentId: EnvironmentId, threadId: ThreadId) {
+  setContinued(environmentId, threadId, "sending");
+  const answer = await scratchOwnersRepairRpc.continueThread(environmentId, threadId);
+  setContinued(
+    environmentId,
+    threadId,
+    "message" in answer
+      ? answer
+      : answer.sent
+        ? "sent"
+        : { message: "There was nothing left to send for this thread." },
+  );
 }
 
 async function run(rows: ReadonlyArray<Row>, apply: boolean) {
@@ -166,6 +223,44 @@ export function ScratchOwnersRepairDialog() {
                   ? describeScratchOwnersRepair(row.result)
                   : (row.message ?? "Reading what can be recovered…")}
               </AlertDialogDescription>
+              {row.result?.state === "repaired" && row.result.continuable.length > 0 && (
+                <section aria-label="Continue" className="grid gap-2">
+                  <p className="text-sm">
+                    These hand-offs waited for you. Continue sends the message the other machine
+                    wrote for the thread.
+                  </p>
+                  <ul className="grid gap-2">
+                    {row.result.continuable.map((thread) => {
+                      const state = row.continued?.[thread.threadId];
+                      return (
+                        <li key={thread.threadId} className="grid gap-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate text-sm">
+                              {thread.title || thread.threadId}
+                            </span>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={state === "sending" || state === "sent"}
+                              onClick={() => void sendContinue(row.environmentId, thread.threadId)}
+                            >
+                              {state === "sent" ? "Sent" : "Continue"}
+                            </Button>
+                          </div>
+                          <p className="line-clamp-3 break-words text-muted-foreground text-xs">
+                            {thread.prompt}
+                          </p>
+                          {typeof state === "object" && (
+                            <p role="alert" className="text-destructive-foreground text-xs">
+                              {state.message}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
               {row.result?.state === "preview" && row.result.unassigned.length > 0 && (
                 <ul aria-label="Unassigned" className="grid max-h-64 gap-1.5 overflow-y-auto">
                   {row.result.unassigned.map((thread) => (

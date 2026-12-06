@@ -35,8 +35,8 @@ export const CallApproval = Schema.Struct({
   name: Schema.String,
   args: Schema.String,
   allowAlways: Schema.Boolean,
-  /** When a pending call expires, in epoch ms on the machine's clock. */
-  expiresAt: Schema.Number,
+  /** When the call was held, in epoch ms on the machine's clock. It stays until answered or its turn ends. */
+  created: Schema.Number,
   state: Schema.Literals(["pending", "running", "ran", "failed", "refused", "expired", "unknown"]),
   actor: Schema.String,
   reason: Schema.String,

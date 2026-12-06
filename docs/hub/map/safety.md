@@ -266,7 +266,6 @@ Auto) and a decision number that grows with each one (`decided`).
 | `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
 | `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
 | `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
-| `pending` | 24 hours pass                                                                   | `expired`; `This approval expired after 24 hours; ask again.`      | final                                                                             |
 | `expired` | Dismiss                                                                         | `expired`, hidden from its thread and **Needs you**                | final                                                                             |
 | `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
 | `running` | The process stops                                                               | `unknown` (set when the store opens)                               | final; the card says `The call may or may not have run.` The Hub never re-runs it |
@@ -276,14 +275,13 @@ A secret match that blocks the call leaves no approval row. A call that can run 
 its original data only in the live request. It can be approved once and expires when the request is lost, including
 on process restart. See [Secret scans](safety-limits.md#secret-scans).
 
-One timer follows the oldest pending row [plugins/approvals.ts:401-421]. Each card carries `expiresAt` on the
-machine's clock. A waiting card says how long is left, as in `Expires in 23 h`. Once that time passes it reads
-`Expired, ask again`, with only **Dismiss**.
+No clock expires a held call: it waits for a person until its turn ends. A waiting card reads `Waiting for you`;
+`created` says when it was held. Once its turn ends it reads `Expired, ask again`, with only **Dismiss**.
 
 **Where cards appear:** the composer's **Review** banner holds calls awaiting a decision. A call
 that has received a decision appears in its calling turn once that turn is loaded. The **Needs you**
-page also lists approvals from the primary machine. A call that expired after 24 hours stays there until
-someone dismisses it or its thread starts another turn [apps/web/src/banneret/ThreadCards.tsx;
+page also lists the pending approvals from the primary machine. A call whose turn ended leaves **Needs you** and stays in its
+thread until someone dismisses it or the thread starts another turn [apps/web/src/banneret/ThreadCards.tsx;
 apps/web/src/banneret/timelineCards.ts; apps/web/src/banneret/NeedsPage.tsx].
 
 ### Answer turns: read-only by default
@@ -511,7 +509,7 @@ relay-v1/examples/facts-request.json].
 | Hub writes wait for an exact-call approval               | safety           | on for every write except thread moves, unless the call's row is Auto                   | code                                                                                 | [plugins/approvals.ts:100; plugins/proxy.ts:171]                       |
 | Banneret settings (Relay row and tool rows)              | safety (person)  | Relay Ask first; tool rows follow Relay; a company may set or lock any row              | composer chip; Settings → Banneret defaults; `workflow.toolPolicy`                   | [plugins/threadSettings.ts]                                            |
 | Always allow, non-sensitive, in turns the person started | safety           | on                                                                                      | code                                                                                 | [plugins/approvals.ts:339]                                             |
-| Unanswered approval expiry                               | mechanism        | 24 hours, or when the turn ends                                                         | code                                                                                 | [plugins/approvalStore.ts:50-54]                                       |
+| Unanswered approval expiry                               | mechanism        | none: when the turn ends                                                                | code                                                                                 | [plugins/approvals.ts]                                                 |
 | Denial reason                                            | mechanism        | optional                                                                                | code                                                                                 | [plugins/approvalStore.ts]                                             |
 | Answer turns read-only and supervised                    | safety           | on                                                                                      | code                                                                                 | [chat/turnPolicy.ts:17-27]                                             |
 | Answer turn caps                                         | default          | 200,000 tokens, 900 s                                                                   | owner's ask policy                                                                   | [relay-v1/README.md:1552]                                              |

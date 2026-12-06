@@ -400,6 +400,7 @@ it.effect("every person-only action is wired to the confirmed-person check", () 
     expect(rpc).not.toContain("isPersonSession");
     for (const factory of [
       "scratchOwnershipRpcHandlers",
+      "scratchContinueRpcHandlers",
       "ThreadSettings.rpcHandlers",
       "openItemRpcHandlers",
       "crossWorkspaceRpcHandlers",

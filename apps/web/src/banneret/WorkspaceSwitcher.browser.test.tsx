@@ -490,6 +490,7 @@ describe("WorkspaceSwitcher", () => {
         { id: "personal", name: "Personal" },
         { id: "client", name: "Client work" },
       ],
+      continuable: [],
     };
     const call = stack
       .use(vi.spyOn(scratchOwnersRepairRpc, "call"))
@@ -530,6 +531,74 @@ describe("WorkspaceSwitcher", () => {
     expect(call.mock.calls).toEqual([
       [LOCAL, {}],
       [LOCAL, { confirm: "f1", assign: { t1: "client" } }],
+    ]);
+  });
+  it("offers Continue for a hand-off that waited, shows its message first, and sends it once", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    setup();
+    useScratchOwners.setState({
+      unreadable: {},
+      byEnvironment: { [LOCAL]: { t1: "unassigned" } as never },
+    });
+    stack.defer(() => useScratchOwners.setState({ unreadable: {}, byEnvironment: {} }));
+    stack.use(vi.spyOn(repairCommand, "permissionAtom")).mockImplementation(() => Atom.make(true));
+    stack.defer(() => useScratchOwnersRepair.setState({ open: false, busy: false, rows: [] }));
+    const handoff = { threadId: ThreadId.make("t1"), title: "Notes" };
+    const preview: ScratchOwnersRepairResult = {
+      state: "preview",
+      kept: 0,
+      dropped: 0,
+      seeded: 0,
+      fingerprint: "f1",
+      unassigned: [handoff],
+      targets: [{ id: "client", name: "Client work" }],
+      continuable: [],
+    };
+    stack
+      .use(vi.spyOn(scratchOwnersRepairRpc, "call"))
+      .mockImplementation(async (_environmentId, input) => ({
+        result:
+          input.confirm === undefined
+            ? preview
+            : {
+                ...preview,
+                state: "repaired" as const,
+                unassigned: [],
+                continuable: [{ ...handoff, prompt: "Pick up the retry work where it stopped." }],
+              },
+      }));
+    const sent = stack
+      .use(vi.spyOn(scratchOwnersRepairRpc, "continueThread"))
+      .mockResolvedValueOnce({ message: "The thread could not take the message." })
+      .mockResolvedValue({ sent: true });
+    const router = createThreadRouter();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+    await userEvent.click(
+      page.getByRole("menuitem", { name: /1 No project thread is unassigned/ }),
+    );
+    const dialog = page.getByRole("alertdialog");
+    // Nothing to continue while the thread is unassigned.
+    await expect.element(dialog.getByRole("button", { name: "Continue" })).not.toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("combobox", { name: "Owner of Notes" }));
+    await userEvent.click(page.getByRole("option", { name: "Client work" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Apply" }));
+    // The message the other machine wrote is shown before anything is sent.
+    await expect
+      .element(dialog.getByText("Pick up the retry work where it stopped."))
+      .toBeVisible();
+    expect(sent).not.toHaveBeenCalled();
+    await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
+    await expect
+      .element(dialog.getByRole("alert"))
+      .toHaveTextContent("The thread could not take the message.");
+    // A refused send can be tried again.
+    await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
+    await expect.element(dialog.getByRole("button", { name: "Sent" })).toBeDisabled();
+    expect(sent.mock.calls).toEqual([
+      [LOCAL, "t1"],
+      [LOCAL, "t1"],
     ]);
   });
   it("uses a generic notification body for a scratch thread owned by another workspace", () => {
