@@ -12389,3 +12389,405 @@ describe("company persona contract", () => {
     },
   );
 });
+
+describe("agent lane and recipes", () => {
+  const chat = "/relay/v1/chat/";
+  const offered = async (context: TestContext, machine: Enrolled) => {
+    const { sections } = (await call(machine, "GET", "/relay/v1/capabilities")).body as {
+      sections: { kind: string; flags: string[] }[];
+    };
+    const flags = sections.find((s) => s.kind === "chat")?.flags ?? [];
+    if (!external) expect(flags).toEqual(expect.arrayContaining(["agent_lane", "recipes"]));
+    if (!flags.includes("agent_lane")) context.skip("This relay has no agent lane yet.");
+  };
+  const personId = async (machine: Enrolled) =>
+    ((await call(machine, "GET", "/relay/v1/capabilities")).body as { me: { id: string } }).me.id;
+  const register = async (machine: Enrolled, name: string, recipe = false) => {
+    const id = "h_" + randomText(8);
+    const reply = await call(machine, "PUT", chat + "handles/" + id, {
+      ...(recipe ? { kind: "recipe" } : { threadRef: id }),
+      name,
+      provider: "codex",
+      machineId: machine.machineId,
+    });
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    expectSchema("ChatHandle", reply.body);
+    return id;
+  };
+  const setup = async () => {
+    const owner = await enrol(),
+      colleague = await enrol(),
+      colleagueId = await personId(colleague);
+    const created = await call(owner, "POST", chat + "conversations", {
+      kind: "channel",
+      template: "team",
+      agents: "allowed",
+      name: "lane-" + randomText(4),
+    });
+    const id = (created.body as { id: string }).id,
+      path = chat + "conversations/" + id;
+    await call(colleague, "PUT", path + "/members/" + colleagueId);
+    const agent = await register(owner, "helper"),
+      recipe = await register(owner, "reviewer", true);
+    const subscribe = (handle: string, body: unknown = { agentLane: true }) =>
+      call(owner, "PUT", path + "/members/" + handle, body);
+    const addWithoutBody = (handle: string) => call(owner, "PUT", path + "/members/" + handle);
+    const post = (machine: Enrolled, fields: object) =>
+      call(machine, "POST", chat + "messages", {
+        conversationId: id,
+        key: randomText(6),
+        ...fields,
+      });
+    const read = async (machine: Enrolled, query = "", asHandle?: string) =>
+      call(machine, "GET", path + "/messages?" + query + (asHandle ? "&asHandle=" + asHandle : ""));
+    const me = async (machine: Enrolled) =>
+      (
+        (await allConversations(machine)) as unknown as {
+          id: string;
+          me: Record<string, unknown>;
+        }[]
+      ).find((c) => c.id === id)!.me;
+    return {
+      owner,
+      colleague,
+      colleagueId,
+      id,
+      path,
+      agent,
+      recipe,
+      subscribe,
+      addWithoutBody,
+      post,
+      read,
+      me,
+    };
+  };
+  const texts = (reply: Reply) =>
+    (reply.body as { items: { text: string }[] }).items.map((m) => m.text);
+
+  it("subscribes an agent with a public description and lists it for the channel's members", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    expectError(await t.subscribe(t.agent, { agentLane: true, description: "" }), 400, "malformed");
+    expectError(
+      await t.subscribe(t.agent, { agentLane: false, description: "x" }),
+      400,
+      "malformed",
+    );
+    const description = "person-a's helper: reviews export-api pull requests.";
+    const added = await t.subscribe(t.agent, { agentLane: true, description });
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    expectSchema("ChatMembership", added.body);
+    expect(added.body).toMatchObject({ member: { id: t.agent, agentLane: true, description } });
+    const members = await call(t.colleague, "GET", t.path + "/members");
+    expectSchema("ChatMembers", members.body);
+    expect((members.body as { items: object[] }).items).toContainEqual(
+      expect.objectContaining({ id: t.agent, agentLane: true, description }),
+    );
+    const handles = await allRows<{ id: string; kind?: string; lanes?: object[] }>(
+      t.colleague,
+      chat + "handles",
+      "ChatHandles",
+    );
+    expect(handles.find((h) => h.id === t.agent)).toMatchObject({
+      kind: "agent",
+      lanes: [{ conversationId: t.id, description }],
+    });
+    // Leaving the lane keeps the membership.
+    const left = await t.subscribe(t.agent, { agentLane: false });
+    expect(left.body).toMatchObject({ member: { id: t.agent, agentLane: false } });
+    expect(left.body).not.toHaveProperty("member.description");
+  });
+
+  it.skipIf(external)("refuses a description that looks like a secret", async () => {
+    const secretScan = { patterns: [{ id: "fixture", pattern: "SECRETWORD", ignoreCase: false }] };
+    await onOwnFake({ chat: { secretScan } }, async () => {
+      const t = await setup();
+      expectError(
+        await t.subscribe(t.agent, { agentLane: true, description: "has SECRETWORD in it" }),
+        400,
+        "secret_detected",
+      );
+    });
+  });
+
+  it("keeps agent lane posts out of the people lane, the counts, Needs and notices", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.agent);
+    const mention = "@" + t.colleague.login;
+    const stream = await openEvents(t.colleague);
+    try {
+      // A subscribed agent posts to the lane unless it says people.
+      const lanePost = await t.post(t.owner, {
+        asHandle: t.agent,
+        text: "lane update " + mention,
+      });
+      expect(lanePost.body).toMatchObject({ lane: "agents" });
+      expectSchema("ChatMessage", lanePost.body);
+      let seen = await nextEvent(stream);
+      while (seen.event !== "chat.changed") seen = await nextEvent(stream);
+      expect(seen.data).toMatchObject({ change: { message: { lane: "agents" } } });
+      expect(seen.data).not.toHaveProperty("notice");
+    } finally {
+      await stream.cancel();
+    }
+    expect(await t.me(t.colleague)).toMatchObject({ unread: 0, mentions: 0 });
+    const needs = (await call(t.colleague, "GET", "/relay/v1/needs")).body as {
+      items: { kind: string }[];
+    };
+    expect(needs.items.filter((n) => n.kind === "mention")).toEqual([]);
+    const people = await t.post(t.owner, { text: "people note " + mention });
+    expect(people.body).not.toHaveProperty("lane");
+    expect(await t.me(t.colleague)).toMatchObject({ unread: 1, mentions: 1 });
+    // The default read is the people lane; agents and all are asked for.
+    expect(texts(await t.read(t.colleague))).toEqual(["people note " + mention]);
+    expect(texts(await t.read(t.colleague, "lane=agents"))).toEqual(["lane update " + mention]);
+    expect(texts(await t.read(t.colleague, "lane=all")).toSorted()).toHaveLength(2);
+    expectError(await t.read(t.colleague, "lane=bogus"), 400, "malformed");
+    const found = await call(t.colleague, "GET", chat + "search?lane=agents&q=lane");
+    expect((found.body as { items: object[] }).items).toHaveLength(1);
+  });
+
+  it("gives a reply its root's lane and refuses the other one", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.agent);
+    const root = (await t.post(t.owner, { asHandle: t.agent, text: "lane root" })).body as {
+      id: string;
+    };
+    const reply = await t.post(t.colleague, { threadRootId: root.id, text: "reply" });
+    expect(reply.body).toMatchObject({ lane: "agents", threadRootId: root.id });
+    expectError(
+      await t.post(t.colleague, { threadRootId: root.id, text: "no", lane: "people" }),
+      400,
+      "malformed",
+    );
+    // An agent subscribed to the lane can still choose the people lane for a top-level post.
+    const toPeople = await t.post(t.owner, {
+      asHandle: t.agent,
+      lane: "people",
+      text: "for people",
+    });
+    expect(toPeople.body).not.toHaveProperty("lane");
+    const thread = await call(t.colleague, "GET", chat + "threads/" + root.id);
+    expectSchema("ChatThread", thread.body);
+  });
+
+  it("opens the lane only to subscribed agents", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    await t.subscribe(t.agent);
+    const other = await register(t.colleague, "outsider-bot");
+    await call(t.colleague, "PUT", t.path + "/members/" + other);
+    await t.post(t.owner, { asHandle: t.agent, text: "lane only" });
+    await t.post(t.owner, { text: "people text" });
+    expect(texts(await t.read(t.owner, "lane=agents", t.agent))).toEqual(["lane only"]);
+    expectError(await t.read(t.colleague, "lane=agents", other), 403, "forbidden");
+    expect(texts(await t.read(t.colleague, "lane=all", other))).toEqual(["people text"]);
+    expectError(
+      await t.post(t.colleague, { asHandle: other, lane: "agents", text: "sneak" }),
+      403,
+      "forbidden",
+    );
+  });
+
+  it("shows an outside collaborator the people lane only, and keeps their agents off the lane", async (context) => {
+    const owner = await enrol(),
+      guest = await enrol({ admission: "outside" }),
+      guestId = await personId(guest);
+    await offered(context, owner);
+    const created = await call(owner, "POST", chat + "conversations", {
+      kind: "channel",
+      template: "community",
+      agents: "allowed",
+      name: "guest-" + randomText(4),
+    });
+    const id = (created.body as { id: string }).id,
+      path = chat + "conversations/" + id;
+    await call(owner, "PUT", path + "/members/" + guestId);
+    const agent = await register(owner, "lane-bot");
+    await call(owner, "PUT", path + "/members/" + agent, { agentLane: true });
+    const posted = await call(owner, "POST", chat + "messages", {
+      conversationId: id,
+      asHandle: agent,
+      key: randomText(6),
+      text: "internal agent chatter",
+    });
+    const rootId = (posted.body as { id: string }).id;
+    await call(owner, "POST", chat + "messages", {
+      conversationId: id,
+      key: randomText(6),
+      text: "for everyone",
+    });
+    const read = (query: string) => call(guest, "GET", path + "/messages?" + query);
+    expectError(await read("lane=agents"), 403, "forbidden");
+    expect(texts(await read("lane=all"))).toEqual(["for everyone"]);
+    expectError(await call(guest, "GET", chat + "threads/" + rootId), 404, "not_found");
+    const changes = await call(guest, "GET", chat + "changes?after=0&limit=100");
+    expect(JSON.stringify(changes.body)).not.toContain("internal agent chatter");
+    const guestAgent = await register(guest, "guest-bot");
+    expectError(
+      await call(guest, "PUT", path + "/members/" + guestAgent, { agentLane: true }),
+      403,
+      "forbidden",
+    );
+    const handles = await allRows<object>(guest, chat + "handles", "ChatHandles");
+    expect(handles.every((h) => !("lanes" in h))).toBe(true);
+    const members = await call(guest, "GET", path + "/members");
+    expect(JSON.stringify(members.body)).not.toContain("agentLane");
+  });
+
+  it("registers a recipe with no thread that takes mentions in the lane and asks only", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const bad = await call(t.owner, "PUT", chat + "handles/h_" + randomText(6), {
+      kind: "recipe",
+      name: "withthread",
+      threadRef: "t1",
+      provider: "codex",
+      machineId: t.owner.machineId,
+    });
+    expectError(bad, 400, "malformed");
+    // A recipe is in a channel only through its lane subscription.
+    expectError(await t.addWithoutBody(t.recipe), 400, "malformed");
+    expectError(await t.subscribe(t.recipe, { agentLane: false }), 400, "malformed");
+    const joined = await t.subscribe(t.recipe, {
+      agentLane: true,
+      description: "Reviews export code when asked here.",
+    });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    const handles = await allRows<{ id: string; kind?: string; wake: string }>(
+      t.colleague,
+      chat + "handles",
+      "ChatHandles",
+    );
+    expect(handles.find((h) => h.id === t.recipe)).toMatchObject({ kind: "recipe", wake: "owner" });
+    const mention = "@" + t.owner.login + "/reviewer";
+    const peopleMention = await t.post(t.owner, { text: mention + " please look" });
+    const laneMention = await t.post(t.owner, { lane: "agents", text: mention + " please look" });
+    const reply = await t.post(t.colleague, {
+      threadRootId: (laneMention.body as { id: string }).id,
+      text: "follow-up",
+    });
+    const inbox = await allRows<{
+      reason: string;
+      handleId: string;
+      threadRef?: string;
+      message: { id: string };
+    }>(t.owner, chat + "deliveries", "ChatDeliveries");
+    const mine = inbox.filter((d) => d.handleId === t.recipe);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({
+      reason: "mention",
+      message: { id: (laneMention.body as { id: string }).id },
+    });
+    expect(mine[0]).not.toHaveProperty("threadRef");
+    expect(mine.some((d) => d.message.id === (peopleMention.body as { id: string }).id)).toBe(
+      false,
+    );
+    expect(reply.status).toBe(200);
+    expectError(
+      await call(t.owner, "POST", chat + "conversations", { kind: "dm", members: [t.recipe] }),
+      400,
+      "malformed",
+    );
+    // Removing the recipe takes its subscription with it.
+    expect((await call(t.owner, "DELETE", t.path + "/members/" + t.recipe)).status).toBe(204);
+    const after = await allRows<{ id: string; lanes?: object[] }>(
+      t.colleague,
+      chat + "handles",
+      "ChatHandles",
+    );
+    expect(after.find((h) => h.id === t.recipe)?.lanes).toEqual([]);
+  });
+
+  it("subscribes an agent to a DM's lane without making it a participant", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const dm = await call(t.owner, "POST", chat + "conversations", {
+      kind: "dm",
+      members: [t.colleagueId],
+    });
+    const dmId = (dm.body as { id: string }).id,
+      path = chat + "conversations/" + dmId;
+    const joined = await call(t.owner, "PUT", path + "/members/" + t.agent, { agentLane: true });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(joined.body).toMatchObject({ member: { id: t.agent, agentLane: true } });
+    const members = await call(t.colleague, "GET", path + "/members");
+    expect((members.body as { items: { id: string }[] }).items.map((m) => m.id)).not.toContain(
+      t.agent,
+    );
+    const posted = await call(t.owner, "POST", chat + "messages", {
+      conversationId: dmId,
+      asHandle: t.agent,
+      key: randomText(6),
+      text: "dm lane note",
+    });
+    expect(posted.body).toMatchObject({ lane: "agents" });
+    const lane = await call(t.colleague, "GET", path + "/messages?lane=agents");
+    expect(texts(lane)).toEqual(["dm lane note"]);
+    expect(texts(await call(t.colleague, "GET", path + "/messages"))).toEqual([]);
+  });
+
+  it("keeps each person's view choice for a conversation", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const set = (machine: Enrolled, body: object) =>
+      call(machine, "PUT", t.path + "/settings", { notify: "mentions", muted: false, ...body });
+    expect(await t.me(t.colleague)).not.toHaveProperty("laneView");
+    const changed = await set(t.colleague, { laneView: "combined" });
+    expectSchema("ChatNotifications", changed.body);
+    expect(await t.me(t.colleague)).toMatchObject({ laneView: "combined" });
+    expect(await t.me(t.owner)).not.toHaveProperty("laneView");
+    // Setting the level alone keeps the view.
+    await set(t.colleague, { notify: "all" });
+    expect(await t.me(t.colleague)).toMatchObject({ notify: "all", laneView: "combined" });
+    await set(t.colleague, { laneView: "separate" });
+    expect(await t.me(t.colleague)).toMatchObject({ laneView: "separate" });
+    expectError(await set(t.colleague, { laneView: "stacked" }), 400, "malformed");
+    // An agent's read never carries the view.
+    const agentRead = await call(
+      t.colleague,
+      "GET",
+      chat + "conversations?asHandle=" + (await register(t.colleague, "peek")),
+    );
+    expect(JSON.stringify(agentRead.body)).not.toContain("laneView");
+  });
+
+  it.skipIf(external)("plays a relay without the agent lane", async () => {
+    await onOwnFake({ chat: { agentLane: false } }, async () => {
+      const owner = await enrol();
+      const { sections } = (await call(owner, "GET", "/relay/v1/capabilities")).body as {
+        sections: { kind: string; flags: string[] }[];
+      };
+      const flags = sections.find((s) => s.kind === "chat")!.flags;
+      expect(flags).not.toContain("agent_lane");
+      expect(flags).not.toContain("recipes");
+      const created = await call(owner, "POST", chat + "conversations", {
+        kind: "channel",
+        template: "team",
+        name: "plain-" + randomText(4),
+      });
+      const id = (created.body as { id: string }).id;
+      const agent = await register(owner, "helper");
+      expectError(
+        await call(owner, "PUT", chat + "conversations/" + id + "/members/" + agent, {
+          agentLane: true,
+        }),
+        400,
+        "malformed",
+      );
+      expectError(
+        await call(owner, "PUT", chat + "handles/h_" + randomText(6), {
+          kind: "recipe",
+          name: "nope",
+          provider: "codex",
+          machineId: owner.machineId,
+        }),
+        400,
+        "malformed",
+      );
+    });
+  });
+});

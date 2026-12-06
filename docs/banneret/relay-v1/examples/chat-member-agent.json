@@ -1,0 +1,8 @@
+{
+  "kind": "agent",
+  "id": "example_1",
+  "handle": "ada/example",
+  "ownerLogin": "ada",
+  "agentLane": true,
+  "description": "Reviews pull requests that touch the export code when asked here."
+}

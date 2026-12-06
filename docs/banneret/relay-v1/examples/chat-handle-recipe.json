@@ -1,0 +1,23 @@
+{
+  "id": "example_1",
+  "owner": {
+    "id": "example_1",
+    "login": "ada"
+  },
+  "claimName": "example",
+  "provider": "example",
+  "machine": {
+    "id": "example_1",
+    "label": "example"
+  },
+  "reachable": true,
+  "wake": "everyone",
+  "paused": false,
+  "kind": "recipe",
+  "lanes": [
+    {
+      "conversationId": "example_1",
+      "description": "Reviews pull requests that touch the export code when asked here."
+    }
+  ]
+}

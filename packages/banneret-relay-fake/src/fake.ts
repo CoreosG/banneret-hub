@@ -95,6 +95,7 @@ import type {
   ChatNewAsk,
   ChatWriteProgress,
   ChatMember,
+  ChatAgentLane,
   ChatPerson,
   ChatChange,
   ChatConversation,
@@ -335,6 +336,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
         readonly pins?: boolean;
         /** The channels a Hub suggests pinning; absent leaves the Hub's default, empty turns it off. */
         readonly pinSuggestions?: readonly string[];
+        /** False plays a relay without the agent lane and recipes: no `agent_lane` or `recipes` flag. */
+        readonly agentLane?: boolean;
       };
   readonly officeFixture?: "company" | "community";
   readonly teamPreset?: "company" | "community";
@@ -3267,6 +3270,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const ownersAllowingDmReads = new Set<string>();
   const preferences = new Map<string, ChatNotifications>();
   const pinsEnabled = chatConfig?.pins !== false;
+  const agentLaneEnabled = chatConfig?.agentLane !== false;
+  /** By channel id, then handle id: the agents subscribed to that conversation's agent lane, with their public descriptions. */
+  const laneSubs = new Map<string, Map<string, string | undefined>>();
+  const subscribed = (c: Channel, handleId: string) =>
+    handles.has(handleId) &&
+    laneSubs.get(c.id)?.has(handleId) === true &&
+    (!!c.dmKey || c.members.has(handleId));
   /** By `cursorKey`. `order` is the pin's place among its person's pins. */
   const pins = new Map<string, { person: string; channel: Channel; order: number }>();
   let pinSeq = 0;
@@ -3445,7 +3455,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
   const hidden = (m: ChatMessage, personId: string) => {
     const root = messages.get(m.threadRootId ?? "");
-    return hiddenOwn(m, personId) || (!!root && hiddenOwn(root, personId));
+    // An outside collaborator sees the people lane only.
+    return (
+      (m.lane === "agents" && outside(personId)) ||
+      hiddenOwn(m, personId) ||
+      (!!root && hiddenOwn(root, personId))
+    );
   };
   const namesWork = (m: ChatMessage) => taskLines.has(m.id) || !!m.ask?.taskRef || !!m.ask?.pr;
   /** One that names work, a reply under one, or a first message whose reply count includes such replies. */
@@ -3707,7 +3722,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     for (const stream of streams) {
       if (
         (person === undefined || person === stream.personId) &&
-        visible(channel, stream.personId)
+        visible(channel, stream.personId) &&
+        !("message" in value && value.message.lane === "agents" && outside(stream.personId))
       ) {
         // An event about task content carries only its position: each client reads the change under its own access.
         const about = "message" in value ? value.message : undefined;
@@ -3722,6 +3738,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const m =
           value.kind === "message.created" &&
           "message" in value &&
+          value.message.lane !== "agents" &&
           (!content || askOwner(value.message.ask) === stream.personId)
             ? value.message
             : undefined;
@@ -3760,6 +3777,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     if (("message" in value && value.message.kind !== "progress") || value.kind === "read.moved") {
       for (const p of people.values()) {
         if (p.removed || !visible(channel, p.id) || (person && person !== p.id)) continue;
+        if ("message" in value && value.message.lane === "agents") continue;
         if (
           "message" in value &&
           !channel.dmKey &&
@@ -3790,6 +3808,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         visible(channel, person.id) &&
         m.conversationId === channel.id &&
         !m.threadRootId &&
+        m.lane !== "agents" &&
         !hidden(m, person.id),
     );
     const readSeq = cursors.get(cursorKey(person.id, channel.id)) ?? 0;
@@ -3851,6 +3870,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             (m) =>
               m.conversationId === channel.id &&
               m.threadRootId &&
+              m.lane !== "agents" &&
               visible(channel, person.id) &&
               !hidden(m, person.id) &&
               m.kind !== "progress" &&
@@ -3888,6 +3908,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       createdAt: iso(Date.now()),
       deleted: false,
       ...(root ? { threadRootId: root.id } : {}),
+      ...(root?.lane ? { lane: root.lane } : {}),
     };
     messages.set(m.id, m);
     if (about) taskLines.set(m.id, about);
@@ -3931,7 +3952,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   function handleReadsHome(c: Channel, handleId: string, rootId: string) {
     const h = handles.get(handleId);
     if (!h) return false;
-    if (c.dmKey) return c.members.has(handleId);
+    if (c.dmKey) return c.members.has(handleId) || subscribed(c, handleId);
     return (
       visible(c, h.view.owner.id) &&
       (c.access.visibility === "public" ||
@@ -3961,7 +3982,12 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   function askDelivery(message: ChatMessage, handleId: string, reason: "ask" | "ask_result") {
     const h = handles.get(handleId);
     const c = channels.get(message.conversationId)!;
-    if (!h || !handleReadsHome(c, handleId, message.threadRootId ?? message.id)) return;
+    if (
+      !h ||
+      !handleReadsHome(c, handleId, message.threadRootId ?? message.id) ||
+      (message.lane === "agents" && !subscribed(c, handleId))
+    )
+      return;
     // A result wakes unless an outsider answered another person's agent. A nobody agent wakes
     // for an ask only after its owner's click.
     const wakes =
@@ -3976,7 +4002,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       messageId: message.id,
       message,
       machineId: h.view.machine.id,
-      threadRef: h.threadRef,
+      ...(h.view.kind === "recipe" ? {} : { threadRef: h.threadRef }),
       wake: h.view.wake,
       wakes,
       fromOwner: false,
@@ -4397,6 +4423,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       if (
         m.kind === "ask" ||
         m.kind === "progress" ||
+        m.lane === "agents" ||
         !c ||
         !visible(c, person.id) ||
         hidden(m, person.id) ||
@@ -4729,6 +4756,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                       "channel_access",
                       "join_requests",
                       ...(pinsEnabled ? ["pins"] : []),
+                      ...(agentLaneEnabled ? ["agent_lane", "recipes"] : []),
                       ...(agentAskPolicyPatch ? [AGENT_ASK_POLICY_PATCH_FLAG] : []),
                       ...(agentAsksEnabled ? ["agent_asks"] : []),
                       ...(handoffsEnabled ? ["handoffs"] : []),
@@ -5547,7 +5575,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const reader = query.has("asHandle") ? owned(query.get("asHandle")!) : undefined;
       const canRead = (c: Channel) =>
         reader
-          ? (!!c.dmKey && c.members.has(reader.view.id)) ||
+          ? (!!c.dmKey && (c.members.has(reader.view.id) || subscribed(c, reader.view.id))) ||
             (visible(c, person.id) &&
               (c.access.visibility === "public" ||
                 c.members.has(reader.view.id) ||
@@ -5570,8 +5598,37 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       const messageFor = (id: string) => {
         const m = messages.get(id);
         if (!m || hidden(m, person.id)) throw new RelayError("not_found", "Unknown message.");
-        channelFor(m.conversationId);
+        const home = channelFor(m.conversationId);
+        if (m.lane === "agents" && reader && !subscribed(home, reader.view.id))
+          throw new RelayError("not_found", "Unknown message.");
         return m;
+      };
+      /** Whether the caller may read this conversation's agent lane. */
+      const mayLane = (c: Channel) =>
+        reader ? subscribed(c, reader.view.id) : !outside(person.id);
+      /** The `lane` read filter. A caller that may not read the agent lane gets 403 for `agents` when strict. */
+      const lanePick = (c: Channel, strict: boolean): ((m: ChatMessage) => boolean) => {
+        const asked = query.get("lane") ?? "people";
+        if (!["people", "agents", "all"].includes(asked))
+          throw new RelayError("malformed", "Choose people, agents or all.");
+        if (asked !== "people" && !agentLaneEnabled)
+          throw new RelayError("malformed", "This relay has no agent lane.");
+        const may = mayLane(c);
+        if (asked === "agents" && !may) {
+          if (strict) throw new RelayError("forbidden", "The agent lane is not open to you.");
+          return () => false;
+        }
+        return (m) => (m.lane === "agents" ? asked !== "people" && may : asked !== "agents");
+      };
+      const laneMember = (c: Channel, id: string): ChatMember => {
+        const m = member(id);
+        if (!agentLaneEnabled || m.kind !== "agent" || outside(person.id)) return m;
+        const description = laneSubs.get(c.id)?.get(id);
+        return {
+          ...m,
+          agentLane: subscribed(c, id),
+          ...(description !== undefined && subscribed(c, id) ? { description } : {}),
+        };
       };
       const paged = <T>(rows: T[]) => {
         const { offset, limit } = pageParams(query);
@@ -6095,7 +6152,28 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             paged(
               [...handles.values()]
                 .map((h) => ({ ...h.view, paused: held(h.view.owner.id) }))
-                .filter(handleVisible),
+                .filter(handleVisible)
+                .map((h) =>
+                  agentLaneEnabled
+                    ? {
+                        ...h,
+                        kind: h.kind ?? ("agent" as const),
+                        ...(outside(person.id)
+                          ? {}
+                          : {
+                              lanes: [...channels.values()]
+                                .filter((c) => c.members.has(person.id) && subscribed(c, h.id))
+                                .map((c) => {
+                                  const description = laneSubs.get(c.id)?.get(h.id);
+                                  return {
+                                    conversationId: c.id,
+                                    ...(description !== undefined ? { description } : {}),
+                                  };
+                                }),
+                            }),
+                      }
+                    : h,
+                ),
             ),
           );
         if (method === "DELETE" && id && !action) {
@@ -6115,9 +6193,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "PUT" && id) {
           const data = parseJson(body, "ChatRegister") as ChatRegister;
           const existing = handles.has(id) ? owned(id) : undefined;
+          const recipe = data.kind === "recipe";
+          if (recipe && !agentLaneEnabled)
+            throw new RelayError("malformed", "This relay has no recipes.");
           if (
             data.machineId !== caller.machine.id ||
-            (existing && data.threadRef !== existing.threadRef)
+            (existing &&
+              ((data.threadRef ?? "") !== existing.threadRef ||
+                (existing.view.kind === "recipe") !== recipe))
           )
             throw new RelayError("forbidden", "Choose an agent on this machine.");
           if (data.name && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(data.name))
@@ -6125,13 +6208,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               "malformed",
               "Use a short name with lowercase letters, numbers and hyphens.",
             );
-          const claimName =
-            data.provider +
-            "-" +
-            data.threadRef
-              .replace(/^thread[:_-]?/i, "")
-              .replace(/[^a-zA-Z0-9._-]/g, "")
-              .slice(0, 8);
+          const claimName = recipe
+            ? data.name!
+            : data.provider +
+              "-" +
+              data
+                .threadRef!.replace(/^thread[:_-]?/i, "")
+                .replace(/[^a-zA-Z0-9._-]/g, "")
+                .slice(0, 8);
           const shortName = data.name ?? existing?.view.shortName;
           const view: ChatHandle = {
             id,
@@ -6142,15 +6226,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             provider: data.provider,
             reachable: true,
             paused: held(person.id),
+            ...(recipe ? { kind: "recipe" as const } : {}),
             wake:
               data.wake ??
               existing?.view.wake ??
-              wakeDefaults.get(person.id) ??
-              (reviewPolicy ? "owner" : "everyone"),
+              (recipe
+                ? "owner"
+                : (wakeDefaults.get(person.id) ?? (reviewPolicy ? "owner" : "everyone"))),
           };
           if ([...handles.values()].some((h) => h.view.id !== id && label(h.view) === label(view)))
             throw new RelayError("malformed", "That chat name is taken.");
-          handles.set(id, { threadRef: data.threadRef, view });
+          handles.set(id, { threadRef: data.threadRef ?? "", view });
           return send("ChatHandle", view);
         }
       }
@@ -6738,6 +6824,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           ...(progress ? { progress: { state: progress.state, steps: progress.steps ?? [] } } : {}),
           ...(row && { ask: row }),
           ...(ask?.taskRef && { taskRef: ask.taskRef }),
+          ...(root?.lane ? { lane: root.lane } : {}),
           mentions: [],
           replyCount: prior ? prior.replyCount : 0,
           reactions: [],
@@ -6808,6 +6895,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             m.deleted ||
             hidden(m, person.id) ||
             !canReadThread(c, m.threadRootId ?? m.id) ||
+            !lanePick(c, false)(m) ||
             m.kind === "progress" ||
             m.kind === "system"
           )
@@ -7005,7 +7093,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             row.value.seq > Number(after) &&
             (!row.person || row.person === person.id) &&
             visible(row.channel, person.id) &&
-            !("messageId" in row.value && hidden(messages.get(row.value.messageId)!, person.id)),
+            !("messageId" in row.value && hidden(messages.get(row.value.messageId)!, person.id)) &&
+            !(
+              reader &&
+              "messageId" in row.value &&
+              messages.get(row.value.messageId)!.lane === "agents" &&
+              !subscribed(row.channel, reader.view.id)
+            ),
         );
         const items = rows.slice(0, limit).map(({ value }) =>
           "messageId" in value
@@ -7088,7 +7182,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (method === "GET")
           return send(
             "ChatConversations",
-            paged([...channels.values()].filter(canRead).map((c) => channelView(c, person))),
+            paged(
+              [...channels.values()].filter(canRead).map((c) => {
+                const view = channelView(c, person);
+                if (!reader) return view;
+                const { laneView: _laneView, ...me } = view.me;
+                return { ...view, me };
+              }),
+            ),
           );
         if (method === "POST") {
           const input = parseJson(body, "ChatCreate") as ChatCreate;
@@ -7105,6 +7206,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               ([...members].some((id) => handles.has(id)) && members.size !== 2)
             )
               throw new RelayError("malformed", "Choose two to eight staff members.");
+            if ([...members].some((id) => handles.get(id)?.view.kind === "recipe"))
+              throw new RelayError("malformed", "A recipe takes no direct messages.");
             if (!dmAllowed(person, members))
               deny("chat_dm_restricted", "The participants cannot start this DM.");
             const dmKey = JSON.stringify([...members].sort());
@@ -7218,7 +7321,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           response.writeHead(204).end();
           return;
         }
-        if (c.dmKey && method !== "GET")
+        // A DM's participants are fixed. Its agent lane subscriptions and the view choice are not.
+        if (
+          c.dmKey &&
+          method !== "GET" &&
+          action !== "settings" &&
+          !(action === "members" && handles.has(memberId ?? ""))
+        )
           throw new RelayError("forbidden", "DM participants are fixed.");
         if (action === "requests") {
           if (method === "GET" && rights(c, person).manage)
@@ -7271,7 +7380,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (action === "settings" && method === "PUT") {
           if (!c.members.has(person.id))
             throw new RelayError("forbidden", "Join the channel first.");
-          const settings = parseJson(body, "ChatNotifications") as ChatNotifications;
+          const asked = parseJson(body, "ChatNotifications") as ChatNotifications;
+          if (asked.laneView && !agentLaneEnabled)
+            throw new RelayError("malformed", "This relay has no agent lane.");
+          const kept = preferences.get(cursorKey(person.id, c.id))?.laneView;
+          const settings: ChatNotifications = {
+            ...asked,
+            ...(asked.laneView === undefined && kept ? { laneView: kept } : {}),
+          };
           preferences.set(cursorKey(person.id, c.id), settings);
           chatChange(
             c,
@@ -7343,7 +7459,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         }
         if (action === "members") {
           if (!memberId && method === "GET")
-            return send("ChatMembers", paged([...c.members].map(member)));
+            return send("ChatMembers", paged([...c.members].map((id) => laneMember(c, id))));
           if (memberId && (method === "PUT" || method === "DELETE") && handles.has(memberId)) {
             // An owner's own agent follows its own rule: membership, not the channel's invite rule.
             const own = handles.get(memberId)!.view.owner.id === person.id,
@@ -7351,14 +7467,60 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (
               c.archived ||
               (method === "PUT"
-                ? !own || !c.members.has(person.id) || c.agents === "off"
+                ? !own || !c.members.has(person.id) || (c.agents === "off" && !c.dmKey)
                 : !own && !can.manage)
             )
               throw new RelayError("forbidden", "Only a channel member adds their own agent.");
-            if (method === "PUT" && c.members.size >= maxMembers && !c.members.has(memberId))
+            if (c.dmKey && (method === "PUT" ? !body.length : c.members.has(memberId)))
+              throw new RelayError("forbidden", "DM participants are fixed.");
+            const lane =
+              method === "PUT" && body.length
+                ? (parseJson(body, "ChatAgentLane") as ChatAgentLane)
+                : undefined;
+            if (lane) {
+              if (!agentLaneEnabled)
+                throw new RelayError("malformed", "This relay has no agent lane.");
+              if (outside(person.id))
+                throw new RelayError(
+                  "forbidden",
+                  "Outside collaborators cannot use the agent lane.",
+                );
+              if (lane.description !== undefined) {
+                if (!lane.agentLane)
+                  throw new RelayError("malformed", "A description goes with a subscription.");
+                scanSecrets(lane.description);
+              }
+            }
+            if (
+              method === "PUT" &&
+              handles.get(memberId)!.view.kind === "recipe" &&
+              (lane ? !lane.agentLane : !subscribed(c, memberId))
+            )
+              throw new RelayError(
+                "malformed",
+                "A recipe joins through its agent lane subscription.",
+              );
+            // In a DM a subscription is not a membership: the participants stay the people.
+            const laneOnly = !!c.dmKey && !!lane;
+            if (
+              method === "PUT" &&
+              !laneOnly &&
+              c.members.size >= maxMembers &&
+              !c.members.has(memberId)
+            )
               throw new RelayError("capacity", "Channel is full.");
-            if (method === "PUT") c.members.add(memberId);
-            else c.members.delete(memberId);
+            if (method === "PUT") {
+              if (!laneOnly) c.members.add(memberId);
+            } else {
+              c.members.delete(memberId);
+              laneSubs.get(c.id)?.delete(memberId);
+            }
+            if (lane) {
+              const subs = laneSubs.get(c.id) ?? new Map<string, string | undefined>();
+              if (lane.agentLane) subs.set(memberId, lane.description);
+              else subs.delete(memberId);
+              laneSubs.set(c.id, subs);
+            }
             snapshotHeads.clear();
             settleRequests();
             chatChange(c, {
@@ -7370,7 +7532,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             if (method === "PUT")
               return send("ChatMembership", {
                 addedBy: personRef(person),
-                member: member(memberId),
+                member: laneMember(c, memberId),
               });
             response.writeHead(204).end();
             return;
@@ -7442,8 +7604,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }
         }
         if (action === "messages" && method === "GET") {
+          const pick = lanePick(c, true);
           let rows = [...messages.values()]
-            .filter((m) => m.conversationId === id && !m.threadRootId && !hidden(m, person.id))
+            .filter(
+              (m) => m.conversationId === id && !m.threadRootId && !hidden(m, person.id) && pick(m),
+            )
             .reverse();
           if (reader) rows.reverse();
           const anchors = ["before", "after", "around"].filter((key) => query.has(key));
@@ -7467,7 +7632,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (
           !root ||
           hidden(root, person.id) ||
-          !canReadThread(channels.get(root.conversationId)!, id)
+          !canReadThread(channels.get(root.conversationId)!, id) ||
+          (root.lane === "agents" && !mayLane(channels.get(root.conversationId)!))
         )
           throw new RelayError("not_found", "Unknown thread.");
         if (root.threadRootId)
@@ -7631,9 +7797,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           c.archived ||
           (explicitAnswer && c.agents === "off") ||
           (h
-            ? c.agents === "off" ||
+            ? (c.agents === "off" && !subscribed(c, h.view.id)) ||
               (c.access.visibility === "private" &&
                 !c.members.has(h.view.id) &&
+                !subscribed(c, h.view.id) &&
                 !(post.threadRootId && follows.get(post.threadRootId)?.has(h.view.id)))
             : !explicitAnswer && !c.members.has(person.id))
         )
@@ -7652,6 +7819,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           throw new RelayError("not_found", "Unknown thread.");
         if (root && (root.threadRootId || root.conversationId !== c.id))
           throw new RelayError("malformed", "Choose a root in this channel.");
+        if (post.lane !== undefined && !agentLaneEnabled)
+          throw new RelayError("malformed", "This relay has no agent lane.");
+        const rootLane = root ? (root.lane ?? "people") : undefined;
+        if (post.lane && rootLane && post.lane !== rootLane)
+          throw new RelayError("malformed", "A reply has its root's lane.");
+        // An agent subscribed to the lane posts there unless it says `people`.
+        const lane = post.lane ?? rootLane ?? (h && subscribed(c, h.view.id) ? "agents" : "people");
+        if (lane === "agents" && !(h ? subscribed(c, h.view.id) : !outside(person.id)))
+          throw new RelayError(
+            "forbidden",
+            "Only a subscribed agent or a person who sees the agent lane may post there.",
+          );
         const mentions = messageMentions(post.text, post.card);
         if (
           mentions.some(
@@ -7695,9 +7874,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           agentHops.set(root.id, hops + 1);
         } else if (h) takePost(person.id);
         else if (root) agentHops.delete(root.id);
-        const { key: _key, asHandle: _asHandle, ...fields } = post;
+        const { key: _key, asHandle: _asHandle, lane: _lane, ...fields } = post;
         const m: ChatMessage = {
           ...fields,
+          ...(lane === "agents" ? { lane: "agents" as const } : {}),
           id: "m_" + NodeCrypto.randomUUID(),
           seq: ++chatSeq,
           kind: "text",
@@ -7766,13 +7946,17 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         const threadId = root?.id ?? m.id;
         const subscribers = follows.get(threadId) ?? new Map<string, boolean>();
         for (const [hid, target] of handles) {
+          const laneHere = m.lane === "agents";
           if (
             hid === actor ||
-            c.agents === "off" ||
-            (!visible(c, target.view.owner.id) && !(c.dmKey && c.members.has(hid)))
+            (c.agents === "off" && !(laneHere && subscribed(c, hid))) ||
+            (!visible(c, target.view.owner.id) && !(c.dmKey && c.members.has(hid))) ||
+            // Only a subscribed agent hears the agent lane.
+            (laneHere && !subscribed(c, hid))
           )
             continue;
-          const reason = answered.has(hid)
+          const recipe = target.view.kind === "recipe";
+          const found = answered.has(hid)
             ? "answer"
             : mentions.some((t) => t.id === hid)
               ? "mention"
@@ -7781,6 +7965,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 : !h && root && subscribers.has(hid)
                   ? "follow"
                   : undefined;
+          // A recipe takes a mention in the agent lane, and asks, and nothing else.
+          const reason = recipe && !(laneHere && found === "mention") ? undefined : found;
           if (!reason) continue;
           const sameOwner = target.view.owner.id === person.id;
           const canWake =
@@ -7809,7 +7995,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             fromOwner: !h && target.view.owner.id === person.id,
             state: "pending",
             expiresAt: iso(Date.now() + (wakes ? deliveryLifetime : inboxLifetime)),
-            threadRef: target.threadRef,
+            ...(recipe ? {} : { threadRef: target.threadRef }),
             wake: target.view.wake,
             message: m,
           };

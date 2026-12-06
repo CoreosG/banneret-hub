@@ -56,6 +56,8 @@ const chatSection = Schema.decodeUnknownOption(
         "search",
         "promote",
         "pins",
+        "agent_lane",
+        "recipes",
         "secret_scan",
         CHAT_LIMITS_FLAG,
         CHAT_POLICY_FLAG,

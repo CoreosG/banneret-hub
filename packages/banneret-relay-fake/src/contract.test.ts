@@ -626,6 +626,7 @@ describe("chat privacy", () => {
     ).schemas;
     expect(Object.keys(schemas.ChatMe!.properties).sort()).toEqual([
       "can",
+      "laneView",
       "member",
       "mentions",
       "muted",
@@ -643,7 +644,8 @@ describe("chat privacy", () => {
     ]);
     expect(schemas.ChatMember!.oneOf.map((s) => Object.keys(s.properties).sort())).toEqual([
       ["admission", "id", "kind", "login", "role"],
-      ["handle", "id", "kind", "ownerLogin"],
+      // The lane subscription and its public description. The private brief is in no schema.
+      ["agentLane", "description", "handle", "id", "kind", "ownerLogin"],
     ]);
   });
 });
