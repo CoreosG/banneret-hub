@@ -153,6 +153,37 @@ The notes list
 - S23. A proposal shows its target layer with a **Change** link. Change offers only the layers ticked for the
   thread (S5) and the company allows (S6).
 
+The proposal funnel
+
+- S24. Subagents and ordinary chats never propose to the person. Their memory and skill proposals become
+  **candidates**. A candidate goes to the orchestrator above it: the project orchestrator when the project has
+  one, otherwise the main orchestrator. A candidate keeps the layer its sender had ticked (S5).
+- S25. The orchestrator triages its candidates. It may discard one, merge repeats, rewrite the wording, or
+  forward it. Memory models do the cheap part: finding duplicates and similar candidates, counting how many
+  times the same thing came up, and flagging stale notes (S15). The orchestrator decides whether a candidate is
+  worth the person's time. A project orchestrator forwards to the main orchestrator what it judges worth
+  proposing.
+- S26. The person has one review queue, at the main orchestrator: the main orchestrator's panel, then Memory,
+  then **To review**. It covers every project orchestrator and every layer. Each item shows its origin chain
+  (for example subagent, project orchestrator, main), its target layer with the **Change** link (S23), how many
+  times it came up, and the orchestrator's one-line reason.
+- S27. Memory never interrupts the person. Proposals are batched: the main orchestrator's panel shows a quiet
+  count, and the person may turn on a roundup, daily or the next time they open the main chat. Nothing notifies
+  the person about memory unless they ask for it.
+- S28. A candidate the orchestrator dropped stays visible for a while in a collapsed list, **Dropped by
+  orchestrator (n)**. The person can restore one into **To review**. After that time it is removed.
+- S29. A correction the person typed twice (the repeated-corrections check) becomes a proposal through the same
+  queue, shown with "you said it 2×" as its source. The orchestrator may merge it with a repeat but may not
+  discard it.
+- S30. No agent confirms, edits into place or removes a note. Only the person confirms, in **To review** or in
+  the notes list. This keeps [MEM-01](../decisions/MEM-01-memory-is-an-added-layer.md) point 6.
+- S31. Candidates and the queue stay on the person's machine. A relay and a company never receive them. A
+  contradiction (S10) is not a candidate: it stays a card in the thread where it arises.
+- S32. This changes where review happens. [MEM-02](../decisions/MEM-02-memory-reviewed-in-orchestrator-chat.md)
+  points 2 and 3 say review happens in an orchestrator thread (main or project) and that an ordinary thread
+  shows its own correction proposals. When this ships, review happens only at the main orchestrator, and an
+  ordinary thread shows none. MEM-02 is amended in the pull request that ships it.
+
 ### Acceptance criteria
 
 8. A person ticks Project only: the thread reads project notes, not the chat summary, not workspace notes, not
@@ -189,12 +220,31 @@ The notes list
     source message. The store holds no field about when or how long the person worked.
 21. A pending proposal shows its target layer. **Change** lists only the layers the thread ticks and the company
     allows, and picking one moves the proposal there before it is confirmed.
+22. A subagent in a project that has a project orchestrator proposes a note. The person sees no card and no
+    notice. The project orchestrator's candidates keep it. With no project orchestrator, the main
+    orchestrator's candidates keep it.
+23. A project orchestrator forwards a candidate. It appears in **To review** at the main orchestrator with its
+    origin chain, target layer, count and one-line reason. A candidate the project orchestrator discards never
+    reaches **To review** and shows under **Dropped by orchestrator (n)**, collapsed.
+24. Two subagents raise the same rule. The queue shows one item with a count of 2, and the origin chain names
+    both.
+25. With the roundup off, nothing pings the person for memory: no sound, no push notice, no unread badge on a
+    thread. The main orchestrator's panel shows a quiet count. With a daily roundup on, the person sees the
+    roundup once a day and when they next open the main chat, and the roundup lists only what is in **To review**.
+26. A dropped candidate older than its keep time is gone from the list. A restored one appears in **To review**.
+27. The person types the same correction in two separate messages. One item appears in **To review** with
+    "you said it 2×". The orchestrator can merge it with a repeat but has no way to discard it.
+28. An agent that calls confirm on any item is refused. Only the person's own confirm in **To review** makes a
+    proposal a note.
+29. With no main orchestrator designated, a candidate waits in the thread's own Review popover, as proposals do
+    today.
 
 ### Mechanism vs default
 
 The four boxes, the layering rule, the memory option on agent-made threads and the model list with its fallback
 are mechanisms. The rule that Personal notes stay off every relay and company copy (S8) is a safety limit: it is
-always on. Role defaults (S7) are shipped defaults. Allowed boxes are the company's own configuration. The
+always on. The proposal funnel is a mechanism. Role defaults (S7) are shipped defaults, and so are the roundup (off) and the keep time for
+dropped candidates. Allowed boxes are the company's own configuration. The
 model list ships with one entry: the thread's own provider's small text model, with **Same provider only** on.
 This keeps today's behaviour and sends no chat text to another provider until the person changes it. The
 default is an agent decision. A person or company may change it.
@@ -214,10 +264,14 @@ Each recommendation is an agent decision.
 | Is the Personal box labelled "Personal" when the Solo workspace is also "Personal"?         | Yes, as approved. The documents say "Personal box" and "Personal workspace" to keep them apart.             |
 | Where does the Personal store sit on a machine?                                           | One store per machine, outside every workspace's store, and never in a relay login's store.                 |
 | What does the source link do when the message is no longer on this machine?              | Show the stored source sentence and say the message is unavailable here. This is likely for a Personal note from another workspace. |
+| How long do dropped candidates stay visible?                                              | Seven days, then they are removed. A person or company may change the time.                                 |
+| What if a thread has no orchestrator above it and no main orchestrator is designated?     | The candidate waits in that thread's own Review popover, as proposals do today.                             |
+| May the orchestrator change a candidate's target layer?                                   | Yes, to a layer it has ticked itself. The person can still **Change** it within the allowed layers.         |
 | Does a thread made without a memory option copy its creator's boxes?                      | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.          |
 
 ## Folds into
 
 [map/memory.md](../map/memory.md), [map/memory-copies-and-knowledge.md](../map/memory-copies-and-knowledge.md)
-(Personal notes stay out of relay and company copies), [map/orchestrators.md](../map/orchestrators.md) (memory
+(Personal notes stay out of relay and company copies), [map/skills-and-instructions.md](../map/skills-and-instructions.md)
+(skill candidates), [map/orchestrators.md](../map/orchestrators.md) (memory
 option on agent-made threads) and the glossary.
