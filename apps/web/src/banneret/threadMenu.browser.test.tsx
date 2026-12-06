@@ -2,11 +2,10 @@ import "../index.css";
 
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuItem, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
 import { buildThreadActionMenuItems } from "../components/threadActionMenu.logic";
 import { dismissContextMenu } from "../contextMenuFallback";
 import { createLocalApi } from "../localApi";
@@ -15,8 +14,7 @@ import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectInside, forEachViewport, windowRect } from "./test/viewports";
 import { banneretThreadMenu, threadMenuFor } from "./threadMenu";
-import { QuestionDialog } from "./ThreadMoveHost";
-import { closeQuestion } from "./threadMoveStore";
+import { closeMovePicker, useMovePicker } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
@@ -32,13 +30,6 @@ vi.mock("../state/primaryEnvironment", async () => {
   const { Atom } = await import("effect/reactivity");
   return { localEnvironmentIdAtom: Atom.make(() => env) };
 });
-const linked = [
-  { environmentId: "workshop-peer", label: "Test workshop" },
-  { environmentId: "library-peer", label: "Test library" },
-] as const;
-vi.mock("../state/peerLinks", () => ({
-  peerLinkEnvironment: { names: () => Atom.make(AsyncResult.success({ links: linked })) },
-}));
 const project = (id: string, title: string, root: string, extra = {}) => ({
   environmentId: env,
   id: id as ProjectId,
@@ -211,163 +202,29 @@ function showMenu(
 }
 
 const moveTo = () => page.getByRole("menuitem", { name: "Move to…" });
-const search = () => page.getByRole("searchbox", { name: "Search destinations" });
 
-it("groups destinations by workspace within each machine and shows disabled reasons", async () => {
+it("Move to… is one plain item, also in a native desktop menu, and opens the picker", async () => {
   using _storage = keepBrowserStorage();
-  using menu = showMenu({ loose: true, desktop: true });
-  await moveTo().click();
-  expect(menu.native).not.toHaveBeenCalled();
-  await expect.element(search()).toBeVisible();
-  const local = page.getByRole("group", { name: "Workshop · this machine" });
-  const away = page.getByRole("group", { name: "Studio" });
-  const here = local.getByRole("menuitemradio", { name: "Personal, Workshop", checked: true });
-  const other = away.getByRole("menuitem", { name: "No project, Studio" });
-  await expect.element(here).toBeDisabled();
-  await expect.element(other).toBeDisabled();
-  await expect.element(other).toHaveAccessibleDescription("/vault/scratch. Different machine");
-  await expect.element(away.getByText("Different machine").first()).toBeVisible();
-  await expect
-    .element(local.getByRole("menuitem", { name: "Old journal, Workshop" }))
-    .toBeDisabled();
-  await expect.element(local.getByText("Archived project")).toBeVisible();
-  const guild = local.getByRole("group", { name: "Guild" });
-  await expect
-    .element(guild.getByRole("menuitem", { name: "Guild website, Workshop" }))
-    .toBeEnabled();
-  await expect.element(local.getByRole("group", { name: "Personal" })).toBeVisible();
-  await expect
-    .element(
-      away
-        .getByRole("group", { name: "Guild" })
-        .getByRole("menuitem", { name: "Photo library, Studio" }),
-    )
-    .toBeDisabled();
-});
-
-it.each([
-  ["No project", 'Move "Plan the weekly menu" to No project?'],
-  ["No project (project)", 'Move "Plan the weekly menu" to No project (project)?'],
-  ["Guild", 'Move "Plan the weekly menu" to Guild?'],
-])("shows a distinct confirmation after selecting %s", async (label, title) => {
-  using _storage = keepBrowserStorage();
-  using menu = showMenu({ many: true });
-  await using screen = await render(<QuestionDialog />);
-  vi.mocked(runAtomCommand).mockResolvedValueOnce(
-    AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
+  using menu = showMenu({ desktop: true });
+  await expect(menu.result).resolves.toBeNull();
+  const items = (
+    menu.native.mock.calls[0] as unknown[] | undefined
+  )?.[0] as ContextMenuItem<string>[];
+  const move = items.find((item) => item.label === "Move to…");
+  expect(move).toMatchObject({ id: "banneret-move" });
+  expect(move?.children).toBeUndefined();
+  await banneretThreadMenu({ environmentId: env, threadId: "t1" as ThreadId })!.run(
+    "banneret-move",
   );
-  try {
-    await moveTo().click();
-    const destination = page.getByRole("menuitem", { name: `${label}, Workshop`, exact: true });
-    await expect.element(destination).toBeEnabled();
-    await destination.click();
-    await menu.runSelection();
-    await expect.element(screen.getByRole("heading", { name: title, exact: true })).toBeVisible();
-  } finally {
-    closeQuestion();
-  }
+  expect(useMovePicker.getState().ref).toEqual({ environmentId: env, threadId: "t1" });
+  closeMovePicker();
 });
 
-it("focuses search above eight destinations and finds projects by name, full path and machine", async () => {
+it("the sidebar menu shows Move to… without a submenu", async () => {
   using _storage = keepBrowserStorage();
-  using _menu = showMenu({ many: true });
-  await moveTo().click();
-  await expect.element(search()).toHaveFocus();
-  await search().fill("garden");
-  const garden = page.getByRole("menuitem", { name: "Garden plans, Workshop" });
-  await expect.element(garden.getByText("~\\garden")).toBeVisible();
-  await expect.element(garden).toHaveAttribute("title", "D:\\Users\\Tester\\garden");
-  await search().fill("very-long-workspace-folder");
-  const report = page.getByRole("menuitem", { name: "Weekly report, Workshop" });
-  await expect.element(report.getByText(/^~.*….*report$/)).toBeVisible();
-  await expect
-    .element(report)
-    .toHaveAttribute("title", "/home/tester/very-long-workspace-folder/nested/report");
-  await expect.element(page.getByRole("group", { name: "Guild" })).not.toBeInTheDocument();
-  await search().fill("studio");
-  await expect.element(page.getByRole("group", { name: "Studio" })).toBeVisible();
-  await expect
-    .element(page.getByRole("group", { name: "Workshop · this machine" }))
-    .not.toBeInTheDocument();
-  await search().fill("no-such-project");
-  await expect.element(page.getByRole("status")).toHaveTextContent("No matching destinations.");
-});
-
-it("opens from the keyboard, navigates filtered rows and restores focus on Escape or selection", async () => {
-  using _storage = keepBrowserStorage();
-  using menu = showMenu({ many: true, loose: true, keyboard: true });
-  await userEvent.keyboard("{End}{ArrowUp}");
-  await expect.element(moveTo()).toHaveFocus();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect.element(search()).toHaveFocus();
-  await userEvent.keyboard("studio");
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(search()).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(moveTo()).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(search()).toHaveValue("");
-  await userEvent.keyboard("garden plans{ArrowDown}");
-  const garden = page.getByRole("menuitem", { name: "Garden plans, Workshop" });
-  await expect.element(garden).toHaveFocus();
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(search()).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{Enter}");
-  await expect(menu.result).resolves.toBe("banneret-move:local:project:garden");
-  expect(document.activeElement).toBe(menu.opener);
-});
-
-it("lists and searches linked machines without an open client connection", async () => {
-  using _storage = keepBrowserStorage();
-  using _menu = showMenu({ many: true, linkedOnly: true });
-  await moveTo().click();
-  for (const { label } of linked) {
-    await search().fill(label);
-    const group = page.getByRole("group", { name: label, exact: true });
-    const row = group.getByRole("menuitem", { name: `No project, ${label}` });
-    await expect.element(row).toBeDisabled();
-    await expect.element(row).toHaveAccessibleDescription("Different machine");
-  }
-});
-
-it("offers the No project home to a thread in a root the server flags as legacy scratch", async () => {
-  using _storage = keepBrowserStorage();
-  using _menu = showMenu({ many: true, legacy: true });
-  await moveTo().click();
-  const local = page.getByRole("group", { name: "Workshop · this machine" });
-  await expect
-    .element(local.getByRole("menuitem", { name: "No project, Workshop" }))
-    .not.toBeDisabled();
-  await expect
-    .element(local.getByRole("menuitemradio", { name: "Personal, Workshop", checked: true }))
-    .toBeDisabled();
-  await expect
-    .element(local.getByRole("menuitem", { name: "No project (project), Workshop" }))
-    .toHaveAttribute("title", "/work/notes");
-  await expect.element(local.getByText(/^~.*\.t3/)).not.toBeInTheDocument();
-});
-
-forEachViewport("the move picker groups destinations under their machines", async (at) => {
-  using _storage = keepBrowserStorage();
-  using _menu = showMenu({ many: true, legacy: true, linkedOnly: true });
-  await moveTo().click();
-  await expect.element(search()).toBeVisible();
-  const destination = page.getByRole("menuitem", { name: "Weekly report, Workshop" });
-  await expect.element(destination).toBeVisible();
-  for (const [label, element] of [
-    ["Move to…", moveTo().element()],
-    ["Search destinations", search().element()],
-    ["Weekly report", destination.element()],
-    ["Move destinations", page.getByRole("menu", { name: "Move to…" }).element()],
-  ] as const) {
-    expectInside(element, windowRect(), label);
-  }
-  await at.screenshot();
-
-  await search().fill("Test library");
-  await expect
-    .element(page.getByRole("group", { name: "Test library", exact: true }))
-    .toBeVisible();
+  using _menu = showMenu({ linkedOnly: true });
+  await expect.element(moveTo()).toBeVisible();
+  await expect.element(moveTo()).not.toHaveAttribute("aria-haspopup");
 });
 
 forEachViewport("the thread menu's Orchestrator submenu holds the role items", async (at) => {

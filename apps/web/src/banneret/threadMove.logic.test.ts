@@ -1,10 +1,11 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { BanneretWorkspace, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Project } from "../types";
-import { endedRoleLines, moveGroups, moveQuestion } from "./threadMove.logic";
+import { movePlaces, planNote, undoTarget } from "./threadMove.logic";
 
 const environmentId = "local" as EnvironmentId;
+const other = "remote" as EnvironmentId;
 const project = (id: string, title: string, root: string, extra: Partial<Project> = {}) =>
   ({
     environmentId,
@@ -13,85 +14,140 @@ const project = (id: string, title: string, root: string, extra: Partial<Project
     workspaceRoot: root,
     ...extra,
   }) as Project;
-const other = "remote" as EnvironmentId;
-
-it("groups projects by workspace within each machine and preserves archived projects", () => {
-  const groups = moveGroups({
-    source: other,
-    local: environmentId,
-    machineName: (id) => (id === environmentId ? "Workshop" : "Studio"),
-    workspaces: [
-      {
-        id: "guild",
-        name: "Guild",
-        kind: "solo",
-        projectKeys: ["path:local:/me/zebra", "path:remote:/other/alpha"],
-        updatedAt: "2026-12-01T00:00:00Z",
-      },
-    ],
-    projects: [
-      project("b", "Zebra", "/me/zebra"),
-      project("a", "Alpha", "/me/alpha", { archivedAt: "2026-12-01T00:00:00Z" }),
-      project("scratch", "No project", "/me/scratch", { isScratch: true }),
-      project("a", "Remote app", "/other/alpha", { environmentId: other }),
-    ],
+const workspaces: BanneretWorkspace[] = [
+  {
+    id: "zeta",
+    name: "Zeta",
+    kind: "solo",
+    projectKeys: [],
+    updatedAt: "2026-12-01T00:00:00Z",
+  },
+  {
+    id: "guild",
+    name: "Guild",
+    kind: "solo",
+    projectKeys: ["path:local:/co/app", "path:local:/co/web/docs", "path:local:/co/api/docs"],
+    updatedAt: "2026-12-01T00:00:00Z",
+  },
+];
+const home = project("scratch", "No project", "/scratch", { isScratch: true });
+const website = project("website", "Website", "/me/website");
+const projects = [
+  home,
+  website,
+  project("notes", "Notes", "/me/notes"),
+  project("old", "Old journal", "/me/old", { archivedAt: "2026-01-01T00:00:00Z" }),
+  project("app", "App", "/co/app"),
+  project("docs-a", "Docs", "/co/web/docs"),
+  project("docs-b", "Docs", "/co/api/docs"),
+  project("named", "No project", "/me/named"),
+  project("away", "Elsewhere", "/vault/elsewhere", { environmentId: other }),
+];
+const places = (input: Partial<Parameters<typeof movePlaces>[0]> = {}) =>
+  movePlaces({
+    environmentId,
+    project: website,
+    sourceWorkspace: null,
+    projects,
+    workspaces,
+    enabled: () => true,
+    canCrossWorkspaces: true,
+    ...input,
   });
-  expect(
-    groups.map((group) => [
-      group.name,
-      group.isLocal,
-      group.scratch?.id,
-      group.workspaces.map(({ name, projects }) => [name, projects.map((p) => p.title)]),
-    ]),
-  ).toEqual([
-    [
-      "Workshop",
-      true,
-      "scratch",
+
+describe("movePlaces", () => {
+  it("lists this machine's places by workspace, No project first, then projects A–Z", () => {
+    expect(places().map((group) => [group.name, group.places.map((place) => place.label)])).toEqual(
       [
-        ["Personal", ["Alpha"]],
-        ["Guild", ["Zebra"]],
+        ["Personal", ["No project", "No project (project)", "Notes", "Website"]],
+        ["Guild", ["No project", "App", "Docs", "Docs"]],
+        ["Zeta", ["No project"]],
       ],
-    ],
-    [
-      "Studio",
-      false,
+    );
+  });
+
+  it("marks the current place and names the parent folder only where names collide", () => {
+    const [personal, guild] = places();
+    expect(personal!.places.filter((place) => place.current).map((place) => place.label)).toEqual([
+      "Website",
+    ]);
+    expect(guild!.places.map((place) => place.folder)).toEqual([
       undefined,
-      [
-        ["Personal", []],
-        ["Guild", ["Remote app"]],
-      ],
-    ],
-  ]);
+      undefined,
+      "api",
+      "web",
+    ]);
+  });
+
+  it("moves into another workspace's No project by naming the workspace", () => {
+    const [personal, guild] = places();
+    expect(personal!.places[0]!.target).toEqual({ projectId: null });
+    expect(guild!.places[0]!.target).toEqual({
+      projectId: null,
+      destinationWorkspace: { environmentId, workspaceId: "guild" },
+    });
+    expect(guild!.places[1]!.target).toEqual({ projectId: "app" });
+  });
+
+  it("checks No project for a No project thread, but offers it to one in an earlier root", () => {
+    expect(places({ project: home })[0]!.places[0]!.current).toBe(true);
+    const legacy = project("legacy", "No project", "/old/scratch", { legacyScratch: true });
+    expect(
+      places({ project: legacy, projects: [...projects, legacy] })[0]!.places[0]!.current,
+    ).toBe(false);
+  });
+
+  it("refuses whole workspaces the person cannot reach or where moves are off", () => {
+    const groups = places({
+      canCrossWorkspaces: false,
+      enabled: (id) => id !== "zeta",
+    });
+    expect(groups.map((group) => group.reason)).toEqual([
+      undefined,
+      "Workspace access required",
+      "Moving threads is off here",
+    ]);
+  });
 });
 
-describe("moveQuestion", () => {
-  it("names the roles a move ends, in the words the requirements use", () => {
-    const question = moveQuestion({
-      threadTitle: "Guild invites",
-      targetLabel: "Personal app",
-      plan: {
-        mode: "move",
-        endedRoles: [
-          { role: "main", workspace: "Company" },
-          { role: "project", project: "App" },
-        ],
-      },
-    });
-    expect(question.title).toBe('Move "Guild invites" to Personal app?');
-    expect(question.lines).toContain("This thread stops being your main orchestrator for Company.");
-    expect(question.lines).toContain("This thread stops being the orchestrator of App.");
-    expect(question.confirm).toBe("Move");
+describe("undoTarget", () => {
+  it("returns a project thread to its project, and a No project thread to its workspace", () => {
+    expect(
+      undoTarget({
+        environmentId,
+        project: website,
+        sourceWorkspace: null,
+        destinationWorkspace: "guild",
+      }),
+    ).toEqual({ projectId: "website" });
+    expect(
+      undoTarget({
+        environmentId,
+        project: home,
+        sourceWorkspace: null,
+        destinationWorkspace: null,
+      }),
+    ).toEqual({ projectId: null });
+    expect(
+      undoTarget({
+        environmentId,
+        project: home,
+        sourceWorkspace: "guild",
+        destinationWorkspace: null,
+      }),
+    ).toEqual({ projectId: null, destinationWorkspace: { environmentId, workspaceId: "guild" } });
   });
+});
 
-  it("offers a copy, and says the original stays", () => {
-    const question = moveQuestion({
-      threadTitle: "Fix",
-      targetLabel: "App",
-      plan: { mode: "copy", endedRoles: [] },
-    });
-    expect(question.confirm).toBe("Copy into project");
-    expect(question.lines.join(" ")).toContain("The original stays where it is");
-    expect(endedRoleLines([])).toEqual([]);
+describe("planNote", () => {
+  it("says when a move makes a copy or ends a role, and nothing otherwise", () => {
+    expect(planNote({ mode: "copy", endedRoles: [] })).toBe(
+      "Makes a copy: this thread has its own folder",
+    );
+    expect(planNote({ mode: "move", endedRoles: [{ role: "main", workspace: "Personal" }] })).toBe(
+      "This thread stops being your main orchestrator for Personal.",
+    );
+    expect(planNote({ mode: "move", endedRoles: [] })).toBeUndefined();
+    expect(planNote(undefined)).toBeUndefined();
   });
 });

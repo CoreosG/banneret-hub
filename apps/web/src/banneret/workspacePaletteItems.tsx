@@ -8,6 +8,7 @@ import { useWorkspaceFeatures } from "./featuresStore";
 import { changePause, pauseKey, usePause } from "./Pause";
 import { reviewMyWorkflow } from "./workflowPalette";
 import { openSetupFor } from "./OrchestratorSetup";
+import { useNoProjectRows } from "./newThreadPickerRows";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { relayKey } from "./enrolmentStore";
 import { scopeOf } from "./threadMenu";
@@ -34,7 +35,8 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "../components/CommandPalette.logic";
-import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { paletteGone } from "./paletteGone";
+import { useMovePaletteItems } from "./ThreadMovePicker";
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { openCompanySearch, useCompanySearchStore } from "./companySearchStore";
 import { setTabsHidden, useTabsStore } from "./tabs/tabsStore";
@@ -46,25 +48,11 @@ import {
   useWorkspacesStore,
 } from "./workspacesStore";
 
-/**
- * Resolves once the palette has left the screen (about a second at most), so its focus return lands
- * before a dialog opened from it takes focus, not after.
- */
-function paletteGone(): Promise<void> {
-  return new Promise((resolve) => {
-    let frames = 0;
-    const check = () => {
-      if (!isCommandPaletteOpen() || frames++ > 60) resolve();
-      else requestAnimationFrame(check);
-    };
-    check();
-  });
-}
-
 export function useBanneretPaletteItems(
   panelRef: ScopedThreadRef | null,
 ): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const showPorts = useCommandPaletteShowPortsItem({ panelRef });
+  const moveThread = useMovePaletteItems();
   const navigate = useNavigate();
   const machine = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
@@ -163,6 +151,7 @@ export function useBanneretPaletteItems(
         ]
       : [];
   return [
+    ...moveThread,
     ...(featureOn("portsPanel") && showPorts ? [showPorts] : []),
     ...search,
     ...chats,
@@ -270,5 +259,11 @@ export function useBanneretPaletteItems(
   ];
 }
 
-export { useNoProjectRows } from "./newThreadPickerRows";
+/** The project rows with the shortcut numbers the root search copies, then the No project rows. */
+export function useProjectRows(
+  items: ReadonlyArray<CommandPaletteActionItem>,
+  numbered: ReadonlyMap<string, CommandPaletteActionItem>,
+) {
+  return useNoProjectRows(items.map((item) => numbered.get(item.value) ?? item));
+}
 export { machineSwitch } from "./newThreadPickerGrouping";

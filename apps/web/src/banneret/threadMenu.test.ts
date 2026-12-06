@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
 import { banneretThreadMenu } from "./threadMenu";
-import { useQuestion } from "./threadMoveStore";
+import { closeMovePicker, useMovePicker, useQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
 
 vi.mock("@t3tools/client-runtime/state/runtime", { spy: true });
@@ -94,80 +94,13 @@ describe("the thread menu's Banneret items", () => {
     ]);
   });
 
-  it("lists same-machine projects across workspaces and disables the current project", () => {
-    const moveTo = find(banneretThreadMenu(ref("in-mine"))!.items, "Move to…")!;
-    expect(labels(moveTo.children!)).toEqual([
-      "Workshop",
-      "No project",
-      "Personal",
-      "My app",
-      "No project (project)",
-      "Company",
-      "Company app",
-    ]);
-    expect(find(moveTo.children!, "No project (project)")).toMatchObject({
-      detail: "/me/previous-scratch",
-    });
-    expect(find(moveTo.children!, "My app")).toMatchObject({ disabled: true, checked: true });
-    expect(find(moveTo.children!, "Company app")).toMatchObject({ disabled: false });
-  });
-
-  it.each([
-    ["No project", null, 'Move "Notes" to No project?'],
-    ["No project (project)", "former-scratch", 'Move "Notes" to No project (project)?'],
-  ])(
-    "selects %s and names the destination in the confirmation",
-    async (label, projectId, title) => {
-      vi.mocked(runAtomCommand).mockResolvedValue(
-        AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
-      );
-      const menu = banneretThreadMenu(ref("in-mine"))!;
-      const destination = find(find(menu.items, "Move to…")!.children!, label)!;
-      expect(destination).toMatchObject({ disabled: false });
-      await menu.run(destination.id as `banneret-${string}`);
-      expect(runAtomCommand).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
-        environmentId: env,
-        input: { threadId: "in-mine", projectId },
-      });
-      expect(useQuestion.getState().question?.title).toBe(title);
-    },
-  );
-
-  it("lists workspace destinations even when they have no projects on the machine", () => {
-    useWorkspacesStore.setState((state) => ({
-      local: [
-        ...state.local,
-        {
-          id: "studio",
-          name: "Studio",
-          kind: "solo",
-          projectKeys: [],
-          updatedAt: "2026-12-01T00:00:00Z",
-        },
-      ],
-    }));
-    const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
-    expect(find(moveTo.children!, "Studio")).toMatchObject({ disabled: false });
-  });
-
-  it("checks and disables the current No project workspace", () => {
-    const moveTo = find(banneretThreadMenu(ref("loose"))!.items, "Move to…")!;
-    expect(find(moveTo.children!, "Personal")).toMatchObject({ disabled: true, checked: true });
-  });
-
-  it("moves a thread from an earlier scratch root the server flags into the No project home", async () => {
-    vi.mocked(runAtomCommand).mockResolvedValue(
-      AsyncResult.success({ mode: "move", endedRoles: [] }) as never,
-    );
-    const menu = banneretThreadMenu(ref("old-loose"))!;
-    const home = find(find(menu.items, "Move to…")!.children!, "No project")!;
-    expect(home).toMatchObject({ disabled: false });
-    expect(home).not.toHaveProperty("checked");
-    await menu.run(home.id as `banneret-${string}`);
-    expect(runAtomCommand).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
-      environmentId: env,
-      input: { threadId: "old-loose", projectId: null },
-    });
+  it("Move to… is one plain item that opens the picker", async () => {
+    const menu = banneretThreadMenu(ref("in-mine"))!;
+    const moveTo = find(menu.items, "Move to…")!;
+    expect(moveTo.children).toBeUndefined();
+    await menu.run(moveTo.id as `banneret-${string}`);
+    expect(useMovePicker.getState().ref).toEqual(ref("in-mine"));
+    closeMovePicker();
   });
 
   it("gives the main orchestrator Retire and Replace, and renames Archive", () => {

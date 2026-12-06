@@ -222,12 +222,10 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
         [OTHER, null, null],
       );
 
+      // No project keeps the folder the thread works in: here, the project's root.
       yield* around(move({ threadId, projectId: null }));
       assert.equal((yield* shell())?.projectId, SCRATCH);
-      assert.equal(
-        (yield* shell())?.worktreePath,
-        `${roots.get(SCRATCH)}/2026-01-01-${normalized(threadId)}`,
-      );
+      assert.equal((yield* shell())?.worktreePath, roots.get(OTHER));
 
       yield* around(move({ threadId, projectId: APP }));
       assert.deepEqual([(yield* shell())?.projectId, (yield* shell())?.worktreePath], [APP, null]);

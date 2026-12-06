@@ -1,7 +1,6 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-import { presentMoveSubmenu } from "./banneret/threadMoveMenu";
 import { m } from "./i18n/messages";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 
@@ -730,7 +729,6 @@ export function showContextMenuFallback<T extends string>(
       document.body.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
-      presentMoveSubmenu(entries, menu, inner);
 
       requestAnimationFrame(() => {
         if (!parentTrigger) {
