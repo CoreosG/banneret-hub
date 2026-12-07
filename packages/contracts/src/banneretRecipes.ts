@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { ThreadId } from "./baseSchemas.ts";
+import { RecipeBudget } from "./banneretAutoBudgets.ts";
 import { MemoryBoxes } from "./banneretThreadSettings.ts";
 
 export const BANNERET_RECIPE_WS_METHODS = {
@@ -200,20 +201,44 @@ const { projectId: _setupProject, ...RecipeSetupFields } = RecipeFields;
 export const RecipeSetupProposal = Schema.Struct({
   ...RecipeSetupFields,
   description: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(240)),
+  accounts: Schema.optionalKey(RecipeBudget.fields.accounts),
+  overrides: Schema.optionalKey(RecipeBudget.fields.overrides),
 });
 export type RecipeSetupProposal = typeof RecipeSetupProposal.Type;
+
+/** Form input can be incomplete until the person reviews and saves it. */
+export const RecipeSetupForm = Schema.Struct({
+  name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(240))),
+  instructions: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(RECIPE_INSTRUCTIONS_MAX)),
+  ),
+  model: RecipeSetupProposal.fields.model,
+  context: RecipeSetupProposal.fields.context,
+  maxConcurrent: Schema.optionalKey(RecipeSetupProposal.fields.maxConcurrent),
+  startWindowMinutes: Schema.optionalKey(RecipeSetupProposal.fields.startWindowMinutes),
+  maxPerHour: Schema.optionalKey(RecipeSetupProposal.fields.maxPerHour),
+  okBeforeRun: Schema.optionalKey(RecipeSetupProposal.fields.okBeforeRun),
+  output: Schema.optionalKey(RecipeSetupProposal.fields.output),
+  accounts: RecipeSetupProposal.fields.accounts,
+  overrides: RecipeSetupProposal.fields.overrides,
+});
+export type RecipeSetupForm = typeof RecipeSetupForm.Type;
 
 export const RecipeSetupStart = Schema.Struct({
   threadId: ThreadId,
   relayOrigin: Schema.String,
   conversationId: Schema.String,
   projectId: Schema.String,
+  form: Schema.optionalKey(RecipeSetupForm),
 });
 export const RecipeSetupRead = Schema.Struct({
+  threadId: ThreadId,
   relayOrigin: Schema.String,
   conversationId: Schema.String,
   projectId: Schema.String,
-  proposal: Schema.NullOr(RecipeSetupProposal),
+  form: RecipeSetupForm,
+  proposed: Schema.Boolean,
 });
 
 const error = Schema.Union([BanneretRecipeError, EnvironmentAuthorizationError]);

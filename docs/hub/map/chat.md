@@ -312,8 +312,10 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
     says the ask expired, an approved draft posts to the same lane from the recipe handle, with **Answer to
     an expired ask** and the original question quoted on its card. [apps/server/src/banneret/chat/RecipeRuns.ts]
   - **Guided setup.** The approved direction uses a dedicated setup chat in the selected project's workspace.
-    The local setup service accepts a proposal from that chat and only the verified person can read it into the
-    unsaved form and save. The form entry and return path need their UX mockup review before implementation.
+    The local setup service keeps the unsaved form against that chat, project and channel. It fills the form
+    from the chat's current proposal and preserves fields omitted by the proposal. Only the verified person
+    can retrieve the form or save the recipe. Reading the form leaves it available for another review. The
+    form entry and return path need their UX mockup review before implementation.
     [apps/server/src/banneret/chat/RecipeSetup.ts]
   - **Panel draft link.** The approved direction keeps the Work tab's Needs you row as **Open** and takes the
     owner to the exact draft in the panel's Company chat surface. This navigation needs its UX mockup review

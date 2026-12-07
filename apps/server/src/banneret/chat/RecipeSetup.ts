@@ -4,6 +4,7 @@ import {
   CommandId,
   MessageId,
   ProjectId,
+  RecipeSetupForm,
   RecipeSetupProposal,
   type RecipeSetupStart,
   type ThreadId,
@@ -17,11 +18,17 @@ import { modelForNewThread } from "../Orchestrator.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import type { RecipeAccess } from "./RecipeRpc.ts";
 
-const Stored = Schema.fromJsonString(RecipeSetupProposal);
-const encode = Schema.encodeSync(Stored);
-const decode = Schema.decodeSync(Stored);
+const StoredProposal = Schema.fromJsonString(RecipeSetupProposal);
+const StoredForm = Schema.fromJsonString(RecipeSetupForm);
+const encodeProposal = Schema.encodeSync(StoredProposal);
+const decodeProposal = Schema.decodeSync(StoredProposal);
+const encodeForm = Schema.encodeSync(StoredForm);
+const decodeForm = Schema.decodeSync(StoredForm);
 type Setup = typeof RecipeSetupStart.Type;
-type SetupRow = Setup & { readonly proposal: string | null };
+type SetupRow = Omit<Setup, "form"> & {
+  readonly proposal: string | null;
+  readonly seed: string | null;
+};
 
 export const makeRecipeSetups = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -29,23 +36,42 @@ export const makeRecipeSetups = Effect.gen(function* () {
     threadId TEXT PRIMARY KEY NOT NULL, relayOrigin TEXT NOT NULL, conversationId TEXT NOT NULL,
     projectId TEXT NOT NULL, proposal TEXT
   )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_setup_forms (
+    threadId TEXT PRIMARY KEY NOT NULL, seed TEXT NOT NULL
+  )`.pipe(Effect.orDie);
   return {
     add: (input: Setup) =>
-      sql`INSERT OR IGNORE INTO banneret_recipe_setups (threadId, relayOrigin, conversationId, projectId)
-          VALUES (${input.threadId}, ${input.relayOrigin}, ${input.conversationId}, ${input.projectId})`.pipe(
-        Effect.orDie,
-        Effect.asVoid,
-      ),
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [created] = yield* sql<{ threadId: ThreadId }>`
+          INSERT OR IGNORE INTO banneret_recipe_setups (threadId, relayOrigin, conversationId, projectId)
+          VALUES (${input.threadId}, ${input.relayOrigin}, ${input.conversationId}, ${input.projectId})
+          RETURNING threadId`;
+            if (created && input.form !== undefined) {
+              yield* sql`INSERT INTO banneret_recipe_setup_forms (threadId, seed)
+            VALUES (${created.threadId}, ${encodeForm(input.form)})`;
+            }
+          }),
+        )
+        .pipe(Effect.orDie),
     read: (id: ThreadId) =>
-      sql<SetupRow>`SELECT * FROM banneret_recipe_setups WHERE threadId = ${id}`.pipe(
+      sql<SetupRow>`SELECT setup.*, form.seed FROM banneret_recipe_setups AS setup
+        LEFT JOIN banneret_recipe_setup_forms AS form USING (threadId) WHERE setup.threadId = ${id}`.pipe(
         Effect.orDie,
         Effect.map(
           ([row]) =>
-            row && { ...row, proposal: row.proposal === null ? null : decode(row.proposal) },
+            row && {
+              ...row,
+              seed: row.seed === null ? {} : decodeForm(row.seed),
+              proposal: row.proposal === null ? null : decodeProposal(row.proposal),
+            },
         ),
       ),
     propose: (id: ThreadId, proposal: RecipeSetupProposal) =>
-      sql<{ threadId: string }>`UPDATE banneret_recipe_setups SET proposal = ${encode(proposal)}
+      sql<{
+        threadId: string;
+      }>`UPDATE banneret_recipe_setups SET proposal = ${encodeProposal(proposal)}
         WHERE threadId = ${id} RETURNING threadId`.pipe(
         Effect.orDie,
         Effect.map((rows) => rows.length > 0),
@@ -165,7 +191,14 @@ export const recipeSetupRpcHandlers = Effect.fnUntraced(function* (
           .pipe(Effect.mapError(() => invalid("Could not read the setup chat.")));
         if (!thread || thread.projectId !== row.projectId || thread.archivedAt || thread.deletedAt)
           return null;
-        return row;
+        return {
+          threadId: row.threadId,
+          relayOrigin: row.relayOrigin,
+          conversationId: row.conversationId,
+          projectId: row.projectId,
+          form: { ...row.seed, ...row.proposal },
+          proposed: row.proposal !== null,
+        };
       },
     ),
   };
