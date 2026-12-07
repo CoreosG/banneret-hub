@@ -16,7 +16,8 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network}.py /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
-     '{origin:$origin,hubVersion:$version,limits:(.hosts[]|select(.id==$host)),sizes:.sandboxes.sizes,warnings}' \
+     --arg filesystemUuid "$(uuidgen)" \
+     '{origin:$origin,hubVersion:$version,filesystemUuid:$filesystemUuid,limits:(.hosts[]|select(.id==$host)),sizes:.sandboxes.sizes,warnings}' \
      docs/banneret/relay-v1/examples/pool-config.json > /etc/banneret-pool.json
    cd /opt/banneret-pool
    ```
@@ -37,13 +38,9 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ./banneret pool filesystem 256G --apply
    ```
 
-   For boot persistence add the following entry once to /etc/fstab. Verify it with
-   `findmnt --verify` and reload systemd. The kit checks the backing image and quota
-   mount options before provisioning a seat.
+   Set a unique `filesystemUuid` in the root-controlled host file before the first format, and keep it on later runs. Use `uuidgen` from `uuid-runtime` to generate it. When adopting an existing pool volume, confirm its provenance and record its current XFS UUID. The command probes the backing file before mounting and refuses a mismatched UUID. Creating a fresh image requires typing `FORMAT` or passing `--yes-format` together with `--apply`.
 
-   ```fstab
-   /srv/banneret-data/member-homes.xfs /srv/banneret-homes xfs loop,prjquota,nodev,nosuid,x-systemd.requires-mounts-for=/srv/banneret-data 0 0
-   ```
+   For boot persistence, have a systemd oneshot run the same `pool filesystem SIZE --apply` command with `RequiresMountsFor=/srv/banneret-data` and order the Pool service after that unit. Use the UUID-checking command at boot so a swapped backing image is refused. Format the image from the administrator terminal before enabling the unit.
 
 3. Run `./banneret pool join --apply`. Give the displayed pairing URL and code to the
    founder. In the company workspace the founder opens **Offer a machine**, matches the pairing ID

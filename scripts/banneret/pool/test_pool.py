@@ -17,6 +17,7 @@ from provision import DATA, HOMES, checked_seat_policy, filesystem, provision
 
 KIT = Path(__file__).resolve().parent
 REPO = KIT.parents[2]
+POOL_UUID = "41b57f96-38cf-4fec-bc2c-956d4bc15410"
 POOL = json.loads((REPO / "docs/banneret/relay-v1/examples/pool-config.json").read_text())
 
 
@@ -105,16 +106,38 @@ class PoolKit(unittest.TestCase):
         self.assertIsNone(resources["notMeasured"])
         self.assertTrue(all(resources["warnings"].values()))
 
+    def test_unknown_backing_image_is_never_mounted_or_formatted(self):
+        datadir = self.root / DATA[1:]
+        datadir.mkdir(parents=True, mode=0o755)
+        image = datadir / "member-homes.xfs"
+        image.touch(mode=0o600)
+        os.truncate(image, 1024**3)
+        commands = []
+
+        def fake(*args, optional=False):
+            commands.append(args[0])
+            if args[0] == "findmnt":
+                return "ext4"
+            if args[0] == "blkid":
+                return "TYPE=xfs\nUUID=0c03702b-1e1e-4e16-bd19-da22bd39a481"
+            self.fail(f"Unexpected command {args[0]}")
+
+        with self.assertRaisesRegex(ValueError, "configured XFS UUID"):
+            filesystem(self.root, "1G", POOL_UUID, fake, yes_format=True)
+        self.assertEqual(commands, ["findmnt", "blkid"])
+
     def test_admin(self):
-        (self.root / DATA[1:]).mkdir(parents=True)
+        (self.root / DATA[1:]).mkdir(parents=True, mode=0o755)
         calls = []
         accounts = {}
         def fake(*args, optional=False):
             calls.append(args)
             if args[0] == "findmnt":
                 if args[-1] == "FSTYPE":
-                    return "ext4"
+                    return "ext4" if args[3] == str(self.root / DATA[1:]) else ""
                 return "xfs /dev/loop5 rw,prjquota" if any(a[0]=="mount" for a in calls) else ""
+            if args[0] == "blkid":
+                return f"TYPE=xfs\nUUID={POOL_UUID}"
             if args[0] == "losetup":
                 return str(self.root / DATA[1:] / "member-homes.xfs")
             if args[0] == "fallocate":
@@ -128,12 +151,18 @@ class PoolKit(unittest.TestCase):
             if args[:2] == ("systemctl", "enable"):
                 raise RuntimeError("service failed")
             return fake(*args, optional=optional)
-        filesystem(self.root, "1G", fake)
+        with patch("sys.stdin.isatty", return_value=False):
+            with self.assertRaisesRegex(ValueError, "Formatting requires"):
+                filesystem(self.root, "1G", POOL_UUID, fake)
+        self.assertFalse(any(c[0] in ("fallocate", "mkfs.xfs", "mount") for c in calls))
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", return_value="FORMAT"):
+            filesystem(self.root, "1G", POOL_UUID, fake)
+        self.assertTrue(any(c[:3] == ("mkfs.xfs", "-m", "uuid=" + POOL_UUID) for c in calls))
         with self.assertRaisesRegex(RuntimeError, "service failed"):
             provision(self.root, self.state, "p_alice", "alice", 1234, 24101, self.config, fail_service)
         self.assertFalse(json.loads((self.state/"seats.json").read_text())[0]["ready"])
         for _ in range(2):
-            filesystem(self.root, "1G", fake)
+            filesystem(self.root, "1G", POOL_UUID, fake)
             provision(self.root, self.state, "p_alice", "alice", 1234, 24101, self.config, fake)
         unit = (self.root/"etc/systemd/system/banneret-seat-1234.service").read_text()
         for setting in ("User=alice", "Slice=user-1234.slice", "BANNERET_POOL_HOST_ID=dev",

@@ -2,14 +2,18 @@
 import json
 import os
 import re
+import stat
 import subprocess
+import sys
 import tempfile
+import uuid
 
 from relay import save
 
 DATA = "/srv/banneret-data"
 IMAGE = DATA + "/member-homes.xfs"
 HOMES = "/srv/banneret-homes"
+CONFIG = "etc/banneret-pool.json"
 
 
 def run(*args, optional=False):
@@ -30,21 +34,64 @@ def mounted(call, image, homes):
     return True
 
 
-def filesystem(root, size, call=run):
+def filesystem_uuid(root):
+    fd = os.open(root / CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as config:
+        info = os.fstat(config.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError("The pool configuration must be a root-controlled file")
+        value = json.load(config).get("filesystemUuid")
+    if not isinstance(value, str):
+        raise ValueError("Set filesystemUuid in the pool configuration")
+    identity = uuid.UUID(value)
+    if identity.int == 0 or str(identity) != value:
+        raise ValueError("Use a nonzero, canonical filesystemUuid in the pool configuration")
+    return value
+
+
+def verify_image(call, image, size, identity):
+    info = image.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("Expected a pool-controlled backing image at " + str(image))
+    if info.st_size != int(size[:-1]) * 1024**3:
+        raise ValueError("Existing image does not match the requested size")
+    metadata = dict(row.split("=", 1) for row in call(
+        "blkid", "-p", "-s", "TYPE", "-s", "UUID", "-o", "export", str(image), optional=True
+    ).splitlines() if "=" in row)
+    if metadata.get("TYPE") != "xfs" or metadata.get("UUID") != identity:
+        raise ValueError("Backing image does not match the pool's configured XFS UUID")
+
+
+def confirm_format(image, yes):
+    if yes:
+        return
+    if not sys.stdin.isatty() or input(f"Type FORMAT to create a new XFS image at {image}: ") != "FORMAT":
+        raise ValueError("Formatting requires typing FORMAT or passing --yes-format")
+
+
+def filesystem(root, size, identity, call=run, *, yes_format=False):
     if not re.fullmatch(r"[1-9][0-9]{0,5}G", size):
         raise ValueError("Image size must be a positive number of GiB followed by G")
     image, homes = (root / p[1:] for p in (IMAGE, HOMES))
     if call("findmnt", "-rn", "-M", str(image.parent), "-o", "FSTYPE") != "ext4":
         raise ValueError("Mount the ext4 data disk at " + DATA)
-    if image.is_symlink() or homes.is_symlink():
+    if any(path.is_symlink() for path in (image.parent, image, homes)):
         raise ValueError("Unexpected symlink in pool paths")
+    parent = image.parent.stat()
+    if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+        raise ValueError("The pool data mount must be writable only by its administrator")
     if not image.exists():
+        if (homes.exists() and any(homes.iterdir())) or call(
+            "findmnt", "-rn", "-M", str(homes), "-o", "FSTYPE", optional=True
+        ):
+            raise ValueError("Refusing to format with an occupied pool homes mount")
+        confirm_format(image, yes_format)
         with tempfile.NamedTemporaryFile(dir=image.parent) as fresh:
             call("fallocate", "-l", size, fresh.name)
-            call("mkfs.xfs", fresh.name)
+            call("mkfs.xfs", "-m", "uuid=" + identity, fresh.name)
+            verify_image(call, image.parent / os.path.basename(fresh.name), size, identity)
             os.link(fresh.name, image)
-    if not image.is_file() or image.stat().st_size != int(size[:-1]) * 1024**3:
-        raise ValueError("Existing image does not match the requested size")
+    verify_image(call, image, size, identity)
     homes.mkdir(exist_ok=True)
     if not mounted(call, image, homes):
         if any(homes.iterdir()):

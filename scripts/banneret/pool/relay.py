@@ -35,23 +35,28 @@ def post(state, path, body, enrolled=False):
 
 
 def pool_post(state, path, body, enrolled=True):
+    return signed_request(state, "POST", "/relay/v1/pool/" + path, body, enrolled=enrolled)
+
+
+def signed_request(state, method, target, body=None, *, enrolled=True, direct=False):
     origin = urlsplit(state["origin"])
     if (origin.scheme != "https" and not (origin.scheme == "http" and origin.hostname in
             ("localhost", "127.0.0.1", "::1"))) or origin.path or origin.query or origin.fragment or origin.username:
         raise ValueError("Use an HTTPS relay origin, or HTTP loopback for tests")
-    target = "/relay/v1/pool/" + path
-    data = json.dumps(body, separators=(",", ":")).encode()
+    data = json.dumps(body, separators=(",", ":")).encode() if body is not None else b""
     counter = str(time.time_ns() // 1000) if enrolled else "0"
     device = state["machineId"] if enrolled else ""
     sent = utc()
     key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(state["key"]))
-    message = f"relay/v1\nPOST\n{target}\n{device}\n{counter}\n{sent}\n".encode() + data
+    message = f"relay/v1\n{method}\n{target}\n{device}\n{counter}\n{sent}\n".encode() + data
     headers = {"Content-Type": "application/json", "X-Banneret-Counter": counter,
                "X-Banneret-Sent-At": sent, "X-Banneret-Signature": base64.b64encode(key.sign(message)).decode()}
     if enrolled:
         headers.update({"X-Banneret-Device": device, "Authorization": "Bearer " + state["token"]})
-    req = request.Request(state["origin"] + target, data=data, headers=headers)
-    with request.build_opener(NoRedirect).open(req, timeout=15) as response:
+    req = request.Request(state["origin"] + target, method=method, data=data if body is not None else None,
+                          headers=headers)
+    handlers = [NoRedirect, request.ProxyHandler({})] if direct else [NoRedirect]
+    with request.build_opener(*handlers).open(req, timeout=15) as response:
         return json.load(response)
 
 

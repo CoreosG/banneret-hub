@@ -1,0 +1,254 @@
+#!/usr/bin/python3
+"""Attended Pool integration test for a dedicated Linux fixture host."""
+
+import argparse
+import grp
+import hashlib
+import json
+import os
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+sys.dont_write_bytecode = True
+
+TERMINATION = {'cancel': 'cancelled', 'time': 'expired', 'idle': 'idle_limit'}
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def read_jobs(state):
+    try:
+        fd = os.open(state, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd) as file:
+        mode = os.fstat(file.fileno())
+        require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.geteuid() and not mode.st_mode & 0o077,
+                'Booking state must be a private file owned by the runner account')
+        return json.load(file)
+
+
+def wait_for(description, seconds, check):
+    deadline = time.monotonic() + seconds
+    while True:
+        result = check()
+        if result:
+            return result
+        require(time.monotonic() < deadline, 'Timed out waiting for ' + description)
+        time.sleep(1)
+
+
+def get_job(state, booking):
+    jobs = [job for job in read_jobs(state).values() if job['id'] == booking]
+    require(len(jobs) <= 1, 'Multiple offers exist for this booking')
+    return jobs[0] if jobs else None
+
+
+def running(args, runtime, state, booking):
+    def check():
+        job = get_job(state, booking)
+        if job is None:
+            return None
+        require(job.get('origin') == args.origin, 'Booking does not belong to the selected fixture relay')
+        require(job['phase'] in ('offer', 'starting', 'running'), 'Booking already left the startup states')
+        return job if job['phase'] == 'running' else None
+
+    job = wait_for(f'{booking} to run', args.timeout, check)
+    runtime.verify(job)
+    runtime_name = runtime.command(job, 'container', 'inspect', '--format', '{{.OCIRuntime}}', job['container_id'])
+    require(runtime_name == 'runsc', 'Running container does not use runsc')
+    account = pwd.getpwnam(job['login'])
+    require(account.pw_uid == job['uid'], 'Running container does not use the recorded account')
+    info = json.loads(runtime.command(job, 'info', '--format', 'json'))
+    graph = Path(info['store']['graphRoot']).resolve(strict=True)
+    home = Path(account.pw_dir).resolve(strict=True)
+    require(info['host']['security']['rootless'] is True and graph != home and graph.is_relative_to(home)
+            and graph.stat().st_uid == account.pw_uid, 'Podman did not use an account-owned rootless store')
+    require(info['host']['cgroupVersion'] == 'v2'
+            and {'cpu', 'memory', 'pids'}.issubset(info['host']['cgroupControllers']),
+            'Rootless Podman is missing required cgroup controllers')
+    require(job.get('machine'), 'Running booking has no enrolled sandbox machine')
+    print(f'{booking} running under {account.pw_name} (UID {account.pw_uid})')
+    return job
+
+
+def wait_ended(seconds, fixture, booking):
+    def check():
+        result = fixture.owned(booking)
+        require(result['state'] != 'cleanup_failed', 'Relay reports a cleanup failure')
+        return result if result['state'] == 'ended' else None
+
+    return wait_for(f'{booking} to end', seconds, check)
+
+
+def ended(args, fixture, state, job, reason):
+    result = wait_ended(args.timeout, fixture, job['id'])
+    require(result['reason'] == reason, f'The relay receipt did not confirm {reason}')
+    wait_for(f'{job["id"]} to leave the host booking file', args.timeout,
+             lambda: get_job(state, job['id']) is None)
+
+
+def personal(args, runtime, fixture):
+    require(os.getuid() == os.geteuid() != 0, 'Run the personal test as the fixture Linux owner')
+    owner = pwd.getpwuid(os.getuid())
+    relay_key = hashlib.sha256(args.origin.encode()).hexdigest()[:16]
+    state = Path(owner.pw_dir) / '.local/state/banneret-pool' / relay_key / 'bookings.json'
+    job = running(args, runtime, state, fixture.create())
+    require(job['login'] == owner.pw_name and job['uid'] == owner.pw_uid
+            and job.get('personal', '').startswith('personal-'), 'Booking did not use the registered personal host')
+    require(not job.get('sign_ins') and not job.get('mount_inodes'), 'Use a credential-free fixture host')
+    instructions = {
+        'cancel': 'Cancelling this fixture booking.',
+        'time': 'Let the configured run limit expire. Keep the idle limit longer than the run limit.',
+        'idle': 'Leave the sandbox idle. Set the idle limit shorter than the run limit.',
+    }
+    if args.case != 'cancel':
+        time_limit, idle_limit = job.get('time_limit'), job.get('idle_limit')
+        require(time_limit is not None and idle_limit is not None and
+                ((time_limit < idle_limit) if args.case == 'time' else (idle_limit < time_limit)),
+                'Configure distinct run and idle limits for the selected expiry case')
+    print(instructions[args.case])
+    if args.case == 'cancel':
+        fixture.cancel(job['id'])
+    ended(args, fixture, state, job, TERMINATION[args.case])
+    require(not runtime.containers(job), 'An ended personal booking still has a container')
+    check = subprocess.run(['/usr/bin/podman', 'container', 'exists', job['container_id']],
+                           env=runtime.personal_environment(job), capture_output=True, timeout=30)
+    require(check.returncode == 1, 'Podman did not confirm removal of the exact container ID')
+
+
+def throwaway(args, runtime, fixture):
+    import throwaway as accounts
+
+    require(os.getuid() == os.geteuid() == 0, 'Run the throwaway test as fixture host administrator')
+    state = Path('/var/lib/banneret-pool/bookings.json')
+    ids = [fixture.create(), fixture.create()]
+    first, second = [running(args, runtime, state, booking) for booking in ids]
+    for job in (first, second):
+        verify_throwaway(accounts, job)
+    require(first['uid'] != second['uid'], 'Concurrent throwaway bookings share a UID')
+    require(abs(first['throwaway']['subid'] - second['throwaway']['subid']) >= accounts.SUBID_COUNT,
+            'Throwaway subordinate ID ranges overlap')
+    for job, other in ((first, second), (second, first)):
+        runtime.verify(job)
+        require(runtime.containers({**job, 'name': other['name']}) == [],
+                'A throwaway account can list a sibling container')
+    for job in (first, second):
+        cancel_throwaway(args, fixture, accounts, state, job)
+
+    print('Creating a third booking to check that the earlier allocations are retired.')
+    third = running(args, runtime, state, fixture.create())
+    verify_throwaway(accounts, third)
+    require(third['uid'] not in {first['uid'], second['uid']}, 'A throwaway UID was reused')
+    require(all(abs(third['throwaway']['subid'] - job['throwaway']['subid']) >= accounts.SUBID_COUNT
+                for job in (first, second)),
+            'A throwaway subordinate ID range was reused')
+    cancel_throwaway(args, fixture, accounts, state, third)
+
+
+def verify_throwaway(accounts, job):
+    uid, login = job['uid'], job['login']
+    home = Path('/srv/banneret-homes') / login
+    account = accounts.exact_account(job, home)
+    require(job.get('account_phase') == 'ready' and job.get('control') == 'outside'
+            and login == f'br-sbx-{uid}' and account is not None and not job.get('mount_inodes'),
+            'Booking did not start in a dedicated credential-free throwaway account')
+    require(home.stat().st_uid == uid and not home.stat().st_mode & 0o077,
+            'Throwaway home is not private to the assigned account')
+    for file in accounts.SUBID_FILES:
+        assigned = [(low, high) for owner, low, high in accounts.subid_rows(file) if owner in (login, str(uid))]
+        start = job['throwaway']['subid']
+        require(assigned == [(start, start + accounts.SUBID_COUNT)], 'Throwaway subordinate IDs are incorrect')
+
+
+def cancel_throwaway(args, fixture, accounts, state, job):
+    fixture.cancel(job['id'])
+    ended(args, fixture, state, job, 'cancelled')
+    verify_removed(accounts, job, state)
+
+
+def verify_removed(accounts, job, state):
+    uid, login = job['uid'], job['login']
+    home, drop, account = accounts.home_and_slice(job)
+    require(account is None and not home.exists() and not drop.exists()
+            and not Path(f'/run/user/{uid}').exists() and accounts.lookup(grp.getgrnam, login) is None,
+            'Throwaway account, group, home or systemd runtime state remains')
+    require(not any(target == home or home in target.parents for target, _ in accounts.mounts()),
+            'A mount remains in the throwaway home')
+    accounts.subordinate_ids(job, present=False)
+    subid = job['throwaway']['subid']
+    accounts.verify_no_processes(uid, subid)
+    accounts.verify_no_files(uid, subid)
+    ledger = json.loads(state.with_name('throwaway-uids.json').read_text())
+    require(any(entry['uid'] == uid and entry['subid'] == subid for entry in ledger),
+            'The host lost its durable UID reservation')
+
+
+def main():
+    if any(os.environ.get(key) for key in ('CI', 'GITHUB_ACTIONS')):
+        print('SKIP: the Pool integration test requires an attended Linux fixture host')
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', action='store_true', required=True, help='acknowledge the live fixture host')
+    parser.add_argument('--origin', required=True, help='dedicated fixture relay origin reachable from the sandbox')
+    parser.add_argument('--case', choices=(*TERMINATION, 'throwaway'), required=True)
+    parser.add_argument('--host', required=True, help='registered fixture host ID')
+    parser.add_argument('--sandbox-size', required=True, help='sandbox size offered by the fixture host')
+    parser.add_argument('--size', required=True, help='quota image size passed to host-setup')
+    parser.add_argument('--image', required=True, help='pinned fixture reference passed to host-setup')
+    parser.add_argument('--hub-version', required=True, help='installed fixture Hub version')
+    parser.add_argument('--timeout', type=int, default=300, help='seconds per observed transition')
+    args = parser.parse_args()
+    origin = urlsplit(args.origin)
+    loopback = origin.scheme == 'http' and origin.hostname in {'127.0.0.1', '::1'} and origin.port
+    if ((origin.scheme != 'https' and not loopback) or not origin.hostname or origin.username is not None
+            or origin.path or origin.query or origin.fragment):
+        parser.error('use the origin of a dedicated HTTPS fixture relay, or an HTTP loopback fixture')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.host) or not 1 <= args.timeout <= 3600:
+        parser.error('specify a fixture host ID and a timeout from 1 to 3600 seconds')
+    if not sys.stdin.isatty():
+        parser.error('run from a terminal to confirm the dedicated fixture enrolment')
+    if args.case == 'throwaway' and os.geteuid() != 0:
+        parser.error('run the throwaway test as fixture administrator')
+    if args.case != 'throwaway' and os.geteuid() == 0:
+        parser.error('run the personal test as the fixture Linux owner')
+    setup = Path(__file__).with_name('host-setup').resolve()
+    prefix = [] if os.geteuid() == 0 else ['sudo']
+    result = subprocess.run([*prefix, str(setup), '--check', '--size', args.size, '--image', args.image])
+    require(result.returncode == 0, 'Host setup check must pass before starting the fixture test')
+
+    from host_fixture import FixtureBookings
+    from sandbox import Podman
+
+    outside = args.case == 'throwaway'
+    fixture = FixtureBookings(args.origin, args.host, args.sandbox_size, args.image.rsplit('@', 1)[1],
+                              'outside' if outside else 'inside')
+    print(f'Fixture run {fixture.run_id}', flush=True)
+    test = throwaway if outside else personal
+    try:
+        fixture.enrol(args.hub_version)
+        test(args, Podman(), fixture)
+    finally:
+        unresolved = fixture.cleanup(lambda booking: wait_ended(min(90, args.timeout), fixture, booking))
+        for message in unresolved:
+            print('Manual cleanup required. ' + message, file=sys.stderr)
+    require(not unresolved, 'Fixture cleanup needs attention')
+    print(f'PASS: {args.case}')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, KeyError, ValueError, RuntimeError, EOFError, ImportError, subprocess.SubprocessError) as error:
+        print(f'Pool integration failed: {error}', file=sys.stderr)
+        sys.exit(1)
