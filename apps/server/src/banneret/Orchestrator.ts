@@ -329,6 +329,13 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   asker: "person" | "agent" = "person",
   session?: MoveSession,
 ) {
+  if (
+    asker !== "person" &&
+    (input.action === "create" || (input.action === "set" && !input.projectId))
+  )
+    return yield* unavailable(
+      "Only a confirmed device of the person can change the main orchestrator.",
+    );
   const { relayOrigin } = input;
   if (!(yield* featureEnabled("orchestrators", relayOrigin)))
     return yield* new TaskLeaseError({

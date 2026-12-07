@@ -34,6 +34,8 @@ behaviour around it: it receives tasks on Take, it gets the company tools even i
 company only), it gets the memory and workflow-review features that belong to orchestrators, and T3's automatic
 settlement never settles it.
 
+Setting, clearing or creating the main orchestrator over WebSocket requires a verified person session.
+
 The Hub never makes a main orchestrator on its own. The first time a person opens the sidebar row with none set,
 a setup card asks. See "Setting up the main orchestrator".
 

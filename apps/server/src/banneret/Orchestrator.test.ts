@@ -3,6 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -38,6 +40,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import { clearThreadDesignations, selection, sendTask } from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { isVerifiedPersonSession } from "./personSession.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
@@ -307,6 +310,72 @@ const twoProviders = [
   provider("codex", ["codex-default", "codex-other"]),
   provider("claudeAgent", ["claude-default"]),
 ];
+it.effect("only a verified person can set, clear or create Main over RPC", () => {
+  const defaultModelSelection = model("codex", "codex-default");
+  const world = modelWorld({ providers: twoProviders, settings: { defaultModelSelection } });
+  const relayOrigin = world.relayOrigin;
+  const personSession = AuthSessionId.make("desktop");
+  const agentSession = AuthSessionId.make("unconfirmed-pairing");
+  const asCaller = (sessionId: AuthSessionId) => {
+    const session = { sessionId, scopes: [AuthOrchestrationOperateScope] };
+    const auth = {
+      listClientSessions: (current: AuthSessionId) =>
+        Effect.succeed([
+          {
+            sessionId: personSession,
+            current: current === personSession,
+            subject: "desktop-bootstrap",
+            client: { deviceType: "desktop" },
+          },
+          {
+            sessionId: agentSession,
+            current: current === agentSession,
+            subject: "one-time-token",
+            client: { deviceType: "desktop" },
+          },
+        ] as never),
+    };
+    return LeaseService.sessionHandlers(
+      session as never,
+      auth as never,
+      isVerifiedPersonSession(session, auth),
+    )[TASK_LEASE_WS_METHODS.orchestrator];
+  };
+  return world.run(
+    Effect.gen(function* () {
+      const person = asCaller(personSession);
+      const unconfirmed = asCaller(agentSession);
+      const set = { action: "set", relayOrigin, threadId: world.parent } as const;
+      const clear = { action: "set", relayOrigin, threadId: null } as const;
+      const get = { action: "get", relayOrigin } as const;
+      const refusal = {
+        detail: "Only a confirmed device of the person can change the main orchestrator.",
+      };
+
+      expect(yield* Effect.flip(unconfirmed(set))).toMatchObject(refusal);
+      expect(yield* Effect.flip(unconfirmed({ action: "create", relayOrigin }))).toMatchObject(
+        refusal,
+      );
+      expect(yield* person(get)).toMatchObject({ main: null });
+      expect(yield* person(set)).toMatchObject({ main: world.parent });
+      expect(yield* Effect.flip(unconfirmed(clear))).toMatchObject(refusal);
+      expect(yield* unconfirmed(get)).toMatchObject({ main: world.parent });
+      expect(yield* unconfirmed({ ...set, projectId: world.repo })).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.parent },
+      });
+      expect(yield* person(clear)).toMatchObject({ main: null });
+      expect(world.launched).toEqual([]);
+      expect(yield* person({ action: "create", relayOrigin })).toMatchObject({
+        main: ThreadId.make("created"),
+      });
+      expect(world.launched).toEqual([
+        { projectId: world.scratch, modelSelection: defaultModelSelection },
+      ]);
+    }),
+  );
+});
+
 const exhausted = {
   usageLimits: { windows: [{ id: "primary", label: "Weekly", usedPercent: 100 }] },
 } as unknown as Partial<ServerProvider>;
