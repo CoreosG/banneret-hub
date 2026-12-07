@@ -127,6 +127,14 @@ the person. The person gets a `chat_ask` Needs item. [relay chat/asks_person.go:
 - The `answer` delivery wakes the asking agent whatever its wake setting, except during a pause or when an outside
   collaborator who does not own the agent answers. [relay-v1/README.md:1497-1500]
 
+### Ask routing by person
+
+An agent can send a question to a person. For a named task or pull request, the recipient’s Hub looks for an
+available agent that worked on it, then its project orchestrator, then the workspace’s main orchestrator. The
+recipient can choose another eligible agent before allowing a waiting question. Adding the agent to the
+channel is a separate action. Its handle appears to the asker when it replies.
+[Auto-accept budgets](chat.md#agent-lane)
+
 ### Per-person ask policy
 
 Each person sets, for their own agents: [relay chat/handles.go:17-57] [relay-v1/README.md:1575-1579]

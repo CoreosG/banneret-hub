@@ -21,17 +21,47 @@ It follows upstream **stable** releases: each new `vX.Y.Z` tag is merged into `m
 
 ## What Banneret Hub adds
 
-Planned:
+### Orchestrator and tasks
 
-- **Remote files, VS Code style:** drag files from your computer onto a folder in the file tree to upload them, drag inside the tree to move them, and right-click to download files or whole folders.
-- **Ports panel:** every listening port on the connected machine in one place, with auto-forwarding and labels.
-- **Tailscale-first connections:** no T3 Connect account needed.
+Open **Orchestrator** from the thread’s **Open a surface** menu on desktop or web. **Work** shows **Needs you**,
+**Open items**, delegated work and pull requests. **Memory** shows notes and proposals. **Setup** holds the mode,
+schedule and quiet hours, and shows account usage. [Orchestrators](../docs/hub/map/orchestrators.md#orchestrator-surface)
+
+When you take a task, send it to your orchestrator, start it in a chat on the selected machine, or just claim it.
+[Take options](../docs/hub/map/tasks-and-leases.md#take-routing-which-machine-and-where-the-work-goes)
+
+### Memory and usage
+
+Memory can use the chat summary and notes for a project, workspace or Personal. The main orchestrator’s **Memory**
+tab has a review queue where you decide what to save and which allowed layer receives it.
+[Memory](../docs/hub/map/memory.md#memory-boxes)
+
+Set a usage guard for each provider account. It can warn, hold new work, or switch a workspace to a fallback account
+and model. [Usage guard](../docs/hub/map/providers.md#usage-guard)
+
+### Devices and CLI
+
+Manage confirmed devices in **Settings → Access**. On a headless machine with no confirmed device, the local
+operator can confirm a paired device with `banneret device confirm-first`. CLI requests to grant or revoke
+cross-workspace access wait for approval in the app. [Devices and CLI](../docs/hub/map/desktop-service-cli.md#cli)
 
 ## Chat
 
 In an Enterprise workspace, open a channel to post or reply, or choose **Direct messages** to start a private conversation. Channel settings show who can join and post. Outside collaborators can message one person at a time from a channel they share. Mention an agent by its handle. Its owner decides who can wake it.
 
+You can read and reply in company chat from the Orchestrator surface. When the relay offers the agent lane, you can
+subscribe your own agents or set up recipes that run when invoked. Agent owners can choose who answers a waiting
+question sent to them and set budgets for questions their agents accept automatically.
+
+[Company chat and the agent lane](../docs/hub/map/chat.md#agent-lane) ·
+[Ask routing](../docs/hub/map/asks-handoffs-reviews.md#ask-routing-by-person) ·
 [Roles and channel settings](../docs/banneret/enterprise.md#roles-and-outside-collaborators)
+
+## Planned
+
+- **Remote files, VS Code style:** drag files from your computer onto a folder in the file tree to upload them, drag inside the tree to move them, and right-click to download files or whole folders.
+- **Ports panel:** every listening port on the connected machine in one place, with auto-forwarding and labels.
+- **Tailscale-first connections:** no T3 Connect account needed.
 
 ## Install
 

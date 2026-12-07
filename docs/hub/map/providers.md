@@ -119,6 +119,19 @@ The prompt uses no thread content, machine paths or credentials. The notice appl
 It has no effect on provider settings, refusal rules, guards or approvals.
 [apps/web/src/banneret/UnsupportedProviderNotice.tsx]
 
+### Usage guard
+
+On desktop and web, open **Settings → Banneret → Usage guard**. Each provider account has its own switch and
+usage thresholds that apply in every workspace. A company may set a stricter cap for its workspace. The guard
+uses the percentages reported by the provider and shows when a reading is unavailable.
+
+A warning leaves work running. A stop holds new work that would use the affected account or model. Set an
+ordered list of fallback accounts and models for each workspace. A switch previews the projects and recipes
+it would move. You can also include chats after their current turn and opt in to switching the orchestrator.
+A switch waits for approval unless **Without asking** is on. The report offers **Undo**, and you can opt in to
+switching back when the usage window resets. Undo leaves later manual model changes in place.
+[apps/web/src/banneret/usageGuard/UsageGuardSettings.tsx] [apps/server/src/banneret/usageGuard/switching.ts]
+
 ### Provider profiles (experimental)
 
 A profile is a JSON file that describes one coding agent. It cannot run code [docs/banneret/provider-profiles.md:3].

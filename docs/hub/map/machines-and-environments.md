@@ -161,6 +161,13 @@ more than the link's access level [docs/user/remote-access.md:76-80; docs/intern
 A shared-machine seat is reached this way: an SSH port forward, then a link to the forwarded address with a code
 from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
+### Confirmed devices
+
+Open **Settings → Access** and select a connected machine to see its paired devices. A device that already counts
+as the person can confirm another device. Keep at least one confirmed device active. On a headless machine with
+none, use [the local first-device command](desktop-service-cli.md#cli). Mobile shows how many devices are waiting
+for confirmation.
+
 ### Worktrees
 
 | Rule                        | Value                                                                                                                                                                                                                                                                                                    | Source                                                                                                       |
