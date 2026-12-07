@@ -73,6 +73,7 @@ export type PoolConfig = {
   readonly sandboxes: PoolQueuePolicy & {
     readonly required?: "on" | "off";
     readonly control?: readonly PoolControlMode[];
+    readonly allow_outside_collaborators?: "on" | "off";
     readonly sizes: Readonly<
       Record<string, { readonly cpu: number; readonly memory: string; readonly disk: string }>
     >;

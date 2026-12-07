@@ -1364,6 +1364,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     (code, message, current) => {
       throw new RelayError(code, message, undefined, current);
     },
+    (personId) => people.get(personId)?.admission === "member",
     options.poolClock,
   );
   const poolHosts = new Set(poolConfig?.hosts.map((h) => h.id));
@@ -1625,6 +1626,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const revokeMachine = (machine: Machine) => {
     machine.revokedAt = Date.now();
+    pool.revokeBookings({ machineId: machine.id });
     closeStreams((stream) => stream.machineId === machine.id);
     refreshAllHeads();
   };
@@ -4531,6 +4533,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const before = approvalRecords.size || personas ? approvalViews() : new Map<Person, string>();
     before.delete(person);
     person.removed = true;
+    pool.revokeBookings({ personId: person.id });
     settleApprovals();
     notifyApprovalChanges(before);
     for (const c of channels.values()) {

@@ -96,6 +96,16 @@ and limits. Its UID stays reserved after cleanup. The host verifies container re
 removing the account, home, quota, subordinate IDs and slice configuration. A cleanup failure
 holds the slot until the administrator retries cleanup.
 
+The relay contract requires revoked booking keys to be withdrawn from the queue. Removing a
+person withdraws all their queued bookings. An acknowledged booking receives the usual stop
+directive, and its slot stays occupied until the host completes cleanup. This applies to both
+control modes.
+
+Outside collaborators need a ready or active seat for inside bookings by default. Outside-mode
+bookings also require member admission by default, including when a seat exists. A relay operator
+can opt in using `pool.sandboxes.allow_outside_collaborators`. Pool permissions and host eligibility
+still apply. An account mapping count only affects host-account eligibility.
+
 ### Offering a shared machine (joining a shared machine)
 
 1. The host administrator installs the kit under `/opt/banneret-pool` and writes `/etc/banneret-pool.json`
