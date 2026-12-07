@@ -351,6 +351,7 @@ it("keeps the gutter clear when three short turns already fit", async () => {
 forEachViewport("a saved No project draft asks what to work on", async (at) => {
   using _storage = keepBrowserStorage();
   using stack = new DisposableStack();
+  resetConnectionFixture(stack);
   await using _app = await openNoProjectDraft(stack);
   await expect.element(question()).toBeVisible();
   await at.screenshot();
@@ -458,14 +459,18 @@ forEachViewport(
   },
 );
 
-function gateProviderCatalog(stack: DisposableStack) {
-  // This route starts cold even after the other cases have connected to the fake environment.
+function resetConnectionFixture(stack: DisposableStack) {
+  // The registry can keep a prior fixture's live shell after the view unmounts.
   coldConnection.active = true;
   appAtomRegistry.reset();
   stack.defer(() => {
     appAtomRegistry.reset();
     coldConnection.active = false;
   });
+}
+
+function gateProviderCatalog(stack: DisposableStack) {
+  resetConnectionFixture(stack);
   stack.defer(
     subscribeDraftThreadPromotion({
       registry: appAtomRegistry,
