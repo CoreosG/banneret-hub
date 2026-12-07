@@ -41,11 +41,7 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import {
-  releaseInactiveProjectRoles,
-  selection as selectOrchestrator,
-  subscribeDesignations,
-} from "./Orchestrator.ts";
+import { selection as selectOrchestrator, subscribeDesignations } from "./Orchestrator.ts";
 import { ConfirmedMainChange, readDesignations, saveDesignations } from "./OrchestratorState.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
@@ -417,7 +413,7 @@ it.effect("Deferred or Declined: Create and Use existing set up and clear the ch
 });
 
 it.effect.each(["archivedAt", "settledAt", "deletedAt"] as const)(
-  "a main with %s stays designated offline while its project role ends",
+  "a holder with %s keeps its roles until the person clears them",
   (unavailable) => {
     const w = world();
     return Effect.gen(function* () {
@@ -435,10 +431,9 @@ it.effect.each(["archivedAt", "settledAt", "deletedAt"] as const)(
             projects: { scratch: companyThread },
           });
           w.gone.set(companyThread, unavailable);
-          yield* releaseInactiveProjectRoles(companyThread);
           expect(yield* get(company)).toEqual({ ...empty, mainOffline: true, choice: "deferred" });
           expect(yield* readDesignations).toMatchObject({
-            company: { main: companyThread, projects: {} },
+            company: { main: companyThread, projects: { scratch: companyThread } },
           });
           expect(yield* selection({ ...company, action: "set", threadId: null })).toEqual({
             ...empty,

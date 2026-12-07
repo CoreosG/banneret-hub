@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 import * as Schema from "effect/Schema";
+import { sensitiveAction } from "../sensitiveActions.ts";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -21,6 +22,7 @@ export interface HeldCall {
   args: string;
   context: string;
   allowAlways: boolean;
+  freshApproval?: boolean;
 }
 /** `dismiss` hides an expired call (its turn ended) from its thread; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
@@ -114,7 +116,7 @@ export function approvalStore(
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
-    UPDATE calls SET state='expired' WHERE state='pending' AND context='null'`);
+    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source='banneret-local')`);
   const columns = new Set(
     db
       .prepare("PRAGMA table_info(calls)")
@@ -142,6 +144,13 @@ export function approvalStore(
   const get = (id: string) => unpack(getRow(id));
   return {
     get,
+    sensitiveCardShown(key: string) {
+      return !!db
+        .prepare(
+          "SELECT 1 FROM calls WHERE source='banneret-local' AND destination=? AND state != 'expired' LIMIT 1",
+        )
+        .get(key);
+    },
     list(thread?: string) {
       return (
         thread
@@ -159,13 +168,16 @@ export function approvalStore(
      * company locks the row or its policy is unreadable.
      */
     hold(input: HeldCall, exactArgs = input.args, allowed = false, ruleEligible = false) {
-      const call = maskRow(input);
+      const parsed = JSON.parse(exactArgs) as unknown;
+      const fresh =
+        input.freshApproval === true || sensitiveAction({ name: input.name, args: parsed });
+      const call = maskRow({ ...input, allowAlways: !fresh && input.allowAlways });
       const { threadId, turn, source, name, args, context, allowAlways } = call;
       const digest =
         context === "null"
           ? NodeCrypto.createHmac("sha256", maskedCallKey)
           : NodeCrypto.createHash("sha256");
-      const hash = digest.update(canonical(JSON.parse(exactArgs))).digest("hex");
+      const hash = digest.update(canonical(parsed)).digest("hex");
       // A Deny covers one call: only the same turn asking again gets the same denial without a card.
       const refused = db
         .prepare(
@@ -180,7 +192,7 @@ export function approvalStore(
         db
           .prepare("SELECT 1 FROM rules WHERE threadId=? AND source=? AND name=? AND destination=?")
           .get(threadId, source, name, call.destination);
-      const authorized: Authorized = rule ? "rule" : allowed ? "auto" : "";
+      const authorized: Authorized = rule ? "rule" : allowed && !fresh ? "auto" : "";
       // A call that waits for a person is bounded per thread; one a rule or Auto row runs is not held at all.
       if (
         !authorized &&

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { alwaysNeedsCard } from "../usageGuard/toolGate.ts";
+import { sensitiveAction } from "../sensitiveActions.ts";
 import { restrictOutsideClaude } from "./OutsideClaude.ts";
 
 it("keeps local credentials and resume identity while excluding native tools and launch settings", () => {
@@ -51,5 +51,5 @@ it("asks through canUseTool each time and never saves a provider approval", asyn
   await expect(options.canUseTool!(name, args, meta)).resolves.toEqual({ behavior: "allow" });
   await expect(options.canUseTool!(name, args, meta)).resolves.toEqual({ behavior: "allow" });
   expect(authorize).toHaveBeenCalledTimes(2);
-  expect(alwaysNeedsCard("banneret_sandbox_change_files", args)).toBe(true);
+  expect(sensitiveAction({ name: "banneret_sandbox_change_files", args })).toBe(true);
 });

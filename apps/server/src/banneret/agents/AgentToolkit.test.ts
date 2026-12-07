@@ -1404,11 +1404,11 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  /** Clears a project slot this thread does not hold, to exercise ordinary approval rules. */
-  const clearProject = { action: "clear", projectId: "project-solo" } as const;
+  const ordinaryTool = "banneret_recipe_approval";
+  const ordinaryArgs = { action: "pass", deliveryId: "no-draft" } as const;
   const clearCall = <A, E>(session: {
     readonly call: (name: string, args: object) => Effect.Effect<A, E>;
-  }) => session.call("banneret_orchestrator", clearProject).pipe(Effect.forkScoped);
+  }) => session.call(ordinaryTool, ordinaryArgs).pipe(Effect.forkScoped);
   const firstHeld = (approvals: Effect.Success<ReturnType<typeof approvalMachine>>) =>
     approvals.updates.pipe(
       Stream.mapEffect(() => approvals.list()),
@@ -1437,6 +1437,7 @@ describe("agent toolkit listing", () => {
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_thread_move",
+            "banneret_thread_move",
             "banneret_usage_switch",
           ]);
 
@@ -1453,6 +1454,7 @@ describe("agent toolkit listing", () => {
           expect(rows.map((row) => row.id)).toEqual([
             "banneret_orchestrator",
             "banneret_recipe_approval",
+            "banneret_thread_move",
             "banneret_usage_switch",
           ]);
         }),
@@ -1472,30 +1474,58 @@ describe("agent toolkit listing", () => {
         // Built in, the row follows Relay on Ask first.
         const held = yield* clearCall(personal);
         const row = yield* firstHeld(approvals);
-        expect(row).toMatchObject({ name: "banneret_orchestrator", state: "pending" });
+        expect(row).toMatchObject({ name: ordinaryTool, state: "pending" });
         yield* approvals.decide(row.id, "once", "Desk", "");
         yield* Fiber.join(held);
 
-        yield* setSetting("scratch-solo", "banneret_orchestrator", "auto");
+        yield* setSetting("scratch-solo", ordinaryTool, "auto");
         const auto = yield* Fiber.join(yield* clearCall(personal));
         expect(auto.result).toBeDefined();
         expect(yield* approvals.list()).toEqual([]);
         // Only the call the person decided shows on the thread; Auto adds no card.
         expect((yield* approvals.list("scratch-solo")).map((r) => r.actor)).toEqual(["Desk"]);
 
-        yield* setSetting("scratch-solo", "banneret_orchestrator", "off");
+        yield* setSetting("scratch-solo", ordinaryTool, "off");
         expect((yield* Fiber.join(yield* clearCall(personal))).result).toMatchObject({
           isError: true,
-          content: [{ text: ThreadSettings.offMessage("banneret_orchestrator") }],
+          content: [{ text: ThreadSettings.offMessage(ordinaryTool) }],
         });
 
         // Reset, the row follows Relay again, and Allow means Auto.
-        yield* setSetting("scratch-solo", "banneret_orchestrator", null);
+        yield* setSetting("scratch-solo", ordinaryTool, null);
         yield* setSetting("scratch-solo", "relay", "auto");
         const follows = yield* Fiber.join(yield* clearCall(personal));
         expect(follows.result).toBeDefined();
         expect(yield* approvals.list()).toEqual([]);
         expect(yield* approvals.list("scratch-solo")).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("holds project role changes on Auto until the exact card is approved", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const account = yield* serveAgents({
+          threadServices: turnStartedBy("user", "web"),
+          verifiedTurns: true,
+        });
+        yield* account.setSetting("scratch-solo", "banneret_orchestrator", "auto");
+        const client = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const call = yield* client
+          .call("banneret_orchestrator", { action: "clear", projectId: "project-solo" })
+          .pipe(Effect.forkScoped);
+        const card = yield* firstHeld(approvals);
+        expect(card).toMatchObject({
+          name: "banneret_orchestrator",
+          state: "pending",
+          allowAlways: false,
+        });
+        expect(
+          (yield* Effect.flip(approvals.decide(card.id, "always", "Desk", ""))).message,
+        ).toContain("needs approval each time");
+        yield* approvals.decide(card.id, "once", "Desk", "");
+        expect((yield* Fiber.join(call)).result).toBeDefined();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1623,11 +1653,11 @@ describe("agent toolkit listing", () => {
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
         const held = yield* clearCall(personal);
         const row = yield* firstHeld(approvals);
-        yield* setSetting("scratch-solo", "banneret_orchestrator", "off");
+        yield* setSetting("scratch-solo", ordinaryTool, "off");
         yield* approvals.decide(row.id, "once", "Desk", "");
         expect((yield* Fiber.join(held)).result).toMatchObject({
           isError: true,
-          content: [{ text: ThreadSettings.offMessage("banneret_orchestrator") }],
+          content: [{ text: ThreadSettings.offMessage(ordinaryTool) }],
         });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1723,7 +1753,7 @@ describe("agent toolkit listing", () => {
         yield* approvals.decide(first.row.id, "refuse", "Desk", "Not now.");
         yield* Fiber.join(first.call);
         // The same turn asking again gets the same answer without a new card.
-        const again = yield* personal.call("banneret_orchestrator", clearProject);
+        const again = yield* personal.call(ordinaryTool, ordinaryArgs);
         expect(again.result).toMatchObject({
           isError: true,
           content: [{ type: "text", text: "Not now." }],

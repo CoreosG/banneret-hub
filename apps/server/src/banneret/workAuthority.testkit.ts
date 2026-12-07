@@ -1,5 +1,7 @@
 import {
   CommandId,
+  EnvironmentId,
+  type ProviderInstanceId,
   type OrchestrationV2DomainEvent,
   type RunId,
   type ThreadId,
@@ -33,3 +35,26 @@ export const verifiedWorkDatabase = (threadId: ThreadId, runId: RunId) =>
   Layer.effectDiscard(recordTestPersonAuthority(threadId, runId)).pipe(
     Layer.provideMerge(Sqlite.layerMemory),
   );
+
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { registerSensitiveCards } from "./sensitiveCards.ts";
+
+export const verifiedPromptApprovalDatabase = (
+  threadId: ThreadId,
+  runId: RunId,
+  provider: ProviderInstanceId,
+) => {
+  const environment = EnvironmentId.make("provider-prompt-test");
+  const auth = {
+    isLogoutPrompt: (text: string, attachments: boolean) => text === "/logout" && !attachments,
+  };
+  return Layer.mergeAll(
+    verifiedWorkDatabase(threadId, runId),
+    Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environment) }),
+    Layer.mock(ProviderInstanceRegistry)({
+      getInstance: (id) => Effect.succeed(id === provider ? ({ auth } as never) : undefined),
+    }),
+    Layer.effectDiscard(registerSensitiveCards(environment, (card) => card.approve)),
+  );
+};

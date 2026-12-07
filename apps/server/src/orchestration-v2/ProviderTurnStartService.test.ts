@@ -61,7 +61,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { verifiedWorkDatabase } from "../banneret/workAuthority.testkit.ts";
+import { verifiedPromptApprovalDatabase } from "../banneret/workAuthority.testkit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -1402,7 +1402,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        verifiedWorkDatabase(threadId, runId),
+        verifiedPromptApprovalDatabase(threadId, runId, oldInstanceId),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),

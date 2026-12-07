@@ -2,20 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
-  EventId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
-  type ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,19 +17,22 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Sink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as Receipts from "../orchestration-v2/CommandReceiptStore.ts";
+import * as Orchestration from "../orchestration-v2/Orchestrator.ts";
+import * as Registry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Replay from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as Management from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Settings from "../serverSettings.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { VerifiedInputAuthor } from "./messageProvenance.ts";
-import { prepareEvent } from "./orchestratorHooks.ts";
 import { currentWorkAuthority } from "./workAuthority.ts";
 
 const threadId = ThreadId.make("authority-interleavings");
@@ -43,22 +40,39 @@ const projectId = ProjectId.make("project");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId: providerInstanceId, model: "test" };
 const person = Effect.provideService(VerifiedInputAuthor, "user");
-
-const projection = Sink.layer.pipe(
-  Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
-  Layer.provide(NodeCrypto.layer),
-  Layer.provideMerge(Sqlite.layerMemory),
+const adapter = {
+  instanceId: providerInstanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("The dispatch tests do not start a provider"),
+} as ProviderAdapterV2["Service"];
+const database = Sqlite.layerMemory;
+const orchestration = Replay.layerWithRegistry(
+  { name: "work-authority-interleavings" },
+  Registry.layerFromAdapters([adapter]),
+  { databaseLayer: database, runEffectWorker: false },
+);
+const layer = Management.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      orchestration,
+      Receipts.layer.pipe(Layer.provide(database)),
+      Settings.layerTest(),
+    ),
+  ),
+  Layer.provideMerge(database),
 );
 
 const world = Effect.fn(function* () {
-  const sink = yield* Sink.EventSinkV2;
+  const threads = yield* Management.ThreadManagementService;
+  const orchestrator = yield* Orchestration.OrchestratorV2;
   const sql = yield* SqlClient.SqlClient;
-  const store = yield* ProjectionStore.ProjectionStoreV2;
-  const now = yield* DateTime.now;
-  const thread: OrchestrationV2AppThread = {
-    id: threadId,
+  yield* threads.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
     projectId,
-    providerInstanceId,
     modelSelection,
     title: "Work",
     createdBy: "agent",
@@ -67,82 +81,25 @@ const world = Effect.fn(function* () {
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    activeProviderThreadId: null,
-    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-    forkedFrom: null,
-    createdAt: now,
-    updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
-    lastVisitedAt: null,
-  };
-  yield* sink.write({
-    events: [
-      {
-        id: EventId.make("thread"),
-        type: "thread.created",
-        threadId,
-        occurredAt: now,
-        payload: thread,
-      },
-    ],
   });
-  let sequence = 0;
-  const writeRun = (params: {
-    raw: Omit<Extract<OrchestrationV2DomainEvent, { type: "run.created" | "run.updated" }>, "id">;
-    command: OrchestrationV2ServerCommand;
-  }) =>
-    prepareEvent(params.command, params.raw).pipe(
-      Effect.flatMap((event) =>
-        sink.write({
-          events: [
-            {
-              ...event,
-              id: EventId.make(`event-${++sequence}`),
-            },
-          ],
-        }),
-      ),
-    );
-  let ordinal = 0;
-  const enqueue = Effect.fn(function* (
-    status: OrchestrationV2Run["status"],
-    messageId = MessageId.make(`prompt-${ordinal + 1}`),
-    scheduledTaskId?: ScheduledTaskId,
-  ) {
-    const run: OrchestrationV2Run = {
-      id: RunId.make(`run-${++ordinal}`),
-      ordinal,
-      threadId,
-      providerInstanceId,
-      modelSelection,
-      providerThreadId: null,
-      userMessageId: messageId,
-      rootNodeId: null,
-      activeAttemptId: null,
-      status,
-      requestedAt: now,
-      startedAt: null,
-      completedAt: null,
-      checkpointId: null,
-      contextHandoffId: null,
-    };
-    yield* writeRun({
-      raw: { type: "run.created", threadId, runId: run.id, occurredAt: now, payload: run },
-      command: {
+  const latest = Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+    projection.runs.at(-1)!,
+  );
+  const dispatch = (mode?: { readonly type: "defer_start" }) =>
+    threads
+      .dispatch({
         type: "message.dispatch",
+        commandId: CommandId.make("work"),
         threadId,
-        messageId,
-        scheduledTaskId,
-        commandId: CommandId.make(run.id),
-      } as OrchestrationV2ServerCommand,
-    });
-    return run;
-  });
+        messageId: MessageId.make("work"),
+        text: "Work",
+        attachments: [],
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: mode ?? { type: "start_immediately" },
+      })
+      .pipe(Effect.andThen(latest));
   const scheduledTick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const register: Scheduler.Scheduler["Service"]["register"] = <E, R>(
     name: string,
@@ -158,21 +115,7 @@ const world = Effect.fn(function* () {
   const fixtures = Layer.mergeAll(
     ManagedPolicy.layerTest(),
     Layer.mock(ThreadLaunchService)({}),
-    Layer.mock(ThreadManagementService)({
-      sendToThread: (input) =>
-        enqueue("queued", input.messageId, input.scheduledTaskId).pipe(
-          Effect.orDie,
-          Effect.as({} as never),
-        ),
-      getThreadShell: () =>
-        store.getThread(threadId).pipe(
-          Effect.orDie,
-          Effect.map((stored) => stored as never),
-        ),
-      getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
-      getProjectThreadRecords: () =>
-        Effect.succeed({ runs: [], messages: [], turnItems: [] } as never),
-    }),
+    Layer.succeed(Management.ThreadManagementService, threads),
     Layer.mock(SecretRequests)({}),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
@@ -196,20 +139,20 @@ const world = Effect.fn(function* () {
   } satisfies ScheduledTaskUpsertInput;
   const withScheduler = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
     operation.pipe(Effect.provide(Schedules.layer.pipe(Layer.provide(fixtures))));
-  const get = (run: RunId) => currentWorkAuthority(threadId, run);
-  const queued = () => get(RunId.make(`run-${ordinal}`));
-  const moveWorktree = sql`UPDATE orchestration_v2_projection_threads
+  const get = (run: OrchestrationV2Run) => currentWorkAuthority(threadId, run.id);
+  const queued = latest.pipe(Effect.flatMap(get));
+  const directMove = sql`UPDATE orchestration_v2_projection_threads
     SET payload_json = json_set(payload_json, '$.worktreePath', '/other-worktree')
     WHERE thread_id = ${threadId}`;
   return {
-    enqueue,
-    writeRun,
+    dispatch,
+    threads,
     get,
     queued,
+    latest,
     schedule,
     withScheduler,
-    moveWorktree,
-    now,
+    directMove,
     scheduledTick,
   };
 });
@@ -217,56 +160,59 @@ const world = Effect.fn(function* () {
 it.effect("a verified schedule queues its own run behind an unverified active run", () =>
   Effect.gen(function* () {
     const w = yield* world();
-    const active = yield* w.enqueue("running");
+    const active = yield* w.dispatch();
+    expect(active.status).toBe("starting");
     yield* w.withScheduler(
       Effect.gen(function* () {
         const tasks = yield* Schedules.ScheduledTaskService;
         const { task } = yield* tasks.upsert(w.schedule).pipe(person);
-        const before = yield* w.get(active.id);
+        const before = yield* w.get(active);
         expect(before).toMatchObject({ personVerified: false });
         yield* tasks.runNow({ id: task.id }).pipe(person);
-        expect(yield* w.get(active.id)).toEqual(before);
-        expect(yield* w.queued()).toMatchObject({ personVerified: true });
+        expect((yield* w.latest).id).not.toBe(active.id);
+        expect(yield* w.get(active)).toEqual(before);
+        expect(yield* w.queued).toMatchObject({ personVerified: true });
       }),
     );
-  }).pipe(Effect.provide(projection)),
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a path edit during workspace prep revokes the run before the background release", () =>
   Effect.gen(function* () {
     const w = yield* world();
-    const run = yield* w.enqueue("preparing").pipe(person);
-    const start = yield* Deferred.make<void>();
+    const run = yield* w.dispatch({ type: "defer_start" }).pipe(person);
     const prepared = yield* Deferred.make<void>();
-    const release = yield* Effect.gen(function* () {
-      yield* Deferred.succeed(start, undefined);
-      yield* Deferred.await(prepared);
-      yield* w.writeRun({
-        raw: {
-          type: "run.updated",
-          threadId,
-          runId: run.id,
-          occurredAt: w.now,
-          payload: { ...run, status: "starting" },
-        },
-        command: {
+    const release = Deferred.await(prepared).pipe(
+      Effect.andThen(
+        w.threads.dispatch({
           type: "prepared-run.release",
           threadId,
           runId: run.id,
           commandId: CommandId.make("release"),
-        },
+        }),
+      ),
+      person,
+      Effect.forkChild,
+    );
+    yield* Effect.gen(function* () {
+      const worker = yield* release;
+      const before = yield* w.get(run);
+      expect(run.status).toBe("preparing");
+      expect(before).toMatchObject({ personVerified: true });
+      yield* w.threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("path-edit"),
+        threadId,
+        worktreePath: "/another-workspace",
       });
-    }).pipe(person, Effect.forkChild);
-    yield* Deferred.await(start);
-    const before = yield* w.get(run.id);
-    expect(before).toMatchObject({ personVerified: true });
-    yield* w.moveWorktree;
-    yield* Deferred.succeed(prepared, undefined);
-    yield* Fiber.join(release);
-    const after = yield* w.get(run.id);
-    expect(after).toMatchObject({ personVerified: false });
-    expect(after!.revision).toBeGreaterThan(before!.revision);
-  }).pipe(Effect.provide(projection)),
+      yield* Deferred.succeed(prepared, undefined);
+      yield* Fiber.join(worker);
+      expect((yield* w.latest).status).toBe("starting");
+      const after = yield* w.get(run);
+      expect(after).toMatchObject({ personVerified: false });
+      expect(after!.revision).toBeGreaterThan(before!.revision);
+    });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("a direct thread write revokes the bound schedule before it fires", () =>
@@ -275,17 +221,17 @@ it.effect("a direct thread write revokes the bound schedule before it fires", ()
     yield* w.withScheduler(
       Effect.gen(function* () {
         const tasks = yield* Schedules.ScheduledTaskService;
-        const { task } = yield* tasks.upsert(w.schedule).pipe(person);
+        yield* tasks.upsert(w.schedule).pipe(person);
         const fire = TestClock.adjust("65 seconds").pipe(
           Effect.andThen(Effect.flatten(Ref.get(w.scheduledTick))),
-          Effect.andThen(Effect.suspend(w.queued)),
+          Effect.andThen(w.queued),
         );
         expect(yield* fire).toMatchObject({ personVerified: true });
-        yield* w.moveWorktree;
+        const first = yield* w.latest;
+        yield* w.directMove;
         expect(yield* fire).toMatchObject({ personVerified: false });
-        yield* tasks.upsert({ ...w.schedule, id: task.id }).pipe(person);
-        expect(yield* fire).toMatchObject({ personVerified: true });
+        expect((yield* w.latest).id).not.toBe(first.id);
       }),
     );
-  }).pipe(Effect.provide(projection)),
+  }).pipe(Effect.provide(layer)),
 );

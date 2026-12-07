@@ -6,6 +6,9 @@ import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { makeScratchLaunch } from "./scratchCreation.ts";
 
+import { personProviderAuth } from "./providerTurn.ts";
+import type { ProviderAuthService } from "../provider/ProviderAuthService.ts";
+
 type DispatchArgs = Parameters<typeof Intake.dispatchCommand>;
 type LaunchInput = Parameters<typeof Intake.launchThread>[0];
 
@@ -50,5 +53,10 @@ export const wsIntake = Effect.fn("Banneret.webSocketThreadIntake")(function* (
 ) {
   const auth = yield* EnvironmentAuth;
   const scratchLaunch = yield* makeScratchLaunch(session);
-  return { scratchLaunch, ...webSocketProvenance(session, auth, Intake) };
+  return {
+    scratchLaunch,
+    ...webSocketProvenance(session, auth, Intake),
+    auth: <E, R>(service: Effect.Effect<ProviderAuthService["Service"], E, R>) =>
+      Effect.flatMap(service, (value) => personProviderAuth(session, value)),
+  };
 });
