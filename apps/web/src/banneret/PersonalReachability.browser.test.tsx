@@ -258,6 +258,7 @@ async function mountPersonal({ mainThread = false, heldCall = false, emptyBudget
     firstDeviceAvailable: false,
     firstDeviceCode: null,
     unconfirmed: 1,
+    unused: 0,
     devices: [
       {
         sessionId: AuthSessionId.make("reachability-device"),
