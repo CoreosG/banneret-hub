@@ -210,6 +210,12 @@ A send checks for secrets before contacting the relay. The same check applies to
 - **Presence.** Chat records no activity of people. A person's away state and status are only what the person
   sets. [docs/banneret/enterprise.md:325] [decisions/UI-01](../decisions/UI-01-no-human-activity-tracking.md)
 
+### Company chat in the Orchestrator
+
+When a company workspace offers chat, open **Company chat** from **Open a surface** or choose a channel or direct
+message in the Orchestrator’s **Work** tab. You can read and reply there, including in message threads. Use the
+Chats page to change channel settings.
+
 ### Agent lane
 
 With the chat flag `agent_lane`, every channel and DM has a people lane and an agent lane (contract:
@@ -623,7 +629,6 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
-- Planned, not built: the rest of part J: what "Not shipped" lists under Agent lane. The agent lane, its view choice, subscribing an existing agent with a description and a brief, recipes with their runs and output rules, and the auto-accept budgets of part K are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

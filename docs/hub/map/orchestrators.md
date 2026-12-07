@@ -577,11 +577,33 @@ granted link's calls match.
 
 [apps/server/src/banneret/agents/threadTools.ts:24-55] [apps/server/src/banneret/agents/threadHandlers.ts]
 
+### Orchestrator surface
+
+On desktop and web, open **Orchestrator** from **Open a surface** in a designated thread. The current tab and
+folded sections are remembered on the device. Empty sections stay hidden.
+
+- **Work** shows [Needs you](today-and-needs-you.md#needs-you), open items, the orchestrator’s agents and chats,
+  project orchestrators and pull requests. Open a Needs you row to answer at its source. Recipe reports addressed
+  to this orchestrator also appear here.
+- **Memory** shows notes by layer. The main orchestrator has the **To review** queue and can restore dropped
+  proposals. A project orchestrator shows what it still holds for its project.
+  [Where memory appears](memory.md#where-memory-appears-in-the-ui)
+- **Setup** shows the mode, schedule, checks, quiet hours and usage. **Reactive** is the default. **Proactive**
+  checks for changes without a model call and sends a note when something changes. The first check sets the
+  baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
+  Machines, Rules and skills, and Access in Personal. Company Machines lists the person’s machines enrolled
+  there. Personal lists this machine and its links. Rules and skills follow the thread’s scope.
+  [Usage guard](providers.md#usage-guard)
+- In a workspace with chat enabled, Work also lists the person’s channels and direct messages. Open one to read
+  and reply, including in a message thread. **Company chat** is also a separate entry in the surface menu.
+  Channel settings are on the Chats page.
+
 ### Open items
 
 An orchestrator keeps briefings for its person as open items ([PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md),
-part E), through `banneret_open_item`. The store is local SQLite on the machine, per workspace (Personal and each
-company), and never reaches a relay. This part is the server only; the panel and cards follow after the mockup is approved.
+part E), through `banneret_open_item`. Items stay on the machine and are scoped to a workspace. Open them in
+**Work** or from a card in the orchestrator’s chat. A verified person can answer, approve, defer or dismiss an
+item, and reopen a resolved item.
 
 - **Who.** Only the main orchestrator or a project orchestrator of the thread's own workspace creates, updates,
   closes, reads or lists. A linked or guest thread is refused, and so is a thread without the role. Read-only access is
@@ -731,12 +753,11 @@ machine shows as "You, on another machine" without controls.
 
 ### Take and hand-off routing
 
-1. The person presses **Take** on a task. Unless **Just claim it** is checked, the web passes the task id as
-   `handoffTaskId` [apps/web/src/banneret/LeaseControls.tsx:336, 367].
-2. The lease service claims the task. Only on outcome `taken` does it return a `handoff` with the task URL,
-   title, last release note and claim id [LeaseService.ts:556-568].
-3. The RPC handler calls `sendTask` [LeaseService.ts:984-1003]. A company whose tasks capability is owned by
-   another source only claims; nothing is sent [LeaseService.ts:986-988].
+1. The person chooses **Send to my orchestrator**, **Start working here** or **Just claim it** on the selected
+   machine. See [Take options](tasks-and-leases.md#take-routing-which-machine-and-where-the-work-goes).
+2. The lease service claims the task. When the claim succeeds, the send option uses the task URL, title, last
+   release note and claim id. Start opens a new chat. Just claim stops at the claim.
+3. The built-in task source calls `sendTask` for the orchestrator option. A plugin-owned task only claims.
 4. `sendTask` picks the destination [Orchestrator.ts:207-219]:
    - a project orchestrator whose project's remote matches the task repository;
    - else the main orchestrator;
@@ -822,13 +843,7 @@ Besides "Moving a thread", what ships:
   and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
 - Mobile has no persona screens.
-- Orchestrator modes, server side only (no screen yet): each orchestrator is Reactive (default, nothing runs) or
-  Proactive, saved per thread and workspace in `orchestrator-watch.json` by a person's session only. Proactive runs a
-  watcher with no model usage: on its interval it reads the chosen checks and sends one short note per change. The
-  first check sets a baseline. Quiet hours, the hourly cap and Pause new work keep changes for one later note.
-  A mention from another owner never starts a wake. A thread that loses its role loses its settings. Personal reads
-  no check yet; company checks come from the relay feed
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R12 to R16.
+- Proactive checks read the company relay feed. Personal has no check source yet.
 - Project orchestrator offer, server side only (no card yet): the main orchestrator's tool
   `banneret_project_orchestrator` raises one offer for a project that has become heavy (3 agents started there,
   2 agents over 2 days, or 2 chats with watched pull requests) and refuses a light project, one that has an
@@ -839,28 +854,6 @@ Besides "Moving a thread", what ships:
   Demote or Keep after 14 days with no agents and no report. The last report is the newest open item the project
   orchestrator raised, tagged with its project
   → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R34 to R39.
-- Orchestrator surface (web): one Orchestrator entry in the "Open a surface" menu, offered only in orchestrator
-  threads, with Work, Memory and Setup tabs and collapsible sections that hide when empty. Work shows Needs you rows
-  (each only Opens its source), open items (also cards in the orchestrator's own conversation), the agents and chats the orchestrator started, project orchestrators and
-  pull requests; the sidebar's Needs you opens it on Work; a project orchestrator has its own icon. The tab and folded
-  sections are remembered per person on this device. In a company workspace that offers chat, the Work tab also lists the person's channels and direct messages, and one opens to read and reply in place, a thread too (channel settings stay on the Chats page); company chat shows only where the thread is in that company's workspace now; Company chat is also its own entry in the menu. Memory and Setup are empty frames, and agents and chats are the
-  threads whose parent is the orchestrator, because a started-by link is not recorded for launched threads
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" R1 to R9, R11, R17 to R22.
-- Setup tab's Machines, Access and Rules and skills: one call, `server.banneretOrchestratorSetup`, reads an orchestrator's
-  Machines, Access and Rules and skills, and a person's session only; any other session is refused and sees not even a
-  count. Machines are scoped to the workspace: a company shows the person's own machines enrolled there (this one with
-  its load and disk), Personal shows this machine and the person's linked machines. Access is Personal only: the peer
-  links this machine reaches and the grants others hold here, read through the Settings handlers. Rules and skills are
-  the skills the thread's agent sees, by layer with company locks, as its note boxes and disabled skills allow; a company
-  panel never carries a Personal skill, and notes are not listed. Removing an access entry takes only what the tab lists
-  and applies at once. Nothing is stored for it. The Setup tab draws them below Usage (`SetupLists.tsx`) only for a
-  verified person's session, hides an empty section, and shows no company lock, company limit or instruction yet
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) R4.
-- Planned, not built: the Memory strip moving into the Memory tab, the mode screen,
-  the project orchestrator offer card and reports on the surface, a usage guard for each provider account that warns,
-  stops new work or switches each workspace's projects to a fallback by usage percent, and asks that name a person, routed
-  by the answering owner's Hub to that person's agent, project orchestrator or main orchestrator
-  → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel".
 
 ## Decisions
 

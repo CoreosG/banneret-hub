@@ -633,8 +633,9 @@ Profiles themselves are described on [providers](providers.md).
 
 ### Where memory appears in the UI
 
-Memory lives inside the orchestrator thread, not in a side panel
-[apps/web/src/banneret/chat/ThreadHeader.tsx]:
+Open Memory from the Orchestrator surface or from the thread’s title menu. Both show notes the thread can read.
+The main orchestrator handles proposal review. The Memory page is for browsing and editing saved notes.
+[apps/web/src/banneret/orchestratorSurface/MemoryTab.tsx] [apps/web/src/banneret/chat/ThreadHeader.tsx]
 
 - **Memory** in the thread title menu opens a panel above the composer, which stays visible and usable. The note list scrolls
   inside the panel. Its header starts at the same left edge as the notes, and **Close Memory** stays clear of
@@ -772,10 +773,8 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
   notes against providers' own files so that a note is not delivered twice. The "New
   notes go to" picker is removed. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
-- Planned, not built. Memory work uses the chat's own provider (summaries) or the generator chosen per
-  orchestrator (reminders). The approved direction replaces both with the ordered list of memory models in
-  Settings › Memory. The list, its fallback and the same-provider-only option are built on the server and find
-  repeats today; summaries and reminders do not use it yet.
+- The ordered memory models and fallback in **Settings → Memory** are used for repeat detection. Chat summaries
+  still use the chat’s provider, and reminders use the generator chosen for the orchestrator.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 
@@ -792,7 +791,7 @@ Agent decisions for the Memory scope (not approved wording; they fill gaps the a
   ticked, and it takes the same `box`.
 - Agent decision: a key held in two boxes is the deterministic conflict the Hub raises itself; whether two
   differently keyed notes disagree stays with the reminder watcher's model. Its basis is that the model-judged
-  check needs the memory-model list, which is not built.
+  check uses the reminder model. The model list in Settings is used for repeat detection.
 - Agent decision: the Personal store is opened by the same machine switch and feature checks as the
   workspace store, and a proposal into it goes through the workspace's secret scanner.
 - Agent decision: the reminder watcher reading Personal rules is not built in this change.
