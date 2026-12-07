@@ -212,10 +212,12 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
 );
 
 it("the dev token counts only when the server runs from source", () => {
-  const dev = row("d", "reusable-dev-token", "unknown");
-  expect(countsAsPerson(dev, new Set(), true)).toBe(true);
-  // A built or packaged server never counts it, whatever the runtime configuration says.
-  expect(countsAsPerson(dev, new Set(), false)).toBe(false);
+  for (const subject of ["reusable-dev-token", "reusable-dev-token-child"]) {
+    const dev = row("d", subject, "unknown");
+    expect(countsAsPerson(dev, new Set(), true)).toBe(true);
+    expect(countsAsPerson(dev, new Set(), false)).toBe(false);
+    expect(countsAsPerson(row("d", subject, "bot"), new Set(), true)).toBe(false);
+  }
 });
 
 it.effect("a CLI-issued session is never a person, whatever subject it was given", () =>

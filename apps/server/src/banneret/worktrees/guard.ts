@@ -122,11 +122,11 @@ export const UPSTREAM_TEST_GUARD: Guard = {
   cleanFlags: "-ffdx",
 };
 
-export const cleanBeforeRemoval = <E>(
+export const cleanUp = <E>(
   git: Git,
   clean: (cwd: string, args: string[], command: string) => Effect.Effect<void, E>,
 ) =>
-  Effect.fn("BanneretWorktrees.cleanBeforeRemoval")(function* (
+  Effect.fn("BanneretWorktrees.cleanUp")(function* (
     cwd: string,
     rules: { readonly worktreeKeepWhen: WorktreeKeepWhen },
     submodules: { readonly force: boolean },

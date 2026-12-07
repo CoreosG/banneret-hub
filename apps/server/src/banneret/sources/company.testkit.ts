@@ -15,6 +15,8 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import type { McpServer } from "effect/ai";
@@ -29,7 +31,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { approvalLifecycle } from "../plugins/approvals.ts";
+import { approvalLifecycle, approvalMachine } from "../plugins/approvals.ts";
 import { pluginRoute } from "../plugins/proxy.ts";
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -44,6 +46,28 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 export const ORIGIN = "https://relay.example.test";
 /** The run the thread is in; a test moves it to start the next turn. */
 let run = RunId.make("turn-1");
+export const nextApproval = (approvals: Effect.Success<ReturnType<typeof approvalMachine>>) =>
+  approvals.updates.pipe(
+    Stream.mapEffect(() => approvals.list()),
+    Stream.filter((rows) => rows.length > 0),
+    Stream.runHead,
+    Effect.flatMap(Effect.fromOption),
+    Effect.map((rows) => rows[0]!),
+    Effect.timeout("5 seconds"),
+  );
+
+export const approvedCompanyCall = <A, E, R>(tool: string, call: Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const approvals = yield* approvalMachine(environmentId);
+      const pending = yield* call.pipe(Effect.forkScoped);
+      const card = yield* nextApproval(approvals);
+      if (card.name !== tool) return yield* Effect.die(`Expected ${tool}, got ${card.name}`);
+      yield* approvals.decide(card.id, "once", "Member A", "");
+      return yield* Fiber.join(pending);
+    }),
+  ).pipe(Effect.timeout("10 seconds"));
+
 export const startTurn = (name: string) => {
   run = RunId.make(name);
 };
@@ -263,7 +287,8 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
       names: rpc("tools/list").pipe(
         Effect.map((reply) => (reply.json.result?.tools ?? []).map((tool) => tool.name)),
       ),
-      call: (name: string, args: object = {}) => rpc("tools/call", { name, arguments: args }),
+      call: (name: string, args: object = {}) =>
+        rpc("tools/call", { name, arguments: args }).pipe(Effect.timeout("8 seconds")),
     };
   });
 

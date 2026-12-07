@@ -17,7 +17,8 @@ import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
-import { approvalLifecycle } from "../plugins/approvals.ts";
+import { approvalLifecycle, sensitiveMcpDispatch } from "../plugins/approvals.ts";
+import { knownDispatch } from "../sensitiveActions.ts";
 import { memoryOptionLifecycle } from "../memory/creationOption.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
@@ -590,3 +591,20 @@ export const layer = (
   );
 export { pluginRoute } from "../plugins/proxy.ts";
 export { withSkillResources } from "../skills/resources.ts";
+
+export const sensitiveTools = Layer.suspend(() => sensitiveMcpDispatch(McpServer));
+
+export const classifyMcpRegistrations = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
+  registrations.pipe(
+    Layer.provideMerge(McpServer.McpServer.layer),
+    Layer.tap((context) =>
+      Effect.sync(() => {
+        const { tools } = Context.get(context, McpServer.McpServer);
+        const missing = tools
+          .map(({ tool }) => tool.name)
+          .filter((name) => !knownDispatch("mcp", name));
+        if (missing.length)
+          throw new Error(`Missing MCP dispatch classifications: ${missing.join(", ")}`);
+      }),
+    ),
+  );

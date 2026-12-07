@@ -9,6 +9,7 @@ import { makeState, rpcClient, runPromise } from "../../scenarios/t3.ts";
 import { HUB_HOME, test, WEB } from "./hub.ts";
 import { startMachine, type Machine } from "./machines.ts";
 import { editSettings, noProjectId, startThread } from "./support.ts";
+import { personClient } from "./sessions.ts";
 
 type Screen = Parameters<Parameters<typeof test>[2]>[0]["screen"];
 type Browser = Parameters<Parameters<typeof test>[2]>[0]["browser"];
@@ -141,7 +142,7 @@ test(
       const { host, token } = await linked.ready;
       const link = await runPromise(
         Effect.scoped(
-          Effect.flatMap(rpcClient(HUB_HOME, app.baseUrl ?? ""), (client) =>
+          Effect.flatMap(personClient(app.baseUrl ?? "", HUB_HOME), (client) =>
             client[WS_METHODS.peerLinksLink]({
               url: host,
               pairingCode: token,
@@ -157,7 +158,7 @@ test(
       } finally {
         await runPromise(
           Effect.scoped(
-            Effect.flatMap(rpcClient(HUB_HOME, app.baseUrl ?? ""), (client) =>
+            Effect.flatMap(personClient(app.baseUrl ?? "", HUB_HOME), (client) =>
               client[WS_METHODS.peerLinksUnlink]({ environmentId: link.environmentId }),
             ),
           ),

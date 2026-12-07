@@ -1,78 +1,256 @@
+// @effect-diagnostics nodeBuiltinImport:off - Bind approvals to canonical, server-decoded arguments.
+import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
-import { OUTSIDE_WRITE_TOOL } from "./sandbox/OutsideThread.ts";
+import {
+  PEER_LINK_THREAD_STREAM_ROUTE,
+  PEER_LINK_THREAD_HISTORY_ROUTE,
+  PEER_LINK_THREAD_ITEM_ROUTE,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { mcpRead, mcpSafe, mcpSensitive, wsSafe, wsSensitive } from "./dispatchCatalog.ts";
 
-const actionOf = (args: unknown) =>
-  typeof args === "object" && args !== null && "action" in args ? args.action : undefined;
-const hasField = (args: unknown, key: string) =>
-  typeof args === "object" && args !== null && key in args
+export type DispatchSurface = "ws" | "mcp" | "plugin" | "peer" | "workflow" | "local" | "upstream";
+type DispatchKind = "read" | "safe" | "sensitive" | "attested" | "request" | "runtime-question";
+type Classification = DispatchKind | ((args: unknown) => DispatchKind);
+const field = (args: unknown, key: string): unknown =>
+  typeof args === "object" && args !== null && Object.hasOwn(args, key)
     ? (args as Record<string, unknown>)[key]
     : undefined;
 
+export const runtimeQuestionTarget = (args: unknown) => {
+  const threadId = field(args, "threadId");
+  const requestId = field(args, "requestId");
+  const answers = field(args, "answers");
+  return field(args, "type") === "runtime-request.respond" &&
+    typeof threadId === "string" &&
+    typeof requestId === "string" &&
+    typeof answers === "object" &&
+    answers !== null &&
+    field(args, "decision") === undefined &&
+    field(args, "feedback") === undefined
+    ? { threadId: ThreadId.make(threadId), requestId: RuntimeRequestId.make(requestId) }
+    : undefined;
+};
+
 export const remoteEnvironment = (args: unknown, here: string) => {
-  const environment =
-    hasField(args, "environmentId") ?? hasField(hasField(args, "target"), "environmentId");
+  const environment = field(args, "environmentId") ?? field(field(args, "target"), "environmentId");
   return typeof environment === "string" && environment !== here ? environment : undefined;
 };
 
-const orchestratorChanges: ReadonlySet<unknown> = new Set(["set", "clear", "create"]);
-const providerChanges = new Set([
-  "provider.auth.start",
-  "provider.auth.respond",
-  "provider.auth.complete",
-  "provider.auth.logout",
-  "provider.auth.removeMethod",
-  "provider.auth.cancel",
-  "provider.auth.importProfile",
-  "provider.auth.reconnectProfile",
+const from = (classification: Classification, names: readonly string[]) =>
+  names.map((name): [string, Classification] => [name, classification]);
+const chatReads = new Set([
+  "handoffs",
+  "directory",
+  "requests",
+  "handles",
+  "ownerAsks",
+  "officeAsks",
+  "reviewAsks",
+  "dmSettings",
+  "deletion",
+  "search",
+  "around",
+  "list",
+  "messages",
+  "thread",
+  "members",
+  "replyPreview",
+  "subscribeLane",
+  "read",
 ]);
-const personSettings = new Set(["server.banneretSettingsSet", "server.banneretPersonDevices"]);
-const crossWorkspaceChanges = new Set([
-  "cross-workspace.grant",
-  "cross-workspace.revoke",
-  "server.banneretPeerGrantAct",
+const threadCommands = new Set([
+  "message.dispatch",
+  "thread.archive",
+  "thread.unarchive",
+  "thread.visit",
+  "thread.mark-unread",
+  "thread.model-selection.set",
+  "thread.user-input.dismiss",
+  "thread.stop",
+  "run.interrupt",
+  "queued-run.cancel",
+  "queued-run.edit",
+  "queued-run.start",
+  "prepared-run.retry",
 ]);
-const outgoingPosts = new Set([
-  "banneret_chat_post",
-  "banneret_chat_reply",
-  "banneret_chat_progress",
-  "banneret_chat_ask",
-  "recipe.post",
-  "banneret_agent_ask",
-  "banneret_agent_answer",
-  "banneret_handoff_offer",
-]);
+const safeMcpActions = (choices: readonly string[]) => {
+  const safe = new Set(choices);
+  return (args: unknown): DispatchKind =>
+    safe.has(String(field(args, "action"))) ? "safe" : "sensitive";
+};
+const projectUpdate = (args: unknown): DispatchKind =>
+  ["workspaceRoot", "repository", "repositoryUrl"].some((key) => field(args, key) !== undefined)
+    ? "sensitive"
+    : "safe";
 
-/** The boundary between repeatable approvals and a person's approval of one exact call. */
+const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
+  ws: new Map([
+    ...from("safe", wsSafe),
+    ...from("sensitive", wsSensitive),
+    [
+      "banneretRelay.chat",
+      (args) => {
+        const action = field(args, "action");
+        const kind = field(action, "kind");
+        return chatReads.has(String(kind)) ||
+          (kind === "threadChat" && field(action, "settings") === undefined)
+          ? "safe"
+          : "sensitive";
+      },
+    ],
+    [
+      "orchestration.dispatchCommand",
+      (args) =>
+        threadCommands.has(String(field(args, "type")))
+          ? "safe"
+          : runtimeQuestionTarget(args)
+            ? "runtime-question"
+            : "sensitive",
+    ],
+    [
+      "projects.mutate",
+      (args) =>
+        field(args, "type") === "project.create"
+          ? "safe"
+          : field(args, "type") === "project.update"
+            ? projectUpdate(args)
+            : "sensitive",
+    ],
+  ]),
+  mcp: new Map([
+    ...from("read", mcpRead),
+    ...from("safe", mcpSafe),
+    ...from("sensitive", mcpSensitive),
+    // This tool only creates a local card. The link needs the person's answer over WS.
+    ...from("request", ["t3_environment_link"]),
+    [
+      "banneret_orchestrator",
+      safeMcpActions(["read", "get", "list", "status", "options", "resolve"]),
+    ],
+    ["banneret_recipe_approval", safeMcpActions(["list", "edit", "pass", "discard"])],
+    ["banneret_thread_move", safeMcpActions(["plan", "move"])],
+    ["banneret_usage_switch", safeMcpActions(["preview"])],
+    ["t3_project_update", projectUpdate],
+    ["t3_thread_transfer", safeMcpActions(["fork", "merge_back", "options", "status"])],
+    ["t3_workflow", safeMcpActions(["list", "get", "status", "about", "definition"])],
+  ]),
+  plugin: new Map(
+    from("sensitive", ["* /banneret/plugins/:source", "GET /banneret/sources/oauth/callback"]),
+  ),
+  upstream: new Map(),
+  peer: new Map([
+    // Its receiver verifies a signed operation and the source person's approval itself.
+    ...from("attested", ["t3_linked_organization"]),
+    ...from("read", [
+      `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
+      `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,
+      `GET ${PEER_LINK_THREAD_ITEM_ROUTE}`,
+      "t3_thread_list",
+      "t3_thread_show",
+      "t3_thread_read",
+      "t3_thread_wait",
+      "t3_project_list",
+      "task_status",
+    ]),
+    ...from("sensitive", [
+      "task_cancel",
+      "t3_thread_interrupt",
+      "t3_thread_send",
+      "t3_thread_launch",
+      "t3_thread_import",
+      "t3_project_create",
+    ]),
+  ]),
+  workflow: new Map([
+    ...from("read", [
+      "issues.list",
+      "issues.read",
+      "pullRequests.list",
+      "pullRequests.listPage",
+      "pullRequests.read",
+    ]),
+    ...from("sensitive", [
+      "issues.comment",
+      "issues.setState",
+      "issues.create",
+      "pullRequests.comment",
+      "pullRequests.act",
+    ]),
+  ]),
+  local: new Map(
+    from("sensitive", [
+      "orchestrator.reconcile",
+      "orchestrator.handoff",
+      "recipe.post",
+      "cross-workspace.grant",
+      "cross-workspace.revoke",
+    ]),
+  ),
+};
+
+export const knownDispatch = (surface: DispatchSurface, name: string) =>
+  registry[surface].has(name);
+
+export const dispatchKind = (surface: DispatchSurface, name: string, args: unknown) => {
+  const kind = registry[surface].get(name) ?? "sensitive";
+  return typeof kind === "function" ? kind(args) : kind;
+};
+
+/** A read-only catalog hint never grants authority. */
 export const sensitiveAction = (input: {
   readonly name: string;
   readonly args: unknown;
+  readonly surface?: DispatchSurface;
   readonly remote?: boolean;
   readonly roleChange?: boolean;
 }): boolean => {
   const { name, args } = input;
-  const action = actionOf(args);
+  const kind = dispatchKind(
+    input.surface ?? (knownDispatch("local", name) ? "local" : "mcp"),
+    name,
+    args,
+  );
   return (
-    input.remote === true ||
     input.roleChange === true ||
-    (name === "banneret_orchestrator" && orchestratorChanges.has(action)) ||
-    name === "orchestrator.reconcile" ||
-    name === "orchestrator.handoff" ||
-    crossWorkspaceChanges.has(name) ||
-    providerChanges.has(name) ||
-    personSettings.has(name) ||
-    outgoingPosts.has(name) ||
-    (name === "banneret_recipe_approval" && action === "post") ||
-    name === OUTSIDE_WRITE_TOOL ||
-    (name === "banneret_usage_switch" && action !== "preview")
+    kind === "sensitive" ||
+    kind === "attested" ||
+    kind === "runtime-question" ||
+    (input.remote === true && kind !== "read" && kind !== "request")
   );
 };
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, member]) => [key, canonical(member)]),
+    );
+  }
+  return value;
+}
+
+export const payloadHash = (payload: unknown) =>
+  NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(canonical(payload)) ?? "null")
+    .digest("hex");
 
 export const SensitiveCallApproval = Context.Reference<
   | {
       readonly name: string;
       readonly args: Readonly<Record<string, unknown>>;
+      readonly payloadHash?: string;
     }
   | undefined
 >("banneret/SensitiveCallApproval", { defaultValue: () => undefined });
+
+export const approvalMatches = (
+  approval: Context.Service.Shape<typeof SensitiveCallApproval>,
+  name: string,
+  args: unknown,
+) => approval?.name === name && approval.payloadHash === payloadHash(args);
 
 export const sensitiveApprovalRequired = "A confirmed device must approve this exact action.";

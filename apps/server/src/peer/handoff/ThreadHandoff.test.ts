@@ -727,7 +727,7 @@ it.live.each(refusalCases)(
             ? "commits the handed-off work lacks"
             : "A checkout already sits where this one would go.",
         );
-        const here = failed.projection;
+        const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({ state: "failed" });
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({

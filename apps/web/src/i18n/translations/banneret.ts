@@ -20,6 +20,24 @@ export function loadingSettingsMessage() {
   return loadingSettings[locale] ?? loadingSettings.en;
 }
 
+const mcpAutoLabels: Readonly<Record<string, readonly [string, string]>> & {
+  readonly en: readonly [string, string];
+} = {
+  de: ["Auto für diesen Server erlauben", "Unter „Deine Aufgaben“ bestätigen"],
+  en: ["Allow Auto for this server", "Confirm in Needs you"],
+  es: ["Permitir el modo Auto para este servidor", "Confirma en Requiere tu atención"],
+  fr: ["Autoriser le mode Auto pour ce serveur", "Confirmez dans À traiter"],
+  ja: ["このサーバーで自動承認を許可する", "要対応で確認してください"],
+  ko: ["이 서버에 자동 승인 허용", "확인 필요에서 승인하세요"],
+  pl: ["Zezwól na tryb Auto dla tego serwera", "Potwierdź w sekcji Wymaga uwagi"],
+  "pt-BR": ["Permitir o modo Auto para este servidor", "Confirme em Precisa de você"],
+  ru: ["Разрешить авторежим для этого сервера", "Подтвердите в разделе «Требует внимания»"],
+  sv: ["Tillåt Auto för den här servern", "Bekräfta under Behöver dig"],
+  zh: ["允许此服务器自动审批", "请在需要你处理的事项中确认"],
+};
+
+export const mcpAutoCopy = () => mcpAutoLabels[getI18nSnapshot().locale] ?? mcpAutoLabels.en;
+
 const heldComposerEnglish = {
   connecting: "Waiting for the environment to connect",
   providers: "Waiting for providers…",

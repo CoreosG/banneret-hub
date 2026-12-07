@@ -546,6 +546,33 @@ relay-v1/examples/facts-request.json].
 | Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
 | Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
 
+### Sensitive dispatch
+
+The Hub classifies each WebSocket method and MCP tool in its own dispatch registry. Unclassified
+writes require fresh approval. Plugin catalogs cannot designate their own calls as safe to run.
+The Hub refuses sensitive WebSocket writes, including worktree layout approvals, from unconfirmed
+sessions. A paired session with orchestration access can answer a pending provider question. The Hub
+checks the stored request type before accepting a reply. Provider approval decisions require a
+confirmed device. Sensitive agent and background writes need a confirmed person's card for the action,
+destination and payload hash.
+Auto and Always apply only to calls the registry permits to reuse approval.
+
+Outbound linked writes, including scheduled workflow sends and launches, hold the resolved call
+before it goes over the link. The receiving Hub issues a signed, single-use proof after its person
+approves the same call. The proof expires after 60 seconds and binds the authenticated link, action,
+payload, sender claim and mode limits. The linked organization tool verifies its own signed proof
+from a confirmed peer and requires its source person's approval for writes. A peer calling without
+the required proof is refused. A background operation without a local thread places its card in
+the verified person's Personal Needs you list. A recovered handoff cannot import through a link
+until the destination and import payload are approved. A changed project repository
+cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
+snapshot. Editing the draft requires another approval.
+
+Tools called through the upstream MCP gateway require exact-call approval by default. In Settings →
+Tools, **Allow Auto for this server** applies to the selected HTTP server configuration. Changing
+it needs a confirmed device and a separate approval card. A different configuration has its own
+default of off. Sensitive actions such as company-channel posts still require fresh approval.
+
 ## Approval requests
 
 A relay with `approvalRequests.enabled` advertises `approval_requests` in the signed Needs section. The
@@ -602,7 +629,6 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- Unannotated tools are guessed "read" from their name. → no PRD.
 
 ## Decisions
 

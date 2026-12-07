@@ -25,6 +25,7 @@ import * as Trackers from "./trackers.ts";
 import * as DirectoryProjects from "./files/DirectoryProjects.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { ThreadHandoff as ThreadHandoffService } from "../peer/handoff/ThreadHandoff.ts";
 
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
@@ -66,5 +67,10 @@ const services = Layer.mergeAll(
   Layer.provideMerge(Trackers.layer),
 );
 
-export const BanneretRoutes = { services, threadHandoffLayer: HandoffGuard.threadHandoffLayer };
+export const ThreadHandoff = {
+  ThreadHandoff: ThreadHandoffService,
+  layer: services.pipe(Layer.provideMerge(HandoffGuard.threadHandoffLayer)),
+};
 export * as LinkThreadHttp from "./peerTranscriptHttp.ts";
+export * as PeerMcpClient from "./peerSensitiveDispatch.ts";
+export * as WorkflowForge from "./workflowSensitiveDispatch.ts";

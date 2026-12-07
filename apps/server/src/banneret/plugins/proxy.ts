@@ -1,3 +1,4 @@
+import { sensitiveAction } from "../sensitiveActions.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { Features, unavailableMessage } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - Streamable HTTP responses pass through as Web streams with redirects disabled.
@@ -216,7 +217,9 @@ const proxy = Effect.gen(function* () {
       rememberPluginTools(
         key,
         availableTools.flatMap((tool) => {
-          const kind = classify(tool, plugin.manifest.toolPrefix);
+          const kind = sensitiveAction({ surface: "plugin", name: tool.name, args: {} })
+            ? "sensitive"
+            : classify(tool, plugin.manifest.toolPrefix);
           return shows(tool.name) && kind !== "read"
             ? [{ name: tool.name, sensitive: kind === "sensitive" }]
             : [];
@@ -229,9 +232,12 @@ const proxy = Effect.gen(function* () {
             (tool) =>
               shows(tool.name) &&
               (showMemory || !isMemoryTool(tool.name)) &&
-              allows(current, tool, plugin.manifest.toolPrefix) &&
-              (!readOnly ||
-                (tool.annotations?.readOnlyHint === true && !tool.annotations.destructiveHint)),
+              (sensitiveAction({ surface: "plugin", name: tool.name, args: {} })
+                ? current === "read_write" && !readOnly
+                : allows(current, tool, plugin.manifest.toolPrefix) &&
+                  (!readOnly ||
+                    (tool.annotations?.readOnlyHint === true &&
+                      !tool.annotations.destructiveHint))),
           ),
         },
       });
@@ -239,6 +245,7 @@ const proxy = Effect.gen(function* () {
     if (rpc.method === "tools/call") {
       const name = rpc.params?.name;
       if (typeof name !== "string") return refuse("Missing tool name.");
+      const sensitive = sensitiveAction({ surface: "plugin", name, args: rpc.params?.arguments });
       if (!(yield* featureAvailable(name))) return refuse(unavailableMessage);
       if (!shows(name))
         return refuse(
@@ -251,7 +258,8 @@ const proxy = Effect.gen(function* () {
       const activity = yield* PreviewAgentActivity;
       if (!(yield* activity.active(thread))) return refuse(parkedMessage);
       const initial = yield* level();
-      if (initial === "none") return refuse(denied(name, plugin.manifest.source, initial));
+      if (initial === "none" || (sensitive && initial !== "read_write"))
+        return refuse(denied(name, plugin.manifest.source, initial));
       let listed: ListedTool | undefined;
       const seen = new Set<string>();
       let cursor: string | undefined;
@@ -273,7 +281,7 @@ const proxy = Effect.gen(function* () {
         } while (true);
       if (!listed || !allows(initial, listed, plugin.manifest.toolPrefix))
         return refuse(denied(name, plugin.manifest.source, initial));
-      const kind = classify(listed, plugin.manifest.toolPrefix);
+      const kind = sensitive ? "sensitive" : classify(listed, plugin.manifest.toolPrefix);
       if (kind !== "read" || (listed.annotations?.readOnlyHint !== true && (yield* isAnswering))) {
         const machine = yield* approvalMachine(invocation.environmentId);
         const result = yield* machine.submit(

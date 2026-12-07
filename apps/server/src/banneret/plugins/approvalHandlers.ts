@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { scopedNeedsThreads } from "../NeedsWorkspace.ts";
+import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { approvalMachine } from "./approvals.ts";
 import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import type { Choice } from "./approvalStore.ts";
@@ -60,7 +61,11 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
         if ("threadId" in input)
           return m.updates.pipe(
             Stream.mapEffect(() => m.list(input.threadId)),
-            Stream.map((rows) => rows.map((row) => card(row, env))),
+            Stream.map((rows) =>
+              rows
+                .filter((row) => row.source !== "banneret-background")
+                .map((row) => card(row, env)),
+            ),
           );
         const events = (yield* OrchestratorV2).streamDomainEvents.pipe(
           Stream.filter(
@@ -80,8 +85,13 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
               const threads = yield* scopedNeedsThreads(input.workspaceId, [
                 ...new Set(rows.map((row) => ThreadId.make(row.threadId))),
               ]);
+              const maySeeBackground = input.workspaceId === PERSONAL_KEY && (yield* person);
               return rows
-                .filter((row) => threads.has(ThreadId.make(row.threadId)))
+                .filter((row) =>
+                  row.source === "banneret-background"
+                    ? maySeeBackground
+                    : threads.has(ThreadId.make(row.threadId)),
+                )
                 .map((row) => card(row, env));
             }),
           ),

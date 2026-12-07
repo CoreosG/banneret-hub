@@ -1,4 +1,4 @@
-import { AuthSessionId, TASK_LEASE_WS_METHODS, ThreadId } from "@t3tools/contracts";
+import { AuthSessionId, ProjectId, TASK_LEASE_WS_METHODS, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
@@ -50,6 +50,12 @@ test(
                   action: "confirm",
                   sessionId: AuthSessionId.make("no-such-device"),
                   confirmed: true,
+                }),
+              ),
+              worktree: answer(
+                client["workspace.approveLayoutCommands"]({
+                  projectId: ProjectId.make("fixture-missing"),
+                  approvals: [{ kind: "create", command: "git status" }],
                 }),
               ),
               main: answer(

@@ -67,7 +67,9 @@ test.skipIf((await runPromise(HostProcess.Platform)) !== "linux")(
             const person = yield* personClient(host, home);
             for (const unverified of [cli, botPairing]) {
               const refusal = yield* Effect.flip(unverified[register](input));
-              expect(refusal.message).toMatch(/only the owner.*confirmed session/i);
+              expect(refusal.message).toMatch(
+                /only (?:a confirmed device|the owner.*confirmed session)/i,
+              );
             }
             return yield* person[register](input);
           }),

@@ -1,3 +1,4 @@
+import { payloadHash } from "../sensitiveActions.ts";
 // Banneret Hub: the runs of recipes (PRD-ORCH-thread-header R63 to R67, R84 to R87). A lane delivery for a
 // recipe handle starts one run: a new chat in the recipe's project, the recipe's instructions as the brief,
 // the lane's words as quoted data. The run returns its result as data; the Hub posts it once, as the recipe.
@@ -135,13 +136,38 @@ export interface RunRow {
   readonly draft: string | null;
 }
 
+const RecipePostSnapshot = Schema.Struct({
+  origin: Schema.String,
+  delivery: Schema.String,
+  handle: Schema.String,
+  name: Schema.String,
+  conversation: Schema.String,
+  root: Schema.String,
+  ask: Schema.NullOr(Schema.String),
+  draft: Schema.String,
+});
+type RecipePostSnapshot = typeof RecipePostSnapshot.Type;
+const StoredRecipePost = Schema.fromJsonString(RecipePostSnapshot);
+const postFromJson = Schema.decodeUnknownOption(StoredRecipePost);
+const encodePost = Schema.encodeSync(StoredRecipePost);
+const postSnapshot = (row: RunRow, text: string): RecipePostSnapshot => ({
+  origin: row.origin,
+  delivery: row.delivery,
+  handle: row.handle,
+  name: row.name,
+  conversation: row.conversation,
+  root: row.root,
+  ask: row.ask,
+  draft: text,
+});
+
 const recipeRunId = (origin: string, delivery: string) =>
   NodeCrypto.createHash("sha256")
     .update(origin + "/" + delivery)
     .digest("hex")
     .slice(0, 32);
 // The relay sees a label, never a local chat id. The owner resolves it through the recipe RPC.
-const runLabel = (row: RunRow) =>
+const runLabel = (row: Pick<RunRow, "name" | "origin" | "delivery">) =>
   row.name +
   " · " +
   NodeCrypto.createHash("sha256")
@@ -178,6 +204,10 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     origin TEXT NOT NULL, delivery TEXT NOT NULL,
     PRIMARY KEY (origin, delivery)
   )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_approved_posts (
+    origin TEXT NOT NULL, delivery TEXT NOT NULL, snapshot TEXT NOT NULL, hash TEXT NOT NULL,
+    PRIMARY KEY (origin, delivery)
+  )`.pipe(Effect.orDie);
   const configuration = (row: RunRow) =>
     sql<{ configuration: string }>`SELECT configuration
     FROM banneret_recipe_run_context WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
@@ -199,6 +229,48 @@ export const makeRecipeRunStore = Effect.gen(function* () {
   return {
     get,
     configuration,
+    approvePost: Effect.fn("RecipeRuns.approvePost")(function* (
+      row: RunRow,
+      from: "kept" | "reviewing",
+      snapshot: RecipePostSnapshot,
+      now: number,
+    ) {
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const changed = yield* sql<{ delivery: string }>`
+          UPDATE banneret_recipe_runs SET state = 'posting_approved', updated = ${now}, draft = ${snapshot.draft}
+          WHERE origin = ${row.origin} AND delivery = ${row.delivery} AND state = ${from}
+            AND draft IS ${row.draft} AND handle = ${row.handle} AND conversation = ${row.conversation}
+            AND root = ${row.root} AND ask IS ${row.ask} RETURNING delivery`;
+            if (changed.length === 0) return false;
+            yield* sql`INSERT INTO banneret_recipe_approved_posts (origin, delivery, snapshot, hash)
+          VALUES (${snapshot.origin}, ${snapshot.delivery}, ${encodePost(snapshot)}, ${payloadHash(snapshot)})
+          ON CONFLICT(origin, delivery) DO UPDATE SET snapshot = excluded.snapshot, hash = excluded.hash`;
+            return true;
+          }),
+        )
+        .pipe(Effect.orDie);
+    }),
+    approvedPost: Effect.fn("RecipeRuns.approvedPost")(function* (row: RunRow) {
+      const [saved] = yield* sql<{ snapshot: string; hash: string }>`SELECT snapshot, hash
+        FROM banneret_recipe_approved_posts WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
+        Effect.orDie,
+      );
+      if (!saved) return undefined;
+      const snapshot = Option.getOrUndefined(postFromJson(saved.snapshot));
+      return snapshot?.origin === row.origin &&
+        snapshot.delivery === row.delivery &&
+        payloadHash(snapshot) === saved.hash
+        ? snapshot
+        : undefined;
+    }),
+    clearApprovedPost: (row: RunRow, snapshot: RecipePostSnapshot) =>
+      sql`DELETE FROM banneret_recipe_approved_posts
+      WHERE origin = ${row.origin} AND delivery = ${row.delivery} AND hash = ${payloadHash(snapshot)}`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      ),
     relayDraft: (row: Pick<RunRow, "origin" | "delivery">) =>
       sql<{ present: number }>`SELECT 1 AS present FROM banneret_recipe_run_ask_drafts
         WHERE origin = ${row.origin} AND delivery = ${row.delivery}`.pipe(
@@ -340,12 +412,10 @@ const closed = (e: { readonly code?: string }) =>
  */
 const postResult = Effect.fn("RecipeRuns.post")(function* (
   relay: RelayEnrolment,
-  row: RunRow,
-  text: string,
+  row: RecipePostSnapshot,
   relayDraft: boolean,
 ) {
-  if (row.state !== "posting_approved") return yield* askUnavailable;
-  const body = text.slice(0, RECIPE_DRAFT_MAX);
+  const body = row.draft;
   if (row.ask !== null) {
     const ask = yield* readRecipeAsk(relay, row.ask);
     if (ask?.state === "answered" && ask.answer?.by === row.handle) return;
@@ -465,20 +535,31 @@ const sendPosting = Effect.fn("RecipeRuns.sendPosting")(function* (
   store: RunStore,
   relay: RelayEnrolment,
   row: RunRow,
+  approved?: RecipePostSnapshot,
 ) {
   const now = yield* Clock.currentTimeMillis;
+  const snapshot = approved ?? (yield* store.approvedPost(row));
+  if (!snapshot) {
+    yield* store.move(row, ["posting_approved"], "kept", now, { reason: "kept_for_person" });
+    return;
+  }
   yield* store.attempt(row);
   const relayDraft = yield* store.relayDraft(row);
   const pending = "posting_approved";
-  yield* postResult(relay, row, row.draft ?? "", relayDraft).pipe(
+  yield* postResult(relay, snapshot, relayDraft).pipe(
     Effect.matchEffect({
-      onSuccess: () => store.move(row, [pending], "posted", now),
+      onSuccess: () =>
+        store
+          .move(row, [pending], "posted", now)
+          .pipe(Effect.andThen(store.clearApprovedPost(row, snapshot))),
       onFailure: (e) =>
         e.retryable === true
           ? Effect.void
-          : store.move(row, [pending], "kept", now, {
-              reason: "post_refused:" + (e.code ?? "error"),
-            }),
+          : store
+              .move(row, [pending], "kept", now, {
+                reason: "post_refused:" + (e.code ?? "error"),
+              })
+              .pipe(Effect.andThen(store.clearApprovedPost(row, snapshot))),
     }),
   );
 });
@@ -539,20 +620,16 @@ const decideDraft = Effect.fn("RecipeRuns.decideDraft")(function* (
   editedText?: string,
 ) {
   const now = yield* Clock.currentTimeMillis;
-  const draftOnRelay = row.ask !== null && (yield* store.relayDraft(row));
-  const next = decision === "post" ? "posting_approved" : draftOnRelay ? "discarding" : "discarded";
-  const won = yield* store.move(
-    row,
-    [from],
-    next,
-    now,
-    decision === "post" && editedText !== undefined ? { draft: editedText } : {},
-  );
-  if (!won) return false;
   if (decision === "post") {
-    const posting = (yield* store.get(row.origin, row.delivery)) ?? row;
-    yield* sendPosting(store, relay, posting);
-  } else if (next === "discarding") {
+    const snapshot = postSnapshot(row, (editedText ?? row.draft ?? "").slice(0, RECIPE_DRAFT_MAX));
+    if (!(yield* store.approvePost(row, from, snapshot, now))) return false;
+    yield* sendPosting(store, relay, row, snapshot);
+    return true;
+  }
+  const draftOnRelay = row.ask !== null && (yield* store.relayDraft(row));
+  const next = draftOnRelay ? "discarding" : "discarded";
+  if (!(yield* store.move(row, [from], next, now))) return false;
+  if (next === "discarding") {
     yield* finishRelayDraft(store, relay, row, "discard").pipe(Effect.ignore);
   } else yield* endAsk(relay, row, "discarded");
   return true;

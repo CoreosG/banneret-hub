@@ -13,7 +13,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
-import { WorkflowInputError } from "../workflows/Workflows.ts";
+import { WorkflowInputError, type Workflows } from "../workflows/Workflows.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { changeRelayPause, readRelayPause, type PauseRelay } from "./RelayPause.ts";
 import { PauseWorkspace } from "./PauseWorkspace.ts";
@@ -318,6 +318,13 @@ export const makePauseStore = Effect.gen(function* () {
                 ),
         ),
       );
+  const startOnSignal = (
+    start: Workflows["Service"]["start"],
+    project: string,
+    workflow: string,
+    input: unknown,
+    idempotencyKey: string,
+  ) => workflowStart(project, start)(workflow, input, { idempotencyKey });
   const automaticAdmission = Effect.fn("BanneretPause.automaticAdmission")(function* (
     project: string | null,
     selection?: { readonly instanceId: string; readonly model: string },
@@ -387,6 +394,7 @@ export const makePauseStore = Effect.gen(function* () {
     whenRunning,
     hook,
     workflowStart,
+    startOnSignal,
     scheduledRun,
     withInboxAdmission,
   };

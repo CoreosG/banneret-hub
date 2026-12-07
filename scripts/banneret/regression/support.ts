@@ -13,6 +13,7 @@ import { makeState, rpcClient, runPromise } from "../../scenarios/t3.ts";
 import { TOOL_AGENT } from "./agents.ts";
 import { HUB_HOME } from "./hub.ts";
 import { fakeRelayModule, type FakeRelay, type FakeRelayOptions } from "./relay-people.ts";
+import { personClient } from "./sessions.ts";
 
 export const SETTINGS_PATH = NodePath.join(HUB_HOME, "userdata/settings.json");
 export const WORKSPACES_PATH = NodePath.join(HUB_HOME, "userdata/banneret/workspaces.json");
@@ -68,7 +69,7 @@ export function joinRelay(origin: string, relay: FakeRelay, hubLogin?: string, h
   return runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* rpcClient(home, origin);
+        const client = yield* personClient(origin, home);
         const pending = yield* client[BANNERET_RELAY_WS_METHODS.start]({
           origin: relay.url,
           label: "Regression",

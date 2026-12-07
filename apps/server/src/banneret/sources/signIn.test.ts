@@ -25,9 +25,11 @@ import { sourceUrlAllowed, mayCarrySignIn } from "./addresses.ts";
 import { sourceGate } from "./proxyGate.ts";
 import { signInHandlers, signInRows } from "./signInHandlers.ts";
 import {
+  approvedCompanyCall,
   environmentId,
   inThread,
   makeHub,
+  nextApproval,
   ORIGIN,
   startTurn,
   TOOLS,
@@ -359,22 +361,16 @@ describe("signing in to a company source", () => {
           });
           expect((yield* t.rpc("initialize")).json.result).toBeDefined();
           expect(yield* t.names).toContain("fixture_tasks_claim");
-          expect((yield* t.call("fixture_skills_get")).text).toContain(
-            "company:fixture_skills_get",
-          );
+          expect(
+            (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
+          ).toContain("company:fixture_skills_get");
 
           // A held write goes out from the Hub server with the person's sign-in.
           const approvals = yield* approvalMachine(environmentId);
           const held = yield* t
             .call("fixture_tasks_claim", { taskId: "A-1" })
             .pipe(Effect.forkChild);
-          const card = yield* approvals.updates.pipe(
-            Stream.mapEffect(() => approvals.list()),
-            Stream.filter((rows) => rows.length > 0),
-            Stream.runHead,
-            Effect.flatMap(Effect.fromOption),
-            Effect.map((rows) => rows[0]!),
-          );
+          const card = yield* nextApproval(approvals);
           yield* approvals.decide(card.id, "once", "Member A", "");
           expect((yield* Fiber.join(held)).text).toContain("claimed");
           expect(
@@ -674,7 +670,15 @@ describe("signing in to a company source", () => {
         yield* signIn(threadId);
         startTurn("turn-2");
         fixture.state.forbid = "call";
-        expect((yield* t.call("fixture_skills_get")).text).toContain("refused this request");
+        const rejected = yield* approvedCompanyCall(
+          "fixture_skills_get",
+          t.call("fixture_skills_get"),
+        );
+        expect(rejected.json).toMatchObject({ result: { isError: true } });
+        expect(fixture.mcp().at(-1)).toMatchObject({
+          tool: "fixture_skills_get",
+          authorization: "Bearer access-secret-1",
+        });
         expect((yield* onlyRow(threadId)).state).toBe("signed_in");
         fixture.state.forbid = "handshake";
         expect((yield* t.rpc("initialize")).text).toContain("needs your person to sign in");
