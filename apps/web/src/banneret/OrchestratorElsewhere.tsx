@@ -12,6 +12,7 @@ import { useConnectedEnvironmentIds } from "../state/environments";
 import type { RelayTarget } from "./enrolmentStore";
 import { openSetupFor } from "./OrchestratorSetup";
 import { selectOrchestrator } from "./orchestratorStore";
+import { showOrchestratorWork } from "./orchestratorSurface/surface";
 import { scopeOf } from "./threadMenu";
 
 function elsewhereLabel(away: Pick<OrchestratorElsewhere, "machine" | "online">) {
@@ -45,6 +46,10 @@ export function MainOrchestratorElsewhere(props: {
           onClick={() => {
             if (!reachable) return;
             if (isMobile) setOpenMobile(false);
+            showOrchestratorWork(
+              { environmentId: away.environmentId, threadId: away.threadId },
+              { relayOrigin },
+            );
             void navigate({
               to: "/$environmentId/$threadId",
               params: { environmentId: away.environmentId, threadId: away.threadId },

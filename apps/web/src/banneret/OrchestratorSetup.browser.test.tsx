@@ -4,6 +4,7 @@ import "./tabs/tabsFrame.css";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   TaskLeaseError,
   ThreadId,
@@ -23,9 +24,9 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { readProject, readThreadShells, useQuietThreadShell } from "../state/entities";
+import { readProject, readThreadShells, useProject, useQuietThreadShell } from "../state/entities";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import {
   Sidebar as SidebarFrame,
   SidebarGroup,
@@ -37,6 +38,14 @@ import { leaseRpc, runLease } from "./leaseStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { QuestionDialog } from "./ThreadMoveHost";
 import { memorySetting } from "./MemorySettings";
+import { MainOrchestratorSettings } from "./orchestratorSurface/MainOrchestratorSettings";
+import { SurfaceSection } from "./orchestratorSurface/SurfaceSection";
+import {
+  lendOrchestratorOpeningProject,
+  showOrchestratorSetup,
+} from "./orchestratorSurface/surface";
+import { useSurfaceState } from "./orchestratorSurface/surfaceState";
+import { useRightPanelStore } from "../rightPanelStore";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
 import { orchestratorUpdates, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
@@ -136,11 +145,26 @@ function machine() {
   };
 }
 
-function app() {
+function app(setup?: Scope) {
   const root = createRootRoute({
     component: () => (
       <ToastProvider timeout={0}>
         <OrchestratorSetupHost />
+        {setup ? (
+          <aside className="ml-auto h-dvh w-full max-w-96 overflow-y-auto border-l">
+            <SurfaceSection
+              id="agent-settings"
+              title="Agent settings"
+              folded={false}
+              onToggle={() => {}}
+            >
+              <MainOrchestratorSettings
+                threadRef={{ environmentId: env, threadId: ThreadId.make("held") }}
+                scope={setup}
+              />
+            </SurfaceSection>
+          </aside>
+        ) : null}
         <Outlet />
       </ToastProvider>
     ),
@@ -170,18 +194,24 @@ const cleanUp = (): Disposable => ({
     useWorkspacesStore.setState({ local: [], byEnvironment: {}, activeId: null });
     routed.value = null;
     vi.mocked(readThreadShells).mockRestore();
+    vi.mocked(useQuietThreadShell).mockRestore();
     vi.mocked(readProject).mockRestore();
+    vi.mocked(useProject).mockRestore();
     vi.mocked(orchestratorUpdates.subscribe).mockRestore();
   },
 });
 
 /** A joined company with agent chat, and the project on screen that belongs to it. */
-function joinedCompany() {
+function joinedCompany(projectEnvironment = env) {
   const scope = company("Guild");
   useEnrolmentStore.setState({
     views: {
       [env]: [
-        { state: "configured", relayOrigin: scope.target.relayOrigin, workspaceId: "w" },
+        {
+          state: "configured",
+          relayOrigin: scope.target.relayOrigin,
+          workspaceId: scope.workspaceId,
+        },
       ] as never,
     },
   });
@@ -196,7 +226,7 @@ function joinedCompany() {
         id: "guild",
         name: "Guild",
         kind: "enterprise",
-        projectKeys: [`path:${env}:/co/platform`],
+        projectKeys: [`path:${projectEnvironment}:/co/platform`],
         updatedAt: "2026-12-01T00:00:00Z",
         relay: { origin: scope.target.relayOrigin, displayName: "Guild" },
       },
@@ -205,7 +235,7 @@ function joinedCompany() {
   routed.value = {
     key: "route",
     project: {
-      environmentId: env,
+      environmentId: projectEnvironment,
       id: "platform",
       title: "Guild platform",
       workspaceRoot: "/co/platform",
@@ -418,7 +448,7 @@ it("a Create that finds a main already set says so and does nothing else", async
   await expect.element(page.getByText("Main orchestrator ready")).not.toBeInTheDocument();
 });
 
-it("a failed answer or save leads with what failed, not with making an orchestrator", async () => {
+it("a failed answer says what failed", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   const server = machine();
@@ -432,18 +462,24 @@ it("a failed answer or save leads with what failed, not with making an orchestra
       "Could not save your answer. No luck.",
     ),
   );
-  await page.getByRole("button", { name: "Close" }).first().click();
+});
 
+it("keeps the edited tool access available to retry after a save fails", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
   server.state.slot = { main: ThreadId.make("held"), projects: {} };
+  server.state.fail = new TaskLeaseError({ reason: "unavailable", detail: "No luck." });
   useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: server.state.slot } });
-  openSetupCard({ kind: "edit", scope: personal });
-  await page.getByLabelText("Tool access").selectOptions("none");
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await vi.waitFor(() =>
-    expect(page.getByRole("alert").element().textContent).toBe(
-      "Could not save the changes. No luck.",
-    ),
-  );
+  await using _screen = await render(app(personal).view);
+
+  const toolAccess = page.getByLabelText("Tool access");
+  await toolAccess.selectOptions("none");
+  const save = page.getByRole("button", { name: "Save changes" });
+  await save.click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("No luck.");
+  await expect.element(toolAccess).toHaveValue("none");
+  await expect.element(save).toBeEnabled();
 });
 
 it("saving who can wake it sends the chat name back as it is", async () => {
@@ -459,13 +495,12 @@ it("saving who can wake it sends the chat name back as it is", async () => {
     .mockImplementation(async (_, action) =>
       "settings" in action ? {} : { wake: "owner", shortName: "chief" },
     );
-  await using _screen = await render(app().view);
+  await using _screen = await render(app(scope).view);
 
-  openSetupCard({ kind: "edit", scope });
   await page.getByLabelText("Who can wake it").selectOptions("everyone");
   await page.getByRole("button", { name: "Save changes" }).click();
 
-  await expect.element(card()).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
   expect(rpc.mock.calls.map(([, action]) => action).filter((a) => "settings" in a)).toEqual([
     { kind: "threadChat", thread: held, settings: { name: "chief", wake: "everyone" } },
   ]);
@@ -485,6 +520,46 @@ it("the project section explains project orchestrators even with no project open
     .element(page.getByRole("button", { name: /Designate one for/ }))
     .not.toBeInTheDocument();
 });
+
+it.each([env, EnvironmentId.make("project-machine")])(
+  "Setup keeps its opening project on %s when the main orchestrator is in No project",
+  async (projectEnvironment) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    const scope = joinedCompany(projectEnvironment);
+    useFeatureChoices.setState({
+      [projectEnvironment]: [{ workspaceId: "guild", feature: "orchestrators", enabled: true }],
+    });
+    const threadRef = { environmentId: env, threadId: ThreadId.make("held") };
+    server.state.slot = { ...empty, main: threadRef.threadId };
+    const projectId = ProjectId.make("platform");
+    const project = routed.value?.project as NonNullable<ReturnType<typeof useProject>>;
+    vi.mocked(useQuietThreadShell).mockReturnValue(
+      mainShell({ projectId: ProjectId.make("scratch") }),
+    );
+    vi.mocked(useProject).mockImplementation((ref) =>
+      ref?.projectId === projectId && ref.environmentId === projectEnvironment ? project : null,
+    );
+    const previous = useSurfaceState.getState();
+    using _surface = {
+      [Symbol.dispose]() {
+        useRightPanelStore.getState().removeThread(threadRef);
+        useSurfaceState.setState(previous, true);
+      },
+    };
+    await using _screen = await render(app(scope).view);
+
+    await act(() => showOrchestratorSetup(threadRef, scope.target));
+    // The navigation to the main thread has replaced the route's project.
+    lendOrchestratorOpeningProject(null);
+    await page.getByRole("button", { name: "Designate one for Guild platform" }).click();
+    expect(useSetupCard.getState().card).toMatchObject({
+      project: { id: projectId, title: "Guild platform" },
+      scope: { target: { environmentId: projectEnvironment } },
+    });
+  },
+);
 
 it("Use an existing thread offers one Back, and an empty list one action", async () => {
   using _storage = keepBrowserStorage();
@@ -506,15 +581,14 @@ it("Use an existing thread offers one Back, and an empty list one action", async
   expect(changes(server.calls)).toEqual([]);
 });
 
-it("the edit card starts from the current values and saves only what changed", async () => {
+it("the Setup tab starts from the current values and saves only what changed", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   const server = machine();
   server.state.slot = { main: ThreadId.make("held"), projects: {} };
   useOrchestrators.setState({ byRelay: { [relayKey(personal.target)]: server.state.slot } });
-  await using _screen = await render(app().view);
+  await using _screen = await render(app(personal).view);
 
-  openSetupCard({ kind: "edit", scope: personal });
   const save = page.getByRole("button", { name: "Save changes" });
   await expect.element(save).toBeDisabled();
   // Memory is the machine's, shown as a fact: the card has no switch for it.
@@ -525,7 +599,7 @@ it("the edit card starts from the current values and saves only what changed", a
   await page.getByLabelText("Tool access").selectOptions("none");
   await save.click();
 
-  await expect.element(card()).not.toBeInTheDocument();
+  await expect.element(save).toBeDisabled();
   expect(changes(server.calls)).toEqual([{ action: "configure", toolLevel: "none" }]);
   expect(server.memory.writes).toEqual([]);
 });
@@ -787,20 +861,31 @@ forEachViewport("the thread picker with nothing to pick", async (at) => {
   await at.screenshot();
 });
 
-forEachViewport("the edit card for the main orchestrator", async (at) => {
+forEachViewport("Orchestrator Setup shows the migrated agent settings", async (at) => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
-  const server = machine();
+  machine();
   const scope = joinedCompany();
-  server.state.slot = { main: ThreadId.make("held"), projects: {} };
-  useOrchestrators.setState({ byRelay: { [relayKey(scope.target)]: server.state.slot } });
-  await using _screen = await render(app().view);
+  using _wake = vi.spyOn(chatRpc, "run").mockResolvedValue({ wake: "owner", shortName: "chief" });
+  vi.mocked(useQuietThreadShell).mockReturnValue(
+    mainShell({
+      modelSelection: { instanceId: provider.instanceId, model: "codex-default" },
+    }),
+  );
+  await using _screen = await render(app(scope).view);
 
-  openSetupCard({ kind: "edit", scope });
   await expect.element(page.getByRole("link", { name: "Change it in Settings" })).toBeVisible();
-
-  // Save changes waits for a value to differ.
-  expectCardFits(["Cancel"], ["Save changes"]);
+  for (const control of [
+    page.getByRole("button", { name: "Model", exact: true }),
+    page.getByLabelText("Who can wake it"),
+    page.getByLabelText("Tool access"),
+  ]) {
+    expectInside(control.element(), windowRect(), "the settings control");
+    expectClickable(control.element(), "the settings control");
+  }
+  await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect.element(page.getByText("Each project can have its own orchestrator.")).toBeVisible();
+  expectNoPageScroll();
   await at.screenshot();
 });
 

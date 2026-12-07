@@ -2429,6 +2429,7 @@ export const rpcHandlers = {
 
 const personOnlyAction = (action: ChannelAction) =>
   (action.kind === "acceptHandoff" && action.choice !== undefined) ||
+  (action.kind === "threadChat" && action.settings !== undefined) ||
   action.kind === "askDecision" ||
   action.kind === "askChoose" ||
   action.kind === "askAddAgent" ||
@@ -2463,7 +2464,7 @@ const publicAsk = Schema.is(
   }),
 );
 
-/** Do not forward draft reads or decisions under the owner's enrolment from an agent session. */
+/** Keep draft reads, decisions and thread chat settings under the person's authority. */
 export const sessionRpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: Effect.fnUntraced(function* (input: {
     relayOrigin: string;

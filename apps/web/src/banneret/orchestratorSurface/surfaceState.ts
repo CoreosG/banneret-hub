@@ -1,5 +1,6 @@
 // Banneret Hub: what the Orchestrator surface remembers, for each person on this device: the inner
 // tab and the folded sections. Nothing goes to a relay. The panel's width is the right panel's own.
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -16,6 +17,8 @@ const FRESH: Remembered = { tab: "work", folded: [] };
 
 interface SurfaceStateStore {
   readonly byPerson: Readonly<Record<string, Remembered>>;
+  readonly openingProjects: Readonly<Record<string, ScopedProjectRef | null>>;
+  readonly setOpeningProject: (key: string, project: ScopedProjectRef | null) => void;
   readonly setTab: (key: string, tab: SurfaceTab) => void;
   readonly toggleFolded: (key: string, section: string) => void;
 }
@@ -28,6 +31,9 @@ export const useSurfaceState = create<SurfaceStateStore>()(
   persist(
     (set) => ({
       byPerson: {},
+      openingProjects: {},
+      setOpeningProject: (key, project) =>
+        set((s) => ({ openingProjects: { ...s.openingProjects, [key]: project } })),
       setTab: (key, tab) =>
         set((s) => ({
           byPerson: { ...s.byPerson, [key]: { ...(s.byPerson[key] ?? FRESH), tab } },

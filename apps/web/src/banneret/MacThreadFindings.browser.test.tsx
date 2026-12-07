@@ -15,6 +15,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  TASK_LEASE_WS_METHODS,
   WS_METHODS,
   type CallApproval,
   type ProjectReadFileInput,
@@ -42,6 +43,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
@@ -63,6 +65,7 @@ import { act, render } from "../../test/render";
 import { setMemoryPanel } from "./chat/memoryPanel";
 import { relayKey } from "./enrolmentStore";
 import { useOrchestrators } from "./orchestratorStore";
+import { personKey, useSurfaceState } from "./orchestratorSurface/surfaceState";
 import { TABS_STORAGE_KEY } from "./tabs/tabs.logic";
 import { __reloadTabsForTests } from "./tabs/tabsStore";
 import { WORKSPACE_TABS_STORAGE_KEY } from "./tabs/workspaceTabs.logic";
@@ -725,11 +728,15 @@ async function openOrchestrator(
   stack: DisposableStack,
   providers?: readonly unknown[],
   beforeOpen?: () => void,
+  useCurrentViewport = false,
 ) {
   await using view = new AsyncDisposableStack();
   const size = [window.innerWidth, window.innerHeight] as const;
-  view.defer(() => page.viewport(...size));
+  if (!useCurrentViewport) view.defer(() => page.viewport(...size));
   const thread = threadWithHistory("Orchestrator", 2);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useRightPanelStore.getState().removeThread(ref);
+  stack.defer(() => useRightPanelStore.getState().removeThread(ref));
   const previous = useOrchestrators.getState();
   stack.defer(() => useOrchestrators.setState(previous, true));
   useOrchestrators.setState({
@@ -746,7 +753,12 @@ async function openOrchestrator(
       ...(providers ? { providers } : {}),
     }),
   );
-  await page.viewport(1440, 900);
+  stack.use(
+    answerRpc(TASK_LEASE_WS_METHODS.orchestrator, () =>
+      Effect.succeed({ main: thread.id, projects: {} }),
+    ),
+  );
+  if (!useCurrentViewport) await page.viewport(1440, 900);
   beforeOpen?.();
   const path = `/${ENVIRONMENT_ID}/${thread.id}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
@@ -1857,5 +1869,43 @@ forEachViewport("grouped proposals in the Review popover", async (at) => {
   await expect.element(popup.getByRole("button", { name: "+2 more" })).toBeVisible();
   expectInside(popup.element(), windowRect(), "Review popover");
   expectUnclipped(popup.element(), "Review popover", "x");
+  await at.screenshot();
+});
+
+it("opens the remembered Orchestrator surface tab from the chat header", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const previous = useSurfaceState.getState();
+  stack.defer(() => useSurfaceState.setState(previous, true));
+  useSurfaceState.getState().setTab(personKey("", undefined), "memory");
+  await using _app = await openOrchestrator(stack);
+  const header = page.getByRole("button", { name: "Open Orchestrator surface", exact: true });
+  await header.click();
+  const tabs = page.getByRole("tablist", { name: "Orchestrator tabs" });
+  await expect
+    .element(tabs.getByRole("tab", { name: "Memory", exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
+forEachViewport("Orchestrator sidebar opens Work", async (at) => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  const previous = useSurfaceState.getState();
+  stack.defer(() => useSurfaceState.setState(previous, true));
+  localStorage.setItem("chat_thread_sidebar_open", "true");
+  useSurfaceState.getState().setTab(personKey("", undefined), "memory");
+  await using _app = await openOrchestrator(stack, undefined, undefined, true);
+  await expect
+    .element(page.getByRole("button", { name: "Open Orchestrator surface", exact: true }))
+    .toBeInViewport();
+  await page
+    .getByRole("navigation", { name: "Threads", exact: true })
+    .getByRole("button", { name: /^Orchestrator(?:\s|$)/ })
+    .click();
+  const tabs = page.getByRole("tablist", { name: "Orchestrator tabs" });
+  await expect
+    .element(tabs.getByRole("tab", { name: /^Work/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(tabs).toBeInViewport();
   await at.screenshot();
 });

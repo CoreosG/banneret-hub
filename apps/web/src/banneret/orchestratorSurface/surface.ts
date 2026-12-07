@@ -1,6 +1,7 @@
 // Banneret Hub: the Orchestrator surface's panel tab. One per thread: choosing the entry again shows the
 // open tab. A project orchestrator's tab carries its project so the tab icon can wear the project's tint.
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { useEnrolmentStore } from "../enrolmentStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -13,6 +14,17 @@ export interface OrchestratorSurface {
 }
 
 type Where = { readonly relayOrigin: string; readonly projectId?: string | null };
+
+let routeProject: ScopedProjectRef | null = null;
+export function lendOrchestratorOpeningProject(project: ScopedProjectRef | null) {
+  routeProject = project;
+  return () => {
+    routeProject = null;
+  };
+}
+
+export const openingProjectKey = (ref: ScopedThreadRef, relayOrigin: string) =>
+  `${scopedThreadKey(ref)}\u0000${relayOrigin}`;
 
 /** Company chat as a surface of its own, beside the Orchestrator one. */
 export interface CompanyChatTab {
@@ -28,6 +40,9 @@ export function openCompanyChatSurface(ref: ScopedThreadRef) {
 
 /** Opens the surface beside the thread, on the tab the person last used. */
 export function openOrchestratorSurface(ref: ScopedThreadRef, where: Where) {
+  useSurfaceState
+    .getState()
+    .setOpeningProject(openingProjectKey(ref, where.relayOrigin), routeProject);
   useRightPanelStore.getState().openBanneretPanel(ref, {
     id: "orchestrator",
     kind: "orchestrator",
@@ -51,6 +66,10 @@ function showOrchestratorTab(ref: ScopedThreadRef, where: Where, tab: SurfaceTab
 /** Where the sidebar's Needs you lands. */
 export function showOrchestratorWork(ref: ScopedThreadRef, where: Where) {
   showOrchestratorTab(ref, where, "work");
+}
+
+export function showOrchestratorSetup(ref: ScopedThreadRef, where: Where) {
+  showOrchestratorTab(ref, where, "setup");
 }
 
 /** Where the roundup opens To review. */

@@ -21,9 +21,9 @@ import { readProject, readThreadShell, readThreadShells } from "../state/entitie
 import { readEnvironmentScope } from "../state/session";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { readFeature } from "./featuresStore";
-import { openSetupCard } from "./orchestratorSetupStore";
+import { showOrchestratorSetup } from "./orchestratorSurface/surface";
 import { PERSONAL_ORIGIN, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
-import { askQuestion, openMovePicker, planThreadMove } from "./threadMoveStore";
+import { askQuestion, navigateToThread, openMovePicker, planThreadMove } from "./threadMoveStore";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { currentWorkspaces } from "./workspacesStore";
 
@@ -149,7 +149,8 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
     useScratchOwners.getState().byEnvironment,
   );
   if (sourceWorkspace === undefined) return null;
-  if (readFeature(ref.environmentId, sourceWorkspace, "threadTransfer")) {
+  const hasMovePicker = readFeature(ref.environmentId, sourceWorkspace, "threadTransfer");
+  if (hasMovePicker) {
     actions.set("banneret-move", () => openMovePicker(ref));
     items.push({ id: "banneret-move", label: "Move to…", separatorBefore: true });
   }
@@ -186,7 +187,10 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
         : `Make my main orchestrator for ${scope.name}`,
     });
     if (isMain) {
-      actions.set(`${mainId}:setup`, async () => openSetupCard({ kind: "edit", scope }));
+      actions.set(`${mainId}:setup`, async () => {
+        showOrchestratorSetup(ref, scope.target);
+        navigateToThread(ref);
+      });
       roles.push({ id: `${mainId}:setup`, label: "Orchestrator setup…" });
       const picks = candidates(scope, null);
       for (const pick of picks)
@@ -272,11 +276,11 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
   return {
     items,
     decorate: (base) =>
-      holdsRole
-        ? base.map((item) =>
-            item.id === "archive" ? { ...item, label: "Archive orchestrator" } : item,
-          )
-        : base,
+      base
+        .filter((item) => !hasMovePicker || item.id !== "move-workspace")
+        .map((item) =>
+          holdsRole && item.id === "archive" ? { ...item, label: "Archive orchestrator" } : item,
+        ),
     handles: (id): id is MenuId => id !== null && actions.has(id as MenuId),
     run: async (id) => {
       await actions.get(id)?.();

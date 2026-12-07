@@ -1,5 +1,5 @@
 // Banneret Hub: the setup card for a main orchestrator. It opens from the sidebar row while no main
-// orchestrator is set, and from the main orchestrator's thread menu. Opening, Esc and the close
+// orchestrator is set. Opening, Esc and the close
 // button record nothing: a thread is made, or an answer saved, only by the card's own buttons.
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -10,10 +10,9 @@ import {
   type ThreadId,
   type ToolLevel,
 } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { ProviderModelPicker } from "../components/chat/ProviderModelPicker";
 import { Button } from "../components/ui/button";
@@ -30,7 +29,7 @@ import { toastManager } from "../components/ui/toast";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { providerInstanceEntriesFor } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects, useQuietThreadShell } from "../state/entities";
+import { readProjects } from "../state/entities";
 import { useEnvironmentProviders } from "../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../state/server";
 import { getCustomModelOptionsByInstance } from "../modelSelection";
@@ -41,7 +40,7 @@ import { readFeature, useFeature } from "./featuresStore";
 import { memorySetting } from "./MemorySettings";
 import { resolveNewThreadModel } from "./newThreadModel";
 import { showModelSettings } from "./noModel";
-import { callOrchestrator, useOrchestrators } from "./orchestratorStore";
+import { callOrchestrator } from "./orchestratorStore";
 import {
   closeSetupCard,
   lendSetupOpener,
@@ -50,7 +49,6 @@ import {
   type SetupCard,
 } from "./orchestratorSetupStore";
 import { useEnvironmentFeed } from "./relayFeedStore";
-import { toolLevelCommands } from "./toolLevelCommands";
 import {
   askAboutRemoteMain,
   designateMain,
@@ -64,14 +62,14 @@ import { QuietLine } from "./ui/QuietLine";
 import { useRouteProject } from "./useRouteProject";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { openWorkspaceDialog, useWorkspaces } from "./workspacesStore";
+import {
+  lendOrchestratorOpeningProject,
+  showOrchestratorSetup,
+} from "./orchestratorSurface/surface";
+import { navigateToThread } from "./threadMoveStore";
+import { SetupRow, TOOL_LEVELS } from "./orchestratorSurface/SetupRow";
 
 type Wake = typeof ChatWake.Type;
-const decodeWake = Schema.decodeUnknownOption(ChatWake);
-const LEVELS: ReadonlyArray<readonly [ToolLevel, string]> = [
-  ["none", "None"],
-  ["read", "Read"],
-  ["read_write", "Read and write"],
-];
 const failureText = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
@@ -80,7 +78,11 @@ const failureText = (cause: Cause.Cause<unknown>) => {
 /** Opens the card for a workspace: its setup while no main is set, its own setup after. */
 export function openSetupFor(scope: Scope) {
   if (!readFeature(scope.target.environmentId, scope.workspaceId, "orchestrators")) return;
-  openSetupCard({ kind: designationsOf(scope).main ? "edit" : "setup", scope });
+  const { main } = designationsOf(scope);
+  if (!main) return openSetupCard({ kind: "setup", scope });
+  const ref = { environmentId: scope.target.environmentId, threadId: main };
+  showOrchestratorSetup(ref, scope.target);
+  navigateToThread(ref);
 }
 
 export function OrchestratorSetupHost() {
@@ -91,6 +93,17 @@ export function OrchestratorSetupHost() {
     "orchestrators",
   );
   const navigate = useNavigate();
+  const project = useRouteProject()?.project;
+  const projectId = project?.id;
+  const projectEnvironment = project?.environmentId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- menu actions capture the route before navigating to the orchestrator
+  useEffect(
+    () =>
+      lendOrchestratorOpeningProject(
+        projectEnvironment && projectId ? { environmentId: projectEnvironment, projectId } : null,
+      ),
+    [projectEnvironment, projectId],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the card to toasts raised from stores
   useEffect(() => {
     lendSetupOpener((target) => {
@@ -118,37 +131,15 @@ export function OrchestratorSetupHost() {
   );
 }
 
-function SetupRow(props: {
-  readonly title: string;
-  readonly hint?: ReactNode;
-  readonly control: ReactNode;
-  readonly id: string;
-}) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] items-center gap-x-3 gap-y-0.5 border-t px-1 py-2 first:border-t-0">
-      <label htmlFor={props.id} className="min-w-0 font-medium text-sm">
-        {props.title}
-      </label>
-      <div className="flex min-w-0 justify-end">{props.control}</div>
-      {props.hint === undefined ? null : (
-        <p className="col-span-2 text-muted-foreground text-xs">{props.hint}</p>
-      )}
-    </div>
-  );
-}
-
 function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId) => void }) {
   const { scope } = card;
   const { target } = scope;
   const { environmentId } = target;
   const company = target.relayOrigin !== "";
-  const editing = card.kind === "edit";
   const id = useId();
-  const [view, setView] = useState<"form" | "pick">(
-    card.kind === "setup" && card.project ? "pick" : "form",
-  );
+  const [view, setView] = useState<"form" | "pick">(card.project ? "pick" : "form");
   const [project, setProject] = useState<{ id: ProjectId; title: string } | null>(
-    card.kind === "setup" ? (card.project ?? null) : null,
+    card.project ?? null,
   );
   const [picked, setPicked] = useState<ThreadId | null>(null);
   const [model, setModel] = useState<ModelSelection | null>(null);
@@ -159,8 +150,6 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   // What failed (a lead-in for the action) and why.
   const [error, setError] = useState<{ readonly lead: string; readonly text: string } | null>(null);
 
-  const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
-  const main = designations?.main ?? null;
   const enrolment = useEnrolmentView(environmentId, company ? target.relayOrigin : null);
   const enrolmentRead = useEnrolmentsRead(environmentId);
   const unjoined = company && enrolmentRead && enrolment?.state !== "configured";
@@ -178,35 +167,9 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
     projectId: (scratch?.id ?? "scratch") as ProjectId,
     now,
   });
-  const mainShell = useQuietThreadShell(editing && main ? { environmentId, threadId: main } : null);
-  const current = editing ? (mainShell?.modelSelection ?? null) : null;
-  const shown = model ?? current ?? fresh;
+  const shown = model ?? fresh;
   const entries = providerInstanceEntriesFor(providers, settings, null);
 
-  // What is saved now, to show and to compare with: the thread's level and wake, the machine's memory.
-  const levelNow = useChatRead(async () => {
-    if (!editing || !main) return "read_write" as ToolLevel;
-    const result = await runAtomCommand(appAtomRegistry, toolLevelCommands.list, {
-      environmentId,
-      input: { threadId: main },
-    });
-    if (result._tag !== "Success") return "read_write" as ToolLevel;
-    return result.value.find((row) => row.source === "banneret")?.level ?? "read_write";
-  }, `level:${main}`);
-  // The chat handle's wake setting and its name: saving the wake sends the name back as it is.
-  const handleNow = useChatRead(async () => {
-    if (!wakeOffered || !editing || !main) return null;
-    const handle = (await chatRpc.run(target, { kind: "threadChat", thread: main })) as {
-      wake?: unknown;
-      shortName?: unknown;
-    } | null;
-    const parsed = decodeWake(handle?.wake);
-    return {
-      wake: parsed._tag === "Some" ? parsed.value : null,
-      name: typeof handle?.shortName === "string" ? handle.shortName : "",
-    };
-  }, `wake:${main}`);
-  const wakeNow = { value: handleNow.value?.wake ?? null };
   const memoryNow = useChatRead(async () => {
     const result = await runAtomCommand(appAtomRegistry, memorySetting.read, {
       environmentId,
@@ -215,16 +178,11 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
     return result._tag === "Success" ? result.value : null;
   }, `memory:${environmentId}`);
 
-  const levelShown = level ?? levelNow.value ?? "read_write";
-  const wakeShown: Wake = wake ?? wakeNow.value ?? "owner";
+  const levelShown = level ?? "read_write";
+  const wakeShown: Wake = wake ?? "owner";
   const memoryShown = memory ?? memoryNow.value ?? false;
   const noModel = shown === null;
   const base = { relayOrigin: target.relayOrigin } as const;
-  const dirty =
-    model !== null ||
-    (level !== null && level !== (levelNow.value ?? "read_write")) ||
-    (wake !== null && wake !== wakeNow.value);
-
   const leave = () => {
     if (busy === null) closeSetupCard();
   };
@@ -296,35 +254,6 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
       });
   }
 
-  async function save() {
-    setBusy("save");
-    setError(null);
-    if (model !== null || (level !== null && level !== levelNow.value)) {
-      const changed = await callOrchestrator(target, {
-        ...base,
-        action: "configure",
-        ...(model ? { model } : {}),
-        ...(level !== null && level !== levelNow.value ? { toolLevel: level } : {}),
-      });
-      if (!changed.ok) return fail("Could not save the changes.", changed.cause);
-    }
-    if (wake !== null && wake !== wakeNow.value && main) {
-      try {
-        await chatRpc.run(target, {
-          kind: "threadChat",
-          thread: main,
-          settings: { name: handleNow.value?.name ?? "", wake },
-        });
-      } catch {
-        return fail(
-          "Could not save the changes.",
-          Cause.fail(new Error("Who can wake it was not saved.")),
-        );
-      }
-    }
-    closeSetupCard();
-  }
-
   async function pickThread() {
     if (!picked) return;
     setBusy("pick");
@@ -348,9 +277,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
       ? route.project
       : null;
 
-  const title = editing
-    ? `Orchestrator setup for ${scope.name}`
-    : `Set up your main orchestrator for ${scope.name}`;
+  const title = `Set up your main orchestrator for ${scope.name}`;
   return (
     <Dialog open onOpenChange={(next) => !next && leave()}>
       <DialogPopup className="max-w-xl" data-testid="orchestrator-setup">
@@ -415,7 +342,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                       <SetupRow
                         id={`${id}-model`}
                         title="Model"
-                        hint={editing ? undefined : "The model new threads start with."}
+                        hint="The model new threads start with."
                         control={
                           shown === null ? (
                             <span className="text-muted-foreground text-xs">Checking…</span>
@@ -471,7 +398,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                             disabled={busy !== null}
                             onChange={(event) => setLevel(event.currentTarget.value as ToolLevel)}
                           >
-                            {LEVELS.map(([value, label]) => (
+                            {TOOL_LEVELS.map(([value, label]) => (
                               <option key={value} value={value}>
                                 {label}
                               </option>
@@ -482,53 +409,30 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                       <SetupRow
                         id={`${id}-memory`}
                         title="Memory"
-                        hint={
-                          editing ? (
-                            <>
-                              Banneret memory is {memoryShown ? "on" : "off"} for this whole
-                              machine.{" "}
-                              <Link
-                                className="underline"
-                                to="/settings/chat"
-                                hash="banneret-memory"
-                                hashScrollIntoView={false}
-                                onClick={closeSetupCard}
-                              >
-                                Change it in Settings
-                              </Link>
-                              .
-                            </>
-                          ) : (
-                            "Banneret memory for this whole machine. Your agents' own memory is not touched."
-                          )
-                        }
+                        hint="Banneret memory for this whole machine. Your agents' own memory is not touched."
                         control={
-                          editing ? null : (
-                            <Switch
-                              id={`${id}-memory`}
-                              aria-label="Use Banneret memory on this machine"
-                              checked={memoryShown}
-                              disabled={busy !== null || memoryNow.value === undefined}
-                              onCheckedChange={(next) => setMemory(Boolean(next))}
-                            />
-                          )
+                          <Switch
+                            id={`${id}-memory`}
+                            aria-label="Use Banneret memory on this machine"
+                            checked={memoryShown}
+                            disabled={busy !== null || memoryNow.value === undefined}
+                            onCheckedChange={(next) => setMemory(Boolean(next))}
+                          />
                         }
                       />
                     </div>
-                    {editing ? null : (
-                      <Button
-                        variant="outline"
-                        size="multiline"
-                        className="flex-wrap justify-between text-start"
-                        disabled={busy !== null}
-                        onClick={() => setView("pick")}
-                      >
-                        <span>Use an existing thread…</span>
-                        <span className="text-muted-foreground text-xs">
-                          It keeps its own model and settings
-                        </span>
-                      </Button>
-                    )}
+                    <Button
+                      variant="outline"
+                      size="multiline"
+                      className="flex-wrap justify-between text-start"
+                      disabled={busy !== null}
+                      onClick={() => setView("pick")}
+                    >
+                      <span>Use an existing thread…</span>
+                      <span className="text-muted-foreground text-xs">
+                        It keeps its own model and settings
+                      </span>
+                    </Button>
                     <div className="grid gap-1 rounded-lg border px-3 py-2 text-xs">
                       <p className="font-medium text-sm">Also check: Project orchestrator</p>
                       <div className="flex min-w-0 items-center justify-between gap-2">
@@ -569,17 +473,10 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
               </div>
             </DialogPanel>
             <DialogFooter className="flex-wrap">
-              {editing || unjoined ? (
-                <>
-                  <Button variant="outline" disabled={busy !== null} onClick={leave}>
-                    {editing ? "Cancel" : "Close"}
-                  </Button>
-                  {editing ? (
-                    <Button disabled={busy !== null || !dirty} onClick={() => void save()}>
-                      Save changes
-                    </Button>
-                  ) : null}
-                </>
+              {unjoined ? (
+                <Button variant="outline" disabled={busy !== null} onClick={leave}>
+                  Close
+                </Button>
               ) : (
                 <>
                   <Button

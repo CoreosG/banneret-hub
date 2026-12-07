@@ -79,6 +79,7 @@ let openThread: ((ref: ScopedThreadRef) => void) | null = null;
 export const lendThreadNavigation = (open: typeof openThread) => {
   openThread = open;
 };
+export const navigateToThread = (ref: ScopedThreadRef) => openThread?.(ref);
 
 const failure = (title: string, cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
@@ -260,7 +261,7 @@ export async function moveThread(
     type: "success",
     title: copying ? `Copied into ${target.label}` : `Moved to ${target.label}`,
     ...(copying
-      ? { actionProps: { children: "Open the copy", onClick: () => openThread?.(opened) } }
+      ? { actionProps: { children: "Open the copy", onClick: () => navigateToThread(opened) } }
       : undo
         ? {
             actionProps: {
