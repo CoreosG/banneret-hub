@@ -9,18 +9,20 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpRouter } from "effect/http";
+import { TestClock } from "effect/testing";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as LinkThreadHttp from "../peer/linkThreadHttp.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import {
   descriptorOf,
@@ -32,14 +34,17 @@ import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { PeerSenderKeys } from "./peerSenderIdentity.ts";
-import { peerTranscriptAccess } from "./peerTranscriptAccess.ts";
+import * as LinkThreadHttp from "./peerTranscriptHttp.ts";
 import { installPeerTranscriptViewer } from "./peerTranscriptViewer.ts";
 
 const box = descriptorOf("remote-box", "Box", { linkThreadStream: true });
 const laptop = descriptorOf("local-laptop", "Laptop");
 const target = ThreadId.make("target-thread");
 const sender = ThreadId.make("granted-sender");
+const privateTarget = ThreadId.make("recipe-setup-private");
 const credential = Buffer.alloc(32, 7).toString("base64url");
+const claim = { "t3-sender-thread": `${laptop.environmentId}/${sender}/Plan` };
+const proof = { ...claim, "x-api-key": credential };
 const input = { environmentId: box.environmentId, threadId: target };
 const itemId = TurnItemId.make("fixture-item");
 
@@ -57,7 +62,9 @@ const fixture = Effect.gen(function* () {
     );
   const threads = Layer.mock(ThreadManagementService)({
     getThreadShell: (threadId) =>
-      threadId === target ? transcript(threadId) : Effect.succeed(null),
+      threadId === target || threadId === privateTarget
+        ? transcript(threadId)
+        : Effect.succeed(null),
     ensureLegacyTranscript: () => Effect.void,
     getThreadSnapshotWindow: () =>
       transcript(target).pipe(
@@ -79,7 +86,7 @@ const fixture = Effect.gen(function* () {
   const peer = yield* servePeer(
     box,
     Layer.empty,
-    Layer.merge(LinkThreadHttp.layer, peerTranscriptAccess).pipe(
+    LinkThreadHttp.layer.pipe(
       Layer.provide(
         HttpRouter.middleware<{ provides: ServerSettingsService }>()(
           Effect.map(
@@ -135,8 +142,9 @@ const codes = (
   token: string,
   headers: Readonly<Record<string, string>>,
   thread = target,
+  routes: ReadonlyArray<string> = paths,
 ) =>
-  Effect.forEach(paths, (route) =>
+  Effect.forEach(routes, (route) =>
     Effect.scoped(
       Effect.flatMap(HttpClient.HttpClient, (client) =>
         client
@@ -167,8 +175,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { peer, token, sessionId, grants, owner, served, disableNextRead } = yield* fixture;
-      const claim = { "t3-sender-thread": `${laptop.environmentId}/${sender}/Plan` };
-      const proof = { ...claim, "x-api-key": credential };
       const denied = [404, 404, 404];
       expect(yield* codes(peer.url, "invalid", {})).toEqual([401, 401, 401]);
       expect(yield* codes(peer.url, token, {})).toEqual(denied);
@@ -192,6 +198,62 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
     ),
+);
+
+it.effect("authorizes the target on mixed-case and percent-encoded peer paths", () =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, grants, owner, served } = yield* fixture;
+    const mixedCase = paths.map((path) => path.replace("/thread/", "/ThReAd/"));
+    const encoded = paths.map((path) => path.replace("/thread/", "/%74%68read/"));
+    for (const routes of [mixedCase, encoded]) {
+      expect(yield* codes(peer.url, token, proof, target, routes)).toEqual([404, 404, 404]);
+    }
+    expect(yield* Ref.get(served)).toBe(0);
+    yield* grants.grant(sender, sessionId);
+    for (const routes of [mixedCase, encoded]) {
+      expect(yield* codes(peer.url, token, proof, target, routes)).toEqual([200, 200, 200]);
+    }
+    yield* Ref.set(owner, sessionId);
+    const duplicateSlashes = paths.map((path) => path.replaceAll("/", "//"));
+    expect(yield* codes(peer.url, token, proof, target, duplicateSlashes)).toEqual([200, 200, 200]);
+    expect(yield* codes(peer.url, token, proof, privateTarget, duplicateSlashes)).toEqual([
+      404, 404, 404,
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+  ),
+);
+
+it.effect("ends an open, idle transcript stream when its sender grant is revoked", () =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, grants } = yield* fixture;
+    yield* grants.grant(sender, sessionId);
+    const firstItem = yield* Deferred.make<void>();
+    const response = yield* HttpClient.get(
+      `${peer.url}${PEER_LINK_THREAD_STREAM_ROUTE}?${new URLSearchParams({ thread: target })}`,
+      { headers: { authorization: `Bearer ${token}`, ...proof } },
+    );
+    expect(response.status).toBe(200);
+    const reader = yield* response.stream.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.filter((line) => line.startsWith("data: ")),
+      Stream.tap(() => Deferred.succeed(firstItem, undefined)),
+      Stream.runCollect,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(firstItem);
+    expect(reader.pollUnsafe()).toBeUndefined();
+    yield* grants.revoke(sender, sessionId);
+    yield* TestClock.adjust("30 seconds");
+    const items = yield* Fiber.join(reader);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toContain(target);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+  ),
 );
 
 it.effect("only the verified viewer relays its configured sending identity", () =>

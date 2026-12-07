@@ -167,7 +167,7 @@ export function onlySetupOwnerSnapshot<
 }
 
 // A leading double slash is still a path to the HTTP router, not an authority.
-export const setupRequestUrl = (url: string) =>
+const setupRequestUrl = (url: string) =>
   new URL(url.startsWith("/") ? "http://localhost" + url : url, "http://localhost");
 
 function setupHttpAccess(requestUrl: string): "public" | "owner" | "deny" {
