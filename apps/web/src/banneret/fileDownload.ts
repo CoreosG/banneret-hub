@@ -84,7 +84,7 @@ type SaveTarget = { readonly environmentId: EnvironmentId } & (
  * same checks apply at signing and at use. True when it took the save; a chat attachment is not a
  * workspace file and keeps upstream's path. Viewing is unchanged.
  */
-export function saveThroughTransfer(target: SaveTarget): boolean {
+export function saveThroughTransfer(target: SaveTarget, assertCanRead?: () => void): boolean {
   const { environmentId } = target;
   const file =
     "resource" in target
@@ -106,6 +106,7 @@ export function saveThroughTransfer(target: SaveTarget): boolean {
     file._tag !== "draft-workspace-file"
   )
     return false;
+  assertCanRead?.();
   void (async () => {
     if (!readOwnTransferSwitch(environmentId))
       throw new Error("Workspace file transfer is off in this workspace.");
