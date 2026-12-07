@@ -96,23 +96,15 @@ yes. The agent never re-sends it, so the call that runs is the call that was sho
 
 **Which calls are held:**
 
-- every built-in `banneret_*` tool declared as a write, in every thread, except `banneret_agent_ask`,
-  `banneret_agent_answer`, `banneret_thread_move` and `banneret_open_item`. The `get` action of `banneret_orchestrator` also runs without an approval.
+- Every built-in `banneret_*` write. Open items and ordinary local thread moves keep their own rules.
+- Other built-in tools that are not read-only while the thread is answering another agent’s ask.
+- Plugin writes and sensitive calls, plus calls that lack a read-only annotation during an answer turn.
 
 A fresh person approval binds an action to its exact target when the call changes an orchestrator
 role, grants or revokes cross-workspace access, changes credentials, writes on a linked machine,
 posts to a company channel, or changes person-only settings. Auto, existing Always decisions and
 run provenance cannot approve these actions. Relay replacement records leave the local role in place
 and raise a confirmation card. Recipe results wait for approval before leaving the owner’s view.
-
-This includes `banneret_chat_post`, `banneret_chat_inbox`, `banneret_lease_take`,
-`banneret_memory_use` and `banneret_pause` [plugins/approvals.ts:92-123; agents/tools.ts:85-96, 246-640;
-agents/AgentToolkit.test.ts:1101-1109];
-
-- every other built-in tool that is not annotated read-only, while the thread is answering another agent's ask
-  [plugins/approvals.ts:105-114];
-- every plugin call classified write or sensitive, and every plugin call without `readOnlyHint: true` during an
-  answer turn [plugins/proxy.ts:170-181].
 
 Before holding, the Hub checks that the turn is still active and that the source is still `read_write`
 [plugins/approvals.ts:299-305]. It then reads the call's row in [Banneret settings](#banneret-settings): **Off**
