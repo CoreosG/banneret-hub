@@ -94,6 +94,9 @@ const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
   Effect.orElseSucceed(() => false),
 );
 
+import { raiseSensitiveCard, sensitiveCardKey } from "./sensitiveCards.ts";
+import { SensitiveCallApproval } from "./sensitiveActions.ts";
+
 const refused = (message: string) => new ThreadHandoffError({ reason: "refused", message });
 const deny = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
@@ -111,9 +114,9 @@ export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
     ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
   );
   if (held.length === 0) return;
-  if (!person && held.some(([, state]) => state.main === threadId))
+  if (!person)
     return yield* refused(
-      "Only a confirmed device of the person can move a main orchestrator to another machine.",
+      "Only a confirmed device of the person can move an orchestrator to another machine.",
     );
   if (held.some(([key]) => key === PERSONAL_KEY))
     return yield* refused(
@@ -153,6 +156,7 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
   },
   person: boolean,
 ) {
+  if (!person) return yield* refused("A confirmed device must approve this handoff.");
   yield* requireNoThreadLease(input.threadId).pipe(
     Effect.mapError((error) => refused(error.message)),
   );
@@ -305,21 +309,51 @@ export const layer = Layer.effect(
           : offered;
       }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
-        const person = (yield* VerifiedInputAuthor) === "user";
-        const start = Effect.gen(function* () {
-          yield* reserveHandoffStart(input.threadId);
-          yield* guardHandoffStart(handoff, input, person).pipe(
-            Effect.provideContext(context),
-            Effect.mapError((cause) =>
-              cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
-            ),
-          );
-          return yield* handoff.start(input);
-        });
-        return yield* Effect.scoped(start).pipe(
-          Effect.forkIn(lifetime),
-          Effect.flatMap(Fiber.join),
+        const card = yield* SensitiveCallApproval;
+        const confirmed =
+          (yield* VerifiedInputAuthor) === "user" ||
+          (card?.name === "t3_thread_transfer" &&
+            card.args.threadId === input.threadId &&
+            card.args.environmentId === input.environmentId &&
+            card.args.projectId === input.projectId);
+        const start = Effect.scoped(
+          Effect.gen(function* () {
+            yield* reserveHandoffStart(input.threadId);
+            yield* guardHandoffStart(handoff, input, true).pipe(
+              Effect.provideContext(context),
+              Effect.mapError((cause) =>
+                cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
+              ),
+            );
+            return yield* handoff.start(input);
+          }),
         );
+        if (!confirmed) {
+          const here = yield* ServerEnvironment.use(
+            (environment) => environment.getEnvironmentId,
+          ).pipe(Effect.provideContext(context));
+          yield* raiseSensitiveCard(here, {
+            key: sensitiveCardKey(
+              "handoff",
+              input.threadId,
+              input.environmentId,
+              input.projectId ?? "",
+            ),
+            name: "orchestrator.handoff",
+            threadId: input.threadId,
+            target: {
+              threadId: input.threadId,
+              environmentId: input.environmentId,
+              projectId: input.projectId ?? null,
+            },
+            approve: start.pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+          });
+          return yield* refused("A confirmed device must approve this handoff.");
+        }
+        return yield* start.pipe(Effect.forkIn(lifetime), Effect.flatMap(Fiber.join));
       }),
     });
   }),

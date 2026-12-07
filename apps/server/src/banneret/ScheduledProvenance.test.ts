@@ -124,6 +124,17 @@ it.effect("only verified schedule writes carry person provenance into subsequent
       yield* schedules
         .setEnabled({ id: edited.id, enabled: true })
         .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      yield* schedules.moveThreadTasks({ threadIds: [threadId], projectId });
+      expect((yield* schedules.list()).tasks.find((task) => task.id === edited.id)).toMatchObject({
+        projectId,
+        createdBy: "agent",
+      });
+      yield* schedules
+        .moveThreadTasks({ threadIds: [threadId], projectId })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      expect((yield* schedules.list()).tasks.find((task) => task.id === edited.id)?.createdBy).toBe(
+        "user",
+      );
       yield* schedules.moveThreadTasks({ threadIds: [threadId], projectId: newProject });
       const moved = (yield* schedules.list()).tasks.find((task) => task.id === edited.id);
       expect(moved).toMatchObject({ projectId: newProject, createdBy: "agent" });

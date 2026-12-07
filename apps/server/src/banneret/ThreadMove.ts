@@ -36,6 +36,7 @@ import {
   workspaceDestination,
   type MoveSession,
 } from "./workspaceThreadMove.ts";
+import { SensitiveCallApproval, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
 
 const refuse = (message: string) => new BanneretThreadMoveError({ message });
@@ -335,6 +336,8 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
   const target = yield* workspaceDestination(thread, input, session);
   const result = yield* checkWorkspaceMove(thread, target);
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
+  if (result.endedRoles.length > 0 && (yield* VerifiedInputAuthor) !== "user")
+    return yield* refuse(sensitiveApprovalRequired);
   let projectId = thread.projectId;
   if (target.kind === "scratch") {
     // The owner comes first: the home holds every workspace's No project threads, and a thread there
@@ -441,6 +444,15 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       "This thread has work in its own folder. Copy it into the project instead.",
     );
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
+  if (result.endedRoles.length > 0 && (yield* VerifiedInputAuthor) !== "user") {
+    const approval = yield* SensitiveCallApproval;
+    if (
+      approval?.name !== "banneret_thread_move" ||
+      approval.args.projectId !== input.projectId ||
+      (approval.args.threadId !== undefined && approval.args.threadId !== input.threadId)
+    )
+      return yield* refuse(sensitiveApprovalRequired);
+  }
   const thread = yield* readThread(input.threadId);
   const access = yield* authorizeWorkspaceTransfer(thread, input, session, workspaceId);
   const target = yield* resolveTarget(input.projectId, true);

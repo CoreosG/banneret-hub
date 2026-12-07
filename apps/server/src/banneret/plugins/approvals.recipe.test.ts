@@ -30,18 +30,16 @@ const call = (name: string, thread: string, calls: string[]) =>
 
 // No approval service is running in this test, so a call that is routed to the approval queue fails with
 // its own "unavailable" error and never reaches the tool; a call that runs freely reaches the tool.
-it.effect("a recipe run's agent answer and agent ask wait in the approval queue", () =>
+it.effect("agent answers and asks need approval in recipe runs and ordinary threads", () =>
   Effect.gen(function* () {
     for (const name of ["banneret_agent_answer", "banneret_agent_ask"]) {
-      const calls: string[] = [];
-      const inRecipe = yield* call(name, "recipe-run-0123456789abcdef", calls);
-      expect(inRecipe._tag).toBe("Failure");
-      expect(inRecipe.failure?.message).toContain("approval service is unavailable");
-      expect(calls).toEqual([]);
-      // In an agent's own thread they run as before.
-      const own = yield* call(name, "thread-agent", calls);
-      expect(own._tag).toBe("Success");
-      expect(calls).toEqual([name]);
+      for (const thread of ["recipe-run-0123456789abcdef", "thread-agent"]) {
+        const calls: string[] = [];
+        const held = yield* call(name, thread, calls);
+        expect(held._tag).toBe("Failure");
+        expect(held.failure?.message).toContain("approval service is unavailable");
+        expect(calls).toEqual([]);
+      }
     }
   }),
 );

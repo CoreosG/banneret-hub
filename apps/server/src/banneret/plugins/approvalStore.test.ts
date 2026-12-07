@@ -288,3 +288,58 @@ test("a dismissed call, and every call and rule of an archived or deleted thread
   expect(store.threads()).toEqual(["kept"]);
   expect(db.prepare("SELECT COUNT(*) AS n FROM rules").get()).toEqual({ n: 0 });
 });
+
+test.each([
+  [
+    "orchestrator role",
+    {
+      name: "banneret_orchestrator",
+      args: { action: "set", projectId: "project", replace: "keep" },
+    },
+  ],
+  [
+    "cross-workspace grant",
+    { name: "cross-workspace.grant", args: { workspaceId: "company", personId: "member" } },
+  ],
+  ["provider credentials", { name: "provider.auth.logout", args: { instanceId: "provider" } }],
+  [
+    "linked write",
+    {
+      name: "t3_thread_send",
+      args: { environmentId: "destination", threadId: "other-thread" },
+      freshApproval: true,
+    },
+  ],
+  ["company channel", { name: "banneret_chat_post", args: { conversation: "channel" } }],
+  [
+    "person-only settings",
+    { name: "server.banneretSettingsSet", args: { id: "relay", value: "auto" } },
+  ],
+] as const)("requires a fresh exact card for %s under both Auto and Always", (_category, spec) => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const target = {
+    ...call,
+    name: spec.name,
+    args: JSON.stringify(spec.args),
+    ...("freshApproval" in spec ? { freshApproval: spec.freshApproval } : {}),
+  };
+  db.prepare("INSERT INTO rules VALUES (?,?,?,?,?)").run(
+    target.threadId,
+    target.source,
+    target.name,
+    target.destination,
+    "Desk",
+  );
+  for (const auto of [true, false]) {
+    const card = store.hold(target, target.args, auto, true);
+    expect(card).toMatchObject({
+      state: "pending",
+      authorized: "",
+      allowAlways: false,
+      args: target.args,
+    });
+    expect(() => store.decide(card.id, "always", "Desk", "")).toThrow("needs approval each time");
+    expect(store.decide(card.id, "once", "Desk", "").call.authorized).toBe("person");
+  }
+});

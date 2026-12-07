@@ -65,8 +65,7 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { promptReminders } from "./promptHook.ts";
 import { setupWatcher } from "./watcher.ts";
 import { setupCapture } from "./capture.ts";
-import { layerMemory } from "../../persistence/Sqlite.ts";
-import { openWorkAuthority } from "../workAuthority.ts";
+import { verifiedWorkDatabase } from "../workAuthority.testkit.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { setupMemoryMode } from "./mode.ts";
 import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
@@ -114,7 +113,7 @@ const openProfile = (
     })),
   );
   return Layer.mergeAll(
-    Layer.effectDiscard(openWorkAuthority()).pipe(Layer.provideMerge(layerMemory)),
+    verifiedWorkDatabase(threadId, shell.activeRunId!),
     Layer.mock(ThreadManagementService)({
       ...reads,
       getThreadRecords: () =>

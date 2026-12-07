@@ -27,12 +27,12 @@ import * as Option from "effect/Option";
 import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { SensitiveCallApproval, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import {
   ConfirmedMainChange,
   designationChanges,
   designationLock,
   designationView,
-  dropThreadRoles,
   emptyDesignations,
   handoffIsStarting,
   readDesignations,
@@ -92,29 +92,11 @@ const reconcileCompanies = Effect.gen(function* () {
 /** A thread that has left (settled, archived, deleted or moved away) holds no role; the relay follows. */
 export const releaseDeparted = Effect.fn("BanneretOrchestrator.releaseDeparted")(function* (
   threadId: ThreadId,
-  destination: { readonly environmentId: string; readonly threadId: string },
+  _destination: { readonly environmentId: string; readonly threadId: string },
 ) {
-  if (yield* releaseDepartedRoles(threadId, destination)) yield* reconcileCompanies;
+  yield* releaseDepartedRoles(threadId);
+  yield* reconcileCompanies;
 });
-
-/** Lifecycle events carry no verified person authority. Retain the main slot while it is offline. */
-export const releaseInactiveProjectRoles = (threadId: ThreadId) =>
-  designationLock.withPermits(1)(
-    Effect.gen(function* () {
-      const all = yield* readDesignations;
-      if (!Object.values(all).some((state) => Object.values(state.projects).includes(threadId)))
-        return;
-      yield* dropThreadRoles(threadId, (_workspace, role) => role === "main");
-      for (const scope of yield* loadScopes()) {
-        if (scope.relayOrigin === undefined) continue;
-        for (const [projectId, holder] of Object.entries(all[scope.key]?.projects ?? {})) {
-          if (holder !== threadId) continue;
-          const slot = yield* slotOfProject(projectId as ProjectId);
-          if (slot) yield* syncProjectDesignationQuietly(scope.relayOrigin, slot, threadId, null);
-        }
-      }
-    }),
-  );
 
 /** A thread that has moved to another machine gives up its roles once the relay names where it went. */
 const dropDepartedRoles = Effect.gen(function* () {
@@ -161,15 +143,9 @@ export const lifecycle = Layer.effectDiscard(
       Stream.runForEach((event) =>
         Effect.andThen(
           nudge(event),
-          (event.type === "thread.settled" ||
-          event.type === "thread.archived" ||
-          event.type === "thread.deleted"
-            ? releaseInactiveProjectRoles(event.threadId)
-            : event.type === "thread.metadata-updated" &&
-                event.payload.handoff?.state === "departed"
-              ? // The thread keeps its role until the relay names the thread it moved to.
-                releaseDeparted(event.threadId, event.payload.handoff)
-              : Effect.void
+          (event.type === "thread.metadata-updated" && event.payload.handoff?.state === "departed"
+            ? releaseDeparted(event.threadId, event.payload.handoff)
+            : Effect.void
           ).pipe(
             Effect.catch((error) => Effect.logWarning("Could not clear thread designation", error)),
           ),
@@ -351,6 +327,18 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return yield* unavailable(
       "Only a confirmed device of the person can change the main orchestrator.",
     );
+  if (asker === "agent" && input.action === "set" && projectId !== undefined) {
+    const approval = yield* SensitiveCallApproval;
+    if (
+      approval?.name !== "banneret_orchestrator" ||
+      approval.args.projectId !== projectId ||
+      approval.args.action !== (input.threadId === null ? "clear" : "set") ||
+      (input.threadId !== null &&
+        approval.args.threadId !== undefined &&
+        approval.args.threadId !== input.threadId)
+    )
+      return yield* unavailable(sensitiveApprovalRequired);
+  }
   if (
     asker === "agent" &&
     input.action === "set" &&

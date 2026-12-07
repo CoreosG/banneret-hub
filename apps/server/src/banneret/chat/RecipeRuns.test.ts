@@ -454,71 +454,82 @@ const started = (f: Fakes, ask = false) =>
     return runs;
   });
 
-it.effect("posts the result once, in the reply thread, as the recipe's handle", () => {
-  const f = fakes();
-  return run(
-    f,
-    Effect.gen(function* () {
-      const runs = yield* started(f);
-      f.runs.set("run-1", {
-        id: "run-1",
-        status: "completed",
-        output: { value: { result: "The export hit a bad row.", keep: false } },
-      });
-      const calls: Array<{ method: string; path: string; body: any }> = [];
-      yield* runs.reconcile(relayOf(calls));
-      yield* runs.reconcile(relayOf(calls));
-      expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({
-        method: "POST",
-        path: "messages",
-        body: {
-          asHandle: "h_recipe",
-          conversationId: "c1",
-          threadRootId: "root1",
-          key: "recipe-run-d1",
-          text: "The export hit a bad row.",
-        },
-      });
-      const card = calls[0]?.body.card;
-      expect(JSON.stringify(card)).not.toContain("recipe-run-");
-      const lookup = {
-        conversationId: "c1",
-        match: { kind: "run", label: card.fields[0].value, handleId: "h_recipe" },
-      } as const;
-      expect((yield* runs.store.forCard(origin, lookup))?.thread).toMatch(/^recipe-run-/);
-      expect(
-        yield* runs.store.forCard(origin, { ...lookup, conversationId: "other" }),
-      ).toBeUndefined();
-      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
-    }),
-  );
-});
-
 it.effect(
-  "answers an open ask with the result, and falls back to a lane message when the ask is closed",
+  "keeps the result until the owner approves a single post, in the reply thread, as the recipe's handle",
   () => {
     const f = fakes();
     return run(
       f,
       Effect.gen(function* () {
-        const runs = yield* started(f, true);
+        const runs = yield* started(f);
         f.runs.set("run-1", {
           id: "run-1",
           status: "completed",
-          output: { value: { result: "A bad row.", keep: false } },
+          output: { value: { result: "The export hit a bad row.", keep: false } },
         });
         const calls: Array<{ method: string; path: string; body: any }> = [];
-        yield* runs.reconcile(
-          relayOf(calls, (path) => (path.startsWith("asks/") ? { code: "ask_closed" } : undefined)),
-        );
-        expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
-        expect(calls[0]!.body).toMatchObject({ asHandle: "h_recipe", text: "A bad row." });
+        yield* runs.reconcile(relayOf(calls));
+        yield* runs.reconcile(relayOf(calls));
+        expect(calls).toEqual([]);
+        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("kept");
+        expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(true);
+        yield* runs.reconcile(relayOf(calls));
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+          method: "POST",
+          path: "messages",
+          body: {
+            asHandle: "h_recipe",
+            conversationId: "c1",
+            threadRootId: "root1",
+            key: "recipe-run-d1",
+            text: "The export hit a bad row.",
+          },
+        });
+        const card = calls[0]?.body.card;
+        expect(JSON.stringify(card)).not.toContain("recipe-run-");
+        const lookup = {
+          conversationId: "c1",
+          match: { kind: "run", label: card.fields[0].value, handleId: "h_recipe" },
+        } as const;
+        expect((yield* runs.store.forCard(origin, lookup))?.thread).toMatch(/^recipe-run-/);
+        expect(
+          yield* runs.store.forCard(origin, { ...lookup, conversationId: "other" }),
+        ).toBeUndefined();
         expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
       }),
     );
   },
 );
+
+it.effect("does not redirect a result to the channel when the ask is already closed", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      const runs = yield* started(f, true);
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "A bad row.", keep: false } },
+      });
+      const calls: Array<{ method: string; path: string; body: any }> = [];
+      const relay = {
+        origin,
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            calls.push({ method, path, body });
+            return { status: 200, body: { items: [], nextCursor: null } };
+          }),
+      } as unknown as RelayEnrolment;
+      yield* runs.reconcile(relay);
+      expect(calls.every((call) => call.method !== "POST")).toBe(true);
+      yield* settleKept(runs.store, relay, "d1", "post");
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+      expect((yield* runs.store.get(origin, "d1"))?.state).toBe("kept");
+    }),
+  );
+});
 
 it.effect(
   "keeps a result back when the run says so or the recipe keeps all, and posts only on the owner's word",
@@ -671,7 +682,7 @@ it.effect(
   },
 );
 
-it.effect("uses relay draft mode while active and quotes the original ask after expiry", () => {
+it.effect("keeps an approved draft local if its original ask expired", () => {
   const f = fakes();
   return run(
     f,
@@ -736,24 +747,10 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
       yield* runs.reconcile(relay);
       expect(calls).toHaveLength(1);
       expect(yield* settleKept(runs.store, relay, "d1", "post", "An invalid row.")).toBe(true);
-      expect(calls).toHaveLength(2);
-      expect(calls[1]).toMatchObject({
-        path: "messages",
-        body: {
-          asHandle: "h_recipe",
-          text: "An invalid row.",
-          card: {
-            fields: expect.arrayContaining([
-              { label: "Answer to an expired ask", value: excerpt + "…" },
-              { label: "Original ask", value: d.message.id },
-            ]),
-          },
-        },
-      });
+      expect(calls).toHaveLength(1);
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
-        state: "posted",
-        draft: null,
-        reason: null,
+        state: "kept",
+        draft: "An invalid row.",
       });
     }),
   );
@@ -768,9 +765,8 @@ it.effect("a run that ends with no result says so, and its ask ends unanswered",
       f.runs.set("run-1", { id: "run-1", status: "failed" });
       const calls: Array<{ method: string; path: string; body: any }> = [];
       yield* runs.reconcile(relayOf(calls));
-      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
+      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer"]);
       expect(calls[0]!.body).toMatchObject({ none: true, reason: "no_result" });
-      expect(calls[1]!.body.text).toContain("ended with no result");
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "failed",
         reason: "no_result",
@@ -807,7 +803,7 @@ it.effect("a run that takes too long is stopped, and fails only once it has real
         state: "failed",
         reason: "timed_out",
       });
-      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer", "messages"]);
+      expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer"]);
       expect(calls[0]!.body).toMatchObject({ none: true, reason: "timed_out" });
       expect(yield* runs.store.active(origin, "r_1")).toBe(0);
     }),
@@ -825,7 +821,9 @@ it.effect("keeps a result the relay refuses to post, for the owner to see", () =
         status: "completed",
         output: { value: { result: "Looks like a secret.", keep: false } },
       });
-      yield* runs.reconcile(relayOf([], () => ({ code: "secret_detected", message: "no" })));
+      const refusing = relayOf([], () => ({ code: "secret_detected", message: "no" }));
+      yield* runs.reconcile(refusing);
+      yield* settleKept(runs.store, refusing, "d1", "post");
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "kept",
         draft: "Looks like a secret.",
@@ -1089,7 +1087,7 @@ it.effect(
     return run(
       f,
       Effect.gen(function* () {
-        const runs = yield* started(f, true);
+        const runs = yield* started(f);
         f.runs.set("run-1", {
           id: "run-1",
           status: "completed",
@@ -1110,20 +1108,19 @@ it.effect(
             ),
         } as unknown as RelayEnrolment;
         yield* runs.reconcile(lost);
-        expect(states).toEqual(["posting"]);
+        expect(calls).toEqual([]);
+        yield* settleKept(runs.store, lost, "d1", "post");
+        expect(states).toEqual(["posting_approved"]);
         expect(yield* runs.store.get(origin, "d1")).toMatchObject({
-          state: "posting",
+          state: "posting_approved",
           attempts: 1,
         });
-        // The retry finds the ask closed by its own first answer: that counts as posted, and nothing else is sent.
         const retry = record();
-        const closedRelay = relayOf(retry.calls, (path) =>
-          path.startsWith("asks/") ? { code: "ask_closed" } : undefined,
-        );
-        yield* runs.reconcile(closedRelay);
-        expect(retry.calls.map((c) => c.path)).toEqual(["asks/a1/answer"]);
+        const recoveredRelay = relayOf(retry.calls);
+        yield* runs.reconcile(recoveredRelay);
+        expect(retry.calls.map((c) => c.path)).toEqual(["messages"]);
         expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
-        yield* runs.reconcile(closedRelay);
+        yield* runs.reconcile(recoveredRelay);
         expect(retry.calls).toHaveLength(1);
       }),
     );

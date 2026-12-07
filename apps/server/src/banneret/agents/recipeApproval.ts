@@ -40,6 +40,8 @@ export const RecipeApprovalTool = Tool.make("banneret_recipe_approval", {
   dependencies: [McpInvocationContext, ThreadManagementService],
 });
 
+import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
+
 const denied = (message: string) =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
@@ -71,6 +73,15 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
   }
   const access = yield* levelFor(caller, toolkitSource);
   const { action, deliveryId, text } = input;
+  if (action === "post") {
+    const approval = yield* SensitiveCallApproval;
+    if (
+      approval?.name !== "banneret_recipe_approval" ||
+      approval.args.action !== "post" ||
+      approval.args.deliveryId !== deliveryId
+    )
+      return yield* denied(sensitiveApprovalRequired);
+  }
   if (action !== "list" && action !== "pass" && access !== "read_write") {
     return yield* denied("Read and write tool access is required to change this draft.");
   }
@@ -98,6 +109,8 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
   const row = deliveryId && (yield* store.get(origin, deliveryId));
   if (!row || !(yield* assigned(row)))
     return yield* denied("No draft is assigned to this orchestrator.");
+  if (action === "post" && (text === undefined || text !== row.draft))
+    return yield* denied("Include the exact current draft to approve posting this recipe result.");
   const edit = text?.trim();
   if (action === "edit") {
     if (!edit) return yield* denied("Enter the edited draft.");

@@ -1,3 +1,4 @@
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
@@ -597,7 +598,9 @@ it.effect("a move inside the workspace keeps the main role and ends the project 
         projectId: company,
         threadId: id("in-company"),
       });
-      yield* move({ threadId: id("in-company"), projectId: other });
+      const input = { threadId: id("in-company"), projectId: other };
+      expect((yield* Effect.flip(move(input))).message).toContain("approve");
+      yield* move(input).pipe(Effect.provideService(VerifiedInputAuthor, "user"));
       expect(yield* selection({ action: "get", relayOrigin })).toEqual({
         main: id("in-company"),
         projects: {},
@@ -1709,6 +1712,7 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     const run = Effect.flatMap(ThreadHandoff, (handoff) =>
       handoff.start({ threadId: id("in-company"), environmentId: REMOTE, ...input }),
     ).pipe(
+      Effect.provideService(VerifiedInputAuthor, "user"),
       Effect.provide(handoffGuard.pipe(Layer.provide(Layer.succeed(ThreadHandoff, inner.service)))),
     );
     return { run, started: inner.started };

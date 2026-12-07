@@ -4,6 +4,7 @@ import {
   CommandId,
   MessageId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   type AuthClientSession,
   type OrchestrationV2DomainEvent,
@@ -20,7 +21,13 @@ import { prepareEvent } from "./orchestratorHooks.ts";
 import { personStartedTurn } from "./plugins/threadSettings.ts";
 import { providerPromptAuthority } from "./providerTurn.ts";
 import { eventSinkPrivacy } from "./safety/eventSinkPrivacy.ts";
+import {
+  authorizeScheduleRevision,
+  DispatchSchedule,
+  installScheduleRevisions,
+} from "./scheduleRevision.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
+import { currentWorkAuthority } from "./workAuthority.ts";
 
 const threadId = ThreadId.make("authority-thread");
 const runId = RunId.make("opening-run");
@@ -55,8 +62,9 @@ const auth = {
 const world = Effect.fn("test.WorkAuthority.world")(function* (scheduled: boolean) {
   const sql = yield* SqlClient.SqlClient;
   const normalized = yield* eventSinkPrivacy;
-  const taskId = "held-schedule";
+  const taskId = ScheduledTaskId.make("held-schedule");
   if (scheduled) {
+    yield* installScheduleRevisions;
     yield* sql`INSERT INTO scheduled_tasks (
       task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json,
       model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
@@ -82,6 +90,7 @@ const world = Effect.fn("test.WorkAuthority.world")(function* (scheduled: boolea
         ]),
       ),
   } as never;
+  let commandOrdinal = 0;
   const send = (
     sessionId: AuthSessionId,
     command: OrchestrationV2ServerCommand,
@@ -99,9 +108,43 @@ const world = Effect.fn("test.WorkAuthority.world")(function* (scheduled: boolea
             ),
           ),
         ),
-    }).dispatchCommand(command as never, { managesProviders: false });
+    }).dispatchCommand(
+      {
+        ...command,
+        commandId: CommandId.make(`${command.commandId}:${commandOrdinal++}`),
+      } as never,
+      { managesProviders: false },
+    );
+  if (scheduled) yield* authorizeScheduleRevision(sql, taskId);
+  const opening = send(
+    personSession,
+    {
+      type: "message.dispatch",
+      threadId,
+      messageId,
+      scheduledTaskId: scheduled ? taskId : undefined,
+      commandId: CommandId.make("open"),
+    } as never,
+    {
+      type: "run.created",
+      threadId,
+      runId,
+      payload: { id: runId, userMessageId: messageId },
+    } as never,
+  );
+  if (scheduled) {
+    const [row] = yield* sql<{
+      revision: number;
+    }>`SELECT revision FROM banneret_schedule_work_authority WHERE task_id = ${taskId}`;
+    yield* opening.pipe(
+      Effect.provideService(DispatchSchedule, { id: taskId, revision: row!.revision }),
+    );
+  } else {
+    yield* opening;
+  }
   return {
     send,
+    taskId,
     authorized: personStartedTurn(threads, threadId),
   };
 });
@@ -128,7 +171,7 @@ it.effect("an unconfirmed continuation cannot inherit the original provider prom
   Effect.gen(function* () {
     const { send } = yield* world(false);
     const decide = yield* providerPromptAuthority;
-    const authorized = decide({ id: runId, threadId }, { personVerified: true });
+    const authorized = decide({ id: runId, threadId }, {});
     const resume = {
       type: "message.dispatch",
       commandId: CommandId.make("resume-with-unsent-message"),
@@ -152,10 +195,7 @@ it.effect(
     Effect.gen(function* () {
       const { send, authorized } = yield* world(false);
       const canIssueProviderCommand = yield* providerPromptAuthority;
-      const providerCommand = canIssueProviderCommand(
-        { id: runId, threadId },
-        { personVerified: true },
-      );
+      const providerCommand = canIssueProviderCommand({ id: runId, threadId }, {});
       const steer = {
         type: "message.dispatch",
         commandId: CommandId.make("steer"),
@@ -172,7 +212,6 @@ it.effect(
       } as never;
       expect(yield* authorized).toBe(true);
       expect(yield* providerCommand).toBe(true);
-      expect(yield* canIssueProviderCommand({ id: runId, threadId }, {})).toBe(false);
       yield* send(cliSession, steer, accepted);
       expect(yield* authorized).toBe(false);
       expect(yield* providerCommand).toBe(false);
@@ -180,4 +219,60 @@ it.effect(
       expect(yield* authorized).toBe(true);
       expect(yield* providerCommand).toBe(true);
     }).pipe(Effect.provide(services)),
+);
+
+it.effect("a verified edit authorizes a queued provider sign-out", () =>
+  Effect.gen(function* () {
+    const { send } = yield* world(false);
+    const decide = yield* providerPromptAuthority;
+    const senderThreadId = ThreadId.make("local-sender");
+    const run = { threadId, id: runId };
+    const edit = {
+      type: "queued-run.edit",
+      threadId,
+      runId,
+      commandId: CommandId.make("edit-sign-out"),
+    } as never;
+    const event = {
+      type: "message.updated",
+      threadId,
+      runId,
+      payload: { role: "user", createdBy: "agent", senderThreadId, text: "/logout" },
+    } as never;
+    yield* send(cliSession, edit, event);
+    expect(yield* decide(run, { senderThreadId })).toBe(false);
+    const [edited] = yield* send(personSession, edit, event);
+    expect(edited).toMatchObject({
+      payload: { text: "/logout", createdBy: "user", personVerified: true },
+    });
+    if (edited?.type !== "message.updated") throw new Error("Expected the edited prompt.");
+    expect(yield* decide(run, edited.payload)).toBe(true);
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect("an already queued schedule keeps only the revision it was dispatched with", () =>
+  Effect.gen(function* () {
+    const { taskId, authorized } = yield* world(true);
+    const sql = yield* SqlClient.SqlClient;
+    expect(yield* authorized).toBe(true);
+    yield* sql`UPDATE scheduled_tasks SET created_by = 'agent' WHERE task_id = ${taskId}`;
+    expect(yield* authorized).toBe(false);
+    yield* sql`UPDATE scheduled_tasks SET created_by = 'verified-user' WHERE task_id = ${taskId}`;
+    expect(yield* authorized).toBe(false);
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect("an unconfirmed read receipt preserves the run revision", () =>
+  Effect.gen(function* () {
+    const { send, authorized } = yield* world(false);
+    const read = currentWorkAuthority(threadId, runId);
+    const before = yield* read;
+    yield* send(
+      cliSession,
+      { type: "thread.visit", threadId, commandId: CommandId.make("visit") } as never,
+      { type: "thread.metadata-updated", threadId, payload: {} } as never,
+    );
+    expect(yield* read).toEqual(before);
+    expect(yield* authorized).toBe(true);
+  }).pipe(Effect.provide(services)),
 );

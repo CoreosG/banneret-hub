@@ -14,5 +14,5 @@ export const eventSinkPrivacy = Effect.gen(function* () {
     options: { readonly concurrency: 1 },
   ) =>
     authority.record(events).pipe(Effect.andThen(normalizeEvents(events, normalizeEvent, options)));
-  return { normalizeEvents: normalize, onCommitted };
+  return { normalizeEvents: normalize, onCommitted, transaction: authority.transaction };
 });

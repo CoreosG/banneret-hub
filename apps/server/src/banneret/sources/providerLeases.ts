@@ -273,6 +273,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     readonly key?: string | undefined;
     /** Record the thread as the task's holder before the claim goes out; the caller holds the lock. */
     readonly track?: boolean;
+    readonly beforeSend?: Effect.Effect<unknown, TaskLeaseError>;
     readonly handoff?:
       | { readonly input: TaskLeaseTakeInput; readonly scope: Scope.Scope }
       | undefined;
@@ -302,6 +303,8 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       : findTask(session, lookup.task.id, lookup.task.ref)
   ).pipe(Effect.mapError(asLeaseError));
   if (!card) return yield* refused(notShown(source));
+  const beforeSend = options?.beforeSend ?? Effect.void;
+  yield* beforeSend;
   const id = writeKey(relayOrigin, person, source, card.task.id);
   const verb =
     change.tool === "tasks_claim"
@@ -335,6 +338,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       (!session.offers(LEASE_TAKEOVER_TOOL) || (!canTakeover(card) && entry !== earlier))
     )
       return yield* refused("You cannot request a takeover on this claim.");
+    yield* beforeSend;
     if (!options?.key) pending.set(id, entry);
     const handoff = options?.handoff;
     if (handoff && !card.lease) {
@@ -384,6 +388,15 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
             ),
           )).pipe(Effect.ignoreCause({ log: true }))
         : Effect.void;
+    yield* beforeSend.pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          if (!earlier) pending.delete(id);
+          yield* undo;
+          if (intent) yield* removeIntent(intent.claim).pipe(Effect.ignore);
+        }),
+      ),
+    );
     let repeated = entry === earlier;
     const first = yield* Effect.result(session.call(change.tool, args));
     let outcome = first;
@@ -393,7 +406,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
       outcome = yield* Effect.result(
         openSource(relayOrigin, source).pipe(
           Effect.flatMap((again) =>
-            Effect.result(requireWrite(threadId, source)).pipe(
+            Effect.result(requireWrite(threadId, source).pipe(Effect.andThen(beforeSend))).pipe(
               Effect.flatMap((grant) =>
                 grant._tag === "Success"
                   ? again.call(change.tool, args)
@@ -671,6 +684,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
   threadId: ThreadId,
   tool: Exclude<Change["tool"], typeof LEASE_TAKEOVER_TOOL>,
   args: Readonly<Record<string, unknown>>,
+  beforeSend?: Effect.Effect<unknown, TaskLeaseError>,
 ) {
   const owner = yield* externalTasks(relayOrigin);
   if (!owner || "off" in owner || owner.source.id !== source.id || owner.source.url !== source.url)
@@ -701,7 +715,7 @@ export const callTaskWrite = Effect.fn("BanneretProviderLeases.callTaskWrite")(f
           : { reason, freeToContinue, ...(note !== undefined && { note }) },
     },
     threadId,
-    { key: idempotencyKey, track: true },
+    { key: idempotencyKey, track: true, ...(beforeSend && { beforeSend }) },
   );
   if (answer.status !== "claimed") return { status: answer.status };
   if (!answer.after)

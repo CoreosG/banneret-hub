@@ -24,6 +24,8 @@ import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
 
+import { SensitiveCallApproval } from "../sensitiveActions.ts";
+
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 const isFailure = Schema.is(OrchestratorMcpFailure);
@@ -186,7 +188,9 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
         "They said they don't want one; they can set one up from the Set up orchestrator row.",
       );
   });
-  const refused = agentDesignationRefusal(input);
+  const card = yield* SensitiveCallApproval;
+  const refused =
+    card?.name === "banneret_orchestrator" ? undefined : agentDesignationRefusal(input);
   if (refused !== undefined) return yield* invalid(refused);
   if (input.action === "create") {
     yield* declined();

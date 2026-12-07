@@ -936,7 +936,7 @@ export const layer: Layer.Layer<
                 hasAttachments: false,
                 // A scheduled delivery keeps its task author's createdBy.
                 sentByPerson:
-                  (yield* authorizeProviderPrompt(run, providerMessage)) &&
+                  (yield* authorizeProviderPrompt(run, providerMessage, authInstanceId)) &&
                   providerMessage.createdBy === "user" &&
                   providerMessage.scheduledTaskId === undefined,
               }),

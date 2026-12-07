@@ -58,6 +58,8 @@ const selection: typeof selectOrchestrator = (input, asker = "person", session, 
 const repo = ProjectId.make("repo");
 const scratch = ProjectId.make("scratch");
 const remoteUrl = "https://git.example.test/org/app";
+import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
+
 const COMPANY = "company";
 const SCRATCH_DESTINATION = ProjectId.make("banneret:no-project");
 
@@ -260,6 +262,13 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
     ],
   });
   // One state folder for the machine's whole test, however many calls run against it.
+  const cards: SensitiveCard[] = [];
+  yield* registerSensitiveCards(EnvironmentId.make(machine.environmentId), (card) =>
+    Effect.sync(() => {
+      cards.push(card);
+      return true;
+    }),
+  );
   const context = yield* Layer.build(layer);
   yield* company.pipe(Effect.provideContext(context));
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
@@ -286,6 +295,7 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
     departed,
     working,
     settled,
+    cards,
     scratchThreads,
     project: project(machine.environmentId),
   };
@@ -513,10 +523,10 @@ it.effect("a project role that changes during handoff leaves the arrival undesig
           relayOrigin: origin,
         }),
       );
-      const failure = yield* destination
-        .run(followRoles(destination.project, roles, { threadId: arrived, projectId: repo }, null))
-        .pipe(Effect.flip);
-      expect(failure.message).toContain("record of this orchestrator changed");
+      yield* destination.run(
+        followRoles(destination.project, roles, { threadId: arrived, projectId: repo }, null),
+      );
+      expect(yield* destination.cards.at(-1)!.approve).toBe(false);
       expect((yield* designated(destination, origin)).projects).toEqual({});
       expect(yield* relayHeld(away)).toMatchObject([
         { environmentId: "machine-a", threadId: "other" },
@@ -525,7 +535,7 @@ it.effect("a project role that changes during handoff leaves the arrival undesig
   ),
 );
 
-it.effect("a relay write that fails fails the move before this machine acts on the role", () =>
+it.effect("a failed relay write leaves the imported thread without its role", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { origin, home, away } = yield* world;
@@ -536,17 +546,13 @@ it.effect("a relay write that fails fails the move before this machine acts on t
       );
       const link = yield* destination.link("machine-a");
       away.refuseWrites.on = true;
-      const failure = yield* importing(destination, {
-        link,
-        projectId: repo,
-        workspaceId: COMPANY,
-      }).pipe(Effect.flip);
-      expect(String((failure as { message?: string }).message)).toContain("Try again");
+      yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
+      expect(yield* destination.cards.at(-1)!.approve).toBe(false);
       expect((yield* designated(destination, origin)).projects).toEqual({});
       expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
-      // The relay answers again: the same move now lands, and the role follows.
       away.refuseWrites.on = false;
       yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
+      expect(yield* destination.cards.at(-1)!.approve).toBe(true);
       expect((yield* designated(destination, origin)).projects).toEqual({ [repo]: arrived });
     }),
   ),
@@ -767,6 +773,14 @@ it.effect("relay project replacement cannot settle the thread that still holds m
       );
       expect(source.settled).toEqual([]);
       expect(yield* source.run(readDesignations)).toMatchObject({
+        company: { main: old, projects: { [repo]: old } },
+      });
+      expect(source.cards.at(-1)).toMatchObject({
+        name: "orchestrator.reconcile",
+        target: { threadId: old },
+      });
+      expect(yield* source.cards.at(-1)!.approve).toBe(true);
+      expect(yield* source.run(readDesignations)).toMatchObject({
         company: { main: old, projects: {} },
       });
     }),
@@ -837,7 +851,7 @@ it.effect("a handoff retry cannot install a main named by a relay record", () =>
   ),
 );
 
-it.effect("a project orchestrator follows into the same repository's project", () =>
+it.effect("a project orchestrator follows only after approval on its destination", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { origin, home, away } = yield* world;
@@ -850,6 +864,8 @@ it.effect("a project orchestrator follows into the same repository's project", (
       const destination = yield* hub(origin, away);
       const link = yield* destination.link("machine-a");
       yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
+      expect((yield* designated(destination, origin)).projects).toEqual({});
+      expect(yield* destination.cards.at(-1)!.approve).toBe(true);
       expect((yield* designated(destination, origin)).projects).toEqual({ [repo]: arrived });
       expect(yield* relayHeld(away)).toMatchObject([{ slot: held?.slot, threadId: arrived }]);
     }),
@@ -978,7 +994,7 @@ it.effect("only a verified WebSocket caller can start a handoff for company MAIN
             return ws.asCaller(handoff.start({ threadId: old, environmentId }));
           };
           expect((yield* Effect.flip(attempt("one-time-token"))).message).toContain(
-            "Only a confirmed device of the person",
+            "A confirmed device must approve",
           );
           expect(started).toBe(0);
           expect((yield* attempt("desktop-bootstrap")).state).toBe("departing");

@@ -26,7 +26,6 @@ import {
   RunId,
   ThreadId,
   RECIPE_DRAFT_MAX,
-  RECIPE_ORIGINAL_ASK_FIELD,
   type BanneretRecipeRun,
   type ModelSelection,
   type RecipeRunCard,
@@ -47,7 +46,6 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { modelForNewThread } from "../Orchestrator.ts";
 import type { RelayEnrolment } from "../relay/Enrolment.ts";
-import { runReceipt } from "./AnswerTurn.ts";
 import { laneDeliveryText, laneNonce } from "./LaneText.ts";
 import { askUnavailable, readRecipeAsk } from "./RecipeAskDraft.ts";
 import { RECIPE_THREAD_PREFIX, laneWakeKey } from "./LaneWake.ts";
@@ -344,19 +342,17 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
   relay: RelayEnrolment,
   row: RunRow,
   text: string,
-  retry: boolean,
-  receipt?: unknown,
-  relayDraft = false,
+  relayDraft: boolean,
 ) {
+  if (row.state !== "posting_approved") return yield* askUnavailable;
   const body = text.slice(0, RECIPE_DRAFT_MAX);
-  let expiredQuote: string | undefined;
-  if (row.ask !== null && row.state === "posting_approved") {
+  if (row.ask !== null) {
     const ask = yield* readRecipeAsk(relay, row.ask);
     if (ask?.state === "answered" && ask.answer?.by === row.handle) return;
     if (!ask || ask.to.kind === "person" || ask.to.handle !== row.handle)
       return yield* askUnavailable;
     if (ask.state === "expired") {
-      expiredQuote = invocationExcerpt(ask.question);
+      return yield* askUnavailable;
     } else if (ask?.state === "draft" && relayDraft) {
       yield* relay.signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/confirm", {
         post: true,
@@ -374,20 +370,6 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
     } else {
       return yield* askUnavailable;
     }
-  } else if (row.ask !== null) {
-    const answered = yield* relay
-      .signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/answer", {
-        asHandle: row.handle,
-        text: body,
-        ...(receipt !== undefined && { receipt }),
-      })
-      .pipe(
-        Effect.as("answered" as const),
-        Effect.catchIf(closed, () =>
-          Effect.succeed(retry ? ("landed" as const) : ("closed" as const)),
-        ),
-      );
-    if (answered !== "closed") return;
   }
   yield* relay.signedChat("POST", "messages", {
     asHandle: row.handle,
@@ -398,29 +380,11 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
     card: {
       title: "Recipe run",
       tone: "ok",
-      fields: [
-        { label: "Run", value: runLabel(row) },
-        ...(expiredQuote !== undefined
-          ? [
-              { label: "Answer to an expired ask", value: expiredQuote },
-              { label: RECIPE_ORIGINAL_ASK_FIELD, value: row.message },
-            ]
-          : []),
-      ],
+      fields: [{ label: "Run", value: runLabel(row) }],
       links: [],
     },
   });
 });
-
-/** A line in the invocation's thread, as the recipe, saying a run ended with nothing to post. */
-const postLine = (relay: RelayEnrolment, row: RunRow, text: string) =>
-  relay.signedChat("POST", "messages", {
-    asHandle: row.handle,
-    conversationId: row.conversation,
-    threadRootId: row.root,
-    key: "recipe-line-" + row.delivery,
-    text,
-  });
 
 /** An ask whose run produced nothing ends unanswered, so the asker hears why at once. */
 const endAsk = (relay: RelayEnrolment, row: RunRow, reason: string) =>
@@ -501,17 +465,16 @@ const sendPosting = Effect.fn("RecipeRuns.sendPosting")(function* (
   store: RunStore,
   relay: RelayEnrolment,
   row: RunRow,
-  receipt?: unknown,
 ) {
   const now = yield* Clock.currentTimeMillis;
   yield* store.attempt(row);
-  const relayDraft = row.state === "posting_approved" && (yield* store.relayDraft(row));
-  const pending = row.state === "posting_approved" ? "posting_approved" : "posting";
-  yield* postResult(relay, row, row.draft ?? "", row.attempts >= 1, receipt, relayDraft).pipe(
+  const relayDraft = yield* store.relayDraft(row);
+  const pending = "posting_approved";
+  yield* postResult(relay, row, row.draft ?? "", relayDraft).pipe(
     Effect.matchEffect({
       onSuccess: () => store.move(row, [pending], "posted", now),
       onFailure: (e) =>
-        e.retryable === true || (pending === "posting_approved" && e.code === "ask_closed")
+        e.retryable === true
           ? Effect.void
           : store.move(row, [pending], "kept", now, {
               reason: "post_refused:" + (e.code ?? "error"),
@@ -877,9 +840,6 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   ) {
     yield* reportFinished(row, "The recipe run took too long and was stopped.");
     yield* endAsk(relay, row, "timed_out");
-    yield* postLine(relay, row, row.name + "'s run took too long and was stopped.").pipe(
-      Effect.ignore,
-    );
     yield* store.move(row, ["stopping"], "failed", now, { reason: "timed_out" });
   });
 
@@ -919,8 +879,11 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   /** A run in motion: settled once, by the move that changes its state. */
   const finish = Effect.fn("RecipeRuns.finish")(function* (relay: RelayEnrolment, row: RunRow) {
     const now = yield* Clock.currentTimeMillis;
-    if (row.state === "posting" || row.state === "posting_approved")
-      return yield* sendPosting(store, relay, row);
+    if (row.state === "posting_approved") return yield* sendPosting(store, relay, row);
+    if (row.state === "posting") {
+      yield* store.move(row, ["posting"], "kept", now, { reason: "kept_for_person" });
+      return;
+    }
     if (row.state === "reviewing") {
       if ((yield* reviewDestination(row)) === "kept")
         yield* store.move(row, ["reviewing"], "kept", now);
@@ -950,26 +913,22 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
     if (!output || failed.has(run?.status ?? "failed")) {
       if (yield* store.move(row, ["running"], "failed", now, { reason: "no_result" })) {
         yield* endAsk(relay, row, "no_result");
-        yield* postLine(relay, row, row.name + "'s run ended with no result.").pipe(Effect.ignore);
       }
       return;
     }
     const draft = output.result.slice(0, RECIPE_DRAFT_MAX);
     const relayDraft = row.ask !== null && (yield* store.relayDraft(row));
-    if (row.posting !== "now" || output.keep || relayDraft) {
-      const destination = yield* reviewDestination(row);
-      const won = yield* store.move(row, ["running"], relayDraft ? "drafting" : destination, now, {
-        draft,
-        reason: output.keep ? (output.keepReason ?? "kept_by_run") : "kept_by_rule",
-      });
-      if (won && relayDraft)
-        yield* finishRelayDraft(store, relay, { ...row, draft }, "stage", destination);
-      return;
-    }
-    // The result is recorded as being posted before the relay is called.
-    if (!(yield* store.move(row, ["running"], "posting", now, { draft }))) return;
-    const receipt = run && (yield* runReceipt(threads, run, row.handle));
-    yield* sendPosting(store, relay, { ...row, state: "posting", draft }, receipt);
+    const destination = yield* reviewDestination(row);
+    const won = yield* store.move(row, ["running"], relayDraft ? "drafting" : destination, now, {
+      draft,
+      reason: output.keep
+        ? (output.keepReason ?? "kept_by_run")
+        : row.posting === "now"
+          ? "kept_for_person"
+          : "kept_by_rule",
+    });
+    if (won && relayDraft)
+      yield* finishRelayDraft(store, relay, { ...row, draft }, "stage", destination);
   });
 
   const reconcile = Effect.fn("RecipeRuns.reconcile")(function* (relay: RelayEnrolment) {

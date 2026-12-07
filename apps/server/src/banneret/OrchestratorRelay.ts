@@ -3,7 +3,6 @@
 // `orchestrators.json` stays what it acts on; this file keeps the two alike and never replaces a role
 // unasked. A relay without the routes, or one that cannot be reached, changes nothing.
 import {
-  CommandId,
   OrchestratorMcpFailure,
   type EnvironmentId,
   type OrchestrationProjectShell,
@@ -14,8 +13,6 @@ import {
 import * as Effect from "effect/Effect";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import {
   deleteRelayDesignation,
@@ -31,13 +28,14 @@ import type { RelayCallError } from "./relay/RelayClient.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
 import {
   designationLock,
-  dropThreadRoles,
   emptyDesignations,
   readDesignations,
   saveDesignations,
   saveProjectDesignationLocked,
 } from "./OrchestratorState.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
+
+import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
 
 /** The relay of a company this machine has joined, or nothing. */
 export const joinedRelay = Effect.fn("BanneretOrchestratorRelay.joinedRelay")(function* (
@@ -71,24 +69,6 @@ export interface ExplicitSlot {
   readonly settle: boolean;
 }
 
-/** Settles a thread another machine's person-chosen replacement took the role from. False: still working. */
-const settleReplaced = Effect.fn("BanneretOrchestratorRelay.settleReplaced")(function* (
-  threadId: ThreadId,
-  revision: string,
-) {
-  const threads = yield* ThreadManagementService;
-  const records = yield* threads.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
-    turnItemTypes: [],
-  });
-  if (threadHasUnfinishedWork(records)) return false;
-  yield* threads.dispatch({
-    type: "thread.settle",
-    commandId: CommandId.make(`orchestrator-replaced:${revision}:${threadId}`),
-    threadId,
-  });
-  return true;
-});
-
 const warn = (what: string) => (error: unknown) => Effect.logWarning(what, error);
 
 /**
@@ -117,29 +97,58 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
     if (slot !== undefined) wanted.set(slot, thread);
   }
 
-  const droppedProjects = new Set<string>();
   for (const [slot, thread] of wanted) {
     const record = bySlot.get(slot);
     if (record?.environmentId === here && record.threadId === thread) continue;
     const other = record !== undefined && record.environmentId !== here;
     const superseded =
       other && record.previous?.environmentId === here && record.previous.threadId === thread;
-    // A peer record cannot clear MAIN. An explicit local selection can publish it again.
-    if (superseded && slot !== "main") {
-      // For a project replacement, end a thread the replacement asked to settle once it is idle.
-      const alsoMain = Object.values(yield* readDesignations).some(
-        (roles) => roles.main === thread,
-      );
-      if (record.previous?.settle === true && !alsoMain) {
-        const settled = yield* settleReplaced(thread, record.revision).pipe(
-          Effect.catch((cause) =>
-            Effect.as(Effect.logWarning("Could not settle the replaced orchestrator", cause), true),
-          ),
+    if (superseded && explicit?.slot !== slot) {
+      const projectId = [...slotsOfProjects].find(([, candidate]) => candidate === slot)?.[0];
+      const approvalContext = yield* Effect.context<Effect.Services<typeof readDesignations>>();
+      const approve = designationLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const live = (yield* readRelayDesignations(relay))?.find(
+              (candidate) => candidate.slot === slot,
+            );
+            const roles = (yield* readDesignations)[scope.key];
+            if (
+              !roles ||
+              live?.revision !== record.revision ||
+              live.environmentId !== record.environmentId ||
+              live.previous?.environmentId !== here ||
+              live.previous.threadId !== thread
+            )
+              return false;
+            if (slot === "main") {
+              if (roles.main !== thread) return false;
+              yield* saveDesignations(scope.key, { ...roles, main: null });
+            } else {
+              if (!projectId || roles.projects[projectId] !== thread) return false;
+              yield* saveProjectDesignationLocked(scope.key, projectId, null);
+            }
+            // Settling is distinct from approving this exact role removal.
+            return true;
+          }),
+        )
+        .pipe(
+          Effect.provideContext(approvalContext),
+          Effect.orElseSucceed(() => false),
         );
-        if (!settled) continue;
-      }
-      // Another machine took the role over, on the person's word: this thread stays an ordinary one.
-      droppedProjects.add(slot);
+      yield* raiseSensitiveCard(here, {
+        key: sensitiveCardKey("reconcile", scope.key, slot, thread, record.revision),
+        name: "orchestrator.reconcile",
+        threadId: thread,
+        target: {
+          workspace: scope.key,
+          slot,
+          threadId: thread,
+          environmentId: record.environmentId,
+          revision: record.revision,
+        },
+        approve,
+      });
       continue;
     }
     if (other && explicit?.slot !== slot) continue;
@@ -154,17 +163,6 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         Effect.logInfo("The relay's designation moved on; not replaced"),
       ),
     );
-  }
-  if (droppedProjects.size > 0) {
-    yield* saveDesignations(scope.key, {
-      ...local,
-      projects: Object.fromEntries(
-        Object.entries(local.projects).filter(([id]) => {
-          const slot = slotsOfProjects.get(id as ProjectId);
-          return slot === undefined || !droppedProjects.has(slot);
-        }),
-      ),
-    });
   }
 
   const heldHere = new Set([local.main, ...Object.values(local.projects)]);
@@ -310,98 +308,69 @@ export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow"
 });
 
 /**
- * The project slot is written on the relay before this machine uses it. A retry can recover a project
- * slot already naming the imported thread. The main slot requires an explicit designation.
+ * A project slot may follow an imported thread after someone confirms the exact move here.
+ * The relay revision fences the change before this machine adopts the slot.
  */
 export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(function* (
-  project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
+  project: Pick<OrchestrationProjectShell, "id">,
   roles: ReadonlyArray<FollowedRole>,
   arrived: { readonly threadId: ThreadId; readonly projectId: ProjectId },
   scratchWorkspace: string | null,
 ) {
-  const projectSlot = scratchWorkspace === null ? yield* slotOfProject(project.id) : undefined;
-  if (!projectSlot) return;
-  const here: EnvironmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
-  for (const scope of yield* loadScopes()) {
-    if (scope.relayOrigin === undefined || !inCompany(scope, project, scratchWorkspace)) continue;
-    const relay = yield* joinedRelay(scope.relayOrigin);
-    if (relay === undefined) continue;
-    const unmoved = () =>
-      deny(
-        `${scope.name}'s record of this orchestrator changed. The thread stays here, without the role.`,
+  const slot = scratchWorkspace === null ? yield* slotOfProject(project.id) : undefined;
+  if (!slot) return;
+  const here = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const context =
+    yield* Effect.context<Effect.Services<typeof readDesignations | typeof joinedRelay>>();
+  for (const { scope, record } of roles) {
+    if (!scope.relayOrigin || record.slot !== slot) continue;
+    const origin = scope.relayOrigin;
+    const approve = designationLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const local = (yield* readDesignations)[scope.key];
+          if (local?.projects[arrived.projectId] !== undefined) return false;
+          const relay = yield* joinedRelay(origin);
+          if (!relay) return false;
+          const current = (yield* readRelayDesignations(relay))?.find(
+            (candidate) => candidate.slot === slot,
+          );
+          if (
+            current?.revision !== record.revision ||
+            current.environmentId !== record.environmentId ||
+            current.threadId !== record.threadId
+          )
+            return false;
+          yield* putRelayDesignation(relay, slot, record.revision, arrived.threadId);
+          yield* saveProjectDesignationLocked(scope.key, arrived.projectId, arrived.threadId);
+          return true;
+        }),
+      )
+      .pipe(
+        Effect.provideContext(context),
+        Effect.orElseSucceed(() => false),
       );
-    const projectRoles = roles.filter(
-      ({ scope: owner, record }) => owner.key === scope.key && record.slot === projectSlot,
-    );
-    for (const { record } of projectRoles) {
-      yield* putRelayDesignation(relay, record.slot, record.revision, arrived.threadId).pipe(
-        Effect.catch((error) =>
-          isStale(error)
-            ? Effect.void
-            : Effect.fail(
-                deny(`Could not reach ${scope.name} to move this orchestrator. Try again.`),
-              ),
-        ),
-      );
-    }
-    const records = yield* readRelayDesignations(relay).pipe(
-      Effect.mapError(() =>
-        deny(`Could not confirm this orchestrator with ${scope.name}. Try again.`),
-      ),
-    );
-    const mine = (records ?? []).filter(
-      (record) =>
-        record.slot === projectSlot &&
-        record.environmentId === here &&
-        record.threadId === arrived.threadId,
-    );
-    // Every role the source held is now the relay's word for this thread, or the move fails here.
-    for (const { record } of projectRoles)
-      if (!mine.some((candidate) => candidate.slot === record.slot)) return yield* unmoved();
-    if (mine.length === 0) continue;
-    yield* designationLock.withPermits(1)(
-      saveProjectDesignationLocked(scope.key, arrived.projectId, arrived.threadId),
-    );
+    yield* raiseSensitiveCard(here, {
+      key: sensitiveCardKey("follow", scope.key, slot, arrived.threadId, record.revision),
+      name: "orchestrator.handoff",
+      threadId: arrived.threadId,
+      target: {
+        workspace: scope.key,
+        projectId: arrived.projectId,
+        threadId: arrived.threadId,
+        source: record.environmentId,
+        revision: record.revision,
+      },
+      approve,
+    });
   }
 });
 
-/**
- * A thread that has moved away gives up its project roles once the relay names the new holder.
- * Its MAIN remains on this machine until a verified person changes it here.
- */
+/** A departed holder remains assigned until its person resolves the relay conflict. */
 export const releaseDepartedRoles = Effect.fn("BanneretOrchestratorRelay.releaseDepartedRoles")(
-  function* (
-    threadId: ThreadId,
-    destination: { readonly environmentId: string; readonly threadId: string },
-  ) {
-    const held = Object.entries(yield* readDesignations).filter(([, state]) =>
-      Object.values(state.projects).includes(threadId),
+  function* (threadId: ThreadId) {
+    return !Object.values(yield* readDesignations).some(
+      (state) => state.main === threadId || Object.values(state.projects).includes(threadId),
     );
-    if (held.length === 0) return true;
-    const scopes = yield* loadScopes();
-    const slotsOfProjects = yield* projectSlots();
-    for (const [key, state] of held) {
-      const scope = scopes.find((candidate) => candidate.key === key);
-      const relay =
-        scope?.relayOrigin === undefined ? undefined : yield* joinedRelay(scope.relayOrigin);
-      if (relay === undefined) return false;
-      const records = yield* readRelayDesignations(relay);
-      const slots = Object.entries(state.projects).flatMap(([projectId, id]) => {
-        const slot = slotsOfProjects.get(projectId as ProjectId);
-        return id === threadId && slot !== undefined ? [slot] : [];
-      });
-      const named = (slot: string) =>
-        records?.some(
-          (record) =>
-            record.slot === slot &&
-            record.environmentId === destination.environmentId &&
-            record.threadId === destination.threadId,
-        ) === true;
-      if (slots.length === 0 || !slots.every(named)) return false;
-    }
-    yield* designationLock.withPermits(1)(
-      dropThreadRoles(threadId, (_workspace, role) => role === "main"),
-    );
-    return true;
   },
 );

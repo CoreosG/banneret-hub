@@ -13,7 +13,6 @@ import {
   ORCHESTRATOR_WATCH_METHOD,
   CommandId,
   MessageId,
-  RunId,
   ThreadId,
   AuthSessionId,
   type OrchestrationV2Actor,
@@ -34,7 +33,6 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { pairingLifecycleOf } from "./pairingActivity.ts";
 import * as ServerConfig from "../config.ts";
-import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import {
@@ -127,7 +125,6 @@ it.effect(
 it.effect("WebSocket sends and initial messages use verified person provenance", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread");
-    const runId = RunId.make("run");
     const messageId = MessageId.make("message");
     const command = {
       type: "message.dispatch",
@@ -177,15 +174,6 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
           yield* writtenMessage(actor);
         }),
     };
-    const threads = {
-      getThreadShell: () => Effect.succeed({ ...liveThreadShell(threadId), activeRunId: runId }),
-      getThreadRecords: () =>
-        Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }], messages: [] }),
-      getMessagesById: () =>
-        Effect.sync(
-          () => new Map([[messageId, { createdBy: actor, creationSource, personVerified }]]),
-        ),
-    } as never;
     for (const [session, expected] of [
       ["paired", "agent"],
       ["owner", "user"],
@@ -195,7 +183,7 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       yield* ws.dispatchCommand(command as never, { managesProviders: false });
       expect(actor).toBe(expected);
       expect(creationSource).toBe("mobile");
-      expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
+      expect(personVerified).toBe(expected === "user" ? true : undefined);
       for (const type of ["runtime-request.respond", "queued-run.edit"] as const) {
         yield* ws.dispatchCommand({ type, threadId } as never, { managesProviders: false });
         expect(actor).toBe(expected);
@@ -211,16 +199,15 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
         createdBy: expected,
         ...(expected === "user" ? { personVerified: true } : {}),
       });
-      expect(
-        yield* queuedEditAttribution.pipe(Effect.provideService(VerifiedInputAuthor, expected)),
-      ).toEqual(
+      expect(yield* ws.asCaller(queuedEditAttribution)).toEqual(
         expected === "user"
-          ? {}
+          ? { createdBy: "user", personVerified: true }
           : { createdBy: "agent", senderThreadId: undefined, personVerified: undefined },
       );
+      personVerified = undefined;
       yield* ws.launchThread({ ...command, initialMessage: { text: "Hello" } } as never);
       expect(actor).toBe(expected);
-      expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
+      expect(personVerified).toBe(expected === "user" ? true : undefined);
     }
   }).pipe(Effect.provide(layer)),
 );
