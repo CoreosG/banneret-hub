@@ -28,7 +28,6 @@ const settable = (tools: ReadonlyArray<ListedTool>) =>
         ![
           "banneret_agent_answer",
           "banneret_agent_ask",
-          "banneret_thread_move",
           "banneret_open_item",
           "banneret_project_orchestrator",
         ].includes(tool.name) &&

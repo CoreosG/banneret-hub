@@ -26,7 +26,7 @@ const decodeThread = Schema.decodeUnknownEffect(ChatThread);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 test(
-  "A lane recipe waits in Needs you, holds a write, and posts one reply",
+  "A lane recipe holds a write and posts one reply after its owner approves it",
   WEB,
   async ({ app, t3, screen }) => {
     const origin = app.baseUrl ?? "";
@@ -80,7 +80,7 @@ test(
                   },
                 ],
               });
-              // A person-started turn would run relay writes automatically under this setting.
+              // Even with this setting, the recipe output needs the owner to approve posting.
               yield* person[BANNERET_SETTINGS_WS_METHODS.set]({
                 target: null,
                 id: "relay",
@@ -213,6 +213,29 @@ test(
                 choice: "refuse",
                 reason: "Keep the write held.",
               });
+              const kept = yield* readRuns().pipe(
+                Effect.repeat({
+                  until: (runs) => runs.some((run) => run.state === "kept"),
+                  schedule: Schedule.spaced("250 millis"),
+                }),
+                Effect.timeout("45 seconds"),
+              );
+              expect(kept).toEqual([
+                expect.objectContaining({ state: "kept", threadId: recipeThread, draft: RESULT }),
+              ]);
+              const readLane = Effect.flatMap(
+                Effect.promise(() =>
+                  channel.asker.call("GET", `chat/threads/${channel.root}?lane=agents`),
+                ),
+                decodeThread,
+              );
+              const beforeApproval = yield* readLane;
+              expect(beforeApproval.items.some((item) => item.text === RESULT)).toBe(false);
+              yield* Effect.promise(async () => {
+                const drafts = screen.getByRole("region", "Recipe drafts");
+                await expect(drafts.getByText(RESULT, { exact: true })).toBeVisible();
+                await drafts.getByRole("button", "Post", { exact: true }).tap();
+              });
               const posted = yield* readRuns().pipe(
                 Effect.repeat({
                   until: (runs) => runs.some((run) => run.state === "posted"),
@@ -231,11 +254,7 @@ test(
                 }),
               );
               expect(retried._tag).toBe("Failure");
-              const thread = yield* decodeThread(
-                yield* Effect.promise(() =>
-                  channel.asker.call("GET", `chat/threads/${channel.root}?lane=agents`),
-                ),
-              );
+              const thread = yield* readLane;
               expect(thread.items.filter((item) => item.text === RESULT)).toEqual([
                 expect.objectContaining({
                   author: expect.objectContaining({ kind: "agent", id: recipe.handleId }),
