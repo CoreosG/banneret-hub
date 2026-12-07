@@ -6099,108 +6099,123 @@ describe("agent lease tools against the fake relay", () => {
       { chat: { agentAsks: { enabled: true } } },
     ),
   );
-  it.live(
-    "runs a recipe from a lane mention end to end, and posts its result as the recipe's handle",
-    () =>
-      withFake(
-        (fake, relay) =>
-          onHub(
-            newTracker(),
-            Effect.gen(function* () {
-              yield* joinWithBoard(fake, relay);
-              const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
-              const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
-                offered: () => Effect.succeed(true),
-                projectInWorkspace: () => Effect.succeed(true),
-              });
-              const saved = yield* recipes["server.banneretRecipeSave"]({
-                relayOrigin: relay.origin,
-                name: "export-bot",
-                projectId: "project-company",
-                model: { instanceId: "codex", model: "gpt-x" },
-                instructions: "Summarize export failures.",
-                maxConcurrent: 1,
-                startWindowMinutes: 15,
-                maxPerHour: 6,
-                okBeforeRun: false,
-                output: { posting: "now", checkPresets: [], checkText: "" },
-              });
-              const handles = (yield* device.signedChat("GET", "handles")).body as {
-                items: Array<{ id: string; kind?: string; reachable: boolean }>;
-              };
-              expect(handles.items.find((h) => h.id === saved.handleId)).toMatchObject({
-                kind: "recipe",
-                reachable: true,
-              });
-              yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
-                agentLane: true,
-                description: "Summarizes export failures.",
-              });
-              const root = (yield* device.signedChat("POST", "messages", {
-                conversationId: "c_general",
-                key: "lane-root",
-                text: "Export check",
-                lane: "agents",
-              })).body as { id: string };
-              yield* device.signedChat("POST", "messages", {
-                conversationId: "c_general",
-                threadRootId: root.id,
-                key: "lane-mention",
-                text: `@${ME}/export-bot why did the export fail?`,
-                lane: "agents",
-              });
-              const { threads, sent } = yield* answerThreads;
-              const finished = new Map<string, unknown>();
-              const deliveries = yield* makeDeliveries.pipe(
-                Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                  ...threads,
-                  dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-                  getThreadRecords: (_id, _kinds, options) =>
-                    // The recipe's chat is not in this test's store: its run records come from here.
-                    Effect.succeed({
-                      runs: (options?.runIds ?? []).map(
-                        (id) => finished.get(id) ?? { id, status: "running" },
-                      ),
-                      attempts: [],
-                      providerTurns: [],
-                      turnItems: [],
-                    } as never),
-                }),
-              );
-              const feed = yield* RelayFeed.BanneretRelayFeed;
-              yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
-              yield* deliveries.reconcile(device);
-              expect(sent).toHaveLength(1);
-              expect(sent[0]).toMatchObject({ createdBy: "agent", mode: "queue" });
-              expect(sent[0]!.messageId).toMatch(/^chat-lane:/);
-              expect(sent[0]!.text).toContain("Summarize export failures.");
-              expect(sent[0]!.text).toContain("why did the export fail?");
-              // Consumed once the run is saved; nothing starts a second time.
-              expect((yield* device.signedChat("GET", "deliveries")).body).toMatchObject({
-                items: [],
-              });
-              yield* deliveries.reconcile(device);
-              expect(sent).toHaveLength(1);
-              // The run returns its result: it is posted once, as the recipe, in the invocation's thread.
-              finished.set("inbox-run-1", {
-                id: "inbox-run-1",
-                threadId: sent[0]!.threadId,
-                status: "completed",
-                output: { value: { result: "A bad row in the export.", keep: false } },
-              });
-              yield* deliveries.reconcile(device);
-              yield* deliveries.reconcile(device);
-              const thread = (yield* device.signedChat("GET", `threads/${root.id}?lane=agents`))
-                .body as {
-                items: Array<{ text: string; author: { kind: string; handle?: string } }>;
-              };
-              const posts = thread.items.filter((m) => m.text === "A bad row in the export.");
-              expect(posts).toHaveLength(1);
-              expect(posts[0]!.author).toMatchObject({ kind: "agent" });
-            }),
-          ),
-        { chat: { agentAsks: { enabled: true } } },
-      ),
+  it.live("runs a recipe from a lane mention and waits for the owner to approve its result", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
+              offered: () => Effect.succeed(true),
+              projectInWorkspace: () => Effect.succeed(true),
+            });
+            const saved = yield* recipes["server.banneretRecipeSave"]({
+              relayOrigin: relay.origin,
+              name: "export-bot",
+              projectId: "project-company",
+              model: { instanceId: "codex", model: "gpt-x" },
+              instructions: "Summarize export failures.",
+              maxConcurrent: 1,
+              startWindowMinutes: 15,
+              maxPerHour: 6,
+              okBeforeRun: false,
+              output: { posting: "now", checkPresets: [], checkText: "" },
+            });
+            const handles = (yield* device.signedChat("GET", "handles")).body as {
+              items: Array<{ id: string; kind?: string; reachable: boolean }>;
+            };
+            expect(handles.items.find((h) => h.id === saved.handleId)).toMatchObject({
+              kind: "recipe",
+              reachable: true,
+            });
+            yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
+              agentLane: true,
+              description: "Summarizes export failures.",
+            });
+            const root = (yield* device.signedChat("POST", "messages", {
+              conversationId: "c_general",
+              key: "lane-root",
+              text: "Export check",
+              lane: "agents",
+            })).body as { id: string };
+            yield* device.signedChat("POST", "messages", {
+              conversationId: "c_general",
+              threadRootId: root.id,
+              key: "lane-mention",
+              text: `@${ME}/export-bot why did the export fail?`,
+              lane: "agents",
+            });
+            const { threads, sent } = yield* answerThreads;
+            const finished = new Map<string, unknown>();
+            const deliveries = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                ...threads,
+                dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+                getThreadRecords: (_id, _kinds, options) =>
+                  // The recipe's chat is not in this test's store: its run records come from here.
+                  Effect.succeed({
+                    runs: (options?.runIds ?? []).map(
+                      (id) => finished.get(id) ?? { id, status: "running" },
+                    ),
+                    attempts: [],
+                    providerTurns: [],
+                    turnItems: [],
+                  } as never),
+              }),
+            );
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
+            yield* deliveries.reconcile(device);
+            expect(sent).toHaveLength(1);
+            expect(sent[0]).toMatchObject({ createdBy: "agent", mode: "queue" });
+            expect(sent[0]!.messageId).toMatch(/^chat-lane:/);
+            expect(sent[0]!.text).toContain("Summarize export failures.");
+            expect(sent[0]!.text).toContain("why did the export fail?");
+            // Consumed once the run is saved; nothing starts a second time.
+            expect((yield* device.signedChat("GET", "deliveries")).body).toMatchObject({
+              items: [],
+            });
+            yield* deliveries.reconcile(device);
+            expect(sent).toHaveLength(1);
+            // The completed recipe's draft stays here until its owner approves it.
+            finished.set("inbox-run-1", {
+              id: "inbox-run-1",
+              threadId: sent[0]!.threadId,
+              status: "completed",
+              output: { value: { result: "A bad row in the export.", keep: false } },
+            });
+            yield* deliveries.reconcile(device);
+            yield* deliveries.reconcile(device);
+            const kept = yield* recipes["server.banneretRecipeRuns"]({
+              relayOrigin: relay.origin,
+              pendingOnly: true,
+            });
+            expect(kept).toHaveLength(1);
+            const before = (yield* device.signedChat("GET", `threads/${root.id}?lane=agents`))
+              .body as {
+              items: Array<{ text: string }>;
+            };
+            expect(
+              before.items.some((message) => message.text === "A bad row in the export."),
+            ).toBe(false);
+            yield* recipes["server.banneretRecipeKept"]({
+              relayOrigin: relay.origin,
+              deliveryId: kept[0]!.deliveryId,
+              decision: "post",
+            });
+            const thread = (yield* device.signedChat("GET", `threads/${root.id}?lane=agents`))
+              .body as {
+              items: Array<{ text: string; author: { kind: string; handle?: string } }>;
+            };
+            const posts = thread.items.filter((m) => m.text === "A bad row in the export.");
+            expect(posts).toHaveLength(1);
+            expect(posts[0]!.author).toMatchObject({ kind: "agent" });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } } },
+    ),
   );
   it.live(
     "accepts a rule's question for a recipe on this machine once a budget allows it, and the run starts on it",
