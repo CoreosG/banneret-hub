@@ -396,7 +396,7 @@ it("reaches a paired device from Settings › Sharing & access", async () => {
   await expect.element(button("Confirm")).toBeEnabled();
 });
 
-it.fails("opens the Personal Pool from the sidebar [#502]", async () => {
+it("opens the Personal Pool from the sidebar", async () => {
   await using _app = await mountPersonal();
   await follow(sidebarButton("Pool"));
   await visible(page.getByRole("heading", { name: "Pool", exact: true }));
