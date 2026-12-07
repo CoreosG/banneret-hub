@@ -9,6 +9,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -24,6 +25,7 @@ import {
   windowRect,
 } from "../test/viewports";
 import { OrchestratorPanel } from "./OrchestratorPanel";
+import { useOrchestratorRole } from "./role";
 import {
   companySetup,
   fakeSetup,
@@ -51,14 +53,11 @@ vi.mock("./inWorkspace", async () => ({
   threadPlace: (await import("./surface.testkit")).placeOf,
 }));
 vi.mock("../threadMenu", () => ({
-  scopeOf: () =>
-    (globalThis as { __personal?: boolean }).__personal
-      ? null
-      : {
-          workspaceId: "company",
-          name: "Company workspace",
-          target: { environmentId: "desk", relayOrigin: "https://relay.test" },
-        },
+  scopeOf: (environmentId: EnvironmentId, relayOrigin: string) => ({
+    workspaceId: relayOrigin === "" ? null : "company",
+    name: relayOrigin === "" ? "Personal" : "Company workspace",
+    target: { environmentId, relayOrigin },
+  }),
 }));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),
@@ -68,6 +67,7 @@ vi.mock("./watchRpc", () => ({
   watchCommand: { permissionAtom: () => Atom.make(true) },
   rpcWatchClient: {},
 }));
+vi.mock("./useNeedsWaiting", () => ({ useNeedsWaiting: () => [] }));
 vi.mock("./setupRpc", () => ({
   setupCommand: { permissionAtom: () => Atom.make(true) },
   rpcSetupClient: {},
@@ -81,7 +81,6 @@ const forgetSetupOnDispose = (): Disposable => ({
   [Symbol.dispose]: () => {
     setSetupClient(null);
     forgetSetup();
-    (globalThis as { __personal?: boolean }).__personal = false;
   },
 });
 const minutesFromNow = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString();
@@ -100,11 +99,16 @@ async function checkSetupTab(at: AtViewport, personal: boolean) {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   using _setup = forgetSetupOnDispose();
-  (globalThis as { __personal?: boolean }).__personal = personal;
   setSetupClient(fakeSetup(personal ? personalSetup() : companySetup()).client);
   // A fixed clock, so "2 min ago" in the screenshots is true of the sample data.
   using _timers = fakeTimers({ now: NOW, shouldAdvanceTime: true });
   setUp({});
+  vi.mocked(useOrchestratorRole).mockReturnValue({
+    role: "main",
+    environmentId: thread.environmentId,
+    relayOrigin: personal ? "" : "https://relay.test",
+    projectId: null,
+  });
   (globalThis as { __usage?: unknown }).__usage = usageFor(personal ? "personal" : "company");
   setWatchClient(
     fakeWatch(
@@ -126,7 +130,11 @@ async function checkSetupTab(at: AtViewport, personal: boolean) {
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   await using screen = await render(<RouterProvider router={router as never} />);
-  const panel = screen.getByTestId("orchestrator-surface").element();
+  const surface = screen.getByTestId("orchestrator-surface");
+  await expect
+    .element(surface.getByText(personal ? "Personal" : "Company workspace"))
+    .toBeVisible();
+  const panel = surface.element();
   await page.getByRole("tab", { name: "Setup" }).click();
   await expect.element(screen.getByTestId("orchestrator-setup")).toBeVisible();
   await expect.element(screen.getByRole("radio", { name: "Proactive" })).toBeChecked();

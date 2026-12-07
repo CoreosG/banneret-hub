@@ -254,7 +254,7 @@ it("lists a persona approval once in Needs you, and the first decision wins", as
         },
         {
           id: "other",
-          kind: "thread_question",
+          kind: "pr_approval",
           title: "Review the install notes",
           createdAt: asked.createdAt,
         },

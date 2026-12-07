@@ -158,7 +158,7 @@ it.live("a fresh server ships worktree cleanup on and measures its worktree disk
     const outcome = yield* Effect.gen(function* () {
       const client = yield* RpcClient.make(WsRpcGroup);
       const disk = yield* client[BANNERET_WORKTREES_WS_METHODS.disk]({});
-      const needs = yield* client[BANNERET_WORKTREES_WS_METHODS.needs]({});
+      const needs = yield* client[BANNERET_WORKTREES_WS_METHODS.needs]({ workspaceId: "personal" });
       const rules = yield* client[WS_METHODS.serverGetSettings]({}).pipe(
         Effect.map((settings) => settings.storageCleanup),
         Effect.repeat({

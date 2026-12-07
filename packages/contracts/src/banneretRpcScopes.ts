@@ -71,6 +71,7 @@ export const banneretRpcScopes = {
   "server.banneretOpenItemAct": AuthOrchestrationOperateScope,
   // The handler also refuses any session that is not a person's.
   "server.banneretNeedsResolve": AuthOrchestrationReadScope,
+  "server.banneretNeedsWaiting": AuthOrchestrationReadScope,
   // The lane handlers also refuse any session that is not a person's.
   [BANNERET_LANE_WS_METHODS.briefs]: AuthOrchestrationReadScope,
   [BANNERET_LANE_WS_METHODS.setBrief]: AuthOrchestrationOperateScope,

@@ -8,8 +8,7 @@ import { useHeldCallCount } from "./CallApprovals";
 import { ChannelRows } from "./chat/ChannelRows";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
-import { useOpenNeedsInOrchestrator } from "./orchestratorSurface/openNeeds";
+import { useConnectedEnvironmentIds } from "../state/environments";
 import { relayKey, useEnrolmentStore } from "./enrolmentStore";
 import { selectOrchestrator } from "./orchestratorStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
@@ -82,10 +81,6 @@ function HeldCallsRow() {
   const { isMobile, setOpenMobile } = useSidebar();
   const showsPage = useFeaturePages();
   const workspaceId = useActiveWorkspaceId();
-  const primary = usePrimaryEnvironmentId();
-  const openNeeds = useOpenNeedsInOrchestrator(
-    enterprise?.target ?? (primary === null ? null : { environmentId: primary, relayOrigin: "" }),
-  );
   if (
     held === 0 ||
     (enterprise && offersSection(enterprise.feed, "needs")) ||
@@ -100,8 +95,7 @@ function HeldCallsRow() {
           count={String(held)}
           onClick={() => {
             if (isMobile) setOpenMobile(false);
-            if (openNeeds) openNeeds();
-            else void navigate({ to: "/needs" });
+            void navigate({ to: "/needs" });
           }}
         />
       </SidebarMenu>
@@ -124,7 +118,6 @@ function CompanyRows() {
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
   const held = useHeldCallCount();
-  const openNeeds = useOpenNeedsInOrchestrator(enterprise?.target ?? null);
   const login = enterprise?.enrolment.me?.login.toLowerCase();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
@@ -202,11 +195,7 @@ function CompanyRows() {
             <NeedsYouItem
               active={pathname === "/needs"}
               count={count}
-              onClick={() => {
-                if (!openNeeds) return go("/needs");
-                if (isMobile) setOpenMobile(false);
-                openNeeds();
-              }}
+              onClick={() => go("/needs")}
             />
           ) : null}
           {showBoard ? (

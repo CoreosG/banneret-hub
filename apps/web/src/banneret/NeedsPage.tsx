@@ -1,3 +1,12 @@
+import { useQuietThreadShell } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import type { RelayTarget } from "./enrolmentStore";
+import { useActiveWorkspaceId, useFeature } from "./featuresStore";
+import { isInactiveDesignation } from "./OrchestratorMarker";
+import { openSetupCard } from "./orchestratorSetupStore";
+import { useOrchestrators } from "./orchestratorStore";
+import { scopeOf } from "./threadMenu";
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 import { WorkflowNeeds } from "./WorkflowReview";
@@ -26,6 +35,28 @@ import { Section, SectionEmpty } from "./ui/Section";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 import { PersonaApprovals, usePersonaApprovals } from "./personas/PersonaApprovals";
 
+function NeedsSetup({ target }: { readonly target: RelayTarget | null }) {
+  const scope = target && scopeOf(target.environmentId, target.relayOrigin);
+  const on = useFeature(target?.environmentId, scope?.workspaceId ?? null, "orchestrators");
+  const main = useOrchestrators((state) => (target ? state.byRelay[relayKey(target)]?.main : null));
+  const ref = target && main ? { environmentId: target.environmentId, threadId: main } : null;
+  const shell = useQuietThreadShell(ref);
+  if (
+    !on ||
+    !scope ||
+    (shell &&
+      !isInactiveDesignation(shell) &&
+      ref &&
+      threadPlace(ref.environmentId, ref.threadId, scope.workspaceId) === "here")
+  )
+    return null;
+  return (
+    <Button size="sm" variant="outline" onClick={() => openSetupCard({ kind: "setup", scope })}>
+      Set up orchestrator
+    </Button>
+  );
+}
+
 const groups = {
   Questions: ["agent_ask", "chat_ask", "thread_question", "review_question", "agent_question"],
   Mentions: ["mention", "agent_message"],
@@ -44,6 +75,17 @@ const filters = ["All", "Questions", "Mentions", "Reviews", "Approvals"] as cons
 export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
+  const environmentId = usePrimaryEnvironmentId();
+  const workspaceId = useActiveWorkspaceId();
+  const setup =
+    enterprise?.enrolment.me?.admission === "outside" ? null : (
+      <NeedsSetup
+        target={
+          enterprise?.target ??
+          (workspaceId === null && environmentId ? { environmentId, relayOrigin: "" } : null)
+        }
+      />
+    );
   const [loading, setLoading] = useState(false);
   const boardRead = enterprise?.feed.board;
   const personaApprovals = usePersonaApprovals(
@@ -71,7 +113,7 @@ export function NeedsPage() {
   if (enterprise === null) {
     return (
       <FeedFrame title="Needs you">
-        <PageHeader title="Needs you" />
+        <PageHeader title="Needs you">{setup}</PageHeader>
         <>
           <WorkflowNeeds />
           <LocalCallApprovals />
@@ -108,7 +150,7 @@ export function NeedsPage() {
   if (!offersSection(feed, "needs")) {
     return (
       <FeedFrame title="Needs you" company={workspace.name}>
-        <PageHeader title="Needs you" />
+        <PageHeader title="Needs you">{setup}</PageHeader>
         <>
           <WorkflowNeeds />
           <LocalCallApprovals />
@@ -126,7 +168,7 @@ export function NeedsPage() {
   const items = feed.needs?.filter(matches) ?? null;
   const receipts =
     items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
-  const visibleCount = feed.needs?.filter(matches).length ?? 0;
+  const visibleCount = items?.length ?? 0;
   const count = items === null && feed.needsCount === null ? null : needsFigure(feed, null);
   return (
     <FeedFrame title="Needs you" company={workspace.name}>
@@ -142,7 +184,9 @@ export function NeedsPage() {
             </>
           )
         }
-      />
+      >
+        {setup}
+      </PageHeader>
       {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
       {(filter === "All" || filter === "Reviews" || filter === "Approvals") && (
         <LocalCallApprovals />

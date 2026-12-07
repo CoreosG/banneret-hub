@@ -1,3 +1,4 @@
+import { useActiveWorkspaceId } from "./featuresStore";
 import { Button } from "../components/ui/button";
 import { memoryNoteCountLabel } from "./memoryCounts";
 import { Switch } from "../components/ui/switch";
@@ -322,8 +323,8 @@ function WorkflowInbox({
 }
 export function WorkflowNeeds() {
   const id = usePrimaryEnvironmentId();
-  const workspaceId = useWorkspacesStore((s) => s.activeId);
-  return id && workspaceId ? (
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
+  return id ? (
     <WorkflowInbox
       key={JSON.stringify([id, workspaceId])}
       environmentId={id}

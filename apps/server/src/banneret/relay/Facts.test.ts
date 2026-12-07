@@ -749,6 +749,38 @@ describe("Facts", () => {
     expect(facts.some((fact) => fact.threadId === "th-done")).toBe(false);
   });
 
+  it("publishes a cross-machine delegate only for its own project and only while it needs a person or is running", () => {
+    const delegatedFrom = {
+      environmentId: EnvironmentId.make("personal-laptop"),
+      threadId: ThreadId.make("personal-parent"),
+      title: "Personal parent",
+    };
+    const completed = {
+      delegatedFrom,
+      status: "completed",
+      activityRunStatus: null,
+    } as const;
+    const projectKey = "sha256:" + "0".repeat(64);
+    const facts = Facts.buildActivity({
+      threads: [
+        thread("th-done", ENTERPRISE, completed),
+        thread("th-settled", ENTERPRISE, { ...completed, settledAt: later() }),
+        thread("th-question", ENTERPRISE, {
+          ...completed,
+          settledAt: later(),
+          pendingRuntimeRequest: { id: "rq", kind: "user_input", createdAt: later() } as never,
+        }),
+        thread("th-other-project", SOLO, { delegatedFrom }),
+      ],
+      projects: new Map([[ENTERPRISE.id, projectKey]]),
+      providers: [claude()],
+      sessions: new Map(),
+    });
+    expect(facts).toMatchObject([
+      { threadId: "th-question", projectKey, state: "waiting", waiting: "question" },
+    ]);
+  });
+
   it("trims the least recently active sessions to stay under the body limit", () => {
     const fact = (index: number): Facts.ActivityFact => ({
       sessionId: `s_${index}`,

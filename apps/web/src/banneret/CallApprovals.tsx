@@ -1,3 +1,5 @@
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
+import { readActiveWorkspaceId, useActiveWorkspaceId } from "./featuresStore";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -13,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
 import { KeyRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
 import { heldCallHash } from "./heldCallHash";
 import { Button } from "../components/ui/button";
@@ -76,6 +78,10 @@ export function CallApprovalCard({
       <Link
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams({ environmentId, threadId: call.threadId as ThreadId })}
+        onClick={(event) => {
+          if (threadPlace(environmentId, call.threadId, readActiveWorkspaceId()) !== "here")
+            event.preventDefault();
+        }}
         className="underline underline-offset-2 hover:text-foreground"
       >
         {call.threadTitle}
@@ -212,12 +218,21 @@ export function useCallApprovalCards(
   threadId?: ThreadId,
   enabled = true,
 ) {
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
   const result = useAtomValue(
     enabled
-      ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : {} })
+      ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : { workspaceId } })
       : noApprovals,
   );
-  const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
+  return approvalCards(result?._tag === "Success" ? result.value : [], environmentId, threadId);
+}
+
+function approvalCards(
+  rows: ReadonlyArray<CallApproval>,
+  environmentId: EnvironmentId,
+  threadId?: ThreadId,
+) {
+  return rows.map((call) => ({
     call,
     content: (
       <CallApprovalCard
@@ -244,7 +259,6 @@ export function useCallApprovalCards(
       />
     ),
   }));
-  return cards;
 }
 /** Machines this client may decide held calls on: the same scope `plugins.approvals` requires. */
 function useDecidingMachines() {
@@ -256,31 +270,39 @@ function useDecidingMachines() {
   return connected.filter((environmentId) => allowed.has(environmentId));
 }
 
-const heldCallsByMachine = environmentAtomList("web-held-calls", (environmentId) =>
-  callApprovalsFeed({ environmentId, input: {} }),
+const heldCallsByWorkspace = Atom.family((workspaceId: string) =>
+  environmentAtomList("web-held-calls", (environmentId) =>
+    callApprovalsFeed({ environmentId, input: { workspaceId } }),
+  ),
 );
 
-/** Calls held for a person on every machine this client can decide on, for the sidebar. */
+function useWorkspaceHeldCalls() {
+  const workspaceId = useActiveWorkspaceId();
+  const environments = useDecidingMachines();
+  const feed = heldCallsByWorkspace(workspaceId ?? "personal")(environmentIdsKey(environments));
+  const results = useAtomValue(feed);
+  return environments.flatMap((environmentId, index) => {
+    const result = results[index];
+    return result?._tag === "Success"
+      ? result.value.flatMap((call) =>
+          call.state === "pending" &&
+          threadPlace(environmentId, call.threadId, workspaceId) !== "other"
+            ? [{ environmentId, call }]
+            : [],
+        )
+      : [];
+  });
+}
+
+/** The sidebar uses the same scoped calls as the standalone Needs you page. */
 export function useHeldCallCount() {
-  return useAtomValue(heldCallsByMachine(environmentIdsKey(useDecidingMachines())), (results) =>
-    results.reduce(
-      (count, result) =>
-        count +
-        (result._tag === "Success"
-          ? result.value.filter((call) => call.state === "pending").length
-          : 0),
-      0,
-    ),
-  );
+  return useWorkspaceHeldCalls().length;
 }
 
-/** Needs you: each held call once, from every machine, until it is decided, cancelled or expires. */
 export function LocalCallApprovals() {
-  return useDecidingMachines().map((environmentId) => (
-    <LocalApprovalList key={environmentId} environmentId={environmentId} />
+  return useWorkspaceHeldCalls().map(({ environmentId, call }) => (
+    <Fragment key={JSON.stringify([environmentId, call.id])}>
+      {approvalCards([call], environmentId)[0]?.content}
+    </Fragment>
   ));
-}
-
-function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
-  return useCallApprovalCards(environmentId).map(({ content }) => content);
 }

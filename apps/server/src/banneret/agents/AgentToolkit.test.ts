@@ -34,7 +34,7 @@ import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-fac
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
 import { refreshHandoffs } from "./SandboxHandoff.ts";
-import type { NeedsLocator, PoolConfig } from "@t3tools/contracts";
+import type { NeedsLocator, OrchestrationV2ThreadShell, PoolConfig } from "@t3tools/contracts";
 import {
   RelayClient,
   generateMachineKey,
@@ -158,6 +158,7 @@ import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
 import * as BanneretRpc from "../rpc.ts";
 import { needsResolveRpcHandlers } from "../NeedsLocators.ts";
+import { filterVerifiedRelayNeeds } from "../NeedsWorkspace.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import { approvalHandlers } from "../plugins/approvalHandlers.ts";
@@ -275,6 +276,7 @@ const turnStartedBy = (
     ...(others.linked.has(id) && { linkOrigin: { sessionId: "far", label: "Far laptop" } }),
   });
   const reads = {
+    streamDomainEvents: Stream.never,
     getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
     getThreadRecords: (id: ThreadId) =>
       Effect.succeed({
@@ -950,11 +952,24 @@ describe("agent toolkit listing", () => {
               input,
             ),
           ),
-        approvalCards: asPerson(
-          Stream.runHead(
-            approvalHandlers(Effect.succeed("Desk"), Effect.succeed(true))["plugins.approvals"]({}),
+        waitingNeeds: (workspaceId: string, parentThreadId: ThreadId) =>
+          asPerson(
+            Effect.flatMap(needsResolveRpcHandlers(Effect.succeed(true)), (rpc) =>
+              rpc["server.banneretNeedsWaiting"]({ workspaceId, parentThreadId }),
+            ),
           ),
-        ),
+        visibleRelayNeeds: (
+          workspaceId: string,
+          items: Parameters<typeof filterVerifiedRelayNeeds>[2],
+        ) => asPerson(filterVerifiedRelayNeeds(workspaceId, ENVIRONMENT, items)),
+        approvalCards: (workspaceId = "personal") =>
+          asPerson(
+            Stream.runHead(
+              approvalHandlers(Effect.succeed("Desk"), Effect.succeed(true))["plugins.approvals"]({
+                workspaceId,
+              }),
+            ),
+          ),
         setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("ent-company", state).pipe(Effect.provide(local)),
         setSoloDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
@@ -2268,7 +2283,11 @@ describe("agent toolkit listing", () => {
     const env = ENVIRONMENT;
     const RAISED = "2026-12-06T10:00:00.000Z";
     /** Every thread exists, except `gone-thread`, and has the request waiting that the map names. */
-    const needsThreads = (waiting: Map<string, { id: string; createdAt: string }>) => {
+    const needsThreads = (
+      waiting: Map<string, { id: string; createdAt: string }>,
+      overrides: ReadonlyMap<string, Partial<OrchestrationV2ThreadShell>> = new Map(),
+      indexedIds: ReadonlyArray<string> = [],
+    ) => {
       const shell = (id: ThreadId) =>
         id === "gone-thread"
           ? null
@@ -2278,15 +2297,28 @@ describe("agent toolkit listing", () => {
               pendingRuntimeRequest: waiting.has(id)
                 ? {
                     id: waiting.get(id)!.id,
-                    kind: "user_input",
+                    kind: "user_input" as const,
                     createdAt: DateTime.makeUnsafe(waiting.get(id)!.createdAt),
                   }
                 : null,
+              ...overrides.get(id),
             };
       const reads = {
+        listActiveShellIndex: () =>
+          Effect.succeed(
+            indexedIds.map((id) => ({
+              id: ThreadId.make(id),
+              mayBeLive: true,
+              lineage: shell(ThreadId.make(id))!.lineage,
+            })) as never,
+          ),
         getThreadShell: (id: ThreadId) => Effect.succeed(shell(id) as never),
         getThreadRecords: (id: ThreadId) =>
-          Effect.succeed(idleThreadProjection(liveThreadShell(id))),
+          Effect.succeed(
+            idleThreadProjection(
+              (shell(id) ?? liveThreadShell(id)) as ReturnType<typeof liveThreadShell>,
+            ),
+          ),
       };
       return Layer.merge(
         Layer.mock(Orchestrator.OrchestratorV2)(reads),
@@ -2307,6 +2339,137 @@ describe("agent toolkit listing", () => {
       at: RAISED,
     });
     const notAvailable = { state: "unavailable", reason: "not_available" } as const;
+
+    it.live("lists only this workspace’s live questions, including a cross-machine delegate", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const delegatedFrom = {
+            environmentId: EnvironmentId.make("personal-laptop"),
+            threadId: ThreadId.make("scratch-solo"),
+            title: "Personal parent",
+          };
+          const completedChild = ThreadId.make("completed-delegate");
+          const companyChild = COMPANY_THREAD;
+          const companyProject = ProjectId.make(THREAD_PROJECTS.get(companyChild)!);
+          const parentThreadId = ThreadId.make("coordinator");
+          const lineage = {
+            rootThreadId: parentThreadId,
+            parentThreadId,
+            relationshipToParent: "subagent" as const,
+          };
+          const stale = Array.from({ length: 105 }, (_, index) => `stale-child-${index}`);
+          const ids = [companyChild, completedChild, "scratch-solo"];
+          const { waitingNeeds, visibleRelayNeeds } = yield* serveAgents({
+            projectShells: [...PROJECTS.values()],
+            threadServices: needsThreads(
+              waitingSince(companyChild, "scratch-solo"),
+              new Map<string, Partial<OrchestrationV2ThreadShell>>([
+                ...stale.map((id) => [id, { lineage, projectId: companyProject }] as const),
+                ["scratch-solo", { lineage }],
+                [companyChild, { lineage, delegatedFrom, settledAt: DateTime.makeUnsafe(RAISED) }],
+                [
+                  completedChild,
+                  {
+                    lineage,
+                    delegatedFrom,
+                    projectId: companyProject,
+                    settledAt: DateTime.makeUnsafe(RAISED),
+                  },
+                ],
+              ]),
+              [...stale, ...ids],
+            ),
+          });
+          expect(
+            (yield* waitingNeeds("ent-company", parentThreadId)).map((row) => row.threadId),
+          ).toEqual([companyChild]);
+          expect(
+            (yield* waitingNeeds("personal", parentThreadId)).map((row) => row.threadId),
+          ).toEqual(["scratch-solo"]);
+          const cached = ids.map((threadId) => ({
+            id: threadId,
+            title: threadId,
+            kind: "thread_question",
+            createdAt: RAISED,
+            deepLink: { environmentId: env, threadId },
+          }));
+          cached.push({
+            id: "stale-task",
+            title: "Completed task",
+            kind: "other",
+            createdAt: RAISED,
+            deepLink: { environmentId: env, threadId: completedChild },
+          });
+          cached.push({
+            id: "unverified-remote",
+            title: "Private remote thread title",
+            kind: "thread_question",
+            createdAt: RAISED,
+            deepLink: { environmentId: "personal-laptop", threadId: companyChild },
+          });
+          cached.push({
+            id: "missing-thread",
+            title: "Unverified thread without an ID",
+            kind: "thread_approval",
+            createdAt: RAISED,
+            deepLink: { environmentId: "personal-laptop", threadId: "" },
+          });
+          expect(yield* visibleRelayNeeds("ent-company", cached)).toMatchObject([
+            { id: companyChild, title: "An agent is asking you a question" },
+          ]);
+          expect((yield* visibleRelayNeeds("personal", cached)).map((row) => row.id)).toEqual([
+            "scratch-solo",
+          ]);
+          const trackerApproval = {
+            id: "tracker-approval",
+            kind: "thread_approval",
+            title: "Approve the release",
+            createdAt: RAISED,
+            url: "https://github.com/example-org/example-app/issues/1#issuecomment-1",
+          };
+          expect(yield* visibleRelayNeeds("ent-company", [trackerApproval])).toEqual([
+            trackerApproval,
+          ]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("a delegated child cannot file an open item under the Personal parent", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { listOpenItems } = yield* serveAgents({
+            projectShells: [...PROJECTS.values()],
+            threadServices: needsThreads(
+              new Map(),
+              new Map([
+                [
+                  COMPANY_THREAD,
+                  {
+                    delegatedFrom: {
+                      environmentId: EnvironmentId.make("personal-laptop"),
+                      threadId: ThreadId.make("scratch-solo"),
+                      title: "Personal parent",
+                    },
+                  },
+                ],
+              ]),
+            ),
+          });
+          const child = yield* (yield* mcpSessions)("company");
+          const refused = yield* child.call("banneret_open_item", {
+            action: "create",
+            title: "Delegated audit",
+            kind: "answer",
+            happened: "Audit complete.",
+          });
+          expect(JSON.stringify(refused.result)).toContain(
+            "A linked or shared thread cannot move threads or set orchestrators.",
+          );
+          expect((yield* listOpenItems("personal")).items).toEqual([]);
+          expect((yield* listOpenItems("ent-company")).items).toEqual([]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
 
     it.live("opens a thread at its question, in the workspace that owns it", () =>
       Effect.scoped(
@@ -2358,36 +2521,40 @@ describe("agent toolkit listing", () => {
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
     );
 
-    it.live("opens a thread on another machine only when this person linked it", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { resolveNeeds } = yield* serveAgents({ threadServices: needsThreads(new Map()) });
-          const far = question("t", "far-env");
-          const linkedTo = (...environments: Array<string>) => ({
-            links: {
-              enabled: Effect.succeed(true),
-              get: (environmentId: string) =>
-                Effect.succeed(
-                  environments.includes(environmentId) ? Option.some({} as never) : Option.none(),
-                ),
-            },
-          });
-          // No link, or Linked environments off: the machine is not reachable from here.
-          expect(yield* resolveNeeds("ent-company", far)).toMatchObject(notAvailable);
-          expect(
-            yield* resolveNeeds("ent-company", far, {
-              links: { enabled: Effect.succeed(false), get: () => Effect.succeedNone },
-            }),
-          ).toMatchObject(notAvailable);
-          expect(yield* resolveNeeds("ent-company", far, linkedTo("other-env"))).toMatchObject(
-            notAvailable,
-          );
-          expect(yield* resolveNeeds("ent-company", far, linkedTo("far-env"))).toMatchObject({
-            state: "available",
-            local: false,
-          });
-        }),
-      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    it.live(
+      "returns no title for an unverified remote thread, even when the machine is linked",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { resolveNeeds } = yield* serveAgents({
+              threadServices: needsThreads(new Map()),
+            });
+            const far = question("t", "far-env");
+            const linkedTo = (...environments: Array<string>) => ({
+              links: {
+                enabled: Effect.succeed(true),
+                get: (environmentId: string) =>
+                  Effect.succeed(
+                    environments.includes(environmentId) ? Option.some({} as never) : Option.none(),
+                  ),
+              },
+            });
+            // No link, or Linked environments off: the machine is not reachable from here.
+            expect(yield* resolveNeeds("ent-company", far)).toMatchObject(notAvailable);
+            expect(
+              yield* resolveNeeds("ent-company", far, {
+                links: { enabled: Effect.succeed(false), get: () => Effect.succeedNone },
+              }),
+            ).toMatchObject(notAvailable);
+            expect(yield* resolveNeeds("ent-company", far, linkedTo("other-env"))).toMatchObject(
+              notAvailable,
+            );
+            const linked = yield* resolveNeeds("ent-company", far, linkedTo("far-env"));
+            expect(linked).toMatchObject(notAvailable);
+            expect(linked).not.toHaveProperty("title");
+            expect(linked).not.toHaveProperty("locator");
+          }),
+        ).pipe(Effect.provide(NodeHttpServer.layerTest)),
     );
 
     it.live("matches the question the item names, not any request waiting in the thread", () =>
@@ -2453,8 +2620,9 @@ describe("agent toolkit listing", () => {
             local: true,
           });
           // The card the Needs page lists carries the same locator.
-          const [card] = Option.getOrThrow(yield* approvalCards);
+          const [card] = Option.getOrThrow(yield* approvalCards());
           expect(card!.locator).toEqual(locator);
+          expect(Option.getOrThrow(yield* approvalCards("ent-company"))).toEqual([]);
           yield* approvals.decide(row.id, "once", "Desk", "");
           yield* Fiber.join(held);
           expect(yield* resolveNeeds("personal", locator)).toMatchObject({

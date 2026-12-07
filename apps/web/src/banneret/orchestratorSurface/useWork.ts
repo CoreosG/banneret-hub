@@ -3,6 +3,7 @@
 // empty. Needs you reads the relay feed of the orchestrator's own company and this machine's held calls.
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { useNeedsWaiting } from "./useNeedsWaiting";
 import { useEffect, useState } from "react";
 
 import { useQuietThreadShells } from "../../state/entities";
@@ -41,7 +42,9 @@ export function useWork(
   const connected = useConnectedEnvironmentIds();
   const enterprise = useEnterpriseFeed();
   const shells = useQuietThreadShells();
-  const held = useAtomValue(callApprovalsFeed({ environmentId: thread.environmentId, input: {} }));
+  const held = useAtomValue(
+    callApprovalsFeed({ environmentId: thread.environmentId, input: { workspaceId } }),
+  );
   const designations = useOrchestrators(
     (state) =>
       state.byRelay[
@@ -69,7 +72,7 @@ export function useWork(
     role.relayOrigin !== "" &&
     enterprise !== null &&
     enterprise.target.relayOrigin === role.relayOrigin &&
-    enterprise.environmentId === thread.environmentId &&
+    enterprise.workspace.id === workspaceId &&
     offersSection(enterprise.feed, "needs")
       ? feedRows(enterprise.feed.needs ?? [], knows)
       : [];
@@ -79,31 +82,32 @@ export function useWork(
       (call) => threadPlace(thread.environmentId, call.threadId, here) === "here",
     ),
   );
-  const asking = shells
-    .filter(
-      (shell) =>
-        shell.environmentId === thread.environmentId &&
-        shell.lineage.parentThreadId === thread.threadId &&
-        !shell.archivedAt &&
-        threadPlace(shell.environmentId, shell.id, here) === "here" &&
-        (shell.hasPendingApprovals || shell.hasPendingUserInput || shell.pendingSubagentRequest),
-    )
-    .map((shell): NeedsRow => {
-      const approval = shell.hasPendingApprovals || shell.pendingSubagentRequest === "approval";
-      return {
-        id: `thread:${shell.id}`,
+  const children = shells.filter(
+    (shell) =>
+      shell.environmentId === thread.environmentId &&
+      shell.lineage.parentThreadId === thread.threadId,
+  );
+  const pending = useNeedsWaiting(thread.environmentId, workspaceId, thread.threadId, children);
+  const asking = pending.flatMap((row): NeedsRow[] => {
+    if (threadPlace(thread.environmentId, row.threadId, here) === "other") return [];
+    const approval = row.kind === "approval";
+    return [
+      {
+        id: `thread:${row.threadId}`,
         kind: approval ? "thread_approval" : "thread_question",
         label: approval ? "Approval" : "Question",
-        title: `${shell.title} is waiting for you`,
+        title: `${row.title} is waiting for you`,
         meta: "Opens at the question",
-        at: shell.updatedAt,
-        source: { kind: "thread", environmentId: shell.environmentId, threadId: shell.id },
-      };
-    });
+        at: row.updatedAt,
+        source: { kind: "thread", environmentId: thread.environmentId, threadId: row.threadId },
+      },
+    ];
+  });
   const recipeTarget =
     companyChat && recipesOffered(companyChat.feed.chatFlags ?? []) ? companyChat.target : null;
-  const pending = usePendingRecipes(recipeTarget);
-  const drafts = recipeTarget && !pending.error ? recipeDraftRows(pending.value ?? []) : [];
+  const pendingRecipes = usePendingRecipes(recipeTarget);
+  const drafts =
+    recipeTarget && !pendingRecipes.error ? recipeDraftRows(pendingRecipes.value ?? []) : [];
   const needs: NeedsRow[] = [...calls, ...asking, ...drafts, ...fromRelay];
 
   const live = [...items].sort(byNewestChange);
@@ -135,7 +139,7 @@ export function useWork(
           });
   return {
     needs,
-    refreshRecipes: pending.refresh,
+    refreshRecipes: pendingRecipes.refresh,
     live,
     closed,
     closedLoaded,

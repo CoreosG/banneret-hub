@@ -170,7 +170,9 @@ test(
               expect(waiting.threadId).toBeUndefined();
               yield* Effect.promise(() => screen.getByRole("button", "Run", { exact: true }).tap());
 
-              const approvals = yield* person["plugins.approvals"]({}).pipe(
+              const approvals = yield* person["plugins.approvals"]({
+                workspaceId: workspace.id,
+              }).pipe(
                 Stream.filter((rows) =>
                   rows.some((row) => row.name === "banneret_chat_post" && row.state === "pending"),
                 ),

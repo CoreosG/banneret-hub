@@ -603,10 +603,10 @@ granted link's calls match.
 
 ### Orchestrator surface
 
-On desktop and web, the sidebar's **Orchestrator** and **Needs you** rows open **Work** in the main
-orchestrator's right panel. A designated thread's header has an **Open Orchestrator surface** button, and
-**Orchestrator** is also available from **Open a surface**. The current tab and folded sections are remembered
-on the device. Empty sections stay hidden.
+On desktop and web, the sidebar's **Orchestrator** row opens **Work** in the main orchestrator's right
+panel. **Needs you** opens the standalone list for the current workspace. A designated thread's header
+has an **Open Orchestrator surface** button, and **Orchestrator** is also available from **Open a surface**.
+The current tab and folded sections are remembered on the device. Empty sections stay hidden.
 
 - **Work** shows [Needs you](today-and-needs-you.md#needs-you), open items, the orchestrator’s agents and chats,
   project orchestrators and pull requests. Open a Needs you row to answer at its source. Recipe reports addressed

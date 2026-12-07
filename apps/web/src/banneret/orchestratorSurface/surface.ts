@@ -63,7 +63,7 @@ function showOrchestratorTab(ref: ScopedThreadRef, where: Where, tab: SurfaceTab
   openOrchestratorSurface(ref, where);
 }
 
-/** Where the sidebar's Needs you lands. */
+/** Opens the Work tab from an Orchestrator entry point. */
 export function showOrchestratorWork(ref: ScopedThreadRef, where: Where) {
   showOrchestratorTab(ref, where, "work");
 }

@@ -51,7 +51,7 @@ const error = Schema.Union([BanneretWorktreeError, EnvironmentAuthorizationError
 
 export const banneretWorktreeRpcs = [
   Rpc.make(BANNERET_WORKTREES_WS_METHODS.needs, {
-    payload: Schema.Struct({}),
+    payload: Schema.Struct({ workspaceId: Schema.NonEmptyString }),
     success: Schema.Array(KeptWorktree),
     error,
   }),

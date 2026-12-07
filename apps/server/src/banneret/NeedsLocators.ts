@@ -6,6 +6,7 @@ import {
   NeedsResolveError,
   type NeedsLocator,
   type NeedsResolution,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -13,15 +14,14 @@ import * as Option from "effect/Option";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import { PeerLinks } from "../peer/PeerLinks.ts";
-import { ownScope } from "./agents/threadHandlers.ts";
+import { scopedNeedsThreads, pendingNeedsRequest } from "./NeedsWorkspace.ts";
 import { makeOpenItems } from "./OpenItems.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
 import { approvalMachine } from "./plugins/approvals.ts";
 import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
 
 type Needed =
-  | Effect.Services<ReturnType<typeof ownScope>>
+  | Effect.Services<ReturnType<typeof scopedNeedsThreads>>
   | Effect.Services<ReturnType<typeof loadScopes>>
   | ServerEnvironment;
 
@@ -93,7 +93,6 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
   const openItems = yield* makeOpenItems;
   const feed = yield* BanneretRelayFeed;
   const environment = yield* ServerEnvironment;
-  const links = yield* Effect.serviceOption(PeerLinks);
   const services = yield* Effect.context<Needed>();
 
   const company = (workspaceId: string) =>
@@ -102,44 +101,19 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
       Effect.orElseSucceed(() => undefined),
     );
 
-  /** An environment this person linked to this one, and so may open threads on. */
-  const linked = (environmentId: string) =>
-    Option.match(links, {
-      onNone: () => Effect.succeed(false),
-      onSome: (peers) =>
-        peers.enabled.pipe(
-          Effect.flatMap((on) =>
-            on
-              ? peers.get(environmentId as never).pipe(Effect.map(Option.isSome))
-              : Effect.succeed(false),
-          ),
-          Effect.orElseSucceed(() => false),
-        ),
-    });
-
-  /**
-   * A thread on this machine, authorized before anything about it is said: it exists, and its own workspace is
-   * the one asked about. A thread on another machine opens there, when this person linked that machine.
-   */
+  // The destination server must verify its own thread. A peer link supplies no workspace proof.
   const thread = Effect.fn("BanneretNeedsLocators.thread")(function* (
     workspaceId: string,
     locator: NeedsLocator & { readonly environmentId: string; readonly threadId: string },
     waiting: { readonly id: string; readonly at: string | undefined } | undefined,
   ): Effect.fn.Return<NeedsResolution, never, Needed> {
-    if (locator.environmentId !== (yield* environment.getEnvironmentId))
-      return (yield* linked(locator.environmentId))
-        ? { state: "available", locator, local: false }
-        : notAvailable;
-    const shell = yield* threads
-      .getThreadShell(locator.threadId as never)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null || shell === undefined || shell.deletedAt !== null) return notAvailable;
-    const scope = yield* ownScope(locator.threadId as never).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (scope?.key !== workspaceId) return notAvailable;
+    if (locator.environmentId !== (yield* environment.getEnvironmentId)) return notAvailable;
+    const shell = (yield* scopedNeedsThreads(workspaceId, [locator.threadId as ThreadId]).pipe(
+      Effect.orElseSucceed(() => new Map()),
+    )).get(locator.threadId as ThreadId);
+    if (shell === undefined) return notAvailable;
     if (waiting !== undefined) {
-      const pending = shell.pendingRuntimeRequest;
+      const pending = pendingNeedsRequest(shell);
       const answered = gone("question_answered", "That question or approval was already answered.");
       if (pending === null) return answered;
       if (pending.id !== waiting.id) {
@@ -261,6 +235,33 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
   });
 
   return {
+    [NEEDS_LOCATOR_WS_METHODS.waiting]: Effect.fn(function* (input: {
+      workspaceId: string;
+      parentThreadId: ThreadId;
+    }) {
+      if (!(yield* personSession)) return [];
+      const index = yield* threads.listActiveShellIndex().pipe(Effect.orElseSucceed(() => []));
+      const ids = index.flatMap((entry) =>
+        entry.mayBeLive && entry.lineage.parentThreadId === input.parentThreadId ? [entry.id] : [],
+      );
+      const scoped = yield* scopedNeedsThreads(input.workspaceId, ids).pipe(
+        Effect.provideContext(services),
+        Effect.orElseSucceed(() => new Map()),
+      );
+      return [...scoped.values()].flatMap((thread) => {
+        const pending = pendingNeedsRequest(thread);
+        return pending === null || thread.lineage.parentThreadId !== input.parentThreadId
+          ? []
+          : [
+              {
+                threadId: thread.id,
+                title: thread.title,
+                updatedAt: DateTime.formatIso(thread.updatedAt),
+                kind: pending.kind === "user_input" ? ("question" as const) : ("approval" as const),
+              },
+            ];
+      });
+    }),
     [NEEDS_LOCATOR_WS_METHODS.resolve]: (input: {
       readonly workspaceId: string;
       readonly locator: NeedsLocator;

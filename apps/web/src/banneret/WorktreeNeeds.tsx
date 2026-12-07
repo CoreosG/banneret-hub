@@ -1,4 +1,3 @@
-import { useActiveFeature } from "./featuresStore";
 // Banneret Hub: Needs you cards for idle worktrees that cleanup keeps because they hold unsaved
 // work. Each connected machine answers for its own worktrees.
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -17,6 +16,7 @@ import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { useActiveFeature, useActiveWorkspaceId } from "./featuresStore";
 
 const needsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:worktree-needs",
@@ -29,8 +29,14 @@ const resolveCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 export const worktreeRpc = {
   /** Null when this machine cannot answer, such as an older server. */
-  needs: async (environmentId: EnvironmentId): Promise<ReadonlyArray<KeptWorktree> | null> => {
-    const reply = await runAtomCommand(appAtomRegistry, needsCommand, { environmentId, input: {} });
+  needs: async (
+    environmentId: EnvironmentId,
+    workspaceId: string,
+  ): Promise<ReadonlyArray<KeptWorktree> | null> => {
+    const reply = await runAtomCommand(appAtomRegistry, needsCommand, {
+      environmentId,
+      input: { workspaceId },
+    });
     return reply._tag === "Success" ? reply.value : null;
   },
   resolve: async (
@@ -170,10 +176,11 @@ export function WorktreeNeedCard(props: {
 }
 
 function MachineWorktreeNeeds(props: {
+  readonly workspaceId: string;
   readonly environmentId: EnvironmentId;
   readonly machine: string | null;
 }) {
-  const { environmentId } = props;
+  const { environmentId, workspaceId } = props;
   const [items, setItems] = useState<ReadonlyArray<KeptWorktree>>([]);
   const show = (reply: ReadonlyArray<KeptWorktree> | null) => {
     if (reply !== null) setItems(reply);
@@ -181,13 +188,13 @@ function MachineWorktreeNeeds(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine when its cards open
   useEffect(() => {
     let current = true;
-    void worktreeRpc.needs(environmentId).then((reply) => {
+    void worktreeRpc.needs(environmentId, workspaceId).then((reply) => {
       if (current && reply !== null) setItems(reply);
     });
     return () => {
       current = false;
     };
-  }, [environmentId]);
+  }, [environmentId, workspaceId]);
   return items.map((item) => (
     <WorktreeNeedCard
       key={item.path}
@@ -196,7 +203,7 @@ function MachineWorktreeNeeds(props: {
       resolve={(action) =>
         worktreeRpc.resolve(environmentId, item, action).catch((error: unknown) => {
           // The worktree may have changed: read it again so the next decision sees it.
-          void worktreeRpc.needs(environmentId).then(show);
+          void worktreeRpc.needs(environmentId, workspaceId).then(show);
           throw error;
         })
       }
@@ -211,9 +218,11 @@ export function LocalWorktreeNeeds() {
 function WorktreeNeedsContent() {
   const environmentIds = useConnectedEnvironmentIds();
   const identities = useEnvironmentIdentities();
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
   return environmentIds.map((environmentId) => (
     <MachineWorktreeNeeds
-      key={environmentId}
+      key={JSON.stringify([environmentId, workspaceId])}
+      workspaceId={workspaceId}
       environmentId={environmentId}
       machine={identities.find((entry) => entry.environmentId === environmentId)?.label ?? null}
     />

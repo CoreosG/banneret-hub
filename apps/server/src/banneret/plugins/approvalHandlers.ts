@@ -1,7 +1,9 @@
-import { TaskLeaseError, type CallApproval, type ThreadId } from "@t3tools/contracts";
+import { TaskLeaseError, type CallApproval, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
+import { scopedNeedsThreads } from "../NeedsWorkspace.ts";
 import { approvalMachine } from "./approvals.ts";
 import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import type { Choice } from "./approvalStore.ts";
@@ -50,19 +52,41 @@ const environmentId = Effect.flatMap(
 );
 const failure = (e: Error) => new TaskLeaseError({ reason: "failed", detail: e.message });
 export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Effect<boolean>) => ({
-  "plugins.approvals": ({ threadId }: { threadId?: ThreadId | undefined }) =>
+  "plugins.approvals": (input: { threadId: ThreadId } | { workspaceId: string }) =>
     Stream.unwrap(
-      machine.pipe(
-        Effect.map((m) =>
-          m.updates.pipe(
-            Stream.mapEffect(() =>
-              Effect.zipWith(m.list(threadId), environmentId, (rows, env) =>
-                rows.map((row) => card(row, env)),
-              ),
-            ),
+      Effect.gen(function* () {
+        const m = yield* machine;
+        const env = yield* environmentId;
+        if ("threadId" in input)
+          return m.updates.pipe(
+            Stream.mapEffect(() => m.list(input.threadId)),
+            Stream.map((rows) => rows.map((row) => card(row, env))),
+          );
+        const events = (yield* OrchestratorV2).streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "thread.metadata-updated" ||
+              event.type === "thread.archived" ||
+              event.type === "thread.unarchived" ||
+              event.type === "thread.deleted",
           ),
-        ),
-      ),
+          Stream.catch(() => Stream.empty),
+        );
+        return Stream.merge(m.updates, events).pipe(
+          Stream.mapEffect(() =>
+            Effect.gen(function* () {
+              const rows = yield* m.list();
+              if (rows.length === 0) return [];
+              const threads = yield* scopedNeedsThreads(input.workspaceId, [
+                ...new Set(rows.map((row) => ThreadId.make(row.threadId))),
+              ]);
+              return rows
+                .filter((row) => threads.has(ThreadId.make(row.threadId)))
+                .map((row) => card(row, env));
+            }),
+          ),
+        );
+      }),
     ).pipe(Stream.mapError(failure)),
   "plugins.decide": Effect.fn(function* ({
     id,

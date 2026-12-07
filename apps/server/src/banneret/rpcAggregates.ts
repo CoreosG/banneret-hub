@@ -49,6 +49,7 @@ export const rpcAggregates = {
   "server.banneretOpenItems": "orchestration",
   "server.banneretOpenItemAct": "orchestration",
   "server.banneretNeedsResolve": "orchestration",
+  "server.banneretNeedsWaiting": "orchestration",
   "server.banneretPeerGrants": "orchestration",
   "server.banneretPeerGrantAct": "orchestration",
   "server.banneretLaneBriefs": "orchestration",

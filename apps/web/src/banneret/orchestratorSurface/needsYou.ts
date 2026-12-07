@@ -74,16 +74,25 @@ export function needsSource(item: BanneretFeedNeedsItem, knows: Knows): NeedsSou
 }
 
 export function feedRows(items: ReadonlyArray<BanneretFeedNeedsItem>, knows: Knows): NeedsRow[] {
-  return items.map((item) => ({
-    id: `relay:${item.id}`,
-    kind: item.kind,
-    label:
-      item.chatRead && item.kind === "agent_message" ? "Direct message" : needsKindLabel(item.kind),
-    title: item.title,
-    meta: item.from ? `From ${item.from.login}` : "",
-    at: item.createdAt,
-    source: needsSource(item, knows),
-  }));
+  return items.flatMap((item) => {
+    const source = needsSource(item, knows);
+    return source.kind === "unavailable"
+      ? []
+      : [
+          {
+            id: `relay:${item.id}`,
+            kind: item.kind,
+            label:
+              item.chatRead && item.kind === "agent_message"
+                ? "Direct message"
+                : needsKindLabel(item.kind),
+            title: item.title,
+            meta: item.from ? `From ${item.from.login}` : "",
+            at: item.createdAt,
+            source,
+          },
+        ];
+  });
 }
 
 /** A held exact call opens the approval card in the thread that made it. */
