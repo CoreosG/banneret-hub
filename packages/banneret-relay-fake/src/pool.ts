@@ -10,6 +10,7 @@ import type {
   PoolDirective,
   PoolFlag,
   PoolQueuePolicy,
+  PoolRuntimePolicy,
   PoolLimitsPolicy,
   PoolSandbox,
   PoolSandboxRequest,
@@ -97,9 +98,16 @@ export function createPool(
   fail: (code: PoolError, message: string, current?: PoolCurrent) => never,
   bookingAdmission: (owner: string, proof: Proof) => "member" | "outside" | undefined,
   now = () => Date.now(),
+  isRegisteredSandbox: (owner: string, machineId: string, image: string) => boolean = () => false,
 ) {
+  if (config?.hosts.some(({ id }) => id.startsWith("personal-")))
+    throw new Error("Shared Pool host IDs cannot start with personal-.");
   const limits = config?.sandboxes;
   const newQueue = config?.queue_policy === true;
+  const personal = config?.personal;
+  const personalEnabled =
+    config?.enabled === true && (personal === "on" || typeof personal === "object");
+  const personalHosts = new Map<string, { owner: string; machine: string }>();
   const seconds = (duration: string | undefined) => {
     if (duration === undefined || duration === "none") return null;
     const value =
@@ -129,8 +137,22 @@ export function createPool(
       BigInt(capacity.slice(0, -1)) * 1024n ** BigInt("KMG".indexOf(capacity.slice(-1)) + 1);
     return bytes(a) <= bytes(b) ? a : b;
   }
+  const personalLimits = (id: string): PoolCeilings => ({
+    sizes: typeof personal === "object" ? personal.sizes : {},
+    limits: {
+      id,
+      workspaces: "off",
+      showNames: "off",
+      sandbox_slots: typeof personal === "object" ? personal.sandbox_slots : {},
+      workspaceLimits: {
+        max: 0,
+        each: { cpu: 0, tasks: 0, disk: "1K", memory_floor: "1K", memory_max: "1K" },
+      },
+    },
+  });
   const overrides = new Map<string, PoolCeilings>();
   function requestedFor(host: string): PoolCeilings {
+    if (personalHosts.has(host)) return personalLimits(host);
     const limits = config?.hosts.find((h) => h.id === host);
     if (!config || !limits) return fail("not_found", "Unknown host.");
     return overrides.get(host) ?? { limits, sizes: config.sandboxes.sizes };
@@ -206,7 +228,24 @@ export function createPool(
     [...bookings.values()].filter((b) => b.request.hostId === host && b.view.state === "waiting");
   const queueFor = ({ hostId, size }: PoolSandboxRequest) =>
     waiting(hostId).filter((b) => !newQueue || b.request.size === size);
-  const estimate = (ahead: number) => (lifespan === null ? null : ahead * lifespan);
+  const personalRuntime = (facts: PoolHostFacts) => {
+    const local = facts.personalRuntime ?? {};
+    const limits: PoolRuntimePolicy = typeof personal === "object" ? personal : {};
+    const lower = (a?: string, b?: string) =>
+      (seconds(b) ?? Infinity) < (seconds(a) ?? Infinity) ? b : a;
+    const time_limit = lower(limits.time_limit, local.time_limit);
+    const idle_limit = lower(limits.idle_limit, local.idle_limit);
+    return {
+      ...(time_limit !== undefined && { time_limit }),
+      ...(idle_limit !== undefined && { idle_limit }),
+    };
+  };
+  const hostSpan = (host: string) =>
+    personalHosts.has(host) ? seconds(hosts.get(host)?.policy.queuePolicy?.time_limit) : lifespan;
+  const estimate = (ahead: number, host: string) => {
+    const span = hostSpan(host);
+    return span === null ? null : ahead * span;
+  };
   const refresh = () => {
     const time = now();
     for (const b of bookings.values()) {
@@ -225,7 +264,7 @@ export function createPool(
     for (const b of bookings.values()) {
       if (b.view.state !== "waiting") continue;
       const ahead = queueFor(b.request).indexOf(b);
-      b.view = { ...b.view, place: ahead + 1, waitSeconds: estimate(ahead) };
+      b.view = { ...b.view, place: ahead + 1, waitSeconds: estimate(ahead, b.request.hostId) };
     }
   };
   const mustHost = (id: string) => hosts.get(id) ?? fail("not_offered", "Host has not reported.");
@@ -251,6 +290,7 @@ export function createPool(
     if (report.facts.control === undefined) return mode === "inside";
     return (
       hasSeat ||
+      personalHosts.get(request.hostId)?.owner === owner ||
       (mode === "outside" && report.policy.limits.noSeatBookings === "on") ||
       (report.facts.mappedAccountCount ?? 0) > 0
     );
@@ -284,6 +324,28 @@ export function createPool(
   });
   return {
     flags,
+    registerPersonal(id: string, owner: string, machine: string) {
+      if (!personalEnabled || config?.hosts.some((h) => h.id === id))
+        return fail("not_offered", "Personal hosts are unavailable.");
+      personalHosts.set(id, { owner, machine });
+    },
+    retirePersonal(id: string) {
+      personalHosts.delete(id);
+      hosts.delete(id);
+      for (const b of bookings.values()) {
+        if (b.request.hostId === id && b.view.state !== "ended") {
+          b.view = {
+            ...b.view,
+            state: "ended",
+            reason: "host_removed",
+            place: null,
+            waitSeconds: null,
+          };
+          b.offerId = null;
+          delete b.directive;
+        }
+      }
+    },
     revokeBookings(revoked: { machineId: string } | { personId: string }) {
       for (const booking of bookings.values()) {
         const matches =
@@ -360,7 +422,11 @@ export function createPool(
     report(host: string, facts: PoolHostFacts) {
       if (host !== facts.limits.id) fail("forbidden", "This token belongs to another host.");
       const configured = config?.hosts.find((h) => h.id === host);
-      if (!config || !configured) return fail("not_offered", "Unknown pool host.");
+      const personalHost = personalHosts.has(host);
+      if (!config || (!configured && !personalHost))
+        return fail("not_offered", "Unknown pool host.");
+      if (personalHost && facts.workspaces.length)
+        return fail("malformed", "Personal hosts cannot report seats.");
       if (
         !config.oom_kill &&
         facts.workspaces.some((seat) => seat.resources.warnings.oomKill !== undefined)
@@ -387,11 +453,23 @@ export function createPool(
           ),
         }),
         warnings: config.warnings,
-        ...(newQueue && { queuePolicy }),
+        ...(personalHost
+          ? { queuePolicy: personalRuntime(facts) }
+          : newQueue
+            ? { queuePolicy }
+            : {}),
       };
       for (const w of facts.workspaces) workspaces.get(w.personId)?.delete(host);
       hosts.set(host, { facts, received: now(), policy });
-      return { ...policy, ...(flags.length && { flags }), directives: directives(host) };
+      const hostFlags =
+        personalHost && !flags.includes("missing_sign_ins")
+          ? [...flags, "missing_sign_ins"]
+          : flags;
+      return {
+        ...policy,
+        ...(hostFlags.length && { flags: hostFlags }),
+        directives: directives(host),
+      };
     },
     ask(owner: string, hostId: string): PoolWorkspace {
       const { facts, policy } = mustHost(hostId);
@@ -427,11 +505,17 @@ export function createPool(
       const mine = new Map<string, PoolView["me"]["workspaces"][number]>();
       for (const w of workspaces.get(owner)?.values() ?? [])
         mine.set(w.hostId, { hostId: w.hostId, state: w.state, resources: null });
-      const rows = (config?.hosts ?? []).map(({ id: hostId }) => {
+      const ids = [
+        ...(config?.hosts ?? []).map(({ id }) => id),
+        ...[...personalHosts].filter(([, host]) => host.owner === owner).map(([id]) => id),
+      ];
+      const rows = ids.map((hostId) => {
+        const kind = personalHosts.has(hostId) ? { kind: "personal" as const } : {};
         const report = hosts.get(hostId);
         if (!report)
           return {
             hostId,
+            ...kind,
             workspaces: "off" as const,
             showNames: "off" as const,
             reporting: false,
@@ -460,6 +544,7 @@ export function createPool(
         const line = waiting(hostId);
         return {
           hostId,
+          ...kind,
           workspaces: policy.limits.workspaces,
           showNames: policy.limits.showNames,
           reporting: now() - received < 120000,
@@ -490,6 +575,7 @@ export function createPool(
         };
       });
       return {
+        personal: personalEnabled ? "on" : "off",
         sandboxes: config?.sandboxes ?? null,
         bookings: [...bookings.values()]
           .filter((b) => b.owner === owner)
@@ -501,6 +587,9 @@ export function createPool(
     enqueue(owner: string, request: PoolSandboxRequest, proof: Proof) {
       const admission = bookingAdmission(owner, proof);
       if (admission === undefined) return fail("forbidden", "The booking signer is not enrolled.");
+      const personalHost = personalHosts.get(request.hostId);
+      if (personalHost && personalHost.owner !== owner)
+        return fail("not_offered", "Host unavailable.");
       const report = mustHost(request.hostId);
       if (!controlOffered(report, owner, request, admission))
         fail("not_offered", "This host does not offer that sandbox control mode for you.");
@@ -525,7 +614,7 @@ export function createPool(
         id,
         state: "waiting",
         place: ahead + 1,
-        waitSeconds: estimate(ahead),
+        waitSeconds: estimate(ahead, request.hostId),
         machineId: null,
         endsAt: null,
         reason: null,
@@ -614,6 +703,7 @@ export function createPool(
     extend(owner: string, id: string) {
       refresh();
       const b = owned(owner, id);
+      const span = hostSpan(b.request.hostId);
       const confirmed = b.view.endsAt === null ? null : Date.parse(b.view.endsAt);
       if (
         !b.offerId ||
@@ -623,7 +713,7 @@ export function createPool(
         extension === "never" ||
         (extension === "when_line_empty" && waiting(b.request.hostId).length) ||
         step === null ||
-        lifespan === null
+        span === null
       )
         return fail("pool_limit_reached", "Extension unavailable.");
       if (b.directive?.action === "extend") return ownerReceipt(b);
@@ -631,7 +721,8 @@ export function createPool(
       if (
         !Number.isFinite(target.getTime()) ||
         target.getUTCFullYear() > 9999 ||
-        (newQueue && target.getTime() > now() + lifespan * 1000)
+        ((newQueue || personalHosts.has(b.request.hostId)) &&
+          target.getTime() > now() + span * 1000)
       )
         return fail("pool_limit_reached", "Extension exceeds the running limit.");
       const endsAt = target.toISOString();
@@ -646,6 +737,7 @@ export function createPool(
     },
     update(host: string, id: string, event: PoolStateUpdate) {
       refresh();
+      const span = hostSpan(host);
       const b = bookings.get(id);
       if (!b || b.request.hostId !== host) return fail("not_found", "Unknown offer.");
       const current = {
@@ -655,7 +747,20 @@ export function createPool(
       };
       if (b.offerId !== event.offerId)
         return fail("stale_offer", "Offer is no longer current.", current);
-      if (event.missingSignIns !== undefined && !config?.missing_sign_ins)
+      const personalHost = personalHosts.get(host);
+      if (
+        personalHost &&
+        event.machineId !== null &&
+        (event.machineId === personalHost.machine ||
+          (b.view.machineId !== null && event.machineId !== b.view.machineId) ||
+          !isRegisteredSandbox(b.owner, event.machineId, b.request.image))
+      )
+        return fail("forbidden", "Use the booking's enrolled sandbox machine.", current);
+      if (
+        event.missingSignIns !== undefined &&
+        !config?.missing_sign_ins &&
+        !personalHosts.has(host)
+      )
         return fail("malformed", "missingSignIns requires the missing_sign_ins Pool flag.");
       if (b.view.control === "outside" && event.missingSignIns !== undefined)
         return fail("malformed", "Outside sandboxes do not report sign-ins.");
@@ -671,7 +776,7 @@ export function createPool(
           b.view.state !== "running" ||
           event.state !== "running" ||
           b.directive?.action !== "extend" ||
-          (newQueue
+          (newQueue || personalHosts.has(host)
             ? Date.parse(event.endsAt) > Date.parse(b.directive.endsAt)
             : event.endsAt !== b.directive.endsAt) ||
           event.machineId !== b.view.machineId
@@ -702,11 +807,11 @@ export function createPool(
       b.view = {
         ...b.view,
         state: event.state,
-        machineId: event.machineId,
+        machineId: personalHost ? (event.machineId ?? b.view.machineId) : event.machineId,
         reason: b.view.reason === "revoked" ? "revoked" : event.reason,
         endsAt:
-          event.state === "running" && lifespan !== null
-            ? new Date(now() + lifespan * 1000).toISOString()
+          event.state === "running" && span !== null
+            ? new Date(now() + span * 1000).toISOString()
             : b.view.endsAt,
       };
       return acknowledge();

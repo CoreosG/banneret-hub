@@ -2850,6 +2850,25 @@ for a standalone booking. With Pool enabled, advertise `banneret_pool_status`,
 `banneret_sandbox_request`, `banneret_sandbox_status` and `banneret_sandbox_cancel`
 in the signed capabilities for members allowed to use them.
 
+### Personal hosts
+
+`pool.personal` is off when omitted or set to `off`. A value of `on` allows registration with no offered
+sizes. An object with `enabled: on` sets `sizes`, `sandbox_slots`, `time_limit` and `idle_limit` for personal
+hosts. The relay takes the lower of each relay ceiling and the limits the host reports, including the
+optional `personalRuntime` durations in its host facts. Booking order, extensions and per-person caps
+come from the existing sandbox policy.
+
+A joined Linux machine signs `POST /pool/hosts/personal/register` with its ordinary device credential.
+The Hub allows the request from a confirmed person session. The body supplies one Ed25519 public key for
+the host kit. The relay derives the host ID from the signing machine and returns a dedicated host credential.
+That credential authorizes only host calls for that host, while the parent machine remains enrolled.
+Provider sign-ins stay in the owner’s local account. Only built-in provider IDs are sent when a sign-in is unavailable.
+
+The member Pool response includes `personal` and marks personal host cards `kind: personal`. Only the
+owner receives the card and can book on it. Personal hosts offer no seats and are excluded from the
+pool-management view. A personal booking uses the existing signed offer and state routes. Disabling personal
+hosts ends current placements and stops offers; the host removes its containers using local cleanup.
+
 ## Capability owners and plugin sources
 
 An enrolled capabilities response may include `owners` and `sources`. Older relays omit both.
