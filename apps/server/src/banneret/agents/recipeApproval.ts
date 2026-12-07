@@ -40,7 +40,11 @@ export const RecipeApprovalTool = Tool.make("banneret_recipe_approval", {
   dependencies: [McpInvocationContext, ThreadManagementService],
 });
 
-import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
+import {
+  approvalMatches,
+  SensitiveCallApproval,
+  sensitiveApprovalRequired,
+} from "../sensitiveActions.ts";
 
 const denied = (message: string) =>
   new OrchestratorMcpFailure({
@@ -75,11 +79,7 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
   const { action, deliveryId, text } = input;
   if (action === "post") {
     const approval = yield* SensitiveCallApproval;
-    if (
-      approval?.name !== "banneret_recipe_approval" ||
-      approval.args.action !== "post" ||
-      approval.args.deliveryId !== deliveryId
-    )
+    if (!approvalMatches(approval, "banneret_recipe_approval", input))
       return yield* denied(sensitiveApprovalRequired);
   }
   if (action !== "list" && action !== "pass" && access !== "read_write") {

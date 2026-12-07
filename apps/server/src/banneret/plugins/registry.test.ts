@@ -132,6 +132,7 @@ it.live(
     Effect.gen(function* () {
       const headers: string[] = [];
       const writes: unknown[] = [];
+      const hintedCalls: unknown[] = [];
       const activity = yield* Activity.PreviewAgentActivity;
       const park = yield* activity.begin(threadId);
       const fixture = yield* Effect.acquireDisposable(
@@ -152,6 +153,8 @@ it.live(
                 const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
                 if (rpc.method === "tools/call" && rpc.params.name === "delete_issue")
                   writes.push(rpc);
+                if (rpc.method === "tools/call" && rpc.params.name === "tasks_read")
+                  hintedCalls.push(rpc);
                 response.end(
                   JSON.stringify({
                     jsonrpc: "2.0",
@@ -242,7 +245,6 @@ it.live(
       const listing = yield* send(server.headers.Authorization!);
       expect(listing.status).toBe(200);
       expect(yield* listing.text).toContain("skills_get");
-      yield* setLevel(threadId, pluginSource("starter"), "read");
       if (!templateEndpoint) {
         const subscription = yield* http.get(new URL(server.url).pathname, {
           headers: {
@@ -282,8 +284,10 @@ it.live(
             params: { name, arguments: {} },
           }),
         );
+      yield* setLevel(threadId, pluginSource("starter"), "read");
       const readList = yield* (yield* send(server.headers.Authorization!)).text;
-      expect(readList).toContain("skills_get");
+      expect(readList).not.toContain("skills_get");
+      expect(readList).not.toContain("tasks_read");
       expect(readList).not.toContain("banneret_memory_search");
       expect(yield* (yield* call("banneret_memory_search")).text).toContain("memory is off");
       if (!templateEndpoint) {
@@ -296,10 +300,10 @@ it.live(
       }
       expect(readList).not.toContain("delete_issue");
       if (!templateEndpoint)
-        expect(yield* (yield* call("skills_get")).json).toMatchObject({ result: { content: [] } });
+        expect(yield* (yield* call("skills_get")).text).toContain("is set to read");
       expect(yield* (yield* call("delete_issue")).text).toContain("is set to read");
       yield* park;
-      expect(yield* (yield* send(server.headers.Authorization!)).text).toContain("skills_get");
+      expect(yield* (yield* send(server.headers.Authorization!)).text).not.toContain("skills_get");
       expect(yield* (yield* call("skills_get")).text).toContain("parked between turns");
       const endTurn = yield* activity.begin(threadId);
       yield* Effect.addFinalizer(() => endTurn);
@@ -325,6 +329,20 @@ it.live(
           send(server.headers.Authorization!, JSON.stringify(body)).pipe(
             Effect.flatMap((res) => res.json),
           );
+        const hinted = yield* submit({
+          ...request,
+          params: { name: "tasks_read", arguments: { task: "T397" } },
+        }).pipe(Effect.forkChild);
+        const hintedCard = yield* nextCard;
+        expect(hintedCard).toMatchObject({
+          name: "tasks_read",
+          sensitive: true,
+          allowAlways: false,
+        });
+        expect(hintedCalls).toEqual([]);
+        yield* approvals.decide(hintedCard.id, "once", "Ana", "");
+        expect(yield* Fiber.join(hinted)).toMatchObject({ result: { content: [] } });
+        expect(hintedCalls).toHaveLength(1);
         const token = ["gh", "p_", "Z".repeat(30)].join("");
         yield* memorySettingsHandlers["memory.setSetting"]({ enabled: true });
         const refused = yield* submit({
@@ -332,7 +350,7 @@ it.live(
           params: { name: "banneret_memory_propose", arguments: { task: token } },
         }).pipe(Effect.timeout("2 seconds"));
         expect(JSON.stringify(refused)).toContain("This message looks like it contains a secret.");
-        expect(yield* approvals.list(threadId)).toEqual([]);
+        expect(yield* approvals.list()).toEqual([]);
 
         const masked = yield* submit({
           ...request,
@@ -345,7 +363,7 @@ it.live(
         expect(yield* Fiber.join(masked)).toMatchObject({ result: { isError: true } });
         expect(writes.shift()).toMatchObject({ params: { arguments: { task: `check ${token}` } } });
         const failed = yield* approvals.list(threadId);
-        expect(failed[0]?.state).toBe("failed");
+        expect(failed.find((row) => row.id === maskedCard.id)?.state).toBe("failed");
         expect(JSON.stringify(failed)).not.toContain(token);
 
         const held = yield* submit(request).pipe(Effect.forkChild);

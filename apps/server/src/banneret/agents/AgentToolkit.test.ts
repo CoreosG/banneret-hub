@@ -13,6 +13,7 @@ import { signLinkedOrganization } from "../linkedOrchestratorProof.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
 import { personDevicesHandler, isVerifiedPersonSession } from "../personSession.ts";
 import { linkedOrganizationToolName } from "./linkedOrganization.ts";
+import { knownDispatch } from "../sensitiveActions.ts";
 import type { BanneretFeaturePolicy } from "@t3tools/contracts";
 import * as FeatureSettings from "../Features.ts";
 import { vi } from "vite-plus/test";
@@ -1333,7 +1334,7 @@ describe("agent toolkit listing", () => {
     },
   );
 
-  it.live("moves and copies a thread without an approval card", () =>
+  it.live("plans a move directly and holds a copy for a fresh approval", () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* serveAgents({ threadServices: turnStartedBy("user", "web"), verifiedTurns: true });
@@ -1343,12 +1344,14 @@ describe("agent toolkit listing", () => {
           .call("banneret_thread_move", { action: "plan", projectId: null })
           .pipe(Effect.timeout("2 seconds"));
         expect(plan.result).toBeDefined();
-        const copied = yield* personal
-          .call("banneret_thread_move", { action: "copy", projectId: null })
-          .pipe(Effect.timeout("5 seconds"));
-        expect(copied.result).toBeDefined();
         expect(yield* approvals.list()).toEqual([]);
-        expect(yield* approvals.list("scratch-solo")).toEqual([]);
+        const copy = yield* personal
+          .call("banneret_thread_move", { action: "copy", projectId: null })
+          .pipe(Effect.forkScoped);
+        const card = yield* firstHeld(approvals);
+        expect(card).toMatchObject({ name: "banneret_thread_move", allowAlways: false });
+        yield* approvals.decide(card.id, "once", "Owner", "");
+        expect((yield* Fiber.join(copy)).result).toBeDefined();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -6495,6 +6498,9 @@ describe("agent lease tools against the fake relay", () => {
       ...skillNames,
       ...memoryNames,
     ];
+    expect(Object.keys(AgentToolkit.tools).filter((name) => !knownDispatch("mcp", name))).toEqual(
+      [],
+    );
     expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual(
       [...chat, ...withoutAgentChat].toSorted(),
     );

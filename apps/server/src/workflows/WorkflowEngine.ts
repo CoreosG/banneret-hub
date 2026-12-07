@@ -159,7 +159,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
-  const { hook: admit, workflowStart: admitRun } = yield* makePauseStore;
+  const { hook: admit, workflowStart: admitRun, startOnSignal } = yield* makePauseStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
@@ -558,7 +558,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const at = DateTime.toEpochMillis(now);
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
-        const startForProject = admitRun(trigger.project, start);
         const sinceMillis = millisOf(since) ?? at;
         const found =
           trigger.kind === "issues"
@@ -598,7 +597,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // workflow turns down is passed over, so it does not hold back the ones after it.
                 const key = `trigger:${id}:${entry.url}`;
                 if (!turnedDown.has(key) && !(yield* store.runSeen(definition.name, key))) {
-                  yield* startForProject(definition.name, entry, { idempotencyKey: key }).pipe(
+                  yield* startOnSignal(start, trigger.project, definition.name, entry, key).pipe(
                     // What started the run is the first thing it touched.
                     Effect.flatMap(({ runId }) =>
                       noteFor(

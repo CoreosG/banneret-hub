@@ -95,7 +95,7 @@ const relayHasMachine = Effect.fn("Banneret.relayHasMachine")(
 );
 
 import { raiseSensitiveCard, sensitiveCardKey } from "./sensitiveCards.ts";
-import { SensitiveCallApproval } from "./sensitiveActions.ts";
+import { payloadHash, SensitiveCallApproval } from "./sensitiveActions.ts";
 
 const refused = (message: string) => new ThreadHandoffError({ reason: "refused", message });
 const deny = (message: string) =>
@@ -276,6 +276,40 @@ const isScratchThread = Effect.fn("Banneret.isScratchThread")(function* (threadI
   return source?.scratch === true;
 });
 
+/** Freeze the project that the real request names before putting it on the card. */
+export const resolveHandoffTarget = Effect.fn("Banneret.resolveHandoffTarget")(function* (
+  handoff: ThreadHandoff["Service"],
+  input: Parameters<ThreadHandoff["Service"]["start"]>[0],
+) {
+  if (input.projectId !== undefined) return { ...input, projectId: input.projectId };
+  if (input.turnItemId !== undefined) {
+    const threads = yield* ThreadManagementService;
+    const { turnItems } = yield* threads
+      .getThreadRecords(input.threadId, ["turnItems"], {
+        turnItemTypes: ["handoff_request"],
+        messageRoles: [],
+      })
+      .pipe(Effect.mapError(() => refused("The request to move could not be read.")));
+    const request = turnItems.find((item) => item.id === input.turnItemId);
+    if (request?.type !== "handoff_request" || request.handoffStatus !== "pending")
+      return yield* refused("The request to move is no longer pending.");
+    if (request.environmentId === input.environmentId && request.projectId != null)
+      return { ...input, projectId: request.projectId };
+  }
+  if (
+    yield* isScratchThread(input.threadId).pipe(
+      Effect.mapError(() => refused("The project could not be read.")),
+    )
+  )
+    return { ...input, projectId: SCRATCH_DESTINATION };
+  const destination = (yield* handoff.options(input.threadId)).find(
+    (option) => option.environmentId === input.environmentId,
+  );
+  if (!destination?.projectId)
+    return yield* refused("Choose the destination project for this thread.");
+  return { ...input, projectId: destination.projectId };
+});
+
 /** Upstream's handoff, behind the sender's half of the check. */
 export const layer = Layer.effect(
   ThreadHandoff,
@@ -284,7 +318,9 @@ export const layer = Layer.effect(
     const lifetime = yield* Effect.scope;
     const context =
       yield* Effect.context<
-        Effect.Services<ReturnType<typeof guardHandoffStart> | ReturnType<typeof isScratchThread>>
+        Effect.Services<
+          ReturnType<typeof guardHandoffStart> | ReturnType<typeof resolveHandoffTarget>
+        >
       >();
     return ThreadHandoff.of({
       ...handoff,
@@ -309,23 +345,26 @@ export const layer = Layer.effect(
           : offered;
       }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
+        const resolved = yield* resolveHandoffTarget(handoff, input).pipe(
+          Effect.provideContext(context),
+        );
         const card = yield* SensitiveCallApproval;
         const confirmed =
           (yield* VerifiedInputAuthor) === "user" ||
           (card?.name === "t3_thread_transfer" &&
             card.args.threadId === input.threadId &&
             card.args.environmentId === input.environmentId &&
-            card.args.projectId === input.projectId);
+            card.args.projectId === resolved.projectId);
         const start = Effect.scoped(
           Effect.gen(function* () {
             yield* reserveHandoffStart(input.threadId);
-            yield* guardHandoffStart(handoff, input, true).pipe(
+            yield* guardHandoffStart(handoff, resolved, true).pipe(
               Effect.provideContext(context),
               Effect.mapError((cause) =>
                 cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
               ),
             );
-            return yield* handoff.start(input);
+            return yield* handoff.start(resolved);
           }),
         );
         if (!confirmed) {
@@ -337,14 +376,15 @@ export const layer = Layer.effect(
               "handoff",
               input.threadId,
               input.environmentId,
-              input.projectId ?? "",
+              payloadHash(resolved),
             ),
             name: "orchestrator.handoff",
             threadId: input.threadId,
             target: {
               threadId: input.threadId,
               environmentId: input.environmentId,
-              projectId: input.projectId ?? null,
+              projectId: resolved.projectId,
+              payloadHash: payloadHash(resolved),
             },
             approve: start.pipe(
               Effect.as(true),

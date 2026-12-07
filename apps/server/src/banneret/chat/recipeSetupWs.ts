@@ -1,7 +1,8 @@
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
   WS_METHODS,
-  type EnvironmentAuthorizationError,
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
   type OrchestrationV2Command,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
@@ -20,6 +21,7 @@ import {
   withSetupOwner,
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
+import { sensitiveAction, sensitiveApprovalRequired } from "../sensitiveActions.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -97,6 +99,7 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   const person = yield* makeSetupOwnerCheck(...auth);
   yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
+  installSensitiveWsDispatch(handlers, person);
   const table = handlers as Record<string, Handler>;
   const author = person.pipe(Effect.map(inputAuthor));
   for (const method of [
@@ -121,3 +124,28 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
       );
   }
 });
+
+/** Apply the registry to the complete handler table before the RPC transport registers it. */
+export function installSensitiveWsDispatch(handlers: object, person: Effect.Effect<boolean>) {
+  const table = handlers as Record<string, Handler>;
+  for (const [name, handle] of Object.entries(table)) {
+    table[name] = (input, options) => {
+      if (!sensitiveAction({ surface: "ws", name, args: input })) return handle(input, options);
+      const authorize = Effect.flatMap(person, (confirmed) =>
+        confirmed
+          ? Effect.void
+          : Effect.fail(
+              new EnvironmentAuthorizationError({
+                message: sensitiveApprovalRequired,
+                requiredScope: AuthOrchestrationOperateScope,
+              }),
+            ),
+      );
+      return Rpc.wrapMap(handle(input, options), (response) =>
+        isStream(response)
+          ? Stream.unwrap(Effect.as(authorize, response))
+          : Effect.andThen(authorize, response),
+      );
+    };
+  }
+}

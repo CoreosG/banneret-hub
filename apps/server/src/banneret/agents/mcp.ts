@@ -17,7 +17,7 @@ import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import * as Stream from "effect/Stream";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
-import { approvalLifecycle } from "../plugins/approvals.ts";
+import { approvalLifecycle, sensitiveMcpDispatch } from "../plugins/approvals.ts";
 import { memoryOptionLifecycle } from "../memory/creationOption.ts";
 export { holdWrite } from "../plugins/approvals.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
@@ -590,3 +590,5 @@ export const layer = (
   );
 export { pluginRoute } from "../plugins/proxy.ts";
 export { withSkillResources } from "../skills/resources.ts";
+
+export const sensitiveTools = Layer.suspend(() => sensitiveMcpDispatch(McpServer));

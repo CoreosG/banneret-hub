@@ -5,7 +5,14 @@ import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../agentWorkspaceThreads.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
-import { holdWrite, layer, outsideToolVisibility, pluginRoute, withSkillResources } from "./mcp.ts";
+import {
+  holdWrite,
+  layer,
+  outsideToolVisibility,
+  pluginRoute,
+  sensitiveTools,
+  withSkillResources,
+} from "./mcp.ts";
 
 export { holdWrite, withSkillResources };
 
@@ -28,5 +35,6 @@ export const withAgentTools =
         ),
         layer(register).pipe(Layer.provide(ToolFailures.layer)),
         outsideToolVisibility,
+        sensitiveTools,
       ),
     ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));

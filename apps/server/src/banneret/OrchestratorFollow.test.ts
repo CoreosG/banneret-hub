@@ -10,6 +10,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  TurnItemId,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -34,7 +35,12 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { guardRoles, importLayer, layer as guardedHandoff } from "./handoffGuard.ts";
+import {
+  guardRoles,
+  importLayer,
+  layer as guardedHandoff,
+  resolveHandoffTarget,
+} from "./handoffGuard.ts";
 import { isLinkedThread } from "./linkedThread.ts";
 import { releaseDeparted, selection as selectOrchestrator } from "./Orchestrator.ts";
 import { followRoles, rolesToFollow, syncCompanyQuietly } from "./OrchestratorRelay.ts";
@@ -164,6 +170,7 @@ const scratchProject = {
 
 /** One machine's Hub: its own state folder, the company joined, and the threads it holds. */
 const hub = Effect.fn(function* (origin: string, machine: Machine) {
+  let projectRow = project(machine.environmentId);
   const departed = new Set<ThreadId>();
   const working = new Set<ThreadId>();
   const settled: ThreadId[] = [];
@@ -208,13 +215,13 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
       getEnvironmentId: Effect.succeed(machine.environmentId as never),
     }),
     Layer.mock(ProjectService)({
-      listShells: () => Effect.succeed([project(machine.environmentId), scratchProject]),
+      listShells: () => Effect.succeed([projectRow, scratchProject]),
       getShell: (id) =>
         Effect.succeed(
           id === scratch
             ? Option.some(scratchProject)
             : id === repo
-              ? Option.some(project(machine.environmentId))
+              ? Option.some(projectRow)
               : Option.none(),
         ),
     }),
@@ -298,6 +305,13 @@ const hub = Effect.fn(function* (origin: string, machine: Machine) {
     cards,
     scratchThreads,
     project: project(machine.environmentId),
+    moveProject: (workspaceRoot: string, remoteUrl: string) => {
+      projectRow = {
+        ...projectRow,
+        workspaceRoot,
+        repositoryIdentity: { locator: { remoteUrl } },
+      } as OrchestrationProjectShell;
+    },
   };
 });
 
@@ -915,6 +929,11 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
         "Only a confirmed device of the person",
       );
       expect(yield* relayHeld(home)).toEqual([]);
+      expect((yield* source.run(Effect.flip(guardRoles(old, true)))).message).toContain(
+        "Could not confirm this orchestrator",
+      );
+      expect(yield* relayHeld(home)).toEqual([]);
+      expect(yield* source.cards.at(-1)!.approve).toBe(true);
       yield* source.run(guardRoles(old, true));
       expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
 
@@ -1021,3 +1040,88 @@ it("a thread moved over a full-access link, or adopted, counts as a local thread
   ).toBe(true);
   expect(isLinkedThread({ id: "plain" })).toBe(false);
 });
+
+it.effect("role reconciliation holds a new repository slot until its exact card is approved", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const source = yield* asHome(origin, home);
+      yield* source.run(
+        selection({ action: "set", projectId: repo, threadId: old, relayOrigin: origin }),
+      );
+      const before = yield* relayHeld(home);
+      const reconcile = source.run(
+        Effect.gen(function* () {
+          const scope = (yield* loadScopes()).find(
+            (candidate) => candidate.relayOrigin === origin,
+          )!;
+          yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+        }),
+      );
+      source.moveProject("/new/root", "https://git.example.test/org/new-repo");
+      yield* reconcile;
+      expect(yield* relayHeld(home)).toEqual(before);
+      const first = source.cards.at(-1)!;
+      expect(first.target).toMatchObject({
+        projectId: repo,
+        threadId: old,
+        payloadHash: expect.any(String),
+      });
+      source.moveProject("/another/root", "https://git.example.test/org/another-repo");
+      expect(yield* first.approve).toBe(false);
+      yield* reconcile;
+      const current = source.cards.at(-1)!;
+      expect(current.target.slot).not.toBe(first.target.slot);
+      expect(yield* current.approve).toBe(true);
+      expect(yield* relayHeld(home)).toContainEqual(
+        expect.objectContaining({ slot: current.target.slot, threadId: old }),
+      );
+    }),
+  ),
+);
+
+it.effect("a handoff without a project override uses the project in its pending request", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      const environmentId = EnvironmentId.make(away.environmentId);
+      const turnItemId = TurnItemId.make("request");
+      const projectId = ProjectId.make("requested-project");
+      yield* source.run(
+        Effect.gen(function* () {
+          const service = yield* ThreadHandoff;
+          expect(
+            yield* resolveHandoffTarget(service, { threadId: old, environmentId, turnItemId }),
+          ).toEqual({
+            threadId: old,
+            environmentId,
+            turnItemId,
+            projectId,
+          });
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ThreadHandoff)({}),
+              Layer.mock(ProjectEnrichmentService)({}),
+              Layer.mock(ThreadManagementService)({
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    turnItems: [
+                      {
+                        id: turnItemId,
+                        type: "handoff_request",
+                        handoffStatus: "pending",
+                        environmentId,
+                        projectId,
+                      },
+                    ],
+                  } as never),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
+  ),
+);

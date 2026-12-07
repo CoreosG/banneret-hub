@@ -1157,3 +1157,47 @@ it.effect("Post and Discard on a kept result: only one wins, and Post twice post
     }),
   );
 });
+
+it.effect(
+  "an edited recipe needs a new approval and retry publishes only the approved snapshot",
+  () => {
+    const f = fakes();
+    return run(
+      f,
+      Effect.gen(function* () {
+        const runs = yield* started(f);
+        f.runs.set("run-1", {
+          id: "run-1",
+          status: "completed",
+          output: { value: { result: "First draft", keep: false } },
+        });
+        yield* runs.reconcile(relayOf([]));
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE banneret_recipe_runs SET state = 'reviewing', posting = 'orchestrator'
+      WHERE origin = ${origin} AND delivery = 'd1'`;
+        const first = (yield* runs.store.get(origin, "d1"))!;
+        yield* sql`UPDATE banneret_recipe_runs SET draft = 'Second draft'
+      WHERE origin = ${origin} AND delivery = 'd1'`;
+        const calls: Array<{ method: string; path: string; body: any }> = [];
+        expect(yield* settleOrchestratorDraft(runs.store, relayOf(calls), first, "post")).toBe(
+          false,
+        );
+        expect(calls).toEqual([]);
+        const second = (yield* runs.store.get(origin, "d1"))!;
+        expect(
+          yield* settleOrchestratorDraft(
+            runs.store,
+            relayOf(calls, () => ({ retryable: true })),
+            second,
+            "post",
+          ),
+        ).toBe(true);
+        expect(calls[0]?.body.text).toBe("Second draft");
+        yield* sql`UPDATE banneret_recipe_runs SET draft = 'Unapproved draft'
+      WHERE origin = ${origin} AND delivery = 'd1'`;
+        yield* runs.reconcile(relayOf(calls));
+        expect(calls.map(({ body }) => body.text)).toEqual(["Second draft", "Second draft"]);
+      }),
+    );
+  },
+);

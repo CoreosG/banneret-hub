@@ -546,6 +546,21 @@ relay-v1/examples/facts-request.json].
 | Relay rate and size limits                               | safety           | see [safety-limits.md](safety-limits.md)                                                | relay code and `hub.json`                                                            | [relay chat/store.go:291-307]                                          |
 | Which account a scheduled or unattended run uses         | mechanism        | no built-in rule: a run uses the provider sign-in of the machine that runs it           | the person's provider settings                                                       | no check found in `apps/server/src/banneret/**` or `scheduledTasks/**` |
 
+### Sensitive dispatch
+
+The Hub classifies each WebSocket method and MCP tool in its own dispatch registry. Unclassified
+writes require fresh approval. Plugin catalogs cannot designate their own calls as safe to run.
+The Hub refuses sensitive WebSocket writes from unconfirmed sessions. Sensitive agent and
+background writes need a confirmed person's card for the action, destination and payload hash.
+Auto and Always apply only to calls the registry permits to reuse approval.
+
+Outbound linked writes hold the resolved call before it goes over the link. Linked calls that write
+on a receiving Hub also require approval there. A background operation without a local thread
+places its card in the verified person's Personal Needs you list. A recovered handoff cannot import
+through a link until the destination and import payload are approved. A changed project repository
+cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
+snapshot. Editing the draft requires another approval.
+
 ## Approval requests
 
 A relay with `approvalRequests.enabled` advertises `approval_requests` in the signed Needs section. The
@@ -602,7 +617,6 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
-- Unannotated tools are guessed "read" from their name. → no PRD.
 
 ## Decisions
 

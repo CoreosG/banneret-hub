@@ -36,6 +36,7 @@ import {
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
 
 import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
+import { payloadHash } from "./sensitiveActions.ts";
 
 /** The relay of a company this machine has joined, or nothing. */
 export const joinedRelay = Effect.fn("BanneretOrchestratorRelay.joinedRelay")(function* (
@@ -152,6 +153,53 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
       continue;
     }
     if (other && explicit?.slot !== slot) continue;
+    if (explicit?.slot !== slot) {
+      const projectId = [...slotsOfProjects].find(([, candidate]) => candidate === slot)?.[0];
+      const target = {
+        workspace: scope.key,
+        slot,
+        projectId,
+        threadId: thread,
+        revision: record?.revision ?? null,
+      };
+      const approvalContext =
+        yield* Effect.context<
+          Effect.Services<typeof readDesignations | ReturnType<typeof projectSlots>>
+        >();
+      yield* raiseSensitiveCard(here, {
+        key: sensitiveCardKey("publish-role", payloadHash(target)),
+        name: "orchestrator.reconcile",
+        threadId: thread,
+        target: { ...target, payloadHash: payloadHash(target) },
+        approve: designationLock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const roles = (yield* readDesignations)[scope.key];
+              const currentSlots = yield* projectSlots();
+              const live = (yield* readRelayDesignations(relay))?.find(
+                (candidate) => candidate.slot === slot,
+              );
+              if (
+                !roles ||
+                (live?.revision ?? null) !== target.revision ||
+                (slot === "main"
+                  ? roles.main !== thread
+                  : projectId === undefined ||
+                    currentSlots.get(projectId) !== slot ||
+                    roles.projects[projectId] !== thread)
+              )
+                return false;
+              yield* putRelayDesignation(relay, slot, target.revision, thread, false);
+              return true;
+            }),
+          )
+          .pipe(
+            Effect.provideContext(approvalContext),
+            Effect.orElseSucceed(() => false),
+          ),
+      });
+      continue;
+    }
     yield* putRelayDesignation(
       relay,
       slot,

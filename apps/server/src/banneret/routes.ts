@@ -68,3 +68,5 @@ const services = Layer.mergeAll(
 
 export const BanneretRoutes = { services, threadHandoffLayer: HandoffGuard.threadHandoffLayer };
 export * as LinkThreadHttp from "./peerTranscriptHttp.ts";
+export * as PeerMcpClient from "./peerSensitiveDispatch.ts";
+export * as WorkflowForge from "./workflowSensitiveDispatch.ts";
