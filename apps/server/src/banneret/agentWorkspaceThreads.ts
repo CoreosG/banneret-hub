@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { isLinkedThread } from "./linkedThread.ts";
+import { chunksOf } from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -163,16 +164,22 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     return (yield* peerReach(link, visible, op, workspace)) ? visible : null;
   });
 
+  const loadThreadShells = Effect.fn("Banneret.loadThreadShells")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    const shells = yield* Effect.forEach(new Set(threadIds), (id) =>
+      threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
+    );
+    return shells.filter((shell): shell is ThreadShell => shell !== null);
+  });
+
   /** The ids among `threadIds` that `caller` may discover. */
   const discoverableIds = Effect.fn("Banneret.discoverableThreadIds")(function* (
     caller: McpInvocationScope,
     threadIds: ReadonlyArray<ThreadId>,
   ) {
     caller = yield* actingFor(caller);
-    const shells = yield* Effect.forEach(new Set(threadIds), (id) =>
-      threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
-    );
-    const known = shells.filter((shell): shell is ThreadShell => shell !== null);
+    const known = yield* loadThreadShells(threadIds);
     return new Set((yield* discoverableAmong(caller, known)).map((shell) => shell.id));
   });
 
@@ -239,13 +246,41 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       linkId: linkOf(caller)?.sessionId ?? null,
     }));
 
-  /** The ids among `threadIds` the current caller may discover; all of them outside MCP. */
-  const visibleIds = (threadIds: ReadonlyArray<ThreadId>) =>
-    Effect.flatMap(scope, (caller) =>
-      caller === undefined
-        ? Effect.succeed<ReadonlySet<ThreadId>>(new Set(threadIds))
-        : discoverableIds(caller, threadIds),
+  const searchShells = Effect.fn("Banneret.discoverableSearchShells")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    caller: McpInvocationScope | undefined,
+  ) {
+    const effectiveCaller = caller === undefined ? undefined : yield* actingFor(caller);
+    const batches = yield* Effect.forEach(
+      chunksOf([...new Set(threadIds)], SEARCH_SHELL_BATCH),
+      (ids) =>
+        threads.getShellSnapshot({ threadIds: ids }).pipe(
+          Effect.map(({ threads: active, archivedThreads }) => [...active, ...archivedThreads]),
+          // A bad projection must not hide the rest of the batch.
+          Effect.catch(() => loadThreadShells(ids)),
+        ),
     );
+    const shells = batches.flat();
+    return effectiveCaller === undefined
+      ? shells
+      : yield* discoverableAmong(effectiveCaller, shells);
+  });
+
+  const searchScope = {
+    visibleIds: (ids: ReadonlyArray<ThreadId>) =>
+      Effect.flatMap(scope, (caller) =>
+        caller === undefined
+          ? Effect.succeed(new Set(ids))
+          : Effect.map(
+              searchShells(ids, caller),
+              (shells) => new Set(shells.map((shell) => shell.id)),
+            ),
+      ),
+    visibleShells: (ids: ReadonlyArray<ThreadId>) =>
+      Effect.flatMap(scope, (caller) => searchShells(ids, caller)).pipe(
+        Effect.map((shells) => new Map(shells.map((shell) => [shell.id, shell]))),
+      ),
+  };
 
   const requireThread = (threadId: ThreadId, op: PeerReachOp = "read") =>
     scope.pipe(
@@ -445,7 +480,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   return [
     ThreadManagementService.of(management),
     OrchestratorV2.of(orchestrator),
-    visibleIds,
+    searchScope,
     discoverableItems,
     discoverableUnbound,
     creatorOf,
@@ -481,7 +516,7 @@ export class ThreadDiscovery extends Context.Service<
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
-const SUPPLEMENT_BATCH = 50;
+const SEARCH_SHELL_BATCH = 50;
 
 /**
  * Search finds only threads the caller could read: hits outside its reach are dropped before the
@@ -489,8 +524,12 @@ const SUPPLEMENT_BATCH = 50;
  */
 const scopedThreadSearch = (
   search: ThreadSearch["Service"],
-  visibleIds: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlySet<ThreadId>>,
-  shellOf: (id: ThreadId) => Effect.Effect<ThreadShell | null>,
+  searchScope: {
+    readonly visibleIds: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlySet<ThreadId>>;
+    readonly visibleShells: (
+      ids: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyMap<ThreadId, ThreadShell>>;
+  },
 ) => {
   /**
    * Message hits past the ones `searchThreads` kept, which hidden threads can use up: the next
@@ -513,13 +552,13 @@ const scopedThreadSearch = (
     );
     const found: Array<ThreadSearchHit> = [];
     for (let start = 0; start < pending.length && found.length < wanted;) {
-      const batch = pending.slice(start, (start += SUPPLEMENT_BATCH));
-      const ids = yield* visibleIds(batch.map((match) => match.threadId));
-      for (const match of batch.filter((candidate) => ids.has(candidate.threadId))) {
-        const shell = yield* shellOf(match.threadId);
+      const batch = pending.slice(start, (start += SEARCH_SHELL_BATCH));
+      const visible = yield* searchScope.visibleShells(batch.map((match) => match.threadId));
+      for (const match of batch) {
+        const shell = visible.get(match.threadId);
         // As `searchThreads` lists them: no archived threads, subagents or side chats.
         if (
-          shell === null ||
+          shell === undefined ||
           shell.deletedAt !== null ||
           shell.archivedAt !== null ||
           shell.lineage.relationshipToParent === "subagent" ||
@@ -541,14 +580,14 @@ const scopedThreadSearch = (
   return ThreadSearch.of({
     search: Effect.fn("Banneret.scopedSearch")(function* (input) {
       const result = yield* search.search({ ...input, limit: Number.MAX_SAFE_INTEGER });
-      const ids = yield* visibleIds(result.matches.map((match) => match.threadId));
+      const ids = yield* searchScope.visibleIds(result.matches.map((match) => match.threadId));
       const visible = result.matches.filter((match) => ids.has(match.threadId));
       return { ...result, matches: visible.slice(0, input.limit ?? 50) };
     }),
     searchThreads: Effect.fn("Banneret.scopedSearchThreads")(function* (input) {
       const limit = input.limit ?? 50;
       const { matches } = yield* search.searchThreads({ ...input, limit: Number.MAX_SAFE_INTEGER });
-      const ids = yield* visibleIds(matches.map((match) => match.threadId));
+      const ids = yield* searchScope.visibleIds(matches.map((match) => match.threadId));
       const visible = matches.filter((match) => ids.has(match.threadId));
       const titles = visible.filter((match) => match.source === "title");
       const kept = visible.filter((match) => match.source !== "title");
@@ -572,7 +611,7 @@ const scopedThreadSearch = (
     }),
     searchOlderSettled: Effect.fn("Banneret.scopedSearchOlderSettled")(function* (input) {
       const threadIds = yield* search.searchOlderSettled(input);
-      const ids = yield* visibleIds(threadIds);
+      const ids = yield* searchScope.visibleIds(threadIds);
       return threadIds.filter((id) => ids.has(id));
     }),
   });
@@ -580,16 +619,13 @@ const scopedThreadSearch = (
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine, visibleIds, discoverableItems, discoverableUnbound, creatorOf] =
+    const [threads, engine, searchScope, discoverableItems, discoverableUnbound, creatorOf] =
       yield* makeAgentWorkspaceThreads(
         yield* ThreadManagementService,
         yield* OrchestratorV2,
         yield* ProjectService,
       );
-    const unscoped = yield* ThreadManagementService;
-    const search = scopedThreadSearch(yield* ThreadSearch, visibleIds, (id) =>
-      unscoped.getThreadShell(id).pipe(Effect.orElseSucceed(() => null)),
-    );
+    const search = scopedThreadSearch(yield* ThreadSearch, searchScope);
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),

@@ -137,9 +137,16 @@ const shells = [personalThread, companyThread, orchestrator, peerThread].map((id
 }));
 const peer = (access: "full-access" | "approval-required") =>
   caller({ client: { sessionId: "peer", label: "Peer", linked: true, access } });
+const shellSnapshot = (threadIds?: ReadonlyArray<ThreadId>) => ({
+  schemaVersion: 1,
+  snapshotSequence: 0,
+  threads: shells.filter((shell) => threadIds === undefined || threadIds.includes(shell.id)),
+  archivedThreads: [],
+});
 const threadMocks = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+    getShellSnapshot: (options) => Effect.succeed(shellSnapshot(options?.threadIds)),
     listProjectThreads: () => Effect.succeed(shells),
     sendToThread: () => Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
     waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
@@ -352,9 +359,27 @@ const scopedServices = Layer.build(
 it.effect("finds visible message hits that hidden threads crowd out of the first search", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
+    const batches: Array<ReadonlyArray<ThreadId>> = [];
+    const pointReads: Array<ThreadId> = [];
+    const recorded = Layer.mergeAll(
+      Layer.mock(ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.sync(() => {
+            pointReads.push(id);
+            return shells.find((shell) => shell.id === id) ?? null;
+          }),
+        getShellSnapshot: (options) =>
+          Effect.sync(() => {
+            const ids = options?.threadIds ?? [];
+            batches.push(ids);
+            return shellSnapshot(ids);
+          }),
+      }),
+      Layer.mock(OrchestratorV2)({}),
+    );
     const context = yield* Layer.build(
       scopedThreads.pipe(
-        Layer.provide(threadMocks),
+        Layer.provide(recorded),
         Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
         Layer.provide(
           Layer.mock(ThreadSearch)({
@@ -376,6 +401,9 @@ it.effect("finds visible message hits that hidden threads crowd out of the first
     expect(matches.map((match) => [match.threadId, match.source, match.title])).toEqual([
       [personalThread, "user", personalThread],
     ]);
+    expect(batches).toEqual([[companyThread], [personalThread]]);
+    expect(pointReads).not.toContain(personalThread);
+    expect(pointReads).not.toContain(companyThread);
     // Upstream drops archived threads' hits after its cut, so it can return fewer than it kept.
     const fewer = Context.get(
       yield* Layer.build(
