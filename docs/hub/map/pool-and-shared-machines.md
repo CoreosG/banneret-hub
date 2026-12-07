@@ -129,6 +129,19 @@ Every pool call is signed: `relay/v1\nPOST\n<target>\n<device>\n<counter>\n<sent
 microsecond counter. Pool calls have no query string, and a non-canonical target is refused as `malformed`
 [scripts/banneret/pool/relay.py:37-55] [relay internal/hub/enrolment/pool.go:17-21].
 
+### Registering a personal host
+
+When `pool.personal` is on, a confirmed person session can register the joined Linux machine through the
+Hub server. The relay derives the personal host ID from the signing machine. It issues a host-only
+credential for the runner's separate key, and the Hub writes it in owner-only local state. The relay
+authorizes host calls while the original machine remains joined and personal hosts are allowed.
+
+A personal host appears only in its owner's Pool view. The owner can book its sandboxes. It offers no seats.
+The relay's `pool.personal` ceilings bound the slots, sizes, run time and idle time from the host file.
+The same queue policy, per-person caps and signed booking checks apply. The running booking names the
+sandbox's separate enrolled machine and can satisfy a required-sandbox rule for the matching task.
+The personal setting is off when omitted. Turning it off hides the hosts and ends their placements.
+
 ### Host reports and policy
 
 - The pool service posts one full report every 30 s to `POST /pool/hosts/facts`. It replaces the previous one

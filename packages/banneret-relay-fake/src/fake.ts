@@ -1379,6 +1379,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return undefined;
     },
     options.poolClock,
+    (owner, machineId, image) => {
+      const machine = machines.get(machineId);
+      return (
+        machine !== undefined &&
+        !machine.poolHost &&
+        machine.revokedAt === null &&
+        machine.tokenUsed &&
+        machine.personId === owner &&
+        machine.facts.sandbox.enabled &&
+        machine.facts.sandbox.image?.endsWith("@" + image) === true
+      );
+    },
   );
   const poolHosts = new Set(poolConfig?.hosts.map((h) => h.id));
   const pairings = new Map<string, Pairing>();
@@ -1637,6 +1649,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   };
 
   const revokeMachine = (machine: Machine) => {
+    if (!machine.poolHost) pool.retirePersonal("personal-" + machine.id);
     machine.revokedAt = Date.now();
     pool.revokeBookings({ machineId: machine.id });
     closeStreams((stream) => stream.machineId === machine.id);
@@ -1895,6 +1908,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       );
     if (machine.poolHost !== hostCall)
       throw new RelayError("forbidden", "Wrong credential for this route.");
+    if (hostCall && machine.facts.environmentId.startsWith("personal-")) {
+      const parent = machines.get(machine.facts.environmentId.slice("personal-".length));
+      if (!parent || parent.revokedAt !== null || parent.personId !== machine.personId)
+        throw new RelayError("not_offered", "Personal host is unavailable.");
+    }
     const device = headerValue(request, "X-Banneret-Device");
     if (device === undefined || !ID_PATTERN.test(device) || device !== machine.id) {
       throw new RelayError(
@@ -5051,7 +5069,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const caller = authenticate(
       request,
       body,
-      isPool && (route.startsWith("/pool/hosts/") || !!statePath),
+      isPool && (route === "/pool/hosts/facts" || route === "/pool/hosts/next" || !!statePath),
     );
     if (route === "/personas" || route.startsWith("/personas/")) {
       if (!personas) throw new RelayError("not_found", "Personas are disabled.");
@@ -5571,6 +5589,43 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         });
       }
       if (!has(caller.person, "hub.pool")) throw new RelayError("not_found", "Pool unavailable.");
+      if (method === "POST" && route === "/pool/hosts/personal/register") {
+        const parent = caller.machine;
+        if (
+          !/^linux(?: |$)/i.test(parent.facts.os) ||
+          parent.facts.sandbox.enabled ||
+          parent.facts.poolHostId
+        )
+          throw new RelayError("not_offered", "Personal hosts require a joined Linux machine.");
+        const { publicKey } = parseJson(body, "PoolPersonalRegistration") as { publicKey: string };
+        const key = publicKeyFromBase64(publicKey);
+        if (!key) throw new RelayError("malformed", "Invalid host public key.");
+        const hostId = "personal-" + parent.id;
+        pool.registerPersonal(hostId, owner, parent.id);
+        const pairing: Pairing = {
+          poolHost: true,
+          id: randomId("pr"),
+          code: "",
+          publicKey: key,
+          machine: { ...parent.facts, kind: "server", environmentId: hostId },
+          networkIdentity: null,
+          state: "pending",
+          expiresAt: Date.now(),
+          wrongCodes: 0,
+        };
+        finishApproval(pairing, caller.person);
+        const host = machines.get(pairing.machineId ?? "");
+        const token = host && reissueToken(host);
+        if (!host || !token)
+          throw new RelayError("forbidden", "Personal host registration was refused.");
+        return sendJson(
+          response,
+          200,
+          "PoolPersonalCredential",
+          { hostId, personId: owner, machineId: host.id, token },
+          { "cache-control": "no-store" },
+        );
+      }
       if (method === "GET" && route === "/pool")
         return sendJson(response, 200, "PoolView", pool.list(owner));
       if (method === "POST" && route === "/pool/workspaces") {

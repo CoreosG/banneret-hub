@@ -62,8 +62,18 @@ export type PoolQueuePolicy = PoolRuntimePolicy & {
 
 export type PoolRequirement = { readonly sandboxes: { readonly required: "on" } };
 
+type PoolPersonal =
+  | "on"
+  | "off"
+  | (Required<PoolRuntimePolicy> & {
+      readonly enabled: "on";
+      readonly sizes: PoolConfig["sandboxes"]["sizes"];
+      readonly sandbox_slots: PoolSlots;
+    });
+
 export type PoolConfig = {
   readonly enabled: boolean;
+  readonly personal?: PoolPersonal;
   readonly queue_policy?: boolean;
   readonly missing_sign_ins?: boolean;
   readonly oom_kill?: boolean;
@@ -221,10 +231,12 @@ export type PoolLimitsPolicy = {
 };
 
 export type PoolView = {
+  readonly personal?: "on" | "off";
   readonly sandboxes: PoolConfig["sandboxes"] | null;
   readonly bookings: ReadonlyArray<{ readonly id: string; readonly hostId: string }>;
   readonly hosts: ReadonlyArray<
     PoolSwitches & {
+      readonly kind?: "personal";
       readonly hostId: string;
       readonly policy: PoolLimitsPolicy | null;
       readonly reporting: boolean;
@@ -267,6 +279,7 @@ export type PoolSandboxRequest = {
 };
 
 export type PoolHostFacts = {
+  readonly personalRuntime?: PoolRuntimePolicy;
   readonly control?: readonly PoolControlMode[];
   readonly mappedAccountCount?: number;
   readonly limits: PoolHostLimits;

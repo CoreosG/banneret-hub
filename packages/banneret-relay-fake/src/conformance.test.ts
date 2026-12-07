@@ -164,12 +164,19 @@ interface Started {
 const startPairing = async (
   environmentId = `env_${NodeCrypto.randomUUID()}`,
   poolHostId?: string,
+  os?: string,
+  sandboxImage?: string,
 ): Promise<Started> => {
   const key = generateMachineKey();
   const reply = await client.send(key, "POST", "/relay/v1/enroll/start", {
     body: {
       publicKey: key.publicKey,
-      machine: { ...machineFacts(environmentId), ...(poolHostId ? { poolHostId } : {}) },
+      machine: {
+        ...machineFacts(environmentId),
+        ...(poolHostId ? { poolHostId } : {}),
+        ...(os ? { os } : {}),
+        ...(sandboxImage ? { sandbox: { enabled: true, image: sandboxImage } } : {}),
+      },
     },
   });
   expect(reply.status, JSON.stringify(reply.body)).toBe(200);
@@ -216,10 +223,17 @@ const enrol = async (
     repoKeys?: readonly string[];
     environmentId?: string;
     poolHostId?: string;
+    os?: string;
+    sandboxImage?: string;
   } = {},
 ): Promise<Enrolled> => {
   const login = options.login ?? newLogin();
-  const started = await startPairing(options.environmentId, options.poolHostId);
+  const started = await startPairing(
+    options.environmentId,
+    options.poolHostId,
+    options.os,
+    options.sandboxImage,
+  );
   await confirm(started, {
     login,
     role: options.role ?? (options.admission === "outside" ? "outside" : "founder"),
@@ -11264,6 +11278,91 @@ describe("chat contract", () => {
 });
 
 describe.skipIf(external)("shared machines", () => {
+  it("places personal host bookings only for the joined owner", async () => {
+    await onOwnFake(
+      {
+        pool: {
+          ...poolExample,
+          enabled: true,
+          personal: {
+            enabled: "on",
+            sizes: poolExample.sandboxes.sizes,
+            sandbox_slots: { small: 1 },
+            time_limit: "20m",
+            idle_limit: "5m",
+          },
+        },
+      },
+      async () => {
+        const prefix = "/relay/v1/pool";
+        const owner = await enrol({ os: "Linux 6.8.0" });
+        const other = await enrol();
+        const key = generateMachineKey();
+        const registered = await call(owner, "POST", prefix + "/hosts/personal/register", {
+          publicKey: key.publicKey,
+        });
+        expect(registered.status).toBe(200);
+        const host = registered.body as { hostId: string; machineId: string; token: string };
+        expect(host.hostId).toBe("personal-" + owner.machineId);
+        const facts = readExample("pool-facts.json") as PoolHostFacts;
+        const policy = await client.send(key, "POST", prefix + "/hosts/facts", {
+          token: host.token,
+          device: host.machineId,
+          body: {
+            ...facts,
+            limits: { ...facts.limits, id: host.hostId },
+            workspaces: [],
+            personalRuntime: { time_limit: "15m", idle_limit: "10m" },
+          },
+        });
+        expect(policy.status).toBe(200);
+        expect(policy.body).toMatchObject({
+          queuePolicy: { time_limit: "15m", idle_limit: "5m" },
+          flags: expect.arrayContaining(["missing_sign_ins"]),
+        });
+        const visible = async (viewer: Enrolled) =>
+          ((await call(viewer, "GET", prefix)).body as PoolView).hosts.find(
+            (h) => h.hostId === host.hostId,
+          );
+        expect(await visible(owner)).toMatchObject({ kind: "personal", workspaces: "off" });
+        expect(await visible(other)).toBeUndefined();
+        const booking = {
+          hostId: host.hostId,
+          size: "small",
+          image: poolExample.sandboxes.images[0]!.digest,
+        };
+        expectError(await call(other, "POST", prefix + "/sandboxes", booking), 403, "not_offered");
+        const booked = await call(owner, "POST", prefix + "/sandboxes", booking);
+        expect(booked.status).toBe(200);
+        const hostCall = (route: string, body: unknown) =>
+          client.send(key, "POST", prefix + route, {
+            token: host.token,
+            device: host.machineId,
+            body,
+          });
+        const next = await hostCall("/hosts/next", { size: booking.size });
+        const offer = (next.body as PoolNextResponse).offer!;
+        const route = `/sandboxes/${offer.id}/state`;
+        const update = (state: string, machineId: string | null) =>
+          hostCall(route, { offerId: offer.offerId, state, machineId, reason: null });
+        const laptop = await enrol({ login: owner.login });
+        const image = "example/development@" + booking.image;
+        const sandbox = await enrol({ login: owner.login, sandboxImage: image });
+        const foreign = await enrol({ login: other.login, sandboxImage: image });
+        for (const candidate of [sandbox, foreign])
+          expect((await call(candidate, "GET", "/relay/v1/capabilities")).status).toBe(200);
+        expectError(await update("starting", owner.machineId), 403, "forbidden");
+        expect((await update("starting", null)).status).toBe(200);
+        for (const candidate of [owner, laptop, foreign])
+          expectError(await update("running", candidate.machineId), 403, "forbidden");
+        expect((await update("running", sandbox.machineId)).status).toBe(200);
+        expectError(await update("ending", laptop.machineId), 403, "forbidden");
+        expect((await update("ending", sandbox.machineId)).status).toBe(200);
+        expectError(await update("ended", foreign.machineId), 403, "forbidden");
+        expect((await update("ended", null)).status).toBe(200);
+      },
+    );
+  });
   it("publishes the extra Pool policy and round-trips owner-only host fields", async () => {
     let now = Date.parse("2030-01-01T00:00:00Z");
     const flags = ["queue_policy", "missing_sign_ins", "oom_kill"];

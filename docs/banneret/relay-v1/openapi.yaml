@@ -730,6 +730,29 @@ paths:
                 $ref: '#/components/schemas/PoolPollResponse'
         default:
           $ref: '#/components/responses/Error'
+  /pool/hosts/personal/register:
+    post:
+      tags:
+      - pool
+      operationId: registerPersonalPoolHost
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PoolPersonalRegistration'}
+      responses:
+        '200':
+          description: A host-only credential bound to the calling machine and its owner.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PoolPersonalCredential'}
+        default:
+          $ref: '#/components/responses/Error'
   /pool/hosts/facts:
     post:
       tags:
@@ -3738,6 +3761,33 @@ components:
             memory_full_avg60: {type: number, minimum: 0, maximum: 100}
             io_some_avg60: {type: number, minimum: 0, maximum: 100}
             cpu_some_avg60: {type: number, minimum: 0, maximum: 100}
+    PoolPersonal:
+      oneOf:
+      - $ref: '#/components/schemas/PoolSwitch'
+      - type: object
+        additionalProperties: false
+        required: [enabled, sizes, sandbox_slots, time_limit, idle_limit]
+        properties:
+          enabled: {const: 'on'}
+          sizes: {$ref: '#/components/schemas/PoolSizeCeilings'}
+          sandbox_slots: {$ref: '#/components/schemas/PoolSlots'}
+          time_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+          idle_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
+    PoolPersonalRegistration:
+      type: object
+      additionalProperties: false
+      required: [publicKey]
+      properties:
+        publicKey: {type: string, pattern: '^[A-Za-z0-9+/]{43}=$'}
+    PoolPersonalCredential:
+      type: object
+      additionalProperties: false
+      required: [hostId, machineId, personId, token]
+      properties:
+        hostId: {$ref: '#/components/schemas/Id'}
+        machineId: {$ref: '#/components/schemas/Id'}
+        personId: {$ref: '#/components/schemas/Id'}
+        token: {type: string, minLength: 1, maxLength: 256}
     PoolConfig:
       type: object
       additionalProperties: false
@@ -3763,6 +3813,7 @@ components:
             enabled: {const: true}
             sandboxes: {properties: {images: {minItems: 1}}}
       properties:
+        personal: {$ref: '#/components/schemas/PoolPersonal'}
         oom_kill: {type: boolean}
         missing_sign_ins: {type: boolean}
         queue_policy: {type: boolean}
@@ -3991,6 +4042,7 @@ components:
       additionalProperties: false
       required: [hosts, me, sandboxes, bookings]
       properties:
+        personal: {$ref: '#/components/schemas/PoolSwitch'}
         sandboxes: {anyOf: [{$ref: '#/components/schemas/PoolConfig/properties/sandboxes'}, {type: 'null'}]}
         bookings:
           type: array
@@ -4008,6 +4060,7 @@ components:
             then: { properties: { holders: { maxItems: 0 }, line: { maxItems: 0 } } }
             required: [hostId, workspaces, showNames, reporting, contention, policy, holders, line, heldCount, waitingCount]
             properties:
+              kind: {const: personal}
               hostId: {$ref: '#/components/schemas/Id'}
               workspaces: { $ref: '#/components/schemas/PoolSwitch' }
               showNames: { $ref: '#/components/schemas/PoolSwitch' }
@@ -4076,6 +4129,7 @@ components:
       additionalProperties: false
       required: [limits, sizes, contention, workspaces, running]
       properties:
+        personalRuntime: {$ref: '#/components/schemas/PoolRuntimePolicy'}
         control: {$ref: '#/components/schemas/PoolControlModes'}
         mappedAccountCount:
           description: Count of eligible host-local account mappings. It contains no account or person identity.

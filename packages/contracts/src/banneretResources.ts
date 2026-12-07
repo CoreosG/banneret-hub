@@ -113,6 +113,7 @@ const poolRuntimePolicy = S.Struct({
   idle_limit: S.optionalKey(poolDuration),
 });
 export const PoolResources = S.Struct({
+  personal: S.optionalKey(S.Literals(["on", "off"])),
   sandboxes: S.NullOr(
     S.Struct({
       ...poolRuntimePolicy.fields,
@@ -131,6 +132,7 @@ export const PoolResources = S.Struct({
   hosts: S.Array(
     S.Struct({
       hostId: S.String,
+      kind: S.optionalKey(S.Literal("personal")),
       reporting: S.Boolean,
       ...poolSwitches,
       heldCount: S.Natural,

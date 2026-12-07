@@ -17,6 +17,8 @@ export const specDirectory = NodeURL.fileURLToPath(
 const specUrl = "https://relay-v1.invalid/openapi.json";
 
 export type SchemaName =
+  | "PoolPersonalRegistration"
+  | "PoolPersonalCredential"
   | "MemoryCopyToken"
   | "MemoryCopyEnvelope"
   | "MemoryCopyNote"

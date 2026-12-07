@@ -75,6 +75,7 @@ import * as UsageGuardService from "../usageGuard/Service.ts";
 import * as NodeCrypto from "node:crypto";
 import { readTailscaleLogin } from "./tailscaleLogin.ts";
 import * as NodeOS from "node:os";
+import { personalPoolRegistrationPath, registerPersonalPoolHost } from "./PersonalPoolHost.ts";
 
 import {
   BANNERET_MACHINE_LABEL_PATTERN,
@@ -453,22 +454,30 @@ const hostFacts = () => ({
   ),
 });
 
+const configuredSandboxImage = () => {
+  const image = process.env.BANNERET_SANDBOX_IMAGE ?? "";
+  return /^[a-z0-9][a-z0-9._/:-]{0,190}@sha256:[0-9a-f]{64}$/.test(image) ? image : null;
+};
+
 /** Machine facts for `enroll/start`, sanitised to the contract's patterns. Never a path. */
-const machineFacts = (environmentId: string, label: string, kind: MachineKind) => ({
-  environmentId,
-  label,
-  kind,
-  ...hostFacts(),
-  os: sanitize(
-    `${NodeOS.type()} ${NodeOS.release()}`,
-    /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/,
-    /[^A-Za-z0-9 ._()-]+/g,
-    "unknown",
-    64,
-  ),
-  policyFingerprint: null,
-  sandbox: { enabled: false, image: null },
-});
+const machineFacts = (environmentId: string, label: string, kind: MachineKind) => {
+  const image = configuredSandboxImage();
+  return {
+    environmentId,
+    label,
+    kind,
+    ...hostFacts(),
+    os: sanitize(
+      `${NodeOS.type()} ${NodeOS.release()}`,
+      /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/,
+      /[^A-Za-z0-9 ._()-]+/g,
+      "unknown",
+      64,
+    ),
+    policyFingerprint: null,
+    sandbox: { enabled: image !== null, image },
+  };
+};
 
 export interface EnrolmentOptions {
   readonly pollFloorMs: number;
@@ -533,6 +542,7 @@ export interface RelayEnrolment {
   readonly officeHeard: (
     ids: readonly string[],
   ) => Effect.Effect<OfficeHeartbeats, BanneretRelayError>;
+  readonly registerPersonalHost: Effect.Effect<{ hostId: string }, BanneretRelayError>;
   readonly poolFounder: (
     action?: PoolFounderAction,
   ) => Effect.Effect<PoolFounderView, BanneretRelayError>;
@@ -2217,6 +2227,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     };
   });
 
+  const registerHostLock = yield* Semaphore.make(1);
   const service: RelayEnrolment = {
     origin,
     status: Effect.sync(view),
@@ -2325,6 +2336,20 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         Effect.mapError((error) => plainFailure(error, from.displayName)),
       );
     }),
+    registerPersonalHost: registerHostLock.withPermits(1)(
+      configuredNow.pipe(
+        Effect.mapError((error) => new BanneretRelayError({ message: error.message })),
+        Effect.flatMap((from) =>
+          "id" in from.me
+            ? registerPersonalPoolHost(from.relayOrigin, from.me.id, (publicKey) =>
+                signedCall(from, "POST", personalPoolRegistrationPath, undefined, {
+                  publicKey,
+                }).pipe(Effect.map((reply) => reply.body)),
+              )
+            : fail("The company did not confirm the owner's identity."),
+        ),
+      ),
+    ),
     poolFounder: (action) =>
       configuredNow.pipe(
         Effect.flatMap((from) =>
@@ -2773,6 +2798,19 @@ export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (inpu
   );
 });
 
+export const personalPoolHandlers = (person: Effect.Effect<boolean>) => ({
+  [BANNERET_RELAY_WS_METHODS.poolRegisterPersonal]: Effect.fn("BanneretEnrolment.personalPoolRpc")(
+    function* (input: { readonly relayOrigin: string }) {
+      if (!(yield* person))
+        return yield* fail("Only the owner can register a personal host from a confirmed session.");
+      yield* requireSharedMachines(input.relayOrigin);
+      const relay = yield* (yield* BanneretEnrolment).relay(input.relayOrigin);
+      if (!relay) return yield* fail("This machine has not joined the company.");
+      return yield* relay.registerPersonalHost;
+    },
+  ),
+});
+
 export const seatRequestHandlers = (person: Effect.Effect<boolean>) => ({
   [BANNERET_RELAY_WS_METHODS.poolFounder]: Effect.fn("BanneretEnrolment.poolFounder")(
     function* (input: { relayOrigin: string; action?: PoolFounderAction | undefined }) {
@@ -2830,6 +2868,7 @@ export const rpcHandlers = {
   ),
   // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
   ...seatRequestHandlers(Effect.succeed(false)),
+  ...personalPoolHandlers(Effect.succeed(false)),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
     sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(
