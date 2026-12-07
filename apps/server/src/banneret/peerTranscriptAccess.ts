@@ -25,10 +25,9 @@ const routes = new Set([
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
 ]);
-const missing = HttpServerResponse.jsonUnsafe(
-  { error: "thread_not_found" },
-  { status: 404, headers: { "cache-control": "no-store" } },
-);
+const refusal = (status: number, error: string) =>
+  HttpServerResponse.jsonUnsafe({ error }, { status, headers: { "cache-control": "no-store" } });
+const missing = refusal(404, "thread_not_found");
 const decodeSender = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
 function claimedSender(header: string | undefined) {
@@ -78,15 +77,15 @@ export const peerTranscriptAccess = HttpRouter.middleware(
       const auth = yield* EnvironmentAuth;
       const verify = auth.authenticateMcpClient(request).pipe(Effect.option);
       const client = yield* verify;
-      // The upstream route gives invalid credentials and non-link sessions their usual response.
-      if (Option.isNone(client) || !client.value.peerLink) return yield* handler;
+      if (Option.isNone(client)) return refusal(401, "unauthorized");
+      if (!client.value.peerLink) return refusal(403, "not_a_link_session");
 
       const settings = yield* ServerSettingsService;
       const enabled = settings.getSettings.pipe(
         Effect.map((current) => current.linkedEnvironmentsEnabled),
         Effect.orElseSucceed(() => false),
       );
-      if (!(yield* enabled)) return yield* handler;
+      if (!(yield* enabled)) return refusal(403, "linked_environments_off");
 
       const threads = yield* ThreadManagementService;
       const reach = yield* makePeerReach;

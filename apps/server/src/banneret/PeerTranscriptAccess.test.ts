@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpRouter } from "effect/http";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -29,6 +29,7 @@ import {
   servePeer,
 } from "../peer/PeerLinks.testkit.ts";
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { PeerSenderKeys } from "./peerSenderIdentity.ts";
 import { peerTranscriptAccess } from "./peerTranscriptAccess.ts";
@@ -45,6 +46,7 @@ const itemId = TurnItemId.make("fixture-item");
 const fixture = Effect.gen(function* () {
   const owner = yield* Ref.make<string | undefined>(undefined);
   const served = yield* Ref.make(0);
+  const disableNextRead = yield* Ref.make(false);
   const incoming: Array<{ sessionId: string; threadId: ThreadId; digest: string }> = [];
   const transcript = (threadId: ThreadId) =>
     Ref.get(owner).pipe(
@@ -77,7 +79,29 @@ const fixture = Effect.gen(function* () {
   const peer = yield* servePeer(
     box,
     Layer.empty,
-    Layer.merge(LinkThreadHttp.layer, peerTranscriptAccess),
+    Layer.merge(LinkThreadHttp.layer, peerTranscriptAccess).pipe(
+      Layer.provide(
+        HttpRouter.middleware<{ provides: ServerSettingsService }>()(
+          Effect.map(
+            ServerSettingsService,
+            (settings) => (handler) =>
+              Effect.provideService(handler, ServerSettingsService, {
+                ...settings,
+                getSettings: settings.getSettings.pipe(
+                  Effect.flatMap((current) =>
+                    Ref.getAndSet(disableNextRead, false).pipe(
+                      Effect.map((disabled) =>
+                        disabled ? { ...current, linkedEnvironmentsEnabled: false } : current,
+                      ),
+                    ),
+                  ),
+                ),
+              }),
+          ),
+          { global: true },
+        ),
+      ),
+    ),
   ).pipe(
     Effect.provide(Layer.succeedContext(sql)),
     Effect.provide(
@@ -95,7 +119,7 @@ const fixture = Effect.gen(function* () {
   incoming.push({ sessionId, threadId: sender, digest });
   const { token } = yield* links.resolve(box.environmentId);
 
-  return { peer, linking, token, sessionId, grants, owner, served };
+  return { peer, linking, token, sessionId, grants, owner, served, disableNextRead };
 });
 
 const paths = [
@@ -139,11 +163,15 @@ it.effect(
   "uses the same 404 for an unknown thread, no grant, a forged sender, and a revoked grant on all transcript routes",
   () =>
     Effect.gen(function* () {
-      const { peer, token, sessionId, grants, owner, served } = yield* fixture;
+      const { peer, token, sessionId, grants, owner, served, disableNextRead } = yield* fixture;
       const claim = { "t3-sender-thread": `${laptop.environmentId}/${sender}/Plan` };
       const proof = { ...claim, "x-api-key": credential };
       const denied = [404, 404, 404];
+      expect(yield* codes(peer.url, "invalid", {})).toEqual([401, 401, 401]);
       expect(yield* codes(peer.url, token, {})).toEqual(denied);
+      // A retry inside the route would see links enabled again.
+      yield* Ref.set(disableNextRead, true);
+      expect(yield* codes(peer.url, token, proof)).toEqual([403, 404, 404]);
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       expect(yield* codes(peer.url, token, proof, ThreadId.make("missing"))).toEqual(denied);
       yield* grants.grant(sender, sessionId);
@@ -155,6 +183,8 @@ it.effect(
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       yield* Ref.set(owner, sessionId);
       expect(yield* codes(peer.url, token, {})).toEqual([200, 200, 200]);
+      yield* peer.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      expect(yield* codes(peer.url, token, {})).toEqual([403, 403, 403]);
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
