@@ -42,8 +42,9 @@ size.
 - Captures are off unless `VITE_LAYOUT_SHOTS` is set, and need `--no-file-parallelism`: a capture
   takes focus from test files running beside it, which fails their keyboard tests. From `apps/web`:
   `VITE_LAYOUT_SHOTS=1 vp test run --project browser --no-file-parallelism -t '\[layout\]' <files>`.
-- Screenshots land in `.vitest-viewports/<test>/<size>.png` at the repository root. CI runs the
-  matrix as its own step and uploads them as the `layout-screenshots` artifact.
+- Screenshots land in `.vitest-viewports/<test>/<size>.png` at the repository root. CI splits the layout files
+  across two jobs, with one file at a time per job. It uploads the captures as
+  `layout-screenshots-1` and `layout-screenshots-2`.
 - Each is saved at the screen's own pixels, and the helper fails one that is not: both 4K cases are
   3840×2160 images. A viewer that shrinks them to fit hides what differs, so compare them at full
   size.

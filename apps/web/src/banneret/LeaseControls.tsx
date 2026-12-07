@@ -475,12 +475,13 @@ function LeaseConfirmDialog() {
         ...target.relay,
         environmentId: machine.environmentId,
       });
-      return answer.ok ? answer.value : null;
+      return { environmentId: machine.environmentId, value: answer.ok ? answer.value : null };
     },
     `${machine.environmentId}\u0000${relayKey(target.relay)}`,
   );
-  const person = last.value?.person !== false;
-  const lastChoice = last.value?.last ?? null;
+  const remembered = last.value?.environmentId === machine.environmentId ? last.value.value : null;
+  const person = remembered?.person !== false;
+  const lastChoice = remembered?.last ?? null;
   const [picked, setPicked] = useState<TakeDraft | null>(null);
   const choice = picked ?? draftFrom(lastChoice, orchestrators);
   const justClaim = choice.kind === "claim_only";
@@ -600,7 +601,10 @@ function LeaseConfirmDialog() {
               target={target.operation === "take" && !draft ? target.relay : undefined}
               machines={target.machines}
               value={machine.environmentId}
-              onChange={setMachine}
+              onChange={(next) => {
+                setMachine(next);
+                setPicked(null);
+              }}
             />
           )}
 

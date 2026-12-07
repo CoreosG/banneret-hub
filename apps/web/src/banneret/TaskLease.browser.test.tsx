@@ -315,8 +315,8 @@ const result = (
   ok({ outcome, status, ...(detail === undefined ? {} : { detail }) });
 
 describe("Take", () => {
-  it("opens the named offer in Take and accepts on the selected machine", async () => {
-    const { rpc } = setup();
+  it.each(["send", "start"] as const)("accepts a hand-off with %s", async (action) => {
+    const { rpc } = setup(action === "start" ? { server: { me: ME, hasRepo: true } } : {});
     rpc.check.mockResolvedValue(ok(leaseStatus()));
     vi.mocked(taskRpc.read).mockResolvedValue({ joined: true, fetchedAt: null, value: card() });
     const calls = vi.spyOn(chatRpc, "run").mockImplementation(async (_target, action) =>
@@ -376,12 +376,39 @@ describe("Take", () => {
     await userEvent.click(button("Accept"));
     // The note shows above the three choices.
     await expect.element(page.getByRole("region", { name: "Hand-off note" })).toBeVisible();
-    await userEvent.click(button("Accept and send"));
-    expect(calls).toHaveBeenCalledWith(RELAY, {
-      kind: "acceptHandoff",
-      id: "h1",
-      choice: { kind: "send_to_orchestrator" },
-    });
+    if (action === "start") {
+      const start = page.getByRole("radio", { name: /Start working here/ });
+      await start.click();
+      await page.getByLabelText("Where").selectOptions(project.id);
+      await page.getByRole("radio", { name: "dev-server" }).click();
+      await start.click();
+      await expect.element(button("Accept and start")).toBeDisabled();
+      await page.getByLabelText("Where").selectOptions(serverProject.id);
+      await expect
+        .element(page.getByText(/branch work\/invites and context already loaded/))
+        .toBeVisible();
+      await button("Accept and start").click();
+      expect(calls).toHaveBeenCalledWith(
+        { ...RELAY, environmentId: SERVER },
+        {
+          kind: "acceptHandoff",
+          id: "h1",
+          choice: {
+            kind: "start_here",
+            place: { kind: "project", projectId: serverProject.id },
+            machine: SERVER,
+          },
+        },
+      );
+    } else {
+      await button("Accept and send").click();
+      expect(calls).toHaveBeenCalledWith(RELAY, {
+        kind: "acceptHandoff",
+        id: "h1",
+        choice: { kind: "send_to_orchestrator" },
+      });
+    }
+    await expect.element(page.getByTestId("lease-confirm-dialog")).not.toBeInTheDocument();
     expect(rpc.take).not.toHaveBeenCalled();
   });
   it("hands a new sandbox request to the orchestrator without writing a claim", async () => {

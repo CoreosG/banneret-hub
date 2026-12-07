@@ -1,5 +1,10 @@
 // @effect-diagnostics globalDate:off -- Names the workspace per attempt.
-import { BANNERET_SETTINGS_WS_METHODS, ChatThread, ThreadId } from "@t3tools/contracts";
+import {
+  BANNERET_RELAY_WS_METHODS,
+  BANNERET_SETTINGS_WS_METHODS,
+  ChatThread,
+  ThreadId,
+} from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -245,7 +250,21 @@ test(
         await agent.restore();
       }
     } finally {
-      await relay.close();
+      try {
+        await runPromise(
+          Effect.scoped(
+            Effect.flatMap(personClient(origin), (person) =>
+              person[BANNERET_RELAY_WS_METHODS.leave]({
+                relayOrigin: relay.url,
+                mode: "revoke",
+                keepWorkspace: false,
+              }),
+            ),
+          ),
+        );
+      } finally {
+        await relay.close();
+      }
     }
   },
 );
