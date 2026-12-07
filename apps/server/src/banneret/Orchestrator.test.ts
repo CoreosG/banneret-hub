@@ -1,8 +1,11 @@
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import { Features } from "./Features.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -36,8 +39,13 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { clearThreadDesignations, selection, sendTask } from "./Orchestrator.ts";
+import {
+  releaseInactiveProjectRoles,
+  selection as selectOrchestrator,
+  sendTask,
+} from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { isVerifiedPersonSession } from "./personSession.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import * as LeaseService from "./lease/LeaseService.ts";
@@ -50,6 +58,9 @@ import {
   newTracker,
   ref,
 } from "./lease/leaseTracker.testkit.ts";
+
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
 
 it.effect(
   "routes a confirmed claim once through the project, the main or a new scratch main",
@@ -174,14 +185,14 @@ it.effect(
         threadId: second,
       });
       yield* release();
-      yield* clearThreadDesignations(second);
+      yield* releaseInactiveProjectRoles(second);
       expect((yield* selection({ action: "get", relayOrigin })).projects).toEqual({});
       expect((yield* take(withHandoff)).destination).toMatchObject({
         kind: "sent",
         threadId: main,
       });
       yield* release();
-      yield* clearThreadDesignations(main);
+      yield* selection({ action: "set", relayOrigin, threadId: null }, "person");
       expect(yield* readScratchWorkspaceId(main)).toBe("company");
       expect((yield* selection({ action: "get", relayOrigin })).main).toBeNull();
       expect((yield* take(ref)).outcome).toBe("taken");
@@ -245,7 +256,9 @@ function modelWorld(options: {
   const repo = ProjectId.make("repo");
   const scratch = ProjectId.make("scratch");
   const parent = ThreadId.make("parent");
+  const replacement = ThreadId.make("replacement");
   const created = ThreadId.make("created");
+  const sent: { readonly threadId: ThreadId; readonly createdBy: string }[] = [];
   const launched: Array<{ projectId: ProjectId; modelSelection: ModelSelection }> = [];
   const { relayOrigin } = ref;
   const project = { id: repo, workspaceRoot: "/repo" } as OrchestrationProjectShell;
@@ -278,8 +291,15 @@ function modelWorld(options: {
     }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: (id) =>
-        Effect.succeed({ ...liveThreadShell(id), projectId: id === parent ? repo : scratch }),
-      sendToThread: () => Effect.succeed({} as ThreadManagementSendResult),
+        Effect.succeed({
+          ...liveThreadShell(id),
+          projectId: id === parent || id === replacement ? repo : scratch,
+        }),
+      sendToThread: ({ threadId, createdBy }) =>
+        Effect.sync(() => {
+          sent.push({ threadId, createdBy });
+          return {} as ThreadManagementSendResult;
+        }),
     }),
   );
   const company = Workspaces.put({
@@ -300,13 +320,97 @@ function modelWorld(options: {
   );
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) =>
     company.pipe(Effect.andThen(effect), Effect.provide(services));
-  return { run, launched, relayOrigin, repo, scratch, parent };
+  return { run, launched, sent, relayOrigin, repo, scratch, parent, replacement };
 }
 
 const twoProviders = [
   provider("codex", ["codex-default", "codex-other"]),
   provider("claudeAgent", ["claude-default"]),
 ];
+it.effect("only a verified person can set, clear or create Main over RPC", () => {
+  const defaultModelSelection = model("codex", "codex-default");
+  const world = modelWorld({ providers: twoProviders, settings: { defaultModelSelection } });
+  const relayOrigin = world.relayOrigin;
+  const personSession = AuthSessionId.make("desktop");
+  const agentSession = AuthSessionId.make("unconfirmed-pairing");
+  const asCaller = (sessionId: AuthSessionId, config: ServerConfig.ServerConfig["Service"]) => {
+    const session = { sessionId, scopes: [AuthOrchestrationOperateScope] };
+    const auth = {
+      listClientSessions: (current: AuthSessionId) =>
+        Effect.succeed([
+          {
+            sessionId: personSession,
+            current: current === personSession,
+            subject: "desktop-bootstrap",
+            client: { deviceType: "desktop" },
+          },
+          {
+            sessionId: agentSession,
+            current: current === agentSession,
+            subject: "one-time-token",
+            client: { deviceType: "desktop" },
+          },
+        ] as never),
+    };
+    return LeaseService.sessionHandlers(
+      session as never,
+      auth as never,
+      isVerifiedPersonSession(session, auth).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      ),
+    )[TASK_LEASE_WS_METHODS.orchestrator];
+  };
+  return world.run(
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const person = asCaller(personSession, config);
+      const unconfirmed = asCaller(agentSession, config);
+      const set = { action: "set", relayOrigin, threadId: world.parent } as const;
+      const clear = { action: "set", relayOrigin, threadId: null } as const;
+      const get = { action: "get", relayOrigin } as const;
+      const refusal = {
+        detail: "Only a confirmed device of the person can change the main orchestrator.",
+      };
+
+      expect(yield* Effect.flip(selectOrchestrator(set))).toMatchObject(refusal);
+      expect(yield* Effect.flip(unconfirmed(set))).toMatchObject(refusal);
+      expect(yield* Effect.flip(unconfirmed({ action: "create", relayOrigin }))).toMatchObject(
+        refusal,
+      );
+      expect(yield* person(get)).toMatchObject({ main: null });
+      expect(yield* person(set)).toMatchObject({ main: world.parent });
+      expect(yield* Effect.flip(unconfirmed(clear))).toMatchObject(refusal);
+      expect(yield* unconfirmed(get)).toMatchObject({ main: world.parent });
+      expect(yield* unconfirmed({ ...set, projectId: world.repo })).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.parent },
+      });
+      const replaceProject = { ...set, projectId: world.repo, threadId: world.replacement };
+      expect(
+        yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "settle" })),
+      ).toMatchObject({
+        detail: "Only a confirmed device of the person can settle a replaced project orchestrator.",
+      });
+      expect(yield* unconfirmed(get)).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.parent },
+      });
+      expect(yield* unconfirmed({ ...replaceProject, replace: "keep" })).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.replacement },
+      });
+      expect(yield* person(clear)).toMatchObject({ main: null });
+      expect(world.launched).toEqual([]);
+      expect(yield* person({ action: "create", relayOrigin })).toMatchObject({
+        main: ThreadId.make("created"),
+      });
+      expect(world.launched).toEqual([
+        { projectId: world.scratch, modelSelection: defaultModelSelection },
+      ]);
+    }),
+  );
+});
+
 const exhausted = {
   usageLimits: { windows: [{ id: "primary", label: "Weekly", usedPercent: 100 }] },
 } as unknown as Partial<ServerProvider>;
@@ -444,6 +548,28 @@ it.effect("a new-thread hand-off into a project uses that project's model", () =
       );
       expect(world.launched).toEqual([
         { projectId: world.repo, modelSelection: model("claudeAgent", "claude-default") },
+      ]);
+    }),
+  );
+});
+
+it.effect("sandbox and task delivery preserve the verified caller's provenance at main", () => {
+  const world = modelWorld({ providers: twoProviders });
+  return world.run(
+    Effect.gen(function* () {
+      yield* selection({ action: "set", relayOrigin: world.relayOrigin, threadId: world.parent });
+      const task = {
+        title: "Work",
+        url: "https://github.com/example/project/issues/1",
+        note: null,
+      };
+      yield* sendTask(ref, { ...task, claim: "sandbox" }, true);
+      yield* sendTask(ref, { ...task, claim: "task" }).pipe(
+        Effect.provideService(VerifiedInputAuthor, "user"),
+      );
+      expect(world.sent).toEqual([
+        { threadId: world.parent, createdBy: "agent" },
+        { threadId: world.parent, createdBy: "user" },
       ]);
     }),
   );

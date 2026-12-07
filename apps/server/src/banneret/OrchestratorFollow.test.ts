@@ -5,6 +5,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type AuthClientSession,
+  AuthSessionId,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -24,23 +26,34 @@ import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadHandoff } from "../peer/handoff/ThreadHandoff.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { guardRoles, importLayer } from "./handoffGuard.ts";
+import { guardRoles, importLayer, layer as guardedHandoff } from "./handoffGuard.ts";
 import { isLinkedThread } from "./linkedThread.ts";
-import { releaseDeparted, selection } from "./Orchestrator.ts";
+import { releaseDeparted, selection as selectOrchestrator } from "./Orchestrator.ts";
 import { followRoles, rolesToFollow, syncCompanyQuietly } from "./OrchestratorRelay.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
-import { designationLock, readDesignations, saveDesignations } from "./OrchestratorState.ts";
+import {
+  designationLock,
+  readDesignations,
+  reserveHandoffStart,
+  saveDesignations,
+} from "./OrchestratorState.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import * as Workspaces from "./Workspaces.ts";
+import { webSocketProvenance } from "./webSocketThreadIntake.ts";
+
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
 
 const repo = ProjectId.make("repo");
 const scratch = ProjectId.make("scratch");
@@ -364,7 +377,7 @@ const designated = (machine: Hub, relayOrigin: string) =>
 const asHome = (origin: string, home: Machine) => hub(origin, home);
 
 it.effect(
-  "the destination takes the main over at the move; the source gives it up once the relay names it",
+  "a company main arrives without the role, then the destination person can designate it",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -383,7 +396,20 @@ it.effect(
           workspaceId: COMPANY,
         });
         expect(landed.threadId).toBe(arrived);
-        expect((yield* designated(destination, origin)).main).toBe(arrived);
+        expect((yield* designated(destination, origin)).main).toBeNull();
+        expect(yield* relayHeld(away)).toMatchObject([
+          { slot: "main", environmentId: "machine-a", threadId: old },
+        ]);
+        const makeMain = {
+          action: "set",
+          threadId: arrived,
+          relayOrigin: origin,
+          replace: "keep",
+        } as const;
+        expect(yield* destination.run(Effect.flip(selection(makeMain, "agent")))).toMatchObject({
+          detail: "Only a confirmed device of the person can change the main orchestrator.",
+        });
+        expect((yield* destination.run(selection(makeMain, "person"))).main).toBe(arrived);
         expect(yield* relayHeld(away)).toMatchObject([
           {
             slot: "main",
@@ -467,37 +493,36 @@ it.effect(
     ),
 );
 
-it.effect(
-  "a record that changed while the thread moved fails the move and leaves no main here",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { origin, home, away } = yield* world;
-        const source = yield* asHome(origin, home);
-        const destination = yield* hub(origin, away);
-        yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
-        const roles = yield* destination.run(rolesToFollow(destination.project, sourceOf(), null));
-        // Meanwhile the person sets another main on the first machine: the record's revision moves on.
-        yield* source.run(
-          selection({
-            action: "set",
-            threadId: ThreadId.make("other"),
-            replace: "keep",
-            relayOrigin: origin,
-          }),
-        );
-        const failure = yield* destination
-          .run(
-            followRoles(destination.project, roles, { threadId: arrived, projectId: repo }, null),
-          )
-          .pipe(Effect.flip);
-        expect(failure.message).toContain("record of this orchestrator changed");
-        expect((yield* designated(destination, origin)).main).toBeNull();
-        expect(yield* relayHeld(away)).toMatchObject([
-          { environmentId: "machine-a", threadId: "other" },
-        ]);
-      }),
-    ),
+it.effect("a project role that changes during handoff leaves the arrival undesignated", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      const destination = yield* hub(origin, away);
+      yield* source.run(
+        selection({ action: "set", threadId: old, projectId: repo, relayOrigin: origin }),
+      );
+      const roles = yield* destination.run(rolesToFollow(destination.project, sourceOf(), null));
+      // Meanwhile the person sets another project orchestrator on the first machine: the record's revision moves on.
+      yield* source.run(
+        selection({
+          action: "set",
+          threadId: ThreadId.make("other"),
+          projectId: repo,
+          replace: "keep",
+          relayOrigin: origin,
+        }),
+      );
+      const failure = yield* destination
+        .run(followRoles(destination.project, roles, { threadId: arrived, projectId: repo }, null))
+        .pipe(Effect.flip);
+      expect(failure.message).toContain("record of this orchestrator changed");
+      expect((yield* designated(destination, origin)).projects).toEqual({});
+      expect(yield* relayHeld(away)).toMatchObject([
+        { environmentId: "machine-a", threadId: "other" },
+      ]);
+    }),
+  ),
 );
 
 it.effect("a relay write that fails fails the move before this machine acts on the role", () =>
@@ -506,7 +531,9 @@ it.effect("a relay write that fails fails the move before this machine acts on t
       const { origin, home, away } = yield* world;
       const source = yield* asHome(origin, home);
       const destination = yield* hub(origin, away);
-      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      yield* source.run(
+        selection({ action: "set", threadId: old, projectId: repo, relayOrigin: origin }),
+      );
       const link = yield* destination.link("machine-a");
       away.refuseWrites.on = true;
       const failure = yield* importing(destination, {
@@ -515,41 +542,43 @@ it.effect("a relay write that fails fails the move before this machine acts on t
         workspaceId: COMPANY,
       }).pipe(Effect.flip);
       expect(String((failure as { message?: string }).message)).toContain("Try again");
-      expect((yield* designated(destination, origin)).main).toBeNull();
+      expect((yield* designated(destination, origin)).projects).toEqual({});
       expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
       // The relay answers again: the same move now lands, and the role follows.
       away.refuseWrites.on = false;
       yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
-      expect((yield* designated(destination, origin)).main).toBe(arrived);
+      expect((yield* designated(destination, origin)).projects).toEqual({ [repo]: arrived });
     }),
   ),
 );
 
-it.effect("a No project main follows into the other machine's No project, with its workspace", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { origin, home, away } = yield* world;
-      const source = yield* asHome(origin, home);
-      const destination = yield* hub(origin, away);
-      source.scratchThreads.add(old);
-      yield* source.run(recordScratchOwner(old, COMPANY));
-      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
-      const link = yield* destination.link("machine-a");
-      const imported = { count: 0 };
-      yield* importing(
-        destination,
-        { link, projectId: SCRATCH_DESTINATION, workspaceId: COMPANY },
-        imported,
-      );
-      expect(imported.count).toBe(1);
-      expect(yield* destination.run(readScratchOwners)).toMatchObject({ [arrived]: COMPANY });
-      destination.scratchThreads.add(arrived);
-      expect((yield* designated(destination, origin)).main).toBe(arrived);
-      expect(yield* relayHeld(away)).toMatchObject([
-        { environmentId: "machine-b", threadId: arrived },
-      ]);
-    }),
-  ),
+it.effect(
+  "a No project main keeps its company workspace without taking the destination's main slot",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { origin, home, away } = yield* world;
+        const source = yield* asHome(origin, home);
+        const destination = yield* hub(origin, away);
+        source.scratchThreads.add(old);
+        yield* source.run(recordScratchOwner(old, COMPANY));
+        yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+        const link = yield* destination.link("machine-a");
+        const imported = { count: 0 };
+        yield* importing(
+          destination,
+          { link, projectId: SCRATCH_DESTINATION, workspaceId: COMPANY },
+          imported,
+        );
+        expect(imported.count).toBe(1);
+        expect(yield* destination.run(readScratchOwners)).toMatchObject({ [arrived]: COMPANY });
+        destination.scratchThreads.add(arrived);
+        expect((yield* designated(destination, origin)).main).toBeNull();
+        expect(yield* relayHeld(away)).toMatchObject([
+          { environmentId: "machine-a", threadId: old },
+        ]);
+      }),
+    ),
 );
 
 it.effect("a Personal claim from the company's machine lands unassigned, holding no role", () =>
@@ -676,6 +705,50 @@ it.effect(
     ),
 );
 
+it.effect("relay project replacement cannot settle the thread that still holds main", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      const other = yield* hub(origin, away);
+      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      yield* source.run(
+        selection({ action: "set", projectId: repo, threadId: old, relayOrigin: origin }),
+      );
+      yield* other.run(
+        selection({
+          action: "set",
+          projectId: repo,
+          threadId: arrived,
+          replace: "settle",
+          relayOrigin: origin,
+        }),
+      );
+      expect(yield* relayHeld(away)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ slot: "main", environmentId: "machine-a", threadId: old }),
+          expect.objectContaining({
+            threadId: arrived,
+            previous: expect.objectContaining({ settle: true }),
+          }),
+        ]),
+      );
+      yield* source.run(
+        Effect.gen(function* () {
+          const scope = (yield* loadScopes()).find(
+            (candidate) => candidate.relayOrigin === origin,
+          )!;
+          yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+        }),
+      );
+      expect(source.settled).toEqual([]);
+      expect(yield* source.run(readDesignations)).toMatchObject({
+        company: { main: old, projects: {} },
+      });
+    }),
+  ),
+);
+
 it.effect("two mains nobody took over are both left alone", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -701,32 +774,43 @@ it.effect("two mains nobody took over are both left alone", () =>
   ),
 );
 
-it.effect(
-  "the destination refuses a main when it already has one of its own, before importing",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { origin, home, away } = yield* world;
-        yield* (yield* asHome(origin, home)).run(
-          selection({ action: "set", threadId: old, relayOrigin: origin }),
-        );
-        const destination = yield* hub(origin, away);
-        yield* destination.run(
-          saveDesignations(COMPANY, { main: ThreadId.make("own"), projects: {} }),
-        );
-        const link = yield* destination.link("machine-a");
-        const imported = { count: 0 };
-        const refusal = yield* importing(
-          destination,
-          { link, projectId: repo, workspaceId: COMPANY },
-          imported,
-        ).pipe(Effect.flip);
-        expect(String((refusal as { message?: string }).message)).toContain(
-          "already has a main orchestrator",
-        );
-        expect(imported.count).toBe(0);
-      }),
-    ),
+it.effect("a handoff leaves an existing destination main intact", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      yield* (yield* asHome(origin, home)).run(
+        selection({ action: "set", threadId: old, relayOrigin: origin }),
+      );
+      const destination = yield* hub(origin, away);
+      yield* destination.run(
+        saveDesignations(COMPANY, { main: ThreadId.make("own"), projects: {} }),
+      );
+      const link = yield* destination.link("machine-a");
+      const imported = { count: 0 };
+      yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY }, imported);
+      expect(imported.count).toBe(1);
+      expect((yield* designated(destination, origin)).main).toBe("own");
+    }),
+  ),
+);
+
+it.effect("a handoff retry cannot install a main named by a relay record", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, away } = yield* world;
+      const destination = yield* hub(origin, away);
+      const link = yield* destination.link("machine-a");
+      yield* away.signed.signedChat(
+        "PUT",
+        "orchestrators/main?revision=absent",
+        { threadId: arrived },
+        "roles",
+      );
+      yield* importing(destination, { link, projectId: repo, workspaceId: COMPANY });
+      expect((yield* designated(destination, origin)).main).toBeNull();
+      expect((yield* relayHeld(away))[0]).toMatchObject({ slot: "main", threadId: arrived });
+    }),
+  ),
 );
 
 it.effect("a project orchestrator follows into the same repository's project", () =>
@@ -774,25 +858,109 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
 
       // A Personal role has no relay to carry it.
       yield* personal.run(saveDesignations("personal", { main: old, projects: {} }));
-      expect((yield* personal.run(guardRoles(old).pipe(Effect.flip))).message).toContain(
+      expect((yield* personal.run(guardRoles(old, true).pipe(Effect.flip))).message).toContain(
         "A Personal orchestrator can't move",
       );
 
       // A company whose relay lacks the routes cannot carry one either.
       yield* personal.run(saveDesignations("personal", { main: null, projects: {} }));
       yield* personal.run(saveDesignations(COMPANY, { main: old, projects: {} }));
-      expect((yield* personal.run(guardRoles(old).pipe(Effect.flip))).message).toContain(
+      expect((yield* personal.run(guardRoles(old, true).pipe(Effect.flip))).message).toContain(
         "can't keep an orchestrator across machines yet",
       );
 
-      // A role the relay does not yet name is published first, so the guard passes.
-      const unconfirmed = yield* hub(origin, home);
-      yield* unconfirmed.run(saveDesignations(COMPANY, { main: old, projects: {} }));
-      yield* unconfirmed.run(guardRoles(old));
+      const source = yield* hub(origin, home);
+      yield* source.run(saveDesignations(COMPANY, { main: old, projects: {} }));
+      expect((yield* source.run(guardRoles(old).pipe(Effect.flip))).message).toContain(
+        "Only a confirmed device of the person",
+      );
+      expect(yield* relayHeld(home)).toEqual([]);
+      yield* source.run(guardRoles(old, true));
       expect(yield* relayHeld(home)).toMatchObject([{ environmentId: "machine-a", threadId: old }]);
 
       // A thread with no role is not asked anything.
-      yield* unconfirmed.run(guardRoles(ThreadId.make("plain")));
+      yield* source.run(guardRoles(ThreadId.make("plain")));
+    }),
+  ),
+);
+
+it.effect("a handoff cannot pick up MAIN between authorization and recording the move", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home } = yield* world;
+      const source = yield* asHome(origin, home);
+      const designate = selection({ action: "set", threadId: old, relayOrigin: origin });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* reserveHandoffStart(old);
+          expect((yield* source.run(Effect.flip(designate))).message).toContain(
+            "Wait for this thread's move",
+          );
+        }),
+      );
+      expect((yield* source.run(designate)).main).toBe(old);
+    }),
+  ),
+);
+
+it.effect("only a verified WebSocket caller can start a handoff for company MAIN", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      source.scratchThreads.add(old);
+      yield* source.run(recordScratchOwner(old, COMPANY));
+      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      const environmentId = EnvironmentId.make(away.environmentId);
+      let started = 0;
+      const fixtures = Layer.merge(
+        Layer.mock(ProjectEnrichmentService)({
+          readRepositoryIdentity: () => Effect.succeed(null),
+        }),
+        Layer.mock(ThreadHandoff)({
+          start: () =>
+            Effect.sync(() => {
+              started += 1;
+              return {
+                state: "departing",
+                handoffId: "test",
+                label: "Destination",
+                environmentId,
+                projectId: repo,
+              };
+            }),
+        }),
+      );
+      yield* source.run(
+        Effect.gen(function* () {
+          const handoff = yield* ThreadHandoff;
+          const attempt = (subject: string) => {
+            const sessionId = AuthSessionId.make(subject);
+            const auth = {
+              listClientSessions: () =>
+                Effect.succeed([
+                  {
+                    sessionId,
+                    current: true,
+                    subject,
+                    client: { deviceType: "desktop" },
+                  } as AuthClientSession,
+                ]),
+            };
+            const ws = webSocketProvenance({ sessionId }, auth, {
+              dispatchCommand: () => Effect.void,
+              launchThread: () => Effect.void,
+            });
+            return ws.asCaller(handoff.start({ threadId: old, environmentId }));
+          };
+          expect((yield* Effect.flip(attempt("one-time-token"))).message).toContain(
+            "Only a confirmed device of the person",
+          );
+          expect(started).toBe(0);
+          expect((yield* attempt("desktop-bootstrap")).state).toBe("departing");
+          expect(started).toBe(1);
+        }).pipe(Effect.provide(guardedHandoff.pipe(Layer.provide(fixtures)))),
+      );
     }),
   ),
 );

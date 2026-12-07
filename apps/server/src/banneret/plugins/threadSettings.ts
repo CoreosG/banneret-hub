@@ -690,7 +690,13 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
     if (records.thread?.guestShare || records.messages.some((m) => m.context?.guest)) return false;
     const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
     // An answer turn, or a wake the relay's agent lane started, is never the person's own.
-    if (!messageId || answeringAsk(messageId) || isLaneWake(messageId)) return false;
+    if (
+      !messageId ||
+      messageId.startsWith("chat-") ||
+      answeringAsk(messageId) ||
+      isLaneWake(messageId)
+    )
+      return false;
     const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
     if (!message || message.linkedSender) return false;
     if (message.senderThreadId === undefined) return message.createdBy === "user";

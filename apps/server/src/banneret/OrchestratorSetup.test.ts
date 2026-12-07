@@ -41,14 +41,21 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { clearThreadDesignations, selection, subscribeDesignations } from "./Orchestrator.ts";
-import { saveDesignations } from "./OrchestratorState.ts";
+import {
+  releaseInactiveProjectRoles,
+  selection as selectOrchestrator,
+  subscribeDesignations,
+} from "./Orchestrator.ts";
+import { ConfirmedMainChange, readDesignations, saveDesignations } from "./OrchestratorState.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
 import { orchestratorHandler } from "./agents/threadHandlers.ts";
 import { levelFor, toolkitSource } from "./plugins/levels.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
+
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
 
 const { relayOrigin } = ref;
 const scratch = ProjectId.make("scratch");
@@ -86,7 +93,7 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
     createdBy: string;
   }> = [];
   const commands: OrchestrationV2ServerCommand[] = [];
-  const gone = new Set<ThreadId>();
+  const gone = new Map<ThreadId, "archivedAt" | "settledAt" | "deletedAt">();
   const providers = options.providers ?? [provider("claudeAgent")];
   const layer = (baseDir: string) =>
     Layer.mergeAll(
@@ -140,12 +147,14 @@ function world(options: { readonly providers?: ReadonlyArray<ServerProvider> } =
         getThreadRecords: () => Effect.succeed({ thread: {} } as never),
       }),
       Layer.mock(ThreadManagementService)({
-        getThreadShell: (id) =>
-          Effect.succeed(
-            gone.has(id)
-              ? { ...liveThreadShell(id), projectId: scratch, archivedAt: "2026-12-01" as never }
-              : { ...liveThreadShell(id), projectId: scratch },
-          ),
+        getThreadShell: (id) => {
+          const unavailable = gone.get(id);
+          return Effect.succeed({
+            ...liveThreadShell(id),
+            projectId: scratch,
+            ...(unavailable ? { [unavailable]: "2026-12-01" as never } : {}),
+          });
+        },
         dispatch: (command) =>
           Effect.sync(() => {
             commands.push(command);
@@ -278,14 +287,18 @@ it.effect("Create is refused while the slot holds a thread someone else designat
   });
 });
 
-it.effect("An agent that creates the main orchestrator is recorded as its maker", () => {
+it.effect("Only the verified person path creates a main orchestrator", () => {
   const w = world();
   return Effect.gen(function* () {
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
-        yield* orchestratorHandler(mine, { action: "create" });
-        expect(w.launched.map((l) => l.createdBy)).toEqual(["agent"]);
+        expect(yield* Effect.flip(orchestratorHandler(mine, { action: "create" }))).toMatchObject({
+          message: "Only a confirmed device of the person can change the main orchestrator.",
+        });
+        expect(w.launched).toEqual([]);
+        expect((yield* selection({ action: "create" }, "person")).main).toBe(created);
+        expect(w.launched.map((l) => l.createdBy)).toEqual(["user"]);
       }),
       dir,
     );
@@ -316,14 +329,22 @@ it.effect("An agent cannot create or set a main orchestrator after the person de
   });
 });
 
-it.effect("A deferred answer does not stop an agent that its person asked to set one up", () => {
+it.effect("A deferred answer allows an approved main designation", () => {
   const w = world();
   return Effect.gen(function* () {
     const dir = yield* w.folder;
     yield* w.run(
       Effect.gen(function* () {
         yield* choose({}, "deferred");
-        expect(yield* orchestratorHandler(mine, { action: "set" })).toMatchObject({ main: mine });
+        const request = orchestratorHandler(mine, { action: "set" });
+        expect(yield* Effect.flip(request)).toMatchObject({
+          message: "Only a confirmed device of the person can change the main orchestrator.",
+        });
+        expect(
+          yield* request.pipe(Effect.provideService(ConfirmedMainChange, "set")),
+        ).toMatchObject({
+          main: mine,
+        });
       }),
       dir,
     );
@@ -395,9 +416,9 @@ it.effect("Deferred or Declined: Create and Use existing set up and clear the ch
   });
 });
 
-it.effect(
-  "SetUp: Retire, archive and a thread that is no longer active all lead to Deferred",
-  () => {
+it.effect.each(["archivedAt", "settledAt", "deletedAt"] as const)(
+  "a main with %s stays designated offline while its project role ends",
+  (unavailable) => {
     const w = world();
     return Effect.gen(function* () {
       const dir = yield* w.folder;
@@ -408,14 +429,22 @@ it.effect(
             ...empty,
             choice: "deferred",
           });
-          // Archived or settled by hand: the cleaner takes the role away.
           yield* selection({ ...company, action: "set", threadId: companyThread });
-          yield* clearThreadDesignations(companyThread);
-          expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
-          // A thread that went inactive without the cleaner: the next read finds out.
-          yield* selection({ ...company, action: "set", threadId: companyThread });
-          w.gone.add(companyThread);
-          expect(yield* get(company)).toEqual({ ...empty, choice: "deferred" });
+          yield* saveDesignations("company", {
+            main: companyThread,
+            projects: { scratch: companyThread },
+          });
+          w.gone.set(companyThread, unavailable);
+          yield* releaseInactiveProjectRoles(companyThread);
+          expect(yield* get(company)).toEqual({ ...empty, mainOffline: true, choice: "deferred" });
+          expect(yield* readDesignations).toMatchObject({
+            company: { main: companyThread, projects: {} },
+          });
+          expect(yield* selection({ ...company, action: "set", threadId: null })).toEqual({
+            ...empty,
+            choice: "deferred",
+          });
+          expect(yield* readDesignations).toMatchObject({ company: { main: null } });
         }),
         dir,
       );

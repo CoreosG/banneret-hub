@@ -1,4 +1,4 @@
-import { OrchestratorDesignations } from "@t3tools/contracts";
+import { OrchestratorDesignations, ThreadHandoffError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +14,32 @@ import { workspacesFilePath } from "./Workspaces.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
+const startingHandoffs = new Set<ThreadId>();
+export const handoffIsStarting = (id: ThreadId) => startingHandoffs.has(id);
+
+// Keep MAIN designation and handoff admission ordered until the handoff has a persisted state.
+export const reserveHandoffStart = (id: ThreadId) =>
+  Effect.acquireRelease(
+    designationLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (handoffIsStarting(id))
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "This thread's move is already starting.",
+          });
+        startingHandoffs.add(id);
+      }),
+    ),
+    () =>
+      Effect.sync(() => {
+        startingHandoffs.delete(id);
+      }),
+  );
+/** Only a replay of the exact call a verified person decided supplies this. */
+export const ConfirmedMainChange = Context.Reference<"set" | "clear" | undefined>(
+  "banneret/ConfirmedMainChange",
+  { defaultValue: () => undefined },
+);
 const subscribers = new Map<string, Set<Queue.Queue<void>>>();
 const anySubscribers = new Set<Queue.Queue<void>>();
 const subscriptionKey = (file: string, workspaceId: string) => file + "\0" + workspaceId;
@@ -83,14 +109,13 @@ export function designationView(
     next.main !== null ? undefined : (next.choice ?? (before.main ? "deferred" : before.choice));
   return { main: next.main, projects: next.projects, ...(choice ? { choice } : {}) };
 }
-export const saveDesignations = Effect.fn(function* (
+const writeDesignations = Effect.fn(function* (
   workspaceId: string,
-  next: OrchestratorDesignations,
+  all: Readonly<Record<string, OrchestratorDesignations>>,
+  saved: OrchestratorDesignations,
 ) {
-  const all = yield* readDesignations;
   const { file, dir } = yield* location;
   const fs = yield* FileSystem.FileSystem;
-  const saved = designationView(all[workspaceId] ?? emptyDesignations, next);
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(file + ".new", yield* encode({ ...all, [workspaceId]: saved }));
   yield* fs.rename(file + ".new", file).pipe(
@@ -104,6 +129,31 @@ export const saveDesignations = Effect.fn(function* (
     Effect.uninterruptible,
   );
   return saved;
+});
+
+export const saveDesignations = Effect.fn(function* (
+  workspaceId: string,
+  next: OrchestratorDesignations,
+) {
+  const all = yield* readDesignations;
+  return yield* writeDesignations(
+    workspaceId,
+    all,
+    designationView(all[workspaceId] ?? emptyDesignations, next),
+  );
+});
+
+/** The caller holds designationLock. Use the stored record so unresolvable slots survive unchanged. */
+export const saveProjectDesignationLocked = Effect.fn(function* (
+  workspaceId: string,
+  projectId: string,
+  holder: ThreadId | null,
+) {
+  const all = yield* readDesignations;
+  const stored = all[workspaceId] ?? emptyDesignations;
+  const projects = { ...stored.projects, ...(holder === null ? {} : { [projectId]: holder }) };
+  if (holder === null) delete projects[projectId];
+  return yield* writeDesignations(workspaceId, all, { ...stored, projects });
 });
 
 /** Takes every role a thread holds out of one workspace's designations, or of all of them. */

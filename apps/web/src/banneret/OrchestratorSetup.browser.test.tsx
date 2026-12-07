@@ -640,7 +640,7 @@ forEachViewport(
 );
 
 it.each(["archive", "delete", "remount"] as const)(
-  "offers to set up Personal after %s",
+  "shows the Personal main's status after %s",
   async (event) => {
     using _storage = keepBrowserStorage();
     using _clean = cleanUp();
@@ -666,13 +666,19 @@ it.each(["archive", "delete", "remount"] as const)(
           .element(page.getByRole("button", { name: "Orchestrator", exact: false }))
           .toBeVisible();
       if (event === "archive" || event === "delete") {
-        server.state.slot = { ...empty, choice: "deferred" };
+        server.state.slot = { ...empty, choice: "deferred", mainOffline: true };
         vi.mocked(useQuietThreadShell).mockReturnValue(
           event === "archive" ? { ...shell, archivedAt: "2026-12-01" as never } : null,
         );
         await screen.rerender(row());
       }
-      await expect.element(page.getByRole("button", { name: "Set up orchestrator" })).toBeVisible();
+      if (event === "remount") {
+        await expect
+          .element(page.getByRole("button", { name: "Set up orchestrator" }))
+          .toBeVisible();
+      } else {
+        await expect.element(page.getByTestId("orchestrator-status")).toHaveTextContent("Offline");
+      }
       await vi.waitFor(() => expect(useOrchestrators.getState().byRelay[key]?.main).toBeNull());
     } finally {
       vi.mocked(useQuietThreadShell).mockRestore();

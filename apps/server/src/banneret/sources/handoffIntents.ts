@@ -14,6 +14,7 @@ const intentJson = Schema.fromJsonString(
     machineId: Schema.String,
     providerTaskId: Schema.String,
     input: TaskLeaseTakeInput,
+    author: Schema.optionalKey(Schema.Literals(["user", "agent"])),
     url: Schema.String,
     title: Schema.String,
     note: Schema.NullOr(Schema.String),
