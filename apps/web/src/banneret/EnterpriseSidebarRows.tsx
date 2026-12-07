@@ -84,7 +84,7 @@ function HeldCallsRow() {
   const workspaceId = useActiveWorkspaceId();
   const primary = usePrimaryEnvironmentId();
   const openNeeds = useOpenNeedsInOrchestrator(
-    primary === null ? null : { environmentId: primary, relayOrigin: "" },
+    enterprise?.target ?? (primary === null ? null : { environmentId: primary, relayOrigin: "" }),
   );
   if (
     held === 0 ||

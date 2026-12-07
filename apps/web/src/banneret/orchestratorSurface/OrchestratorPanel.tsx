@@ -165,6 +165,7 @@ function Panel(props: {
             role={role}
             workspaceId={scope?.workspaceId ?? "personal"}
             workspaceName={scope?.name ?? "Personal"}
+            scope={scope}
             folded={remembered.folded}
             toggle={(section) => toggleSurfaceFolded(key, section)}
           />

@@ -53,6 +53,10 @@ export function showOrchestratorWork(ref: ScopedThreadRef, where: Where) {
   showOrchestratorTab(ref, where, "work");
 }
 
+export function showOrchestratorSetup(ref: ScopedThreadRef, where: Where) {
+  showOrchestratorTab(ref, where, "setup");
+}
+
 /** Where the roundup opens To review. */
 export function showOrchestratorMemory(ref: ScopedThreadRef, where: Where) {
   showOrchestratorTab(ref, where, "memory");

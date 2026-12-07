@@ -33,6 +33,9 @@ import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { ThreadWakeSettings } from "./AgentSettings";
 import { HeaderActions } from "./headerMenu";
 import { focusConversation, setMemoryPanel, useMemoryPanel } from "./memoryPanel";
+import { OrchestratorIcon } from "../orchestratorSurface/OrchestratorIcon";
+import { useOrchestratorRole } from "../orchestratorSurface/role";
+import { openOrchestratorSurface } from "../orchestratorSurface/surface";
 import { ThreadStopDialog } from "./ThreadStopDialog";
 import { EmbeddedThreadTitleButton } from "./EmbeddedThreadTitle";
 
@@ -215,7 +218,9 @@ function ThreadHeader({
     : [];
   const sandbox =
     useEnrolmentStore((state) => state.machines[id]?.sandbox === true) && !embedded && !hidden;
-  const hasChips = showPauseChip || memoryOpen || sandbox;
+  const role = useOrchestratorRole(thread);
+  const showOrchestrator = !embedded && !hidden && role !== null;
+  const hasChips = showPauseChip || memoryOpen || sandbox || showOrchestrator;
 
   return (
     <HeaderActions
@@ -250,6 +255,19 @@ function ThreadHeader({
           >
             <BoxIcon className="size-3" aria-hidden /> Sandbox
           </Badge>
+        )}
+        {showOrchestrator && (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            aria-label="Open Orchestrator surface"
+            title="Open Orchestrator surface"
+            onClick={() => openOrchestratorSurface(thread, role)}
+          >
+            <OrchestratorIcon project={role.projectId ? { id: role.projectId } : undefined} />
+          </Button>
         )}
         {!embedded && !hidden && <UsageChip thread={thread} />}
         {showPauseChip && (

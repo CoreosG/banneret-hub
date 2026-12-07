@@ -180,28 +180,28 @@ and nothing else ever prompts. The file shape is read by an earlier release, whi
 it is Unasked.
 
 **The card.** It opens as a dialog over whatever is on screen, from the sidebar row while no main is set, from the
-command palette item **Set up orchestrator…** (listed only while the active workspace has no main), from the
-**Set up orchestrator** action of the Take notice, and, as **Orchestrator setup…**, from the main orchestrator's thread
-menu. It says what a main orchestrator does (it coordinates the person's project orchestrators, receives the tasks
-the person hands it, and keeps the person's memory and rules) and offers values, each editable until the person
-confirms:
+command palette item **Set up orchestrator…** (listed only while the active workspace has no main), and from the
+**Set up orchestrator** action of the Take notice. The card explains how a main orchestrator coordinates project
+orchestrators, receives the person's tasks, and keeps memory and rules. The person can edit these values before
+confirming.
 
-| Value           | Control                                                                              | Recommended                        | Applied by                                                 |
-| --------------- | ------------------------------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------- |
-| Model           | The composer's model picker                                                          | The model a new thread starts with | `create` or `configure`, on the thread                     |
-| Who can wake it | The header's wake options; only where the relay offers agent chat; never in Personal | Only me                            | The thread's own wake setting, right after `create`        |
-| Tool access     | None, Read, Read and write                                                           | Read and write                     | `create` or `configure`: the thread's Banneret tools level |
-| Memory          | A switch for the whole machine (a fact with a pointer to Settings in the edit card)  | as the machine has it              | The machine's memory setting, right after `create`         |
+| Value           | Control                                                                              | Recommended                        | Applied by                                          |
+| --------------- | ------------------------------------------------------------------------------------ | ---------------------------------- | --------------------------------------------------- |
+| Model           | The composer's model picker                                                          | The model a new thread starts with | `create`, on the thread                             |
+| Who can wake it | The header's wake options; only where the relay offers agent chat; never in Personal | Only me                            | The thread's own wake setting, right after `create` |
+| Tool access     | None, Read, Read and write                                                           | Read and write                     | `create`, on the thread                             |
+| Memory          | A switch for the whole machine                                                       | As the machine has it              | The machine's memory setting, right after `create`  |
 
 At narrow widths, the setup card wraps the workspace title and keeps the model picker and Memory switch inside the card. The model picker shows the full name in its tooltip.
 
 Its actions are **Create my main orchestrator**, **Use an existing thread…** (the active threads of the workspace and
-No project, one Back, and with none one action, **Create one instead**), **Not now** and **I don't want one**. The
-edit card has **Cancel** and **Save changes**, enabled once a value differs. A section **Also check: Project
-orchestrator** says in one line that each project can have its own orchestrator, and links to designating one for the project on screen when it belongs to the workspace. A thread that
+No project, one Back, and with none one action, **Create one instead**), **Not now** and **I don't want one**.
+The card explains that each project can have its own orchestrator and offers to designate one for the project
+on screen when it belongs to the workspace. A thread that
 cannot be picked without moving it (from another workspace) is reached from its own menu.
 
-Failures show inside the card, led by what failed (creating, saving the answer, saving the changes), and leave the answer unchanged. **Create** is refused while a main is set, which a card left open in another window can meet: the card says so, makes nothing else and refreshes the sidebar. Saving the wake setting sends the thread's chat name back as it is. While the machine's enrolments are still loading the card does not claim the company is not joined. A thread made by **Create** stands even when the wake
+Failures show inside the card and identify whether creation or saving the answer failed. The answer stays unchanged.
+**Create** is refused while a main is set, which a card left open in another window can meet: the card says so, makes nothing else and refreshes the sidebar. Saving the wake setting sends the thread's chat name back as it is. While the machine's enrolments are still loading the card does not claim the company is not joined. A thread made by **Create** stands even when the wake
 or memory setting that follows cannot be saved: a notice says which. On a machine that has not joined the company the
 card shows "Join this company on this machine first." with **Join on this machine…**; with no model it disables
 **Create** and offers **Choose a model**. Mobile has no card.
@@ -210,14 +210,15 @@ card shows "Join this company on this machine first." with **Join on this machin
 
 The thread menu gains two items for every thread, when the client holds the orchestration-operate scope: **Move to…**
 and **Orchestrator**, one submenu that holds all the items below. The sidebar's context menu, the chat header's thread
-menu and the command palette's thread actions build them from one function, so each lists the same items [apps/web/src/banneret/threadMenu.ts:88-262]
+menu and the command palette's thread actions build them from one function. When **Move to…** is offered,
+it handles both project and workspace moves in one picker [apps/web/src/banneret/threadMenu.ts:88-262]
 [apps/web/src/components/Sidebar.tsx:2725] [apps/web/src/hooks/useThreadActionMenu.ts:372]:
 
 | Thread is…                                                     | Item                                                                                                   | Effect                                                                     |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | any (one item for Personal and one per company)                | Make my main orchestrator for `<workspace>`                                                            | `set` main for that workspace to this thread                               |
 | the main of that workspace                                     | Retire as main orchestrator for `<workspace>`                                                          | `set` main to null; the thread stays                                       |
-| the main of that workspace                                     | Orchestrator setup…                                                                                    | Opens the setup card with the current values                               |
+| the main of that workspace                                     | Orchestrator setup…                                                                                    | Opens Setup in the Orchestrator surface                               |
 | the main of that workspace                                     | Replace main orchestrator for `<workspace>`… (active threads of that workspace and No project threads) | `set` main to the picked thread, with the question below                   |
 | in a project of Personal or of a company, not its orchestrator | Use as this project's orchestrator                                                                     | `set` that project to this thread                                          |
 | the project orchestrator                                       | Demote (stop being this project's orchestrator)                                                        | `set` that project to null                                                 |
@@ -592,8 +593,10 @@ granted link's calls match.
 
 ### Orchestrator surface
 
-On desktop and web, open **Orchestrator** from **Open a surface** in a designated thread. The current tab and
-folded sections are remembered on the device. Empty sections stay hidden.
+On desktop and web, the sidebar's **Orchestrator** and **Needs you** rows open **Work** in the main
+orchestrator's right panel. A designated thread's header has an **Open Orchestrator surface** button, and
+**Orchestrator** is also available from **Open a surface**. The current tab and folded sections are remembered
+on the device. Empty sections stay hidden.
 
 - **Work** shows [Needs you](today-and-needs-you.md#needs-you), open items, the orchestrator’s agents and chats,
   project orchestrators and pull requests. Open a Needs you row to answer at its source. Recipe reports addressed
@@ -605,7 +608,10 @@ folded sections are remembered on the device. Empty sections stay hidden.
   checks for changes without a model call and sends a note when something changes. The first check sets the
   baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
   Machines, Rules and skills, and Access in Personal. Company Machines lists the person’s machines enrolled
-  there. Personal lists this machine and its links. Rules and skills follow the thread’s scope.
+  there. Personal lists this machine and its links. Rules and skills follow the thread’s scope. In the main
+  orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. **Save changes**
+  sends the changed values and preserves the chat name. The section shows the machine memory setting with a
+  link to Settings, and explains how to designate a project orchestrator.
   [Usage guard](providers.md#usage-guard)
 - In a workspace with chat enabled, Work also lists the person’s channels and direct messages. Open one to read
   and reply, including in a message thread. **Company chat** is also a separate entry in the surface menu.

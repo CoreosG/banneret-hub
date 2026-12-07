@@ -17,6 +17,7 @@ import { MainOrchestratorElsewhere } from "./OrchestratorElsewhere";
 import { openSetupFor } from "./OrchestratorSetup";
 import { orchestratorUpdates, selectOrchestrator, useOrchestrators } from "./orchestratorStore";
 import { useShowsOrchestrator } from "./sidebarOrchestrators";
+import { showOrchestratorWork } from "./orchestratorSurface/surface";
 import { scopeOf } from "./threadMenu";
 
 type Shell = NonNullable<ReturnType<typeof useQuietThreadShell>>;
@@ -87,6 +88,7 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
         if (!current) return;
         if (current.main) {
           if (isMobile) setOpenMobile(false);
+          showOrchestratorWork({ environmentId, threadId: current.main }, { relayOrigin });
           await navigate({
             to: "/$environmentId/$threadId",
             params: { environmentId, threadId: current.main },

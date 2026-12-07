@@ -16,6 +16,8 @@ import { cn } from "../../lib/utils";
 import { UsageBar } from "../usageGuard/UsageBar";
 import { shortLabel, stateWord } from "../usageGuard/logic";
 import { useCanChangeUsageGuard, useUsageGuard } from "../usageGuard/store";
+import type { Scope } from "../threadMenu";
+import { MainOrchestratorSettings } from "./MainOrchestratorSettings";
 import type { OrchestratorRole } from "./role";
 import { SetupLists } from "./SetupLists";
 import { SurfaceSection } from "./SurfaceSection";
@@ -71,6 +73,7 @@ export function SetupTab(props: {
   readonly role: OrchestratorRole;
   readonly workspaceId: string;
   readonly workspaceName: string;
+  readonly scope?: Scope | null;
   readonly folded: ReadonlyArray<string>;
   readonly toggle: (section: string) => void;
   /** The clock, for "2 min ago"; tests fix it. */
@@ -115,6 +118,20 @@ export function SetupTab(props: {
 
   return (
     <div data-testid="orchestrator-setup">
+      {allowed && role.role === "main" && props.scope ? (
+        <SurfaceSection
+          id="agent-settings"
+          title="Agent settings"
+          folded={folded("agent-settings")}
+          onToggle={toggle("agent-settings")}
+        >
+          <MainOrchestratorSettings
+            key={threadRef.threadId}
+            threadRef={threadRef}
+            scope={props.scope}
+          />
+        </SurfaceSection>
+      ) : null}
       {watch.unavailable && !status ? (
         <p role="status" className="px-3.5 py-3 text-muted-foreground text-sm">
           The mode could not be read. It will be tried again.

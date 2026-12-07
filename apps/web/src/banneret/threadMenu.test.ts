@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { relayKey } from "./enrolmentStore";
 import { PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
+import { useRightPanelStore } from "../rightPanelStore";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { personKey, useSurfaceState } from "./orchestratorSurface/surfaceState";
 import { banneretThreadMenu } from "./threadMenu";
 import { closeMovePicker, useMovePicker, useQuestion } from "./threadMoveStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -98,12 +101,13 @@ describe("the thread menu's Banneret items", () => {
     const menu = banneretThreadMenu(ref("in-mine"))!;
     const moveTo = find(menu.items, "Move to…")!;
     expect(moveTo.children).toBeUndefined();
+    expect(menu.decorate([{ id: "move-workspace", label: "Move to project…" }])).toEqual([]);
     await menu.run(moveTo.id as `banneret-${string}`);
     expect(useMovePicker.getState().ref).toEqual(ref("in-mine"));
     closeMovePicker();
   });
 
-  it("gives the main orchestrator Retire and Replace, and renames Archive", () => {
+  it("gives the main orchestrator Retire and Replace, opens Setup, and renames Archive", async () => {
     useOrchestrators.setState({
       byRelay: {
         [relayKey({ environmentId: env, relayOrigin: PERSONAL_ORIGIN })]: {
@@ -115,7 +119,15 @@ describe("the thread menu's Banneret items", () => {
     const menu = banneretThreadMenu(ref("in-mine"))!;
     expect(labels(roles(menu))).toContain("Retire as main orchestrator for Personal");
     expect(labels(roles(menu))).not.toContain("Make my main orchestrator for Personal");
-    expect(labels(roles(menu))).toContain("Orchestrator setup…");
+    const setup = find(roles(menu), "Orchestrator setup…")!;
+    const thread = ref("in-mine");
+    await menu.run(setup.id as `banneret-${string}`);
+    expect(
+      useRightPanelStore.getState().byThreadKey[scopedThreadKey(thread)]?.activeSurfaceId,
+    ).toBe("orchestrator");
+    expect(useSurfaceState.getState().byPerson[personKey(PERSONAL_ORIGIN, undefined)]?.tab).toBe(
+      "setup",
+    );
     const replace = find(roles(menu), "Replace main orchestrator for Personal…")!;
     expect(labels(replace.children!)).toEqual(["Other notes", "Scratch pad", "Old pad"]);
     const decorated = menu.decorate([{ id: "archive", label: "Archive" }]);

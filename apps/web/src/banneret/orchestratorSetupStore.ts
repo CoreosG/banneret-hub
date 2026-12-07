@@ -8,16 +8,11 @@ import { toastManager } from "../components/ui/toast";
 import type { RelayTarget } from "./enrolmentStore";
 import type { Scope } from "./threadMenu";
 
-export type SetupCard =
-  | {
-      /** First setup: no main orchestrator is set. */
-      readonly kind: "setup";
-      readonly scope: Scope;
-      /** The picker for a project's orchestrator opens here instead of the main's. */
-      readonly project?: { readonly id: ProjectId; readonly title: string };
-    }
-  /** The main orchestrator's own setup, reopened from its thread menu. */
-  | { readonly kind: "edit"; readonly scope: Scope };
+export interface SetupCard {
+  readonly kind: "setup";
+  readonly scope: Scope;
+  readonly project?: { readonly id: ProjectId; readonly title: string };
+}
 
 export const useSetupCard = create<{ card: SetupCard | null }>(() => ({ card: null }));
 
