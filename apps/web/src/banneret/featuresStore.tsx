@@ -95,6 +95,7 @@ export function useFeaturePages() {
   const machine = usePrimaryEnvironmentId();
   const choices = useFeatureChoices((state) => (machine ? state[machine] : undefined));
   return (href: string, workspaceId: string | null) => {
+    if (workspaceId === null && href.split(/[?#]/, 1)[0] === "/pool") return true;
     const feature = featureForPage(href);
     return feature === null || enabled(choices, workspaceId, feature);
   };
@@ -293,12 +294,17 @@ function FeaturePageFallback() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leave a page invalidated while it was open, including under Settings
   useEffect(() => {
-    if (pathname.startsWith("/settings") || pathname === "/usage") return;
+    if (
+      pathname.startsWith("/settings") ||
+      pathname === "/usage" ||
+      (workspaceId === null && pathname === "/pool")
+    )
+      return;
     if (previous.current?.key === key && previous.current.available && available === false) {
       void navigate({ to: "/", replace: true });
     }
     previous.current = available === undefined ? null : { key, available };
-  }, [available, key, navigate, pathname]);
+  }, [available, key, navigate, pathname, workspaceId]);
   return null;
 }
 

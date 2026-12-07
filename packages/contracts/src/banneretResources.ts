@@ -133,6 +133,7 @@ export const PoolResources = S.Struct({
     S.Struct({
       hostId: S.String,
       kind: S.optionalKey(S.Literal("personal")),
+      personalLabel: S.optionalKey(S.String),
       reporting: S.Boolean,
       ...poolSwitches,
       heldCount: S.Natural,
@@ -181,4 +182,25 @@ export const PoolResources = S.Struct({
   }),
 });
 export type PoolResources = typeof PoolResources.Type;
+export const PersonalPoolStatus = S.Struct({
+  configured: S.Boolean,
+  registered: S.Boolean,
+  removed: S.optionalKey(S.Boolean),
+  allowlist: S.Array(S.String),
+  signInsUnavailable: S.Boolean,
+  pool: S.NullOr(PoolResources),
+});
+export const PersonalHostRuntime = S.Struct({
+  hostId: S.String,
+  allowlist: S.Array(S.String),
+  signInsUnavailable: S.Boolean,
+});
+export const PersonalPoolSettingsAction = S.Union([
+  S.Struct({ kind: S.Literal("read") }),
+  S.Struct({ kind: S.Literal("enable"), workspaceId: S.NullOr(S.String), enabled: S.Boolean }),
+  S.Struct({
+    kind: S.Literal("network"),
+    allowlist: S.Array(S.String.check(S.isMaxLength(100))).check(S.isMaxLength(64)),
+  }),
+]);
 export const FolderSizes = S.Array(S.Struct({ name: S.String, bytes: S.Number }));

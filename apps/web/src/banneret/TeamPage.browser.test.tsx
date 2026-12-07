@@ -685,7 +685,7 @@ describe("Team page", () => {
     await expect
       .element(page.getByRole("combobox", { name: "Sandbox size" }))
       .toHaveTextContent("Size: gpu");
-    await userEvent.click(page.getByRole("button", { name: "Launch a sandbox" }));
+    await userEvent.click(page.getByRole("button", { name: "Book sandbox" }));
     expect(sandbox).toHaveBeenCalledWith(
       { environmentId: LOCAL, relayOrigin: configured.relayOrigin },
       {

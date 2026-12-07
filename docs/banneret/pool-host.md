@@ -13,7 +13,7 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```sh
    install -d /opt/banneret-pool
    install -m 755 scripts/banneret/pool/banneret /opt/banneret-pool/
-   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,outside_control,throwaway}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,personal_pool,outside_control,throwaway}.py /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
      --arg filesystemUuid "$(uuidgen)" \
@@ -74,6 +74,12 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
 To exercise the kit in a checkout, install workspace dependencies and run
 `/usr/bin/python3 scripts/banneret/pool/test_pool.py`. The tests inject the OS command runner,
 use temporary Linux fixture trees and enrol against the loopback fake relay.
+
+## Personal Pool with no company
+
+Install the same host kit under `/opt/banneret-pool` on the owner's Linux machine. Put the owner-controlled host file at `~/.config/banneret-pool/host.json`. Use the same `limits`, `sizes`, `warnings` and `runner` sections as a pool host. Set finite `runner.time_limit` and `runner.idle_limit`, and load the configured image digests into the owner's rootless Podman store. The host needs no relay origin, company enrolment or seat account.
+
+From that owner's terminal run `/opt/banneret-pool/banneret pool local run --apply` and leave the runner active. In the Hub's Personal workspace open **Settings → Environments → Personal host → Register personal host**. Use **Pool** to book. To allow extra network destinations, choose **Pool → Edit** beside the host's network summary. The saved addresses apply to new personal bookings on that machine. On stock rootless Podman, the form offers **From this machine** so provider sign-ins stay outside the container.
 
 ## Sandbox runner
 

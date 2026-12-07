@@ -1,4 +1,5 @@
-import { bookingControl } from "../sandbox/control.ts";
+import { personalPoolHandlers as localPoolHandlers } from "../sandbox/PersonalPool.ts";
+import { bookingControl, isSandboxRuntime } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -2689,7 +2690,11 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
         (relay) => relay.status,
       ),
     ),
-    machine: Effect.sync(() => ({ environmentId: shared.environmentId, ...hostFacts() })),
+    machine: Effect.sync(() => ({
+      environmentId: shared.environmentId,
+      ...hostFacts(),
+      ...(isSandboxRuntime && { sandbox: true as const }),
+    })),
     status: (relayOrigin) =>
       Effect.flatMap(lookup(relayOrigin), (relay) =>
         relay === undefined
@@ -2771,6 +2776,12 @@ const requireSharedMachines = Effect.fn("BanneretEnrolment.sharedMachines")(func
     });
 });
 
+const readPoolResources = (relay: RelayEnrolment) =>
+  relay.signedGet("/relay/v1/pool").pipe(
+    Effect.flatMap((reply) => decodeReply(PoolResources, reply)),
+    Effect.mapError(() => new BanneretRelayError({ message: "Pool resources are unavailable." })),
+  );
+
 export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
   input: { relayOrigin: string; action: typeof SandboxAction.Type },
   person: Effect.Effect<boolean> = Effect.succeed(false),
@@ -2781,6 +2792,19 @@ export const sandboxBooking = Effect.fn("BanneretEnrolment.sandbox")(function* (
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
+  if ((action.kind === "launch" || action.kind === "cancel") && !(yield* person)) {
+    // The relay reserves this host ID prefix. A cancellation supplies only a booking ID.
+    const hostId =
+      action.kind === "launch"
+        ? action.hostId
+        : (yield* readPoolResources(relay)).bookings.find(({ id }) => id === action.id)?.hostId;
+    if (hostId === undefined) return yield* fail("This booking is unavailable in this Pool.");
+    if (hostId.startsWith("personal-"))
+      return yield* new BanneretRelayError({
+        code: "not_person",
+        message: "Use your confirmed Hub session to book or cancel a personal sandbox.",
+      });
+  }
   if (action.kind !== "launch") return yield* relay.sandbox(action);
   const control = yield* bookingControl(action.control, person);
   return yield* relay.sandbox({ ...action, control });
@@ -2792,10 +2816,7 @@ export const poolResources = Effect.fn("BanneretEnrolment.pool")(function* (inpu
   const service = yield* BanneretEnrolment;
   const relay = yield* service.relay(input.relayOrigin);
   if (!relay) return yield* fail("This machine has not joined the company.");
-  return yield* relay.signedGet("/relay/v1/pool").pipe(
-    Effect.flatMap((reply) => decodeReply(PoolResources, reply)),
-    Effect.mapError(() => new BanneretRelayError({ message: "Pool resources are unavailable." })),
-  );
+  return yield* readPoolResources(relay);
 });
 
 export const personalPoolHandlers = (person: Effect.Effect<boolean>) => ({
@@ -2869,6 +2890,7 @@ export const rpcHandlers = {
   // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
   ...seatRequestHandlers(Effect.succeed(false)),
   ...personalPoolHandlers(Effect.succeed(false)),
+  ...localPoolHandlers(Effect.succeed(false)),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
     sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(

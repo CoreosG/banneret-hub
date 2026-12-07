@@ -1,5 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { BoxIcon } from "lucide-react";
+import { useEnrolmentStore } from "../enrolmentStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { SideThreadKind } from "@t3tools/client-runtime/side-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -211,7 +213,9 @@ function ThreadHeader({
           : []),
       ]
     : [];
-  const hasChips = showPauseChip || memoryOpen;
+  const sandbox =
+    useEnrolmentStore((state) => state.machines[id]?.sandbox === true) && !embedded && !hidden;
+  const hasChips = showPauseChip || memoryOpen || sandbox;
 
   return (
     <HeaderActions
@@ -232,6 +236,21 @@ function ThreadHeader({
         )}
       >
         {children}
+        {sandbox && (
+          <Badge
+            size="sm"
+            variant="secondary"
+            render={
+              <Link
+                to="/pool"
+                aria-label="Sandbox · Open Pool"
+                className="[-webkit-app-region:no-drag]"
+              />
+            }
+          >
+            <BoxIcon className="size-3" aria-hidden /> Sandbox
+          </Badge>
+        )}
         {!embedded && !hidden && <UsageChip thread={thread} />}
         {showPauseChip && (
           <Popover key={scopeKey}>

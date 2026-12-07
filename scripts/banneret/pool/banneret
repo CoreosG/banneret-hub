@@ -19,6 +19,7 @@ from facts import collect, quota_rows
 from provision import HOMES, IMAGE, checked_seat_policy, filesystem, filesystem_uuid, mounted, provision, run
 from cryptography.exceptions import InvalidSignature
 from outside_control import control_facts
+import personal_pool
 from sandbox import Bookings, Podman
 from relay import join, pool_post, post, save, utc
 
@@ -62,6 +63,9 @@ def main():
     fs.add_argument("size")
     fs.add_argument("--yes-format", action="store_true", help="confirm formatting a new pool backing image")
     commands.add_parser("join")
+    local = commands.add_parser("local")
+    local.add_argument("action", choices=("status", "company", "enable", "network", "booking", "run"))
+    local.add_argument("--once", action="store_true")
     agent = commands.add_parser("agent")
     agent.add_argument("--once", action="store_true")
     cleanup = commands.add_parser("cleanup")
@@ -81,6 +85,7 @@ def main():
     root = args.root.resolve()
     if not args.apply:
         plans = {
+            "local": "Manage this owner’s Personal Pool.",
             "filesystem": f"Allocate {getattr(args, 'size', '')} at {IMAGE} if absent and mount XFS with project quotas at {HOMES}.",
             "seat": f"Reserve {getattr(args, 'login', '')} for {getattr(args, 'person', '')}, apply its home quota and user slice, create its account and start its Hub on loopback port {getattr(args, 'port', '')}.",
             "join": "Generate a host key and request founder confirmation from the configured relay.",
@@ -88,6 +93,14 @@ def main():
             "agent": "Read host pressure and seat quotas, post signed facts and cache the effective policy.",
         }
         print("Dry run under", root, plans[args.command])
+        return
+    if args.command == "local":
+        if root != Path("/"):
+            raise ValueError("Personal Pool runs on the current machine")
+        data = json.loads(sys.stdin.read(65536)) if args.action in ("company", "enable", "network", "booking") else None
+        result = personal_pool.command(args.action, data, args.once)
+        if args.action != "run":
+            print(json.dumps(result if result is not False else None))
         return
     if root != Path("/") and args.command in ("seat", "filesystem"):
         raise ValueError("Fixture roots use the injected command runner")
@@ -155,6 +168,11 @@ def main():
             facts = collect(root, config, warnings, seats, quotas, history, utc(),
                             oom_kill="oom_kill" in previous.get("flags", ()))
             if personal:
+                runtime = personal_pool.describe(runner)
+                if bookings:
+                    bookings.network_allow = runtime["allowlist"]
+                    config["runner"]["control"] = personal_pool.current_modes(runner)
+                save(directory / "runtime.json", {**runtime, "hostId": state["host"]})
                 facts["personalRuntime"] = {key: config["runner"][key] for key in ("time_limit", "idle_limit")
                                             if key in config["runner"]}
             directives = []

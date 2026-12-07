@@ -77,3 +77,5 @@ export const bookingControl = Effect.fn("SandboxControl.booking")(function* (
 });
 
 export const isOutsideSandbox = process.env.BANNERET_SANDBOX_CONTROL === "outside";
+
+export const isSandboxRuntime = !!process.env.BANNERET_SANDBOX_IMAGE;

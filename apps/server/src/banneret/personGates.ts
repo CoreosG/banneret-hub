@@ -9,11 +9,13 @@ import * as Effect from "effect/Effect";
 
 import * as Features from "./Features.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
+import { personalPoolHandlers } from "./sandbox/PersonalPool.ts";
 import { controlSetting } from "./sandbox/control.ts";
 
 export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   ...Enrolment.seatRequestHandlers(person),
   ...Enrolment.personalPoolHandlers(person),
+  ...personalPoolHandlers(person),
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: controlSetting(person),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof Enrolment.sandboxBooking>[0]) =>
     Enrolment.sandboxBooking(input, person),

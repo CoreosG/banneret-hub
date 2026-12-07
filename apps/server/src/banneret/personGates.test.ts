@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { BANNERET_RELAY_WS_METHODS, type AuthClientSession } from "@t3tools/contracts";
+import {
+  BANNERET_RELAY_WS_METHODS,
+  type AuthClientSession,
+  type SandboxAction,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,6 +21,8 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { handlers } from "./rpc.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
+import { Features } from "./Features.ts";
+import poolFixture from "../../../../docs/banneret/relay-v1/examples/pool.json" with { type: "json" };
 
 const layer = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "banneret-gates-test-" }),
@@ -79,4 +85,87 @@ it.effect(
         "not joined the company",
       );
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("requires a verified person to launch or cancel a company personal sandbox", () =>
+  Effect.gen(function* () {
+    const calls: (typeof SandboxAction.Type)[] = [];
+    const relay = {
+      signedGet: (path: string) => {
+        expect(path).toBe("/relay/v1/pool");
+        return Effect.succeed({
+          status: 200,
+          etag: undefined,
+          bytes: new Uint8Array(),
+          body: {
+            ...poolFixture,
+            bookings: [
+              { id: "personal-booking", hostId: "personal-machine" },
+              { id: "shared-booking", hostId: "shared-machine" },
+            ],
+          },
+        });
+      },
+      sandbox: (action: typeof SandboxAction.Type) =>
+        Effect.sync(() => {
+          calls.push(action);
+          return {
+            id: "receipt",
+            state: "running",
+            taskId: null,
+            place: null,
+            waitSeconds: null,
+            endsAt: null,
+            machineId: null,
+            reason: null,
+          } as const;
+        }),
+    } satisfies Pick<Enrolment.RelayEnrolment, "signedGet" | "sandbox">;
+    const services = Layer.merge(
+      Layer.succeed(Features, { ...Features.defaultValue(), enabled: () => Effect.succeed(true) }),
+      Layer.succeed(Enrolment.BanneretEnrolment, {
+        ...Enrolment.BanneretEnrolment.defaultValue(),
+        relay: () => Effect.succeed(relay as unknown as Enrolment.RelayEnrolment),
+      }),
+    );
+    const exercise = Effect.gen(function* () {
+      const { sandbox, sandboxControl } = BANNERET_RELAY_WS_METHODS;
+      const person = yield* handlers(session, auth([row("desktop-bootstrap")]));
+      const agent = yield* handlers(session, auth([row("one-time-token")]));
+      const relayOrigin = "https://relay.example";
+      const launch = {
+        kind: "launch",
+        hostId: "personal-machine",
+        size: "small",
+        image: "image",
+      } as const;
+      const cancel = { kind: "cancel", id: "personal-booking" } as const;
+
+      yield* person[sandboxControl]({ kind: "set", control: "outside" });
+      for (const action of [launch, { ...launch, control: "outside" } as const, cancel]) {
+        expect(yield* Effect.flip(agent[sandbox]({ relayOrigin, action }))).toMatchObject({
+          code: "not_person",
+        });
+      }
+      yield* Effect.flip(agent[sandbox]({ relayOrigin, action: { ...cancel, id: "unknown" } }));
+      expect(calls).toEqual([]);
+
+      const sharedLaunch = { ...launch, hostId: "shared-machine" };
+      const sharedCancel = { ...cancel, id: "shared-booking" };
+      const read = { ...cancel, kind: "read" } as const;
+      yield* person[sandbox]({ relayOrigin, action: launch });
+      yield* person[sandbox]({ relayOrigin, action: cancel });
+      yield* agent[sandbox]({ relayOrigin, action: sharedLaunch });
+      yield* agent[sandbox]({ relayOrigin, action: sharedCancel });
+      yield* agent[sandbox]({ relayOrigin, action: read });
+      expect(calls).toEqual([
+        { ...launch, control: "outside" },
+        cancel,
+        { ...sharedLaunch, control: "outside" },
+        sharedCancel,
+        read,
+      ]);
+    });
+    yield* exercise.pipe(Effect.provide(services));
+  }).pipe(Effect.provide(layer)),
 );
