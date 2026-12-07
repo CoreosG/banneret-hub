@@ -2685,6 +2685,20 @@ Use the exact directive deadline when `queue_policy` is off.
 For a `cancel` directive on an acknowledged booking, stop the booking and report `ending`, then report the cleanup outcome. Polls repeat
 directives until confirmed. Cancel supersedes a pending extension.
 
+Revoking the enrolled machine that signed a booking stops that machine's bookings. Removing
+a person stops all their bookings. This applies to both control modes, including bookings made
+with sandbox control disabled. As part of revocation, move `waiting` and `offered` bookings to
+`ended` with reason `revoked`, invalidate their offers, and release their reservations. Host
+polls cannot offer revoked requests, and a late acknowledgement of an invalidated offer is stale.
+When creating a booking and immediately before issuing an offer, check that its signer is still
+enrolled for the same person with the same key. Resolve the person's current admission for the
+Pool eligibility check at both points.
+For a `starting` or `running` booking, move it to `ending` with reason `revoked` and return a
+`cancel` directive for its current offer in facts and next replies until acknowledgement.
+The host stops the container and uses its normal verified cleanup. Keep the slot occupied
+until cleanup completes. Keep the revocation reason if cleanup fails and when an administrator
+closes the booking after verified cleanup.
+
 For each size, the host reports `freeSlots` as its local slot capacity minus all locally held slots
 in `starting`, `running`, `ending` or `cleanup_failed`. The relay subtracts only unacknowledged
 `offered` rows from that number before offering work. The Pool view shows free slots limited by
@@ -2761,15 +2775,21 @@ host's Pool view policy. An empty intersection offers no booking. Refuse an unav
 mode with 403 `not_offered`, and withdraw queued bookings if their mode ceases to be offered
 before an offer. Running bookings keep the mode they started with.
 
-`noSeatBookings` is an optional `on` or `off` switch on requested and reported host
-limits. The reply returns `on` only if both are on. For a participating shared host,
-refuse the booking with 403 `not_offered` when the caller has no ready seat, the host
-reports zero eligible mappings as `mappedAccountCount`, and the switch is off.
-A positive count leaves account resolution to the host without revealing who has a mapping.
-The count travels only from the host to the relay. The host checks a seat or mapping
-before starting any booking. With the switch on, a caller without an account can use
-outside mode. If a request reaches the host without an eligible account for its mode and
-policy, the host ends it with an account-missing reason.
+`noSeatBookings` is an optional `on` or `off` switch on requested and reported host limits.
+The reply returns `on` only if both are on. For a participating shared host, refuse the
+booking with 403 `not_offered` if there is no ready or active seat and no eligible account
+mapping, unless the request is for outside mode and the switch is on. The host supplies
+`mappedAccountCount` to the relay without any person or account identifiers. A positive
+count leaves account resolution to the host. The host checks for an eligible account before
+starting the booking and reports an account-missing reason if it cannot start it.
+
+`pool.sandboxes.allow_outside_collaborators` accepts `off` or `on` and defaults to `off`.
+While it is off, refuse a caller with outside admission for any outside-mode request or for
+any booking on a host where the caller has no ready or active seat. Apply this check before the
+host's account eligibility check, even when `mappedAccountCount` is positive. Answer with
+403 `not_offered`. Setting it to `on` permits these requests subject to the existing Pool
+permission, host control modes and account eligibility. Check both at booking and again before
+an offer.
 
 The relay rejects any `missingSignIns` report for an outside booking. Outside tool
 traffic goes directly to one private TLS endpoint on the pool host. The enrolled machine
@@ -2784,10 +2804,10 @@ machine and the target endpoint. The direct connection adds no relay endpoint or
 | Active | Founder suspends, or member leaves | Host restarts the member's service |
 | Suspended | Admin resumes or removes the account | Locked account stays locked |
 | Removed | Purge home after 14 days | Host stores the purge date |
-| Sandbox waiting | Eligible host takes it, member cancels, or the effective wait limit elapses | Relay stores the queue order |
-| Offered | Host acknowledges with starting, offer expiry restores the original queue place, or wait expiry or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
-| Starting | Hub enrols and reports running, owner cancellation starts ending, or startup fails after three minutes | Starting, running, ending and cleanup_failed each occupy a local slot in freeSlots accounting |
-| Running | Apply the extension and confirm running with the host's deadline, or enter ending on cancel, expiry or reboot | The relay keeps the directive until acknowledgement or a state change. Reboot ends the host job with host_restarted |
+| Sandbox waiting | Eligible host takes it, owner cancels, requester is revoked, or the effective wait limit elapses | Relay stores the queue order |
+| Offered | Host acknowledges with starting, offer expiry restores the original queue place, or wait expiry, revocation or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
+| Starting | Hub enrols and reports running, owner cancellation or revocation starts ending, or startup fails after three minutes | Starting, running, ending and cleanup_failed each occupy a local slot in freeSlots accounting |
+| Running | Apply the extension and confirm running with the host's deadline, or enter ending on cancel, revocation, expiry or reboot | The relay keeps the directive until acknowledgement or a state change. Reboot ends the host job with host_restarted |
 | Ending | Verified cleanup gives ended, a failure gives cleanup_failed | Host resumes cleanup before reuse |
 | Cleanup failed | Admin verifies cleanup and closes the request | Host and relay keep the slot unavailable |
 | Ended | Delete after seven days | Relay retains the owner-only result |

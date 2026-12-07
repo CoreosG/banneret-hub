@@ -11556,6 +11556,282 @@ describe.skipIf(external)("shared machines", () => {
     );
   });
 
+  const poolPath = "/relay/v1/pool";
+  const poolFacts = () => readExample("pool-facts.json") as PoolHostFacts;
+
+  async function enrollPoolHost(admin: Enrolled, hostId: string) {
+    const key = generateMachineKey();
+    const enroll = (action: string, body: unknown) =>
+      client.send(key, "POST", poolPath + "/hosts/enroll/" + action, { body });
+    const started = await enroll("start", {
+      machine: machineFacts(hostId),
+      publicKey: key.publicKey,
+    });
+    expect(started.status).toBe(200);
+    const { pairingId, confirmCode } = started.body as { pairingId: string; confirmCode: string };
+    expect(
+      (
+        await call(admin, "POST", poolPath + "/founder", {
+          action: "confirm",
+          pairingId,
+          code: confirmCode,
+        })
+      ).status,
+    ).toBe(200);
+    const polled = await enroll("poll", { pairingId });
+    expect(polled.status).toBe(200);
+    const host = polled.body as { machineId: string; token: string };
+    return (path: string, body: unknown) =>
+      client.send(key, "POST", poolPath + path, {
+        token: host.token,
+        device: host.machineId,
+        body,
+      });
+  }
+
+  it.each(["machine", "person"] as const)(
+    "ends waiting Pool bookings and stops running bookings when their %s is revoked",
+    async (revoked) => {
+      const facts = poolFacts();
+      const hostId = facts.limits.id;
+      const outside = revoked === "person";
+      const hostLimits = { ...facts.limits, ...(outside && { noSeatBookings: "on" as const }) };
+      await onOwnFake(
+        {
+          pool: {
+            ...poolExample,
+            enabled: true,
+            sandbox_control: outside,
+            hosts: [hostLimits],
+            sandboxes: { ...poolExample.sandboxes, per_person: { waiting: 2, running: 2 } },
+          },
+        },
+        async () => {
+          const admin = await enrol({ role: "founder" });
+          const owner = await enrol({ role: "staff" });
+          const reader = await enrol({ login: owner.login, role: "staff" });
+          const host = await enrollPoolHost(admin, hostId);
+          const report = () =>
+            host("/hosts/facts", {
+              ...facts,
+              limits: hostLimits,
+              workspaces: [],
+              ...(outside && { control: ["outside"] }),
+            });
+          expect((await report()).status).toBe(200);
+          const size = "small";
+          const request = {
+            hostId,
+            size,
+            image: poolExample.sandboxes.images[0]!.digest,
+            ...(outside && { control: "outside" }),
+          };
+          const book = async () => {
+            const reply = await call(owner, "POST", poolPath + "/sandboxes", request);
+            expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+            return reply.body as PoolSandbox;
+          };
+          const next = () => host("/hosts/next", { size });
+          const booking = await book();
+          const response = await next();
+          expect(response.status).toBe(200);
+          const offer = (response.body as PoolNextResponse).offer!;
+          expect(offer).toMatchObject({ id: booking.id, machineId: owner.machineId });
+          const update = (id: string, body: unknown) => host("/sandboxes/" + id + "/state", body);
+          const starting = {
+            offerId: offer.offerId,
+            state: "starting",
+            machineId: null,
+            reason: null,
+          };
+          expect((await update(booking.id, starting)).status).toBe(200);
+          const running = { ...starting, state: "running", machineId: reader.machineId };
+          expect((await update(booking.id, running)).status).toBe(200);
+          const offered = await book();
+          const invalidated = ((await next()).body as PoolNextResponse).offer!;
+          expect(invalidated.id).toBe(offered.id);
+          const waiting = await book();
+          expect(waiting.state).toBe("waiting");
+
+          if (revoked === "machine") {
+            expect(
+              (await call(admin, "DELETE", "/relay/v1/machines/" + owner.machineId)).status,
+            ).toBe(204);
+            expect(
+              (await call(reader, "GET", poolPath + "/sandboxes/" + waiting.id)).body,
+            ).toMatchObject({ state: "ended", reason: "revoked" });
+          } else {
+            await client.control("/staff/remove", { login: owner.login });
+            expectError(await call(reader, "GET", poolPath), 401, "token_revoked");
+          }
+
+          const stop = { sandboxId: booking.id, offerId: offer.offerId, action: "cancel" };
+          expect((await next()).body).toMatchObject({ offer: null, directives: [stop] });
+          expect((await report()).body).toMatchObject({ directives: [stop] });
+          const stale = await update(waiting.id, starting);
+          expectError(stale, 409, "stale_offer");
+          expect(stale.body).toMatchObject({ current: { sandboxId: waiting.id, state: "ended" } });
+          const late = await update(offered.id, { ...starting, offerId: invalidated.offerId });
+          expectError(late, 409, "stale_offer");
+          expect(late.body).toMatchObject({ current: { sandboxId: offered.id, state: "ended" } });
+          expect(
+            (await update(booking.id, { ...running, state: "ending", reason: "cancelled" })).body,
+          ).toMatchObject({ state: "ending", reason: "revoked" });
+          expect(
+            (
+              await update(booking.id, {
+                ...running,
+                state: "cleanup_failed",
+                reason: "runtime_failed",
+              })
+            ).body,
+          ).toMatchObject({ state: "cleanup_failed", reason: "revoked" });
+          expect(
+            (await update(booking.id, { ...running, state: "ended", reason: "cancelled" })).body,
+          ).toMatchObject({ state: "ended", reason: "revoked" });
+          expect((await next()).body).toMatchObject({ offer: null, directives: [] });
+        },
+      );
+    },
+  );
+
+  it.each([undefined, "off", "on"] as const)(
+    "enforces and can explicitly lift Pool admission restrictions for outside collaborators (%s)",
+    async (allow) => {
+      const facts = poolFacts();
+      const hostId = facts.limits.id;
+      const limits = { ...facts.limits, noSeatBookings: "on" as const };
+      await onOwnFake(
+        {
+          pool: {
+            ...poolExample,
+            enabled: true,
+            sandbox_control: true,
+            hosts: [limits],
+            sandboxes: {
+              ...poolExample.sandboxes,
+              ...(allow && { allow_outside_collaborators: allow }),
+            },
+          },
+        },
+        async () => {
+          const admin = await enrol({ role: "founder" });
+          const role = "pool_collaborator";
+          expect(
+            (
+              await call(admin, "PUT", "/relay/v1/roles/" + role, {
+                name: "Pool collaborator",
+                forOutside: true,
+                permissions: { "hub.pool": true },
+              })
+            ).status,
+          ).toBe(200);
+          const guest = await enrol({ role, admission: "outside" });
+          const capabilities = await call(guest, "GET", "/relay/v1/capabilities");
+          expect(capabilities.status).toBe(200);
+          const personId = (capabilities.body as { me: { id: string } }).me.id;
+          const host = await enrollPoolHost(admin, hostId);
+          const report = async (count: number, seat: boolean, noSeatBookings: "on" | "off") => {
+            const reply = await host("/hosts/facts", {
+              ...facts,
+              limits: { ...limits, noSeatBookings },
+              control: ["inside", "outside"],
+              mappedAccountCount: count,
+              workspaces: seat
+                ? facts.workspaces.map((row) => ({ ...row, personId, state: "ready_to_join" }))
+                : [],
+            });
+            expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+          };
+          const book = (control: "inside" | "outside") =>
+            call(guest, "POST", poolPath + "/sandboxes", {
+              hostId,
+              size: "small",
+              image: poolExample.sandboxes.images[0]!.digest,
+              control,
+            });
+          const expectBooking = async (reply: Reply, permitted: boolean) => {
+            if (!permitted) return expectError(reply, 403, "not_offered");
+            expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+            expect(reply.body).toMatchObject({ state: "waiting" });
+            const { id } = reply.body as PoolSandbox;
+            expect((await call(guest, "DELETE", poolPath + "/sandboxes/" + id)).status).toBe(200);
+          };
+          await report(0, false, "on");
+          await expectBooking(await book("outside"), allow === "on");
+          await expectBooking(await book("inside"), false);
+          await report(1, false, "off");
+          await expectBooking(await book("inside"), allow === "on");
+          await expectBooking(await book("outside"), allow === "on");
+          await report(0, true, "off");
+          await expectBooking(await book("outside"), allow === "on");
+          await expectBooking(await book("inside"), true);
+          await report(0, false, "off");
+          await expectBooking(await book("outside"), false);
+        },
+      );
+    },
+  );
+
+  it.each([undefined, "on"] as const)(
+    "rechecks changed admission before a Pool offer with sandbox control off (%s)",
+    async (allow) => {
+      const facts = poolFacts();
+      const hostId = facts.limits.id;
+      await onOwnFake(
+        {
+          pool: {
+            ...poolExample,
+            enabled: true,
+            sandbox_control: false,
+            hosts: [facts.limits],
+            sandboxes: {
+              ...poolExample.sandboxes,
+              ...(allow && { allow_outside_collaborators: allow }),
+            },
+          },
+        },
+        async () => {
+          const admin = await enrol({ role: "founder" });
+          const role = "pool_collaborator";
+          expect(
+            (
+              await call(admin, "PUT", "/relay/v1/roles/" + role, {
+                name: "Pool collaborator",
+                forOutside: true,
+                permissions: { "hub.pool": true },
+              })
+            ).status,
+          ).toBe(200);
+          const owner = await enrol({ role, admission: "member" });
+          const host = await enrollPoolHost(admin, hostId);
+          expect((await host("/hosts/facts", { ...facts, workspaces: [] })).status).toBe(200);
+          const size = "small";
+          const request = { hostId, size, image: poolExample.sandboxes.images[0]!.digest };
+          const book = () => call(owner, "POST", poolPath + "/sandboxes", request);
+          const booked = await book();
+          expect(booked.status).toBe(200);
+          const { id } = booked.body as PoolSandbox;
+          await client.control("/staff/admission", { login: owner.login, admission: "outside" });
+          const next = await host("/hosts/next", { size });
+          expect(next.status).toBe(200);
+          if (allow === "on") {
+            expect(next.body).toMatchObject({ offer: { id } });
+            expect((await call(owner, "DELETE", poolPath + "/sandboxes/" + id)).status).toBe(200);
+            expect((await book()).status).toBe(200);
+          } else {
+            expect(next.body).toMatchObject({ offer: null });
+            expect((await call(owner, "GET", poolPath + "/sandboxes/" + id)).body).toMatchObject({
+              state: "ended",
+              reason: "not_offered",
+            });
+            expectError(await book(), 403, "not_offered");
+          }
+        },
+      );
+    },
+  );
+
   it("binds host facts and sandbox offers to host credentials and serves quota only to its owner", async () => {
     const owner = await enrol({ poolHostId: "dev" });
     const colleague = await enrol({ role: "staff" });

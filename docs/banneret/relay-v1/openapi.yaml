@@ -3785,6 +3785,10 @@ components:
             wait_limit: {$ref: '#/components/schemas/PoolDurationLimit'}
             extension: {enum: [never, when_line_empty, always]}
             control: {$ref: '#/components/schemas/PoolControlModes'}
+            allow_outside_collaborators:
+              description: Permit callers with outside admission to request outside-mode bookings or book without a ready seat, subject to the ordinary Pool permissions and host eligibility.
+              $ref: '#/components/schemas/PoolSwitch'
+              default: 'off'
             required: {$ref: '#/components/schemas/PoolSwitch'}
             extend: {type: string, pattern: '^[1-9][0-9]*[smh]$'}
             per_person:
@@ -3953,7 +3957,9 @@ components:
           enum: [waiting, offered, starting, running, ending, ended, cleanup_failed]
         machineId: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
         endsAt: {anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: 'null'}]}
-        reason: {anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]}
+        reason:
+          description: The relay uses revoked for a booking stopped by revocation of its requesting machine or removal of its owner.
+          anyOf: [{$ref: '#/components/schemas/Id'}, {type: 'null'}]
     PoolHostStateReceipt:
       allOf: [{$ref: '#/components/schemas/PoolBookingStatus'}]
       unevaluatedProperties: false

@@ -1359,16 +1359,29 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const account = (p: Person) => ({ ...personRef(p), role: roleRef(p), admission: p.admission });
   const people = new Map<string, Person>();
   const peopleByLogin = new Map<string, Person>();
+  const machines = new Map<string, Machine>();
   const pool = createPool(
     poolConfig,
     (code, message, current) => {
       throw new RelayError(code, message, undefined, current);
     },
+    (owner, proof) => {
+      const machine = machines.get(proof.machineId);
+      const person = people.get(owner);
+      if (
+        machine?.personId === owner &&
+        machine.revokedAt === null &&
+        rawPublicKey(machine.publicKey) === proof.publicKey &&
+        person &&
+        !person.removed
+      )
+        return person.admission;
+      return undefined;
+    },
     options.poolClock,
   );
   const poolHosts = new Set(poolConfig?.hosts.map((h) => h.id));
   const pairings = new Map<string, Pairing>();
-  const machines = new Map<string, Machine>();
   const machinesByToken = new Map<string, Machine>();
   const needs = new Map<string, NeedsItem[]>();
   const events: RelayEvent[] = [];
@@ -1625,6 +1638,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const revokeMachine = (machine: Machine) => {
     machine.revokedAt = Date.now();
+    pool.revokeBookings({ machineId: machine.id });
     closeStreams((stream) => stream.machineId === machine.id);
     refreshAllHeads();
   };
@@ -4531,6 +4545,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     const before = approvalRecords.size || personas ? approvalViews() : new Map<Person, string>();
     before.delete(person);
     person.removed = true;
+    pool.revokeBookings({ personId: person.id });
     settleApprovals();
     notifyApprovalChanges(before);
     for (const c of channels.values()) {
@@ -9473,6 +9488,19 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         closeStreams((stream) => stream.personId === person.id);
         if (reason !== "outside_check_pending") removeStaff(person.login);
       } else throw new RelayError("malformed", "Unknown outside check result.");
+      reply({});
+      return;
+    }
+    if (request.method === "POST" && route === "/staff/admission") {
+      const person = peopleByLogin.get(String(input.login));
+      const admission = input.admission;
+      if (!person || person.removed) throw new RelayError("not_found", "No such person.");
+      if (admission !== "member" && admission !== "outside")
+        throw new RelayError("malformed", "Unknown admission.");
+      if (admission === "outside" && !roleOf(person).forOutside)
+        throw new RelayError("role_not_for_outside", "Choose a role for outside collaborators.");
+      person.admission = admission;
+      capabilitiesRevision++;
       reply({});
       return;
     }

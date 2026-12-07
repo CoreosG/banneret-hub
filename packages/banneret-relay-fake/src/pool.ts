@@ -95,6 +95,7 @@ export function withQueueDefaults(config: PoolConfig, defaults: PoolQueuePolicy)
 export function createPool(
   config: PoolConfig | undefined,
   fail: (code: PoolError, message: string, current?: PoolCurrent) => never,
+  bookingAdmission: (owner: string, proof: Proof) => "member" | "outside" | undefined,
   now = () => Date.now(),
 ) {
   const limits = config?.sandboxes;
@@ -232,20 +233,46 @@ export function createPool(
     report: ReturnType<typeof mustHost>,
     owner: string,
     request: PoolSandboxRequest,
+    admission: "member" | "outside",
   ) => {
-    if (!config?.sandbox_control) return request.control === undefined;
     const mode = request.control ?? "inside";
-    if (!report.policy.control?.includes(mode)) return false;
-    if (report.facts.control === undefined) return mode === "inside";
-    const hasAccount = report.facts.workspaces.some(
+    const hasSeat = report.facts.workspaces.some(
       (seat) =>
         seat.personId === owner && (seat.state === "active" || seat.state === "ready_to_join"),
     );
+    if (
+      limits?.allow_outside_collaborators !== "on" &&
+      (mode === "outside" || !hasSeat) &&
+      admission === "outside"
+    )
+      return false;
+    if (!config?.sandbox_control) return request.control === undefined;
+    if (!report.policy.control?.includes(mode)) return false;
+    if (report.facts.control === undefined) return mode === "inside";
     return (
-      hasAccount ||
-      report.policy.limits.noSeatBookings === "on" ||
+      hasSeat ||
+      (mode === "outside" && report.policy.limits.noSeatBookings === "on") ||
       (report.facts.mappedAccountCount ?? 0) > 0
     );
+  };
+  const stop = (booking: Booking, reason: "cancelled" | "revoked") => {
+    switch (booking.view.state) {
+      case "waiting":
+      case "offered":
+        booking.offerId = null;
+        booking.view = { ...booking.view, state: "ended", place: null, waitSeconds: null, reason };
+        break;
+      case "starting":
+      case "running":
+        if (booking.offerId !== null)
+          booking.directive = {
+            sandboxId: booking.view.id,
+            offerId: booking.offerId,
+            action: "cancel",
+          };
+        booking.view = { ...booking.view, state: "ending", reason };
+        break;
+    }
   };
   const owned = (owner: string, id: string) => {
     const b = bookings.get(id);
@@ -257,6 +284,15 @@ export function createPool(
   });
   return {
     flags,
+    revokeBookings(revoked: { machineId: string } | { personId: string }) {
+      for (const booking of bookings.values()) {
+        const matches =
+          "machineId" in revoked
+            ? booking.proof.machineId === revoked.machineId
+            : booking.owner === revoked.personId;
+        if (matches) stop(booking, "revoked");
+      }
+    },
     founderHosts() {
       return (config?.hosts ?? []).map(({ id }) => {
         const report = hosts.get(id);
@@ -463,8 +499,10 @@ export function createPool(
       };
     },
     enqueue(owner: string, request: PoolSandboxRequest, proof: Proof) {
+      const admission = bookingAdmission(owner, proof);
+      if (admission === undefined) return fail("forbidden", "The booking signer is not enrolled.");
       const report = mustHost(request.hostId);
-      if (!controlOffered(report, owner, request))
+      if (!controlOffered(report, owner, request, admission))
         fail("not_offered", "This host does not offer that sandbox control mode for you.");
       if (slotCount(report.policy.limits.sandbox_slots, request.size) <= 0)
         fail("not_offered", "This host does not offer that sandbox size.");
@@ -522,7 +560,12 @@ export function createPool(
       )
         return { offer: null, directives: directives(host) };
       for (const booking of waiting(host)) {
-        if (!controlOffered(report, booking.owner, booking.request))
+        const admission = bookingAdmission(booking.owner, booking.proof);
+        if (admission === undefined) {
+          stop(booking, "revoked");
+          continue;
+        }
+        if (!controlOffered(report, booking.owner, booking.request, admission))
           booking.view = {
             ...booking.view,
             state: "ended",
@@ -565,18 +608,7 @@ export function createPool(
       refresh();
       const b = owned(owner, id);
       if (b.view.state === "cleanup_failed") fail("forbidden", "Cleanup needs an admin.");
-      const unacknowledged = b.view.state === "waiting" || b.view.state === "offered";
-      if (unacknowledged) b.offerId = null;
-      if (b.offerId && (b.view.state === "starting" || b.view.state === "running"))
-        b.directive = { sandboxId: id, offerId: b.offerId, action: "cancel" };
-      if (b.view.state !== "ended")
-        b.view = {
-          ...b.view,
-          state: unacknowledged ? "ended" : "ending",
-          place: null,
-          waitSeconds: null,
-          reason: "cancelled",
-        };
+      stop(b, "cancelled");
       return b.view;
     },
     extend(owner: string, id: string) {
@@ -671,7 +703,7 @@ export function createPool(
         ...b.view,
         state: event.state,
         machineId: event.machineId,
-        reason: event.reason,
+        reason: b.view.reason === "revoked" ? "revoked" : event.reason,
         endsAt:
           event.state === "running" && lifespan !== null
             ? new Date(now() + lifespan * 1000).toISOString()
