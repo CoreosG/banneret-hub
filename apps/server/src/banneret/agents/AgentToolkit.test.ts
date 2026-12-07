@@ -1439,7 +1439,6 @@ describe("agent toolkit listing", () => {
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_thread_move",
-            "banneret_thread_move",
             "banneret_usage_switch",
           ]);
 
