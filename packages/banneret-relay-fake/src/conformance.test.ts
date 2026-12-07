@@ -5602,11 +5602,15 @@ describe("chat contract", () => {
     },
   );
 
-  async function sharedAskThread(
-    options: { asker?: Parameters<typeof enrol>[0]; answerer?: Parameters<typeof enrol>[0] } = {},
-  ) {
-    const asker = await enrol(options.asker),
-      answerer = await enrol(options.answerer),
+  type AskParticipant =
+    | NonNullable<Parameters<typeof enrol>[0]>
+    | { readonly admission: "outside"; readonly create: () => Promise<Enrolled> };
+  const enrolAskParticipant = (participant?: AskParticipant) =>
+    participant && "create" in participant ? participant.create() : enrol(participant);
+
+  async function sharedAskThread(options: { asker?: AskParticipant; answerer?: AskParticipant } = {}) {
+    const asker = await enrolAskParticipant(options.asker),
+      answerer = await enrolAskParticipant(options.answerer),
       chat = "/relay/v1/chat/";
     const register = async (machine: Enrolled, name: string) => {
       const id = "h_" + randomText(8);
@@ -6436,6 +6440,31 @@ describe("chat contract", () => {
     ]);
   });
 
+  // Register before checking the response body. A relay can persist a role and return a bad body.
+  const temporaryAskRole = (founder: Enrolled, roleId: string) => {
+    const firstRoles = new Map<string, string>();
+    const assign = (personId: string, id: string) =>
+      call(founder, "PUT", "/relay/v1/staff/" + personId + "/role", { roleId: id });
+    onTestFinished(async () => {
+      const restored = [];
+      for (const [personId, firstRole] of firstRoles)
+        restored.push((await assign(personId, firstRole)).status);
+      const removed = await call(founder, "DELETE", "/relay/v1/roles/" + roleId);
+      expect({ restored, removed: removed.status }).toEqual({
+        restored: restored.map(() => 204),
+        removed: 204,
+      });
+    });
+    return {
+      use: async (personId: string, firstRole: string) => {
+        if (!firstRoles.has(personId)) firstRoles.set(personId, firstRole);
+        expect((await assign(personId, roleId)).status).toBe(204);
+      },
+      restore: async (personId: string) =>
+        expect((await assign(personId, firstRoles.get(personId)!)).status).toBe(204),
+    };
+  };
+
   /**
    * A role like Staff without `agents.ask`, and the founder's call that moves a person. When the case
    * ends, also by a failed assertion, everyone gets their first role back and the role goes: a shared
@@ -6455,28 +6484,10 @@ describe("chat contract", () => {
       forOutside: false,
       permissions,
     });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const role = temporaryAskRole(founder, id);
     expectSchema("RoleDetail", saved.body);
-    const giveRole = (personId: string, roleId: string) =>
-      call(founder, "PUT", "/relay/v1/staff/" + personId + "/role", { roleId });
-    const firstRoles = new Map<string, string>();
-    onTestFinished(async () => {
-      const restored = [];
-      for (const [personId, roleId] of firstRoles)
-        restored.push((await giveRole(personId, roleId)).status);
-      const removed = await call(founder, "DELETE", "/relay/v1/roles/" + id);
-      expect({ restored, removed: removed.status }).toEqual({
-        restored: restored.map(() => 204),
-        removed: 204,
-      });
-    });
-    /** `firstRole` is the role the person holds before the case first moves them. */
-    const mute = async (personId: string, firstRole: "founder" | "staff") => {
-      firstRoles.set(personId, firstRole);
-      expect((await giveRole(personId, id)).status).toBe(204);
-    };
-    const unmute = async (personId: string) =>
-      expect((await giveRole(personId, firstRoles.get(personId)!)).status).toBe(204);
-    return { id, mute, unmute };
+    return { id, mute: role.use, unmute: role.restore };
   };
   const expectNeedsAsks = (reply: Reply, details: object) => {
     expectError(reply, 403, "role_permission_missing");
@@ -7419,7 +7430,19 @@ describe("chat contract", () => {
       },
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
-    return { admission: "outside" as const, role: id };
+    const role = temporaryAskRole(founder, id);
+    expectSchema("RoleDetail", saved.body);
+    return {
+      admission: "outside" as const,
+      create: async () => {
+        const machine = await enrol({ admission: "outside" });
+        const capabilities = await call(machine, "GET", "/relay/v1/capabilities");
+        expect(capabilities.status, JSON.stringify(capabilities.body)).toBe(200);
+        const { me } = capabilities.body as { me: { id: string } };
+        await role.use(me.id, "outside");
+        return machine;
+      },
+    };
   };
   const policyOf = async (t: AskThread, machine: Enrolled) =>
     (await call(machine, "GET", t.chat + "me/settings")).body as {
