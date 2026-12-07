@@ -46,6 +46,7 @@ describe("question answer paths", () => {
         const path = NodePath.join(config.attachmentsDir, "blocked.rtf");
         const cached = NodePath.join(config.attachmentsDir, "cached.rtf");
         NodeFS.writeFileSync(path, failure ? "invalid document" : String.raw`{\rtf1 Available}`);
+        NodeFS.writeFileSync(cached, String.raw`{\rtf1 Cached text}`);
         NodeFS.writeFileSync(cached + ".txt", "Cached text");
         const started = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();

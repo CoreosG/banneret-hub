@@ -432,6 +432,7 @@ const layerBase: Layer.Layer<
                 )
                 .pipe(Effect.map((payload) => ({ ...event, payload })))
             : Effect.succeed(event),
+        { concurrency: 1 },
       );
     };
 

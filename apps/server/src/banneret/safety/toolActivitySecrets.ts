@@ -50,9 +50,10 @@ export const makeToolActivityRedactor = Effect.gen(function* () {
     normalizeEvents: <A, E, R>(
       incoming: ReadonlyArray<OrchestrationV2DomainEvent>,
       normalize: (event: OrchestrationV2DomainEvent) => Effect.Effect<A, E, R>,
+      options: { readonly concurrency: 1 },
     ) =>
       beforeCreation(incoming).pipe(
-        Effect.andThen(Effect.forEach(events(incoming), normalize, { concurrency: 1 })),
+        Effect.andThen(Effect.forEach(events(incoming), normalize, options)),
       ),
   };
 });

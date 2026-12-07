@@ -8,14 +8,22 @@ const testPath = expect.getState().testPath?.replaceAll("\\", "/");
 const launcherTests = [
   "/src/cli/install.test.ts",
   "/src/cli/invocation.test.ts",
+  "/src/cli/uninstall.test.ts",
   "/src/cli/update.test.ts",
   "/src/cloud/pinnedRuntime.test.ts",
 ];
 if (launcherTests.some((path) => testPath?.endsWith(path))) {
   vi.doMock("../service/launcherNames.ts", () => import("./launcher.ts"));
 }
-if (testPath?.endsWith("/src/cloud/bootService.test.ts")) {
+const bootServiceTest = testPath?.endsWith("/src/cloud/bootService.test.ts");
+if (
+  bootServiceTest ||
+  testPath?.endsWith("/src/cloud/selfUpdate.test.ts") ||
+  testPath?.endsWith("/src/serverRuntimeState.test.ts")
+) {
   vi.doMock("../service/identity.ts", () => import("../service/test/identity.ts"));
+}
+if (bootServiceTest) {
   vi.doMock(import("../service/startAtSignIn.ts"), async (original) => {
     const actual = await original();
     return {
@@ -35,6 +43,32 @@ if (testPath?.endsWith("/src/cloud/servicePreflight.test.ts")) {
 if (testPath?.endsWith("/src/device/sshDeviceScript.test.ts")) {
   vi.doMock("../deviceHome.ts", () => ({ DEVICE_DATA_HOME: ".t3" }));
 }
+const namedProjectLaunchTests = [
+  "/src/mcp/linkOrigin.test.ts",
+  "/src/mcp/toolkits/project/handlers.test.ts",
+  "/src/peer/PeerForwarding.test.ts",
+  "/src/peer/RemoteDelegation.test.ts",
+];
+if (namedProjectLaunchTests.some((path) => testPath?.endsWith(path))) {
+  // These launch fixtures model named projects and omit the scratch folder or shell lookup.
+  vi.doMock(import("../scratchCreation.ts"), async (original) => ({
+    ...(await original()),
+    scratchWorkspaceForMcpLaunch: () => Effect.succeed(null),
+  }));
+}
+if (
+  testPath?.endsWith("/src/guest/GuestShareService.test.ts") ||
+  testPath?.endsWith("/src/orchestration-v2/http.test.ts")
+) {
+  // These fixtures exercise guest filtering and transcript byte limits independently of secret scanning.
+  vi.doMock(import("../safety/patterns.json"), () => ({ default: [] }));
+}
+if (testPath?.endsWith("/src/mcp/TaskCancelUsageLimit.integration.test.ts")) {
+  // The fixed task-listed-delegate-* fixture identifiers match the provider API key pattern.
+  vi.doMock(import("../safety/patterns.json"), async (original) => ({
+    default: (await original()).default.filter(({ id }) => id !== "api_key"),
+  }));
+}
 if (testPath?.endsWith("/src/storageCleanup.test.ts")) {
   vi.doMock(import("../worktrees/guard.ts"), async (original) => {
     const actual = await original();
@@ -53,6 +87,13 @@ if (testPath?.endsWith("/src/storageCleanup.test.ts")) {
       },
     };
   });
+}
+
+if (testPath?.endsWith("/src/cli/config.test.ts")) {
+  vi.doMock("../../config.ts", async (original) => ({
+    ...(await original<typeof import("../../config.ts")>()),
+    DEFAULT_PORT: 3773,
+  }));
 }
 
 if (testPath?.endsWith("/src/cli/app.test.ts")) {
