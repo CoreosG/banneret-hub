@@ -31,6 +31,24 @@ export const EndedOrchestratorRole = Schema.Union([
 ]);
 export type EndedOrchestratorRole = typeof EndedOrchestratorRole.Type;
 
+const LinkedProjectMoveRole = Schema.Struct({
+  role: Schema.Literal("project"),
+  workspaceId: Schema.String,
+  projectId: ProjectId,
+});
+
+/** Both the full role snapshot and the project slots this move may clear. */
+export const LinkedMoveRolePlan = Schema.Struct({
+  rolesBeforeMove: Schema.Array(
+    Schema.Union([
+      Schema.Struct({ role: Schema.Literal("main"), workspaceId: Schema.String }),
+      LinkedProjectMoveRole,
+    ]),
+  ),
+  rolesToRemove: Schema.Array(LinkedProjectMoveRole),
+});
+export type LinkedMoveRolePlan = typeof LinkedMoveRolePlan.Type;
+
 /**
  * What the move would do, worked out the same way the move itself does it: `move` keeps the thread,
  * `copy` is offered when a move would leave its own folder behind, `refused` carries the reason.
@@ -39,6 +57,7 @@ export const ThreadMovePlan = Schema.Struct({
   mode: Schema.Literals(["move", "copy", "refused"]),
   reason: Schema.optional(Schema.String),
   endedRoles: Schema.Array(EndedOrchestratorRole),
+  rolePlan: Schema.optionalKey(LinkedMoveRolePlan),
 });
 export type ThreadMovePlan = typeof ThreadMovePlan.Type;
 

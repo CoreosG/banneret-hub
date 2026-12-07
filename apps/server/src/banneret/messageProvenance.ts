@@ -158,9 +158,11 @@ export const saveScheduleAsCaller =
       .withTransaction(
         Effect.gen(function* () {
           const result = yield* save(...args);
-          if ((yield* VerifiedInputAuthor) === "user" && result.task.createdBy === "user")
-            yield* authorizeScheduleRevision(sql, result.task.id);
-          return result;
+          const createdBy = yield* VerifiedInputAuthor;
+          yield* sql`UPDATE scheduled_tasks SET created_by = ${storeScheduleAuthor(createdBy)}
+            WHERE task_id = ${result.task.id}`;
+          if (createdBy === "user") yield* authorizeScheduleRevision(sql, result.task.id);
+          return { ...result, task: { ...result.task, createdBy } };
         }),
       )
       .pipe(

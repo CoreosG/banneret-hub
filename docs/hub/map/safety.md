@@ -111,9 +111,10 @@ Before holding, the Hub checks that the turn is still active and that the source
 refuses the call with `<tool> is off for this thread. Ask the person to change it in Banneret settings.`, and
 **Auto** runs it without a card when the turn qualifies.
 
-A thread move is never held. It runs with its own checks: neither the caller nor the moved thread is a linked,
-link-delegated or shared thread, the destination is in the agent's own workspace, the lease and scratch ownership
-rules, and a self-move waits for the turn's end and does not run if the thread moved meanwhile (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
+A thread move is never held. A local move requires a local caller and a target belonging to the person here.
+A confirmed incoming link establishes ownership of the threads it started. The destination must be in the
+agent’s own workspace, and the lease and scratch ownership rules must pass. A self-move waits for the turn’s
+end and stops if the thread moved meanwhile (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
 pending approval:** a move in a turn that answers another agent's question is refused, `A thread cannot be moved
 while answering another agent's question.`, because that turn is not the person's and such a move used to be held. A write inside a **review thread** started by a review ask is refused outright:
 `This review is read only. Its owner can post findings from the result card.` [plugins/approvals.ts:310-313].
@@ -209,6 +210,9 @@ that applies wins:
   `confirmed-devices.json`). A device type a client claims counts for nothing, and a CLI-issued session never
   counts, whatever subject it was given. The dev token counts only when the server runs from source. An agent
   that mints a link, pairs itself or approves its own Connect request stays unconfirmed.
+- **Confirmed incoming links.** Confirm a linked device in Settings → Access to allow its active main
+  orchestrator to organize threads and project slots on this machine. The link still cannot perform any
+  person-only action. See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
 - **First device on a headless machine.** Settings → Access names the machine and offers to copy
   `banneret device confirm-first` when no session there counts. The command needs interactive input and output
   and an OS account that owns the Hub data. It lists paired devices by name, type, time and fingerprint.

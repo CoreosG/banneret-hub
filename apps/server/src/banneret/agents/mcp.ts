@@ -7,6 +7,10 @@ import {
   OUTSIDE_READ_TOOL,
   OUTSIDE_WRITE_TOOL,
 } from "../sandbox/OutsideThread.ts";
+import {
+  linkedOrganizationRegistration,
+  linkedOrganizationToolName,
+} from "./linkedOrganization.ts";
 import { memorySettingChanges } from "../plugins/threadSettings.ts";
 import { agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
@@ -54,7 +58,12 @@ import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts, taskPromptText } from "./startTask.ts";
 import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
-import { isOrchestratorRead, orchestratorReadAccess, threadToolNames } from "./threadTools.ts";
+import {
+  isOrchestratorRead,
+  isOrchestratorSet,
+  orchestratorCallAccess,
+  threadToolNames,
+} from "./threadTools.ts";
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */
@@ -129,12 +138,13 @@ const toolkitLevels = Layer.unwrap(
           }),
       ),
     );
-    const isRead = ({ method, target, payload }: McpServer.MiddlewareOptions) =>
+    const hasDeadline = ({ method, target, payload }: McpServer.MiddlewareOptions) =>
       method === "tools/call" &&
       typeof payload === "object" &&
       payload !== null &&
       "arguments" in payload &&
-      isOrchestratorRead(target, payload.arguments);
+      (isOrchestratorRead(target, payload.arguments) ||
+        isOrchestratorSet(target, payload.arguments));
     const featureAccess = McpServer.visibility(({ method, target }) =>
       Effect.gen(function* () {
         if (toolFeatures(target).length === 0) return true;
@@ -161,15 +171,15 @@ const toolkitLevels = Layer.unwrap(
       }),
     );
     const visibility = McpServer.visibility((options) =>
-      isRead(options) ? Effect.succeed(true) : check(options),
+      hasDeadline(options) ? Effect.succeed(true) : check(options),
     );
-    // The read handler runs this check inside its deadline so a timeout can return a tool result.
-    const readAccess = McpServer.middleware((effect, options) =>
-      isRead(options)
-        ? Effect.provideService(effect, orchestratorReadAccess, check(options))
+    // Run the access check inside the call deadline so even a stalled check returns a tool result.
+    const callAccess = McpServer.middleware((effect, options) =>
+      hasDeadline(options)
+        ? Effect.provideService(effect, orchestratorCallAccess, check(options))
         : effect,
     );
-    return offeredOnly.combine(visibility).combine(readAccess).combine(featureAccess).layer;
+    return offeredOnly.combine(visibility).combine(callAccess).combine(featureAccess).layer;
   }),
 );
 /** Whether the thread's workspace has the features a tool needs. Fails when its scope is unreadable. */
@@ -312,6 +322,12 @@ const offeredOnly = McpServer.visibility(
       Effect.gen(function* () {
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         const caller = Option.getOrUndefined(scope);
+        if (target === linkedOrganizationToolName)
+          return (
+            caller?.thread === undefined &&
+            caller?.client?.linked === true &&
+            caller.linkedEnvironments === true
+          );
         const thread = caller?.thread;
         if (!caller || !thread) return false;
         return yield* toolOffered(caller, thread, target, method).pipe(
@@ -561,6 +577,7 @@ export const layer = (
 ) =>
   Layer.mergeAll(
     register(AgentToolkit, AgentHandlers.layer),
+    register(linkedOrganizationRegistration.toolkit, linkedOrganizationRegistration.layer),
     approvalLifecycle(McpServer.McpServer),
     memoryOptionLifecycle,
     joinResource,

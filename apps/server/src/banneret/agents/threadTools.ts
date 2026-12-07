@@ -2,6 +2,7 @@
 // same service methods the thread menu does (ThreadMove.ts, Orchestrator.ts), for any workspace,
 // Personal included. A thread's own tool access level decides whether it may use them.
 import {
+  EnvironmentId,
   OrchestratorDesignations,
   OrchestratorMcpFailure,
   ProjectId,
@@ -35,9 +36,10 @@ const ThreadMoveLater = Schema.Struct({
 
 export const ThreadMoveTool = Tool.make("banneret_thread_move", {
   description:
-    "Move a thread to another project, or copy it there. The target must be a project of your own workspace, or No project. `plan` says which, and which orchestrator roles a move ends. `move` keeps the thread and its history. A thread with a worktree or files of its own is copied, not moved: `copy` starts a new thread from its conversation and leaves the original. `projectId` null is No project. Omit `threadId` for this thread.",
+    "Move a thread to another project, or copy it there. The target must be a project of your own workspace, or No project. `plan` says which, and which orchestrator roles a move ends. `move` keeps the thread and its history. A thread with a worktree or files of its own is copied, not moved: `copy` starts a new thread from its conversation and leaves the original. `projectId` null is No project. Omit `threadId` for this thread. Main orchestrators can specify `environmentId` and an explicit `threadId` to act on a confirmed linked device.",
   parameters: Schema.Struct({
     action: Schema.Literals(["plan", "move", "copy"]),
+    environmentId: Schema.optional(EnvironmentId),
     projectId: Schema.NullOr(ProjectId),
     threadId: Schema.optional(ThreadId),
   }),
@@ -50,9 +52,10 @@ export const ThreadMoveTool = Tool.make("banneret_thread_move", {
 
 export const OrchestratorTool = Tool.make("banneret_orchestrator", {
   description:
-    "Read or change who is your person's orchestrator, in your own workspace only (the one your thread's project belongs to; a No project thread: the one it is main of, else Personal). `workspace` may name it by id (`personal` or the company workspace's id); leave it out. `get` lists the main orchestrator and project orchestrators for local threads. In a linked or shared thread it reports only whether this thread holds either role and who is designated for this thread’s project. `set` designates `threadId` (this thread if omitted) as main, or as the orchestrator of `projectId`. `clear` takes the role away from `threadId` (this thread if omitted). `create` starts your person's main orchestrator thread when there is none, and is refused when there is one. Use `create` and `set` of the main orchestrator only when your person asks, because the Hub never sets up an orchestrator on its own. `get` shows their answer as `choice`: when it is declined, `create` and `set` of the main orchestrator are refused, and they can set one up from the Set up orchestrator row. You cannot record their answer for them. When the slot already holds another thread, `replace` must be keep: that thread stays active, and only your person settles it. A thread outside the workspace is moved into No project first, only with `moveIn` true.",
+    "Read or change who is your person's orchestrator, in your own workspace only (the one your thread's project belongs to; a No project thread: the one it is main of, else Personal). `workspace` may name it by id (`personal` or the company workspace's id); leave it out. `get` lists the main orchestrator and project orchestrators for local threads. A main on another machine includes `mainEnvironmentId`. In a linked or shared thread it reports only whether this thread holds either role and who is designated for this thread’s project. `set` designates `threadId` (this thread if omitted) as main, or as the orchestrator of `projectId`. `clear` takes the role away from `threadId` (this thread if omitted). `create` starts your person's main orchestrator thread when there is none, and is refused when there is one. Use `create` and `set` of the main orchestrator only when your person asks, because the Hub never sets up an orchestrator on its own. `get` shows their answer as `choice`: when it is declined, `create` and `set` of the main orchestrator are refused, and they can set one up from the Set up orchestrator row. You cannot record their answer for them. When the slot already holds another thread, `replace` must be keep: that thread stays active, and only your person settles it. A thread outside the workspace is moved into No project first, only with `moveIn` true. With a linked `environmentId`, only an active main orchestrator may set or clear a project slot. Supply `projectId` and `threadId`.",
   parameters: Schema.Struct({
     action: Schema.Literals(["get", "set", "clear", "create"]),
+    environmentId: Schema.optional(EnvironmentId),
     workspace: Schema.optional(Schema.NonEmptyString),
     projectId: Schema.optional(ProjectId),
     threadId: Schema.optional(ThreadId),
@@ -60,7 +63,10 @@ export const OrchestratorTool = Tool.make("banneret_orchestrator", {
     moveIn: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Union([
-    OrchestratorDesignations,
+    OrchestratorDesignations.mapFields((fields) => ({
+      ...fields,
+      mainEnvironmentId: Schema.optionalKey(EnvironmentId),
+    })),
     Schema.Struct({
       isMainOrchestrator: Schema.Boolean,
       isProjectOrchestrator: Schema.Boolean,
@@ -98,12 +104,17 @@ export const UsageSwitchTool = Tool.make("banneret_usage_switch", {
   dependencies,
 });
 
-export const isOrchestratorRead = (name: string, args: unknown) =>
+const orchestratorAction = (name: string, args: unknown, action: "get" | "set") =>
   name === OrchestratorTool.name &&
   typeof args === "object" &&
   args !== null &&
   "action" in args &&
-  args.action === "get";
+  args.action === action;
+
+export const isOrchestratorRead = (name: string, args: unknown) =>
+  orchestratorAction(name, args, "get");
+export const isOrchestratorSet = (name: string, args: unknown) =>
+  orchestratorAction(name, args, "set");
 
 // The actions that only read, for Banneret tools that also write. banneret_pause has none.
 const readActions: Record<string, readonly unknown[]> = {
@@ -122,9 +133,13 @@ export const isReadAction = (name: string, args: unknown) =>
 export const orchestratorReadTimeout = "3 seconds";
 export const orchestratorReadTimeoutMessage = "Could not read the orchestrator in time.";
 
-export const orchestratorReadAccess = Context.Reference<
+export const orchestratorSetTimeout = "5 seconds";
+export const orchestratorSetTimeoutMessage =
+  "Setting the orchestrator timed out. Check the designation before retrying.";
+
+export const orchestratorCallAccess = Context.Reference<
   Effect.Effect<boolean, McpSchema.InvalidParams>
->("banneret/OrchestratorReadAccess", { defaultValue: () => Effect.succeed(false) });
+>("banneret/OrchestratorCallAccess", { defaultValue: () => Effect.succeed(false) });
 
 export const threadToolNames: ReadonlyArray<string> = [
   ThreadMoveTool.name,

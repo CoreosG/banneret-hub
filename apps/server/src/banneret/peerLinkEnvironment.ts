@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { linkOrchestratorKeyOf } from "./linkedOrchestratorProof.ts";
 
 /** Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT = new URL("http://127.0.0.1/t3code-peer-link");
@@ -28,6 +29,11 @@ const ready = (sql: SqlClient.SqlClient) =>
     paired_at TEXT NOT NULL
   )`;
 
+const readyOrchestratorKeys = (sql: SqlClient.SqlClient) =>
+  sql`CREATE TABLE IF NOT EXISTS banneret_peer_link_orchestrator_keys (
+    session_id TEXT PRIMARY KEY NOT NULL, public_key TEXT NOT NULL
+  )`;
+
 /**
  * Records a new peer link session as one a pairing handshake issued, with the environment its
  * redirect claims, if any. A failed write fails the pairing, so every link paired here can be
@@ -44,24 +50,35 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
     return yield* Effect.logWarning("No database to record a peer link in.");
   }
   const pairedAt = DateTime.formatIso(yield* DateTime.now);
-  yield* ready(sql.value).pipe(
-    Effect.andThen(
-      sql.value`INSERT OR REPLACE INTO banneret_peer_link_sessions
-        (session_id, environment_id, paired_at) VALUES (${sessionId}, ${environmentId}, ${pairedAt})`,
-    ),
-    Effect.catch((cause) =>
-      Effect.logError("Could not record a peer link.", { cause }).pipe(
-        Effect.andThen(
-          Effect.fail(
-            new AuthMcpTokenError({
-              error: "invalid_grant",
-              error_description: "The link could not be recorded. Try linking again.",
-            }),
+  const db = sql.value;
+  const key = linkOrchestratorKeyOf(pending.redirectUri);
+  yield* db
+    .withTransaction(
+      Effect.gen(function* () {
+        yield* ready(db);
+        yield* db`INSERT OR REPLACE INTO banneret_peer_link_sessions
+      (session_id, environment_id, paired_at) VALUES (${sessionId}, ${environmentId}, ${pairedAt})`;
+        if (key !== undefined && environmentId !== null) {
+          yield* readyOrchestratorKeys(db);
+          yield* db`INSERT INTO banneret_peer_link_orchestrator_keys
+        (session_id, public_key) VALUES (${sessionId}, ${key})`;
+        }
+      }),
+    )
+    .pipe(
+      Effect.catch((cause) =>
+        Effect.logError("Could not record a peer link.", { cause }).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new AuthMcpTokenError({
+                error: "invalid_grant",
+                error_description: "The link could not be recorded. Try linking again.",
+              }),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
 });
 
 /** This machine's own link to another environment: it calls that one, so no grant goes on it. */
@@ -143,4 +160,29 @@ export const linkSessions = Effect.gen(function* () {
       return new Map(rows.map((row) => [row.session_id, toLinkSession(row)]));
     }),
   };
+});
+
+/** Live incoming pairings and their optional server signing key. */
+export const linkedOrchestratorDevices = Effect.fn("Banneret.linkedOrchestratorDevices")(function* (
+  sessionId?: string,
+) {
+  const sql = Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
+  if (!sql) return [];
+  yield* ready(sql);
+  yield* readyOrchestratorKeys(sql);
+  const now = DateTime.formatIso(yield* DateTime.now);
+  const rows = yield* sql<LinkRow & { readonly public_key: string | null }>`
+    SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key
+    FROM auth_sessions s
+    JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
+    LEFT JOIN banneret_peer_link_orchestrator_keys k ON k.session_id = s.session_id
+    WHERE s.revoked_at IS NULL AND s.expires_at > ${now}
+      ${sessionId === undefined ? sql`` : sql`AND s.session_id = ${sessionId}`}
+  `;
+  return rows.map((row) => ({
+    sessionId: row.session_id,
+    label: row.client_label ?? "Linked device",
+    environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
+    publicKey: row.public_key,
+  }));
 });

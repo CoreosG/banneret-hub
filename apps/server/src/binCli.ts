@@ -1,4 +1,4 @@
-import { deviceCommand } from "./banneret/deviceCli.ts";
+import { banneretCommands } from "./banneret/cliCommands.ts";
 import { doctorCommand } from "./cli/doctor.ts";
 import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -90,7 +90,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       appCommand,
       pairCommand,
       authCommand,
-      deviceCommand,
+      ...banneretCommands,
       environmentCommand,
       browserCommand,
       projectCommand,

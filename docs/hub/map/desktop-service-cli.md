@@ -304,6 +304,15 @@ On a headless machine with no confirmed device, pair a device and run `banneret 
 interactive terminal as the operating-system account that owns the app’s data. Select the paired device and enter
 the code shown in that device’s **Settings → Access**. [Confirmation rules](safety.md#banneret-settings)
 
+`banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a confirmed linked
+environment. Omitting `--project` moves it to No project.
+`banneret orchestrator set <thread> --environment <id> --project <id> [--replace keep]` designates a project
+orchestrator there. `banneret orchestrator clear <thread> --environment <id> --project <id>` clears that
+project slot when the thread holds it. These commands use the active agent’s MCP endpoint and authorization from
+`T3_ACP_MCP_ENDPOINT` and `T3_ACP_MCP_AUTHORIZATION`. The server verifies the active main orchestrator and
+applies the destination’s link and workspace rules. Running a command from a shell grants no authority.
+[apps/server/src/banneret/linkedOrganizationCli.ts]
+
 The `banneret thread cross-workspace` commands ask to add or remove access. A device recognized as the person must
 approve the request in **Settings → Access** on the machine that received it. Requests expire after 24 hours.
 `banneret thread cross-workspace list` reads the existing access and lists both link directions. To withdraw

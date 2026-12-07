@@ -10,7 +10,15 @@ import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
-import { EnvironmentId, RunId, TaskLeaseError, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  LinkedMoveRolePlan,
+  ThreadMovePlan,
+  OrchestratorMcpFailure,
+  RunId,
+  TaskLeaseError,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
@@ -54,8 +62,11 @@ import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
   isOrchestratorRead,
+  isOrchestratorSet,
   isReadAction,
-  orchestratorReadAccess,
+  orchestratorCallAccess,
+  orchestratorSetTimeout,
+  orchestratorSetTimeoutMessage,
   orchestratorReadTimeout,
   orchestratorReadTimeoutMessage,
 } from "../agents/threadTools.ts";
@@ -72,8 +83,28 @@ import {
 
 import { registerSensitiveCards, type SensitiveCard } from "../sensitiveCards.ts";
 
+import {
+  ApprovedLinkedMovePlan,
+  destinationKeyParts,
+  linkedMoveRolesChanged,
+  LinkedWriteApprovalGuard,
+} from "../linkedRoleApproval.ts";
+
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
 const isToolResult = Schema.is(McpSchema.CallToolResult);
+const isMovePlan = Schema.is(ThreadMovePlan);
+const isLinkedMoveRolePlan = Schema.is(LinkedMoveRolePlan);
+const decodeFailureMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ message: Schema.Literal(linkedMoveRolesChanged) })),
+);
+const moveNeedsNewApproval = (result: unknown) =>
+  isToolResult(result) &&
+  result.isError === true &&
+  result.content.some(
+    (part) =>
+      part.type === "text" &&
+      (part.text === linkedMoveRolesChanged || Option.isSome(decodeFailureMessage(part.text))),
+  );
 const offHost = (endpoint: string | undefined) => {
   if (endpoint === undefined) return false;
   const host = URL.parse(endpoint)?.hostname;
@@ -188,7 +219,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
   if (normallyHeld) registerBuiltinTool(tool.name, classify(tool) === "sensitive");
   return (args) => {
     if (isOrchestratorRead(tool.name, args))
-      return Effect.flatMap(orchestratorReadAccess, (check) =>
+      return Effect.flatMap(orchestratorCallAccess, (check) =>
         Effect.flatMap(check, (allowed) =>
           allowed ? options.handle(args) : Effect.fail(error("A Hub thread is required.")),
         ),
@@ -199,13 +230,12 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         }),
       );
     if (isReadAction(tool.name, args)) return handle(args);
-    return Effect.gen(function* () {
-      if ((yield* replay) === tool.name)
-        return yield* handle(args).pipe(Effect.provideService(replay, undefined));
+    const hold = Effect.gen(function* () {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
       const remote =
         scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
       let roleChange = false;
+      let approvedArgs = args;
       if (
         move &&
         typeof args === "object" &&
@@ -216,14 +246,21 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         const response = yield* handle({ ...args, action: "plan" });
         if (!isToolResult(response) || response.isError) return response;
         const plan = response.structuredContent;
-        roleChange =
-          typeof plan === "object" &&
-          plan !== null &&
-          "endedRoles" in plan &&
-          Array.isArray(plan.endedRoles) &&
-          plan.endedRoles.length > 0;
+        if (remote) {
+          if (!isMovePlan(plan)) return resultError("The destination did not return a move plan.");
+          if (plan.mode !== "move")
+            return resultError(plan.reason ?? "This thread cannot move. Check the move plan.");
+          if (!plan.rolePlan)
+            return resultError("The destination did not identify the thread's orchestrator roles.");
+          approvedArgs = { ...args, rolePlan: plan.rolePlan };
+        }
+        roleChange = isMovePlan(plan) && plan.endedRoles.length > 0;
       }
       if (move && !roleChange && !remote) return yield* handle(args);
+      if (remote && mainChangeAction(tool.name, args))
+        return resultError(
+          "Choose a project. Only a person can change the destination's main orchestrator.",
+        );
       if (
         !normallyHeld &&
         !remote &&
@@ -239,12 +276,27 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         scope,
         toolkitSource,
         tool.name,
-        args,
+        approvedArgs,
         classify(tool) === "sensitive",
         undefined,
         roleChange,
       );
     });
+    const call = Effect.flatMap(replay, (approved) => {
+      if (approved === tool.name)
+        return handle(args).pipe(Effect.provideService(replay, undefined));
+      // Re-plan only for the original caller. Each retry waits for a new card.
+      return move ? hold.pipe(Effect.repeat({ while: moveNeedsNewApproval })) : hold;
+    });
+    if (!isOrchestratorSet(tool.name, args)) return call;
+    return Effect.flatMap(orchestratorCallAccess, (allowed) =>
+      allowed ? call : Effect.fail(error("A Hub thread is required.")),
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: orchestratorSetTimeout,
+        orElse: () => Effect.succeed(resultError(orchestratorSetTimeoutMessage)),
+      }),
+    );
   };
 }
 
@@ -318,13 +370,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         const origin = owner?.relay?.origin ?? null;
         return {
           origin,
-          key: yield* encode([
-            shell.projectId,
-            owner?.id ?? null,
-            origin,
-            endpoint ?? null,
-            ...(remote === undefined ? [] : [remote]),
-          ]),
+          key: yield* encode(
+            destinationKeyParts(
+              [shell.projectId, owner?.id ?? null, origin, endpoint ?? null],
+              remote,
+            ),
+          ),
         };
       }, Effect.provideContext(services));
       const execute = Effect.fn(
@@ -381,7 +432,23 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               return yield* error(
                 "A confirmed device of the person must approve this main orchestrator change.",
               );
-            return yield* server.callTool({ name: row.name, arguments: args }).pipe(
+            let toolArgs = args;
+            let approvedMovePlan: LinkedMoveRolePlan | undefined;
+            if (
+              remote !== undefined &&
+              row.name === "banneret_thread_move" &&
+              args.action === "move"
+            ) {
+              const { rolePlan, ...moveArgs } = args;
+              if (row.authorized !== "person" || !isLinkedMoveRolePlan(rolePlan))
+                return yield* error(
+                  "This move needs a new approval with the thread's current roles.",
+                );
+              approvedMovePlan = rolePlan;
+              toolArgs = moveArgs;
+            }
+            return yield* server.callTool({ name: row.name, arguments: toolArgs }).pipe(
+              Effect.provideService(ApprovedLinkedMovePlan, approvedMovePlan),
               Effect.provideService(McpSchema.McpServerClient, client),
               Effect.provideService(McpInvocationContext, {
                 ...ctx.caller,
@@ -389,6 +456,18 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               }),
               Effect.provideService(replay, row.name),
               Effect.provideService(ConfirmedMainChange, mainChange),
+              Effect.provideService(
+                LinkedWriteApprovalGuard,
+                requireAuthority.pipe(
+                  Effect.mapError(
+                    (failure) =>
+                      new OrchestratorMcpFailure({
+                        code: "capability_denied",
+                        message: failure.message,
+                      }),
+                  ),
+                ),
+              ),
               Effect.provideService(
                 SensitiveCallApproval,
                 fresh ? { name: row.name, args } : undefined,
@@ -505,7 +584,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       );
       const run = Effect.fn(function* (row: Approval) {
         const internal = internalCards.get(row.id);
-        const result = yield* internal
+        const execution = internal
           ? internal.approve.pipe(
               Effect.map((ok) =>
                 ok
@@ -514,6 +593,19 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               ),
             )
           : execute(row);
+        const args =
+          row.name === "banneret_orchestrator"
+            ? yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+        const result = yield* isOrchestratorSet(row.name, args)
+          ? execution.pipe(
+              Effect.timeoutOrElse({
+                duration: orchestratorSetTimeout,
+                orElse: () => Effect.succeed(resultError(orchestratorSetTimeoutMessage)),
+              }),
+              Effect.interruptible,
+            )
+          : execution;
         internalCards.delete(row.id);
         store.finish(row.id, result.isError ? "failed" : "ran");
         yield* changed;
@@ -643,7 +735,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               Effect.ensuring(
                 Effect.sync(() => {
                   waiting.delete(row.id);
-                  if (maskedCalls.delete(row.id)) store.expire(row.id);
+                  if (maskedCalls.delete(row.id) || isOrchestratorSet(name, args))
+                    store.expire(row.id);
                 }).pipe(Effect.andThen(changed)),
               ),
             );

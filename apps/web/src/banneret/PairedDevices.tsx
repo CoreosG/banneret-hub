@@ -175,8 +175,8 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
         title="Confirm a device only if it is yours."
         description={
           states.unused > 0
-            ? "Until confirmed, devices can't approve or change settings. Remove unused clears pairings inactive for at least 7 days."
-            : "Until you do, it can't approve or change settings."
+            ? "Each device lists what confirmation allows. Remove unused clears pairings inactive for at least 7 days."
+            : "Each device lists what confirmation allows."
         }
       >
         {states.unused > 0 ? (
@@ -202,7 +202,11 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
                 <p className="truncate text-xs text-muted-foreground">{device.detail}</p>
               )}
               <p className="text-xs text-warning-foreground">
-                Not confirmed: can't approve or change settings.
+                {device.linkedDevice === "organization"
+                  ? "Confirmation recognizes the threads it started and lets its main orchestrator organize this machine."
+                  : device.linkedDevice === "ownership"
+                    ? "Confirmation recognizes the threads it started as yours."
+                    : "Not confirmed: can't approve or change settings."}
               </p>
             </div>
             <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">

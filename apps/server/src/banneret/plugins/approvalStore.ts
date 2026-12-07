@@ -116,7 +116,10 @@ export function approvalStore(
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
-    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source='banneret-local')`);
+    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source='banneret-local');
+    UPDATE calls SET state='expired'
+      WHERE state='pending' AND source='banneret' AND name='banneret_orchestrator'
+        AND CASE WHEN json_valid(args) THEN json_extract(args, '$.action') END='set' `);
   const columns = new Set(
     db
       .prepare("PRAGMA table_info(calls)")

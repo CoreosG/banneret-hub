@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
+import { destinationKeyParts } from "../linkedRoleApproval.ts";
 import {
   approvalStore,
   deniedWithoutReason,
@@ -342,4 +343,18 @@ test.each([
     expect(() => store.decide(card.id, "always", "Desk", "")).toThrow("needs approval each time");
     expect(store.decide(card.id, "once", "Desk", "").call.authorized).toBe("person");
   }
+});
+
+test("an Always decision for one linked environment cannot approve another linked environment", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  const store = approvalStore(db);
+  const local = ["project", "workspace", null, null];
+  const first = { ...call, destination: JSON.stringify(destinationKeyParts(local, "machine-a")) };
+  const second = { ...call, destination: JSON.stringify(destinationKeyParts(local, "machine-b")) };
+  store.decide(store.hold(first).id, "always", "Desk", "");
+  expect(store.hold(first, first.args, false, true)).toMatchObject({ authorized: "rule" });
+  expect(store.hold(second, second.args, false, true)).toMatchObject({
+    state: "pending",
+    authorized: "",
+  });
 });

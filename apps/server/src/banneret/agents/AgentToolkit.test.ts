@@ -1,3 +1,18 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { PeerTestDatabase } from "../peerTestDatabase.ts";
+import { VerifiedInputAuthor } from "../messageProvenance.ts";
+import { openWorkAuthority, stampWorkAuthority } from "../workAuthority.ts";
+import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
+import { RepositoryIdentityResolver } from "../../project/RepositoryIdentityResolver.ts";
+import * as Process from "../../processRunner.ts";
+import { ExitCode } from "effect/process/ChildProcessSpawner";
+import { moveScratchOwner } from "../ScratchOwnership.ts";
+import { layer as peerMcpClientLayer, PeerMcpClient } from "../../peer/PeerMcpClient.ts";
+import { bindPeerLinkEnvironment } from "../peerLinkEnvironment.ts";
+import { signLinkedOrganization } from "../linkedOrchestratorProof.ts";
+import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
+import { personDevicesHandler, isVerifiedPersonSession } from "../personSession.ts";
+import { linkedOrganizationToolName } from "./linkedOrganization.ts";
 import type { BanneretFeaturePolicy } from "@t3tools/contracts";
 import * as FeatureSettings from "../Features.ts";
 import { vi } from "vite-plus/test";
@@ -44,6 +59,8 @@ import {
 } from "@t3tools/banneret-relay-fake";
 import {
   allBoardCards,
+  AuthAccessWriteScope,
+  AuthSessionId,
   BANNERET_AGENT_TOOLS,
   BANNERET_CHAT_TOOLS,
   BANNERET_CHAT_WRITE_TOOLS,
@@ -66,12 +83,16 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
   OrchestratorMcpFailure,
+  OrchestratorDesignations,
   ProjectId,
   RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ThreadId,
+  ThreadMoveResult,
+  GitRefName,
+  ScheduledTaskError,
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
@@ -92,7 +113,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -148,7 +169,7 @@ import { makePauseStore } from "../PauseStore.ts";
 import { answerInboxAsks, makeDeliveries } from "../chat/Deliveries.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
 import { readDeliveries } from "../chat/lenient.ts";
-import { designationLock, saveDesignations } from "../OrchestratorState.ts";
+import { designationLock, readDesignations, saveDesignations } from "../OrchestratorState.ts";
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
@@ -169,6 +190,13 @@ import { skillCatalog } from "../skills/catalog.ts";
 import { raiseSensitiveCard } from "../sensitiveCards.ts";
 import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
+
+// The peer's normal authenticator and the production toolkit share one fixture database.
+vi.mock("../../persistence/Sqlite.ts", async (original) => {
+  const sqlite = await original<typeof import("../../persistence/Sqlite.ts")>();
+  const { withPeerTestDatabase } = await import("../peerTestDatabase.ts");
+  return { ...sqlite, layerMemory: withPeerTestDatabase(sqlite.layerMemory) };
+});
 
 const ENVIRONMENT = "env-agents-1";
 const ORIGIN = "https://relay.example.test";
@@ -266,13 +294,17 @@ const approvalRunId = (id: ThreadId) => RunId.make(`active:${id}`);
 
 const turnStartedBy = (
   createdBy: "user" | "agent",
-  creationSource: "web" | "server",
-  messageId = "turn-message",
+  creationSource: "web" | "server" | "mcp",
+  messageId: string | (() => string) = "turn-message",
   /** Threads a guest shares and threads another person's link started; tests may change them. */
   others: { readonly guestShared: Set<string>; readonly linked: Set<string> } = {
     guestShared: new Set(),
     linked: new Set(),
   },
+  linkedSender = () => false,
+  beforeRecords = Effect.void,
+  continuation = () =>
+    undefined as { readonly starter: string; readonly linked: boolean } | undefined,
 ) => {
   const shell = (id: ThreadId) => ({
     ...liveThreadShell(id),
@@ -280,24 +312,50 @@ const turnStartedBy = (
     projectId: ProjectId.make(THREAD_PROJECTS.get(id) ?? "scratch"),
     ...(others.linked.has(id) && { linkOrigin: { sessionId: "far", label: "Far laptop" } }),
   });
+  const currentMessage = () => (typeof messageId === "function" ? messageId() : messageId);
   const reads = {
     streamDomainEvents: Stream.never,
     getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
     getThreadRecords: (id: ThreadId) =>
-      Effect.succeed({
+      Effect.as(beforeRecords, {
         ...idleThreadProjection(shell(id)),
         ...(others.guestShared.has(id) && {
           thread: { ...idleThreadProjection(shell(id)).thread, guestShare: { id: "share" } },
         }),
-        runs: [{ id: approvalRunId(id), userMessageId: MessageId.make(messageId) }],
+        runs: [
+          {
+            id: approvalRunId(id),
+            userMessageId: MessageId.make(currentMessage()),
+          },
+          ...(continuation()
+            ? [
+                {
+                  id: RunId.make("previous-run"),
+                  userMessageId: MessageId.make(continuation()!.starter),
+                },
+              ]
+            : []),
+        ],
       }),
-    getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
+    getMessagesById: (thread: ThreadId, ids: ReadonlyArray<MessageId>) =>
       Effect.succeed(
         new Map(
-          ids.map((id) => [
-            id,
-            { createdBy, creationSource, personVerified: createdBy === "user" },
-          ]),
+          ids.map((id) => {
+            const parent = continuation();
+            const self = parent && id === currentMessage();
+            return [
+              id,
+              {
+                createdBy: self ? "agent" : createdBy,
+                creationSource,
+                ...(!self && createdBy === "user" && { personVerified: true }),
+                ...(self && { senderThreadId: thread }),
+                ...((linkedSender() || (parent?.starter === id && parent.linked)) && {
+                  linkedSender: { label: "Linked sender" },
+                }),
+              },
+            ];
+          }),
         ),
       ),
   } as never;
@@ -315,7 +373,7 @@ const answeringTurn = turnStartedBy("agent", "server", "agent-ask:a1:d1");
  * its project; `another` is a second run that keeps the thread busy after the first ends;
  * `unreadable` fails every record read, and `readFailed` completes on the first that fails.
  */
-const ownTurn = (events: PubSub.PubSub<never>) => {
+const ownTurn = (events: PubSub.PubSub<never>, previousProjectOrchestrator?: ThreadId) => {
   const turn = {
     ended: false,
     /** The run's record says it ended while the thread still shows it active. */
@@ -329,7 +387,12 @@ const ownTurn = (events: PubSub.PubSub<never>) => {
   const shell = (id: ThreadId) => ({
     ...liveThreadShell(id),
     activeRunId: turn.ended ? null : RunId.make("active"),
-    projectId: id === "thread-solo" ? turn.projectId : ProjectId.make(THREAD_PROJECTS.get(id)!),
+    projectId:
+      id === "thread-solo"
+        ? turn.projectId
+        : ProjectId.make(
+            id === previousProjectOrchestrator ? "project-solo" : THREAD_PROJECTS.get(id)!,
+          ),
   });
   const reads = {
     getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
@@ -359,6 +422,7 @@ const ownTurn = (events: PubSub.PubSub<never>) => {
     streamDomainEvents: Stream.fromPubSub(events),
     dispatch: (command: { type: string; projectId?: ProjectId }) =>
       Effect.sync(() => {
+        if (command.type === "thread.settle") result.settlements += 1;
         if (command.type === "thread.project.adopt-folder") {
           turn.projectId = command.projectId!;
           result.moves += 1;
@@ -369,6 +433,7 @@ const ownTurn = (events: PubSub.PubSub<never>) => {
   } as never;
   const result = {
     moves: 0,
+    settlements: 0,
     turn,
     readFailed: Deferred.await(readFailed),
     /** Completes once the thread has moved. */
@@ -420,12 +485,14 @@ const localLayer = (
     ThreadManagementService.ThreadManagementService | Orchestrator.OrchestratorV2
   >,
   projectShells?: ReadonlyArray<OrchestrationProjectShell>,
+  database?: Layer.Layer<SqlClient.SqlClient>,
+  beforeWorkspace?: Effect.Effect<void>,
 ) =>
   Layer.mergeAll(
-    Sqlite.layerFromPath(baseDir + "/pause.sqlite"),
+    database ?? Sqlite.layerFromPath(baseDir + "/pause.sqlite"),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
-      isScratchProject: (id) => Effect.succeed(id === "scratch"),
+      isScratchProject: (id) => (beforeWorkspace ?? Effect.void).pipe(Effect.as(id === "scratch")),
       ensureScratchProject: Effect.succeed({ projectId: ProjectId.make("scratch") }),
       scratchRoot: Effect.succeedSome("/scratch"),
       folderForThread: ({ threadId }) => Effect.succeedSome(`/scratch/${threadId}`),
@@ -434,6 +501,8 @@ const localLayer = (
     threadIssuesLayer,
     projectShells
       ? Layer.mock(ProjectService.ProjectService)({
+          getById: (projectId) =>
+            Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId)) as never),
           getShell: (projectId) => Effect.succeed(Option.fromNullishOr(PROJECTS.get(projectId))),
           listShells: () => Effect.succeed(projectShells),
         })
@@ -803,10 +872,13 @@ describe("agent toolkit listing", () => {
   const serveAgents = (options: {
     readonly relistEvery?: Duration.Input;
     readonly beforeThreadShell?: Effect.Effect<void>;
+    readonly beforeWorkspace?: Effect.Effect<void>;
     readonly verifiedTurns?: boolean;
     readonly clock?: Clock.Clock;
     readonly threadServices?: Parameters<typeof localLayer>[2];
     readonly projectShells?: ReadonlyArray<OrchestrationProjectShell>;
+    readonly linked?: Layer.Layer<never>;
+    readonly database?: Layer.Layer<SqlClient.SqlClient>;
     /** The machine's folder, kept across a restart. */
     readonly baseDir?: string;
   }) =>
@@ -817,6 +889,8 @@ describe("agent toolkit listing", () => {
         options.beforeThreadShell,
         options.threadServices,
         options.projectShells,
+        options.database,
+        options.beforeWorkspace,
       );
       if (options.verifiedTurns) {
         yield* Effect.forEach(
@@ -848,7 +922,10 @@ describe("agent toolkit listing", () => {
           AgentMcp.layer(McpHttpServer.toolkitRegistration, options),
         ),
       ).pipe(
-        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          ServerSettings.layerTest({ linkedEnvironmentsEnabled: options.linked !== undefined }),
+        ),
+        Layer.provide(options.linked ?? Layer.empty),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -896,6 +973,28 @@ describe("agent toolkit listing", () => {
       ).pipe(Layer.build);
       return {
         setFeature: features.set,
+        seedAlwaysRule: (call: {
+          threadId: string;
+          source: string;
+          name: string;
+          destination: string;
+        }) =>
+          Workspaces.workspacesFilePath.pipe(
+            Effect.flatMap((file) =>
+              Effect.gen(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                yield* sql`INSERT INTO rules (threadId, source, name, destination, actor)
+                VALUES (${call.threadId}, ${call.source}, ${call.name}, ${call.destination}, 'Desk')`;
+              }).pipe(
+                Effect.provide(
+                  NodeSqliteClient.layer({
+                    filename: file.replace(/workspaces\.json$/, "approvals.sqlite"),
+                  }),
+                ),
+              ),
+            ),
+            Effect.provide(local),
+          ),
         readOrchestrators: FileSystem.FileSystem.use((fs) =>
           Effect.flatMap(Workspaces.workspacesFilePath, (file) =>
             fs.readFileString(file.replace(/workspaces\.json$/, "orchestrators.json")),
@@ -1250,6 +1349,906 @@ describe("agent toolkit listing", () => {
         expect(copied.result).toBeDefined();
         expect(yield* approvals.list()).toEqual([]);
         expect(yield* approvals.list("scratch-solo")).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("organizes only through a confirmed incoming link from an active local main", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const source = descriptorOf(ENVIRONMENT, "Source device");
+        const target = descriptorOf("env-destination", "Destination");
+        const databaseContext = yield* Layer.build(Sqlite.layerMemory);
+        const database = Layer.succeedContext(databaseContext);
+        const secretContext = yield* Layer.build(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(ServerConfig.layerTest(process.cwd(), yield* tempDir)),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        );
+        const secrets = Layer.succeedContext(secretContext);
+        const authorityDb = Layer.succeedContext(yield* Layer.build(Sqlite.layerMemory));
+        const sourceLinks = yield* Layer.build(
+          layerLinkingEnvironment(source, secrets, authorityDb),
+        );
+        const fetchContext = yield* Layer.build(FetchHttpClient.layer);
+        const fetch = Context.get(fetchContext, HttpClient.HttpClient);
+        type LookupGate = { entered: Deferred.Deferred<void>; resume: Deferred.Deferred<void> };
+        let waitingHandshake: LookupGate | undefined;
+        let forceReconnect = false;
+        let toolSends = 0;
+        const observedHttp = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const method =
+              request.body._tag === "Uint8Array"
+                ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { method?: string })
+                    .method
+                : undefined;
+            if (method === "tools/call") {
+              toolSends++;
+              if (forceReconnect) {
+                forceReconnect = false;
+                return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+              }
+            }
+            const result = yield* fetch.execute(request);
+            if (method === "notifications/initialized" && waitingHandshake) {
+              const { entered, resume } = waitingHandshake;
+              waitingHandshake = undefined;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(resume);
+            }
+            return result;
+          }),
+        );
+        const transport = yield* Layer.build(
+          peerMcpClientLayer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(PeerLinks, Context.get(sourceLinks, PeerLinks)),
+                Layer.succeed(HttpClient.HttpClient, observedHttp),
+              ),
+            ),
+          ),
+        );
+        const links = Context.merge(sourceLinks, transport);
+
+        const previous = ThreadId.make("previous-project-orchestrator");
+        const own = ownTurn(yield* PubSub.unbounded<never>(), previous);
+        own.turn.ended = true;
+        const targetBase = yield* tempDir;
+        const personalProject = { ...PROJECTS.get("project-solo")!, workspaceRoot: targetBase };
+        const targetProjects = new Map(PROJECTS).set("project-solo", personalProject);
+        const targetLocal = localLayer(targetBase, Effect.void, own.layer);
+        let waitingDestination: LookupGate | undefined;
+        let revokeCompanyDesignation = false;
+        let companyProjectReads = 0;
+        const destinationProjects = Layer.mock(ProjectService.ProjectService)({
+          getById: (id) => Effect.succeed(Option.fromNullishOr(targetProjects.get(id)) as never),
+          getShell: (id) =>
+            Effect.gen(function* () {
+              const project = Option.fromNullishOr(targetProjects.get(id));
+              if (waitingDestination && id === "project-solo") {
+                const { entered, resume } = waitingDestination;
+                waitingDestination = undefined;
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(resume);
+              }
+              if (
+                revokeCompanyDesignation &&
+                id === "project-company" &&
+                ++companyProjectReads === 2
+              )
+                yield* changeFeaturePolicy(undefined);
+              return project;
+            }),
+          listShells: () => Effect.succeed([...targetProjects.values()]),
+        });
+        let revokeCompanyWrites = false;
+        let failTaskMove = false;
+        let attemptedBeforeTaskFailure = false;
+        let discovery: "timeout" | "spawn" | "invalid" | "outside" = "outside";
+        const git = yield* Process.ProcessRunner.pipe(
+          Effect.provide(Process.layer.pipe(Layer.provide(NodeServices.layer))),
+        );
+        const refreshed: string[] = [];
+        const targetServices = Layer.mergeAll(
+          targetLocal,
+          Layer.succeed(ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(target.environmentId),
+            getDescriptor: Effect.succeed(target),
+          }),
+          Layer.succeed(ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(target.environmentId),
+          }),
+          database,
+          destinationProjects,
+          enrolmentStub,
+          feedStub,
+          Activity.layer,
+          Layer.succeed(IssueService.IssueService, issueService(newTracker())),
+          Layer.mock(Process.ProcessRunner)({
+            run: (input) =>
+              Effect.suspend(() => {
+                const { command, args } = input;
+                const outsideMessage =
+                  "fatal: not a git repository (or any of the parent directories): .git\n";
+                const personal = args[1] === targetBase;
+                if (personal && discovery === "outside") return git.run(input);
+                if (personal && discovery === "spawn")
+                  return Effect.fail(
+                    new Process.ProcessSpawnError({
+                      command,
+                      argumentCount: args.length,
+                      cause: new Error("could not run Git"),
+                    }),
+                  );
+                const remote = args.includes("remote");
+                return Effect.succeed({
+                  code: ExitCode(personal ? 128 : 0),
+                  stdout: personal
+                    ? ""
+                    : remote
+                      ? "origin\tgit@example/repo (fetch)\n"
+                      : `${args[1]}/.git\n`,
+                  stderr: personal
+                    ? discovery === "invalid"
+                      ? "fatal: detected dubious ownership in repository\n"
+                      : outsideMessage
+                    : "",
+                  timedOut: personal && discovery === "timeout",
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                });
+              }),
+          }),
+          Layer.mock(RepositoryIdentityResolver)({
+            resolve: (root, options) =>
+              Effect.sync(() => {
+                if (options?.refresh) refreshed.push(root);
+                const name = root === "/work/company" ? "example-company" : "example-personal";
+                return {
+                  canonicalKey: `github.com/example/${name}`,
+                  locator: {
+                    source: "git-remote",
+                    remoteName: GitRefName.make("origin"),
+                    remoteUrl: `https://github.com/example/${name}`,
+                  },
+                };
+              }),
+          }),
+          Layer.mock(ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: (id) => Effect.succeed(id === "scratch"),
+            ensureScratchProject: Effect.suspend(() =>
+              (revokeCompanyWrites ? changeFeaturePolicy(undefined) : Effect.void).pipe(
+                Effect.as({ projectId: ProjectId.make("scratch") }),
+              ),
+            ),
+            scratchRoot: Effect.succeedSome("/scratch"),
+            folderForThread: ({ threadId }) => Effect.succeedSome(`/scratch/${threadId}`),
+          }),
+          Layer.mock(ScheduledTaskService)({
+            list: () => Effect.succeed({ tasks: [] } as never),
+            moveThreadTasks: () =>
+              failTaskMove
+                ? Effect.gen(function* () {
+                    const sql = yield* SqlClient.SqlClient;
+                    const rows = yield* sql`SELECT nonce FROM banneret_linked_organization_audit
+                      WHERE outcome = 'attempted' AND target_thread = 'thread-solo' AND action = 'move'`;
+                    attemptedBeforeTaskFailure = rows.length === 1;
+                  }).pipe(
+                    Effect.provideContext(databaseContext),
+                    Effect.andThen(Effect.fail("Failed to write scheduled tasks")),
+                    Effect.mapError(
+                      (cause) =>
+                        new ScheduledTaskError({
+                          message: "Failed to write scheduled tasks",
+                          cause,
+                        }),
+                    ),
+                  )
+                : Effect.void,
+          }),
+        );
+        const audit: string[] = [];
+        const logger = Logger.make(({ message }) => {
+          const [line] = Array.isArray(message) ? message : [message];
+          if (typeof line === "string" && line.includes(" by ") && line.includes(" from "))
+            audit.push(line);
+        });
+        const targetHttp = yield* Layer.build(
+          Layer.fresh(
+            Layer.merge(
+              NodeHttpServer.layerTest,
+              Logger.layer([logger], { mergeWithExisting: true }),
+            ),
+          ),
+        );
+        const b = yield* servePeer(
+          target,
+          AgentMcp.layer(McpHttpServer.toolkitRegistration).pipe(Layer.provide(targetServices)),
+        ).pipe(
+          Effect.provideContext(targetHttp),
+          Effect.provide(database),
+          Effect.provideService(
+            PeerTestDatabase,
+            Context.get(databaseContext, SqlClient.SqlClient),
+          ),
+        );
+        const onTarget = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(Effect.provide(targetServices));
+        yield* onTarget(
+          Workspaces.put({
+            workspaces: [
+              {
+                ...workspace("ent-company", "enterprise", "/work/company", ORIGIN),
+                projectKeys: ["repo:github.com/example/example-company"],
+              },
+            ],
+          }),
+        );
+        const pair = yield* b.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        yield* Context.get(links, PeerLinks).link({
+          url: b.url,
+          pairingCode: pair.credential,
+          access: "full-access",
+        });
+        const [incoming] = yield* b.linkedSessions;
+        expect(incoming).toBeDefined();
+
+        let messageId = "turn-message";
+        let linkedSender = false;
+        let continuation: { readonly starter: string; readonly linked: boolean } | undefined;
+        const others = { guestShared: new Set<string>(), linked: new Set<string>() };
+        yield* Effect.gen(function* () {
+          const authority = yield* openWorkAuthority();
+          const threadId = ThreadId.make("scratch-solo");
+          for (const runId of [approvalRunId(threadId), RunId.make("previous-run")]) {
+            const event = yield* stampWorkAuthority(
+              { type: "queue.resume", threadId, commandId: CommandId.make(`test:resume:${runId}`) },
+              {
+                type: "run.updated",
+                threadId,
+                runId,
+                payload: { id: runId, queueHeld: false },
+              } as never,
+            );
+            yield* authority.record([event]);
+          }
+        }).pipe(Effect.provideService(VerifiedInputAuthor, "user"), Effect.provide(authorityDb));
+        let waitingWorkspace:
+          | { entered: Deferred.Deferred<void>; resume: Deferred.Deferred<void> }
+          | undefined;
+        const personal = yield* serveAgents({
+          database: authorityDb,
+          beforeWorkspace: Effect.gen(function* () {
+            const waiting = waitingWorkspace;
+            if (
+              !waiting ||
+              Option.isSome(yield* designationLock.withPermitsIfAvailable(1)(Effect.succeed(true)))
+            )
+              return;
+            waitingWorkspace = undefined;
+            yield* Deferred.succeed(waiting.entered, undefined);
+            yield* Deferred.await(waiting.resume);
+          }),
+          threadServices: turnStartedBy(
+            "user",
+            "web",
+            () => messageId,
+            others,
+            () => linkedSender,
+            Effect.void,
+            () => continuation,
+          ),
+          linked: Layer.merge(Layer.succeedContext(links), secrets),
+        });
+        const caller = yield* (yield* mcpSessions)("scratch-solo");
+        const approvals = yield* approvalMachine(source.environmentId);
+        yield* personal.setSetting("scratch-solo", "banneret_thread_move", "auto");
+        const confirmCall = (id: string) =>
+          personal.decideApproval(true, { id, choice: "once", reason: "" });
+        const approve = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+          Effect.gen(function* () {
+            const running = yield* call.pipe(Effect.forkScoped);
+            const pending = yield* firstHeld(approvals);
+            expect(pending).toMatchObject({ state: "pending", allowAlways: false });
+            yield* confirmCall(pending.id);
+            return yield* Fiber.join(running);
+          });
+        const targetArgs = { environmentId: target.environmentId, threadId: "thread-solo" };
+        const move = (patch: Record<string, unknown> = {}) =>
+          caller.call("banneret_thread_move", {
+            ...targetArgs,
+            action: "move",
+            projectId: null,
+            ...patch,
+          });
+        const designate = (patch: Record<string, unknown> = {}) =>
+          caller.call("banneret_orchestrator", {
+            ...targetArgs,
+            action: "set",
+            projectId: "project-solo",
+            ...patch,
+          });
+        const refuse = (reply: { result?: Record<string, unknown> }, text: string) => {
+          expect(reply.result).toMatchObject({ isError: true });
+          expect(JSON.stringify(reply.result?.content)).toContain(text);
+        };
+        refuse(yield* move(), "Only your active main orchestrator");
+        yield* personal.setPersonalDesignations({
+          main: ThreadId.make("scratch-solo"),
+          projects: {},
+        });
+        for (const reconnect of [false, true]) {
+          const entered = yield* Deferred.make<void>();
+          const resume = yield* Deferred.make<void>();
+          waitingHandshake = { entered, resume };
+          forceReconnect = reconnect;
+          const before = toolSends;
+          const sending = yield* move({ action: "plan" }).pipe(Effect.forkScoped);
+          yield* Deferred.await(entered).pipe(Effect.timeout("5 seconds"));
+          yield* Effect.gen(function* () {
+            const authority = yield* openWorkAuthority();
+            const threadId = ThreadId.make("scratch-solo");
+            const runId = approvalRunId(threadId);
+            const edit = yield* stampWorkAuthority(
+              {
+                type: "queued-run.edit",
+                commandId: CommandId.make("unverified-edit"),
+                threadId,
+                runId,
+              } as never,
+              { type: "run.updated", threadId, runId, payload: { id: runId } } as never,
+            );
+            yield* authority.record([edit]);
+          }).pipe(Effect.provide(authorityDb));
+          yield* Deferred.succeed(resume, undefined);
+          refuse(yield* Fiber.join(sending), "turn changed");
+          expect(toolSends - before).toBe(reconnect ? 1 : 0);
+          yield* recordTestPersonAuthority(
+            ThreadId.make("scratch-solo"),
+            approvalRunId(ThreadId.make("scratch-solo")),
+          ).pipe(Effect.provide(authorityDb));
+        }
+        refuse(yield* move(), "Confirm this incoming linked device");
+
+        const root = yield* b.auth.listClientSessions(incoming!.sessionId);
+        const rootId = "person-on-destination" as NonNullable<typeof incoming>["sessionId"];
+        const localAuth = {
+          listClientSessions: (current: typeof rootId) =>
+            Effect.succeed([
+              ...root.map((row) => ({ ...row, current: row.sessionId === current })),
+              {
+                ...root[0]!,
+                sessionId: rootId,
+                current: current === rootId,
+                subject: "desktop-bootstrap",
+                client: { deviceType: "desktop" as const },
+              },
+            ]),
+        };
+        const confirm = personDevicesHandler(
+          { sessionId: rootId, scopes: [AuthAccessWriteScope] },
+          localAuth,
+        );
+        const status = yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: true }),
+        );
+        expect(
+          status.devices.find((device) => device.sessionId === incoming!.sessionId),
+        ).toMatchObject({
+          counts: false,
+          confirmable: false,
+          linkedDevice: "organization",
+        });
+        expect(
+          yield* onTarget(isVerifiedPersonSession({ sessionId: incoming!.sessionId }, localAuth)),
+        ).toBe(false);
+
+        const lookingUpDestination = yield* Deferred.make<void>();
+        const continueDestination = yield* Deferred.make<void>();
+        waitingDestination = { entered: lookingUpDestination, resume: continueDestination };
+        const beforeWithdrawal = yield* approve(designate()).pipe(Effect.forkScoped);
+        yield* Deferred.await(lookingUpDestination).pipe(Effect.timeout("5 seconds"));
+        yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: false }),
+        );
+        yield* Deferred.succeed(continueDestination, undefined);
+        refuse(yield* Fiber.join(beforeWithdrawal), "Confirm this incoming linked device");
+        expect(
+          (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
+        ).toBeUndefined();
+        yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: true }),
+        );
+
+        for (const failedDiscovery of ["timeout", "spawn", "invalid"] as const) {
+          discovery = failedDiscovery;
+          refuse(
+            yield* move({ action: "plan" }),
+            "Choose a thread and project in your own workspace",
+          );
+        }
+        discovery = "outside";
+
+        for (const kind of [others.guestShared, others.linked]) {
+          kind.add("scratch-solo");
+          refuse(yield* move(), "Only your active main orchestrator");
+          kind.clear();
+        }
+        linkedSender = true;
+        refuse(yield* move(), "Only your active main orchestrator");
+        linkedSender = false;
+        messageId = "chat-other-person";
+        refuse(yield* move(), "relay-started turns");
+        continuation = { starter: "linked-origin-message", linked: true };
+        messageId = "self-queued-from-link";
+        rememberDispatchingTurn(
+          ThreadId.make("scratch-solo"),
+          MessageId.make(messageId),
+          RunId.make("previous-run"),
+        );
+        refuse(yield* move({ action: "plan" }), "Only your active main orchestrator");
+
+        continuation = { starter: "person-origin-message", linked: false };
+        messageId = "self-queued-from-person";
+        rememberDispatchingTurn(
+          ThreadId.make("scratch-solo"),
+          MessageId.make(messageId),
+          RunId.make("previous-run"),
+        );
+        expect((yield* move({ action: "plan" })).result?.structuredContent).toMatchObject({
+          mode: "move",
+        });
+
+        continuation = undefined;
+        messageId = "turn-message";
+        expect(PROJECTS.get("project-company")?.repositoryIdentity).toBeNull();
+        const first = yield* move({ threadId: COMPANY_THREAD });
+        expect(refreshed).toContain("/work/company");
+        refuse(first, "Choose a thread and project in your own workspace");
+        const other = yield* move({ projectId: "project-company" });
+        expect(other.result?.content).toEqual(first.result?.content);
+        const companyPlan = yield* changeFeaturePolicy({
+          linkedOrchestratorWrites: { enabled: true },
+        }).pipe(
+          Effect.andThen(move({ action: "plan", threadId: COMPANY_THREAD })),
+          Effect.ensuring(changeFeaturePolicy(undefined)),
+        );
+        expect(companyPlan.result).toMatchObject({ structuredContent: { mode: "move" } });
+        revokeCompanyWrites = true;
+        const revoked = yield* changeFeaturePolicy({
+          linkedOrchestratorWrites: { enabled: true },
+        }).pipe(Effect.andThen(approve(move({ threadId: COMPANY_THREAD }))));
+        expect(revoked.result).toMatchObject({ isError: true });
+        expect(own.moves).toBe(0);
+        revokeCompanyWrites = false;
+        yield* personal.setSetting("scratch-solo", "banneret_orchestrator", "auto");
+        revokeCompanyDesignation = true;
+        const revokedDesignation = yield* changeFeaturePolicy({
+          linkedOrchestratorWrites: { enabled: true },
+        }).pipe(
+          Effect.andThen(
+            approve(
+              designate({
+                threadId: COMPANY_THREAD,
+                projectId: "project-company",
+                replace: "keep",
+              }),
+            ),
+          ),
+        );
+        refuse(revokedDesignation, "Choose a thread and project in your own workspace");
+        expect(
+          (yield* onTarget(readDesignations))["ent-company"]?.projects["project-company"],
+        ).toBeUndefined();
+        revokeCompanyDesignation = false;
+
+        refuse(yield* designate({ projectId: undefined }), "Only a person can change");
+        refuse(
+          yield* designate({ action: "clear", projectId: undefined }),
+          "Only a person can change",
+        );
+
+        refuse(
+          yield* approve(
+            designate({ action: "create", projectId: undefined, environmentId: undefined }),
+          ),
+          "Only a confirmed device of the person can change",
+        );
+        const unrelated = ThreadId.make("thread-company1a2b3c4d");
+        yield* onTarget(
+          moveScratchOwner(ThreadId.make("scratch-main"), "ent-company").pipe(
+            Effect.andThen(
+              saveDesignations("personal", {
+                main: ThreadId.make("scratch-main"),
+                projects: { "project-solo": previous, "project-no-longer-visible": unrelated },
+              }),
+            ),
+          ),
+        );
+        refuse(yield* approve(designate()), "Set replace to keep");
+        const autoSet = yield* designate({ replace: "keep" }).pipe(Effect.forkScoped);
+        const pendingSet = yield* firstHeld(approvals);
+        expect(pendingSet).toMatchObject({ state: "pending", allowAlways: false });
+        expect((yield* onTarget(readDesignations)).personal?.projects["project-solo"]).toBe(
+          previous,
+        );
+        yield* personal.seedAlwaysRule(pendingSet);
+        expect(
+          (yield* Effect.flip(
+            personal.decideApproval(true, {
+              id: pendingSet.id,
+              choice: "always",
+              reason: "",
+            }),
+          )).message,
+        ).toContain("needs approval each time");
+        yield* confirmCall(pendingSet.id);
+        expect((yield* Fiber.join(autoSet)).result?.structuredContent).toEqual({
+          main: null,
+          projects: { "project-solo": "thread-solo" },
+        });
+        yield* personal.setSetting("scratch-solo", "banneret_orchestrator", "ask");
+        expect((yield* onTarget(readDesignations)).personal).toMatchObject({
+          main: "scratch-main",
+          projects: { "project-solo": "thread-solo", "project-no-longer-visible": unrelated },
+        });
+        expect(own.settlements).toBe(0);
+        expect((yield* approve(designate({ action: "clear" }))).result?.structuredContent).toEqual({
+          main: null,
+          projects: {},
+        });
+        expect((yield* onTarget(readDesignations)).personal).toEqual({
+          main: "scratch-main",
+          projects: { "project-no-longer-visible": unrelated },
+        });
+        expect((yield* approve(designate())).result?.structuredContent).toEqual({
+          main: null,
+          projects: { "project-solo": "thread-solo" },
+        });
+        yield* personal.setSetting("scratch-solo", "banneret_thread_move", "ask");
+        const heldMove = yield* move().pipe(Effect.forkScoped);
+        const waitMoveCard = Effect.raceFirst(
+          firstHeld(approvals),
+          Fiber.join(heldMove).pipe(
+            Effect.flatMap((result) => Effect.die(new Error(JSON.stringify(result)))),
+          ),
+        );
+        const pendingMove = yield* waitMoveCard;
+        expect(pendingMove).toMatchObject({
+          name: "banneret_thread_move",
+          state: "pending",
+          allowAlways: false,
+        });
+        expect(own.moves).toBe(0);
+        expect((yield* onTarget(readDesignations)).personal?.projects["project-solo"]).toBe(
+          "thread-solo",
+        );
+        expect(
+          (yield* Effect.flip(
+            personal.decideApproval(false, {
+              id: pendingMove.id,
+              choice: "once",
+              reason: "",
+            }),
+          )).message,
+        ).toContain("confirmed device");
+        const slot = (projectId: string) => ({
+          role: "project",
+          workspaceId: "personal",
+          projectId,
+        });
+        expect(JSON.parse(pendingMove.args).rolePlan).toEqual({
+          rolesBeforeMove: [slot("project-solo")],
+          rolesToRemove: [slot("project-solo")],
+        });
+        const addedRole = "project-after-approval-plan";
+        yield* onTarget(
+          designationLock.withPermits(1)(
+            Effect.gen(function* () {
+              const { personal } = yield* readDesignations;
+              yield* saveDesignations("personal", {
+                main: personal!.main,
+                projects: { ...personal!.projects, [addedRole]: ThreadId.make("thread-solo") },
+              });
+            }),
+          ),
+        );
+        yield* confirmCall(pendingMove.id);
+        const updatedMove = yield* waitMoveCard;
+        expect(updatedMove.id).not.toBe(pendingMove.id);
+        expect(updatedMove.allowAlways).toBe(false);
+        const removedRoles = [slot("project-solo"), slot(addedRole)];
+        expect(JSON.parse(updatedMove.args).rolePlan).toEqual({
+          rolesBeforeMove: removedRoles,
+          rolesToRemove: removedRoles,
+        });
+        expect(own.moves).toBe(0);
+        expect(own.turn.projectId).toBe("project-solo");
+        expect((yield* onTarget(readDesignations)).personal?.projects).toMatchObject({
+          "project-solo": "thread-solo",
+          [addedRole]: "thread-solo",
+        });
+        expect(
+          (yield* approvals.list("scratch-solo")).find((row) => row.id === pendingMove.id),
+        ).toMatchObject({ state: "failed" });
+        const main = { role: "main", workspaceId: "personal" };
+        const targetThread = ThreadId.make("thread-solo");
+        const chooseMain = (holder: ThreadId) =>
+          onTarget(
+            designationLock.withPermits(1)(
+              Effect.gen(function* () {
+                const { personal } = yield* readDesignations;
+                yield* saveDesignations("personal", { main: holder, projects: personal!.projects });
+              }),
+            ),
+          );
+        yield* chooseMain(targetThread);
+        yield* confirmCall(updatedMove.id);
+        const promotedMove = yield* waitMoveCard;
+        expect(promotedMove.id).not.toBe(updatedMove.id);
+        expect(promotedMove.allowAlways).toBe(false);
+        expect(JSON.parse(promotedMove.args).rolePlan).toEqual({
+          rolesBeforeMove: [main, ...removedRoles],
+          rolesToRemove: removedRoles,
+        });
+        expect(own.moves).toBe(0);
+        expect(own.turn.projectId).toBe("project-solo");
+        expect((yield* onTarget(readDesignations)).personal).toMatchObject({
+          main: targetThread,
+          projects: { "project-solo": targetThread, [addedRole]: targetThread },
+        });
+        expect(
+          (yield* approvals.list("scratch-solo")).find((row) => row.id === updatedMove.id),
+        ).toMatchObject({ state: "failed" });
+        yield* confirmCall(promotedMove.id);
+        expect((yield* Fiber.join(heldMove)).result?.structuredContent).toEqual({
+          threadId: "thread-solo",
+        });
+        expect(
+          (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
+        ).toBeUndefined();
+        expect((yield* onTarget(readDesignations)).personal?.projects[addedRole]).toBeUndefined();
+        expect((yield* onTarget(readDesignations)).personal?.main).toBe(targetThread);
+        yield* chooseMain(ThreadId.make("scratch-main"));
+        expect(audit).toContain("moved by scratch-solo from T3 Code · Source device");
+        expect(audit).toContain("designated by scratch-solo from T3 Code · Source device");
+
+        const limits = { runtimeMode: "full-access", interactionMode: "default" } as const;
+        const unsignedRole = yield* signLinkedOrganization({
+          from: source.environmentId,
+          to: target.environmentId,
+          threadId: ThreadId.make("scratch-solo"),
+          title: "Test thread",
+          company: null,
+          limits,
+          operation: {
+            action: "clear",
+            threadId: ThreadId.make("thread-solo"),
+            projectId: ProjectId.make("project-solo"),
+          },
+        }).pipe(Effect.provideContext(secretContext), Effect.provide(NodeCrypto.layer));
+        const unauthorizedRole = yield* Effect.flip(
+          Context.get(links, PeerMcpClient).call({
+            environmentId: target.environmentId,
+            tool: linkedOrganizationToolName,
+            arguments: unsignedRole,
+            limits,
+            success: OrchestratorDesignations,
+          }),
+        );
+        expect(unauthorizedRole.message).toContain("must approve this exact action");
+        const noOpClear = yield* signLinkedOrganization({
+          from: source.environmentId,
+          to: target.environmentId,
+          threadId: ThreadId.make("scratch-solo"),
+          title: "Test thread",
+          company: null,
+          limits,
+          personApproved: true,
+          operation: {
+            action: "clear",
+            threadId: ThreadId.make("thread-solo"),
+            projectId: ProjectId.make("project-solo"),
+          },
+        }).pipe(Effect.provideContext(secretContext), Effect.provide(NodeCrypto.layer));
+        const forwardNoOp = Context.get(links, PeerMcpClient).call({
+          environmentId: target.environmentId,
+          tool: linkedOrganizationToolName,
+          arguments: noOpClear,
+          limits,
+          success: OrchestratorDesignations,
+        });
+        const proof = yield* signLinkedOrganization({
+          from: source.environmentId,
+          to: target.environmentId,
+          threadId: ThreadId.make("scratch-solo"),
+          title: "Test thread",
+          company: null,
+          limits,
+          personApproved: true,
+          operation: {
+            action: "move",
+            threadId: ThreadId.make("thread-solo"),
+            projectId: ProjectId.make("project-solo"),
+            rolePlan: { rolesBeforeMove: [], rolesToRemove: [] },
+          },
+        }).pipe(Effect.provideContext(secretContext), Effect.provide(NodeCrypto.layer));
+        const forward = (arguments_: typeof proof) =>
+          Context.get(links, PeerMcpClient).call({
+            environmentId: target.environmentId,
+            tool: linkedOrganizationToolName,
+            arguments: arguments_,
+            limits,
+            success: ThreadMoveResult,
+          });
+        expect(
+          (yield* Effect.flip(
+            forward({ ...proof, claims: proof.claims.replace("Test thread", "Other title") }),
+          )).message,
+        ).toContain("could not be verified");
+        expect((yield* forward(proof)).threadId).toBe("thread-solo");
+        expect((yield* Effect.flip(forward(proof))).message).toContain("could not be verified");
+        expect(own.turn.projectId).toBe("project-solo");
+        expect(own.moves).toBe(2);
+        expect(yield* forwardNoOp).toEqual({ main: null, projects: {} });
+        expect((yield* approve(designate())).result?.structuredContent).toMatchObject({
+          projects: { "project-solo": "thread-solo" },
+        });
+        expect((yield* Effect.flip(forwardNoOp)).message).toContain("could not be verified");
+        expect((yield* onTarget(readDesignations)).personal?.projects["project-solo"]).toBe(
+          "thread-solo",
+        );
+
+        failTaskMove = true;
+        refuse(yield* approve(move()), "could not finish the operation");
+        expect(own.moves).toBe(3);
+        expect(attemptedBeforeTaskFailure).toBe(true);
+        expect(own.turn.projectId).toBe("scratch");
+        const rows = yield* onTarget(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            return yield* sql`SELECT outcome, attribution FROM banneret_linked_organization_audit
+            WHERE target_thread = 'thread-solo' AND action = 'move'`;
+          }),
+        );
+        expect(rows).toContainEqual({
+          outcome: "outcome_unknown",
+          attribution: "moved by scratch-solo from T3 Code · Source device",
+        });
+
+        const entered = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        waitingWorkspace = { entered, resume };
+        const beforeSteer = yield* move({ action: "plan" }).pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* Effect.gen(function* () {
+          const authority = yield* openWorkAuthority();
+          const threadId = ThreadId.make("scratch-solo");
+          const runId = approvalRunId(threadId);
+          const steer = yield* stampWorkAuthority(
+            {
+              type: "message.dispatch",
+              threadId,
+              commandId: CommandId.make("unverified-steer"),
+            } as never,
+            {
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              payload: { type: "user_message", inputIntent: "steer" },
+            } as never,
+          );
+          yield* authority.record([steer]);
+        }).pipe(Effect.provide(authorityDb));
+        yield* Deferred.succeed(resume, undefined);
+        refuse(yield* Fiber.join(beforeSteer), "turn changed");
+        expect(own.moves).toBe(3);
+        yield* recordTestPersonAuthority(
+          ThreadId.make("scratch-solo"),
+          approvalRunId(ThreadId.make("scratch-solo")),
+        ).pipe(Effect.provide(authorityDb));
+
+        yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: false }),
+        );
+        refuse(yield* move(), "Confirm this incoming linked device");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("plans a CLI-started thread's move of work from its person's confirmed link", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const database = Layer.succeedContext(yield* Layer.build(Sqlite.layerMemory));
+        const baseDir = yield* tempDir;
+        const sessionId = AuthSessionId.make("far");
+        const rootId = AuthSessionId.make("person-session");
+        const record = (id: AuthSessionId, subject: string, deviceType: "bot" | "desktop") => ({
+          sessionId: id,
+          subject,
+          client: { deviceType },
+        });
+        const auth = {
+          listClientSessions: (current: AuthSessionId) =>
+            Effect.succeed(
+              [
+                record(rootId, "desktop-bootstrap", "desktop"),
+                record(sessionId, "mcp-client", "bot"),
+              ].map((row) => ({ ...row, current: row.sessionId === current })) as never,
+            ),
+        };
+        const confirm = personDevicesHandler(
+          { sessionId: rootId, scopes: [AuthAccessWriteScope] },
+          auth,
+        );
+        const paired = yield* Layer.build(
+          Layer.mergeAll(database, ServerConfig.layerTest(process.cwd(), baseDir)).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
+          issued_at, expires_at) VALUES (${sessionId}, 'mcp-client', '', 'bearer-access-token',
+          'Linked device', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
+          yield* bindPeerLinkEnvironment(sessionId, {
+            peerLink: true,
+            redirectUri: "http://127.0.0.1/t3code-peer-link",
+          });
+        }).pipe(Effect.provideContext(paired));
+        const others = {
+          guestShared: new Set<string>(),
+          linked: new Set(["scratch-main"]),
+        };
+        yield* serveAgents({
+          baseDir,
+          database,
+          threadServices: turnStartedBy("agent", "mcp", "cli-started", others),
+          projectShells: [...PROJECTS.values()],
+        });
+        const caller = yield* (yield* mcpSessions)("company");
+        const plan = caller.call("banneret_thread_move", {
+          action: "plan",
+          threadId: "scratch-main",
+          projectId: "project-company",
+        });
+        const foreign = yield* plan;
+        expect(foreign.result).toMatchObject({ isError: true });
+        expect(JSON.stringify(foreign.result?.content)).toContain("shared or unconfirmed link");
+        const confirmed = yield* confirm({ action: "confirm", sessionId, confirmed: true }).pipe(
+          Effect.provideContext(paired),
+        );
+        expect(confirmed.devices.find((device) => device.sessionId === sessionId)).toMatchObject({
+          counts: false,
+          linkedDevice: "ownership",
+        });
+        const planned = yield* plan;
+        expect(planned, JSON.stringify(planned)).toMatchObject({
+          result: { structuredContent: { mode: "move" } },
+        });
+        others.guestShared.add("scratch-main");
+        expect((yield* plan).result?.content).toEqual(foreign.result?.content);
+        others.guestShared.clear();
+        yield* confirm({ action: "confirm", sessionId, confirmed: false }).pipe(
+          Effect.provideContext(paired),
+        );
+        expect((yield* plan).result?.content).toEqual(foreign.result?.content);
+
+        yield* confirm({ action: "confirm", sessionId, confirmed: true }).pipe(
+          Effect.provideContext(paired),
+        );
+        const sql = Context.get(paired, SqlClient.SqlClient);
+        yield* sql`UPDATE auth_sessions SET revoked_at='2026-01-02T00:00:00Z' WHERE session_id=${sessionId}`;
+        expect((yield* plan).result?.structuredContent).toMatchObject({ mode: "move" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1727,7 +2726,7 @@ describe("agent toolkit listing", () => {
           content: [
             {
               text: expect.stringContaining(
-                "This thread was started through someone else's link, so an agent cannot move it.",
+                "This thread belongs to a shared or unconfirmed link, so an agent cannot move it.",
               ),
             },
           ],
@@ -2966,6 +3965,176 @@ describe("agent toolkit listing", () => {
           isError: true,
           content: [{ type: "text", text: "Could not read the orchestrator in time." }],
         });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("expires a set awaiting approval while the turn is still active", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        const { readOrchestrators } = yield* serveAgents({
+          clock,
+          threadServices: turnStartedBy("agent", "mcp", "cli-started"),
+        });
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        const before = yield* readOrchestrators;
+        const call = yield* personal
+          .call("banneret_orchestrator", { action: "set" })
+          .pipe(Effect.forkScoped);
+        const row = yield* firstHeld(approvals);
+        yield* clock.adjust("6 seconds");
+        const reply = yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"));
+        expect(reply.result).toMatchObject({
+          isError: true,
+          content: [
+            { text: "Setting the orchestrator timed out. Check the designation before retrying." },
+          ],
+        });
+        expect((yield* approvals.decide(row.id, "once", "Owner", "")).state).toBe("expired");
+        expect(yield* readOrchestrators).toBe(before);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("returns a timeout when set access stalls", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const clock = yield* TestClock.make();
+        let delay = false;
+        yield* serveAgents({
+          clock,
+          beforeThreadShell: Effect.suspend(() =>
+            delay
+              ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+          ),
+        });
+        const personal = yield* (yield* mcpSessions)("scratch-solo");
+        delay = true;
+        const call = yield* personal
+          .call("banneret_orchestrator", { action: "set" })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        yield* clock.adjust("6 seconds");
+        expect((yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"))).result).toMatchObject({
+          isError: true,
+          content: [
+            { text: "Setting the orchestrator timed out. Check the designation before retrying." },
+          ],
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("interrupts a set that stalls during execution", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* TestClock.make();
+        const entered = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        let executing = false;
+        const { readOrchestrators } = yield* serveAgents({
+          clock,
+          threadServices: turnStartedBy(
+            "user",
+            "web",
+            undefined,
+            undefined,
+            undefined,
+            Effect.suspend(() =>
+              executing
+                ? Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                  )
+                : Effect.void,
+            ),
+          ),
+          projectShells: [...PROJECTS.values()],
+        });
+        const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        const company = yield* (yield* mcpSessions)("company");
+        const before = yield* readOrchestrators;
+        const call = yield* company
+          .call("banneret_orchestrator", { action: "set" })
+          .pipe(Effect.forkScoped);
+        const row = yield* firstHeld(approvals);
+        executing = true;
+        yield* approvals
+          .decide(row.id, "once", "Owner", "")
+          .pipe(Effect.provideService(Clock.Clock, clock));
+        yield* Deferred.await(entered).pipe(Effect.timeout("2 seconds"));
+        yield* clock.adjust("6 seconds");
+        expect((yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"))).result).toMatchObject({
+          isError: true,
+          content: [
+            { text: "Setting the orchestrator timed out. Check the designation before retrying." },
+          ],
+        });
+        yield* Deferred.await(interrupted).pipe(Effect.timeout("2 seconds"));
+        expect(yield* readOrchestrators).toBe(before);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("reports the remote main and its environment when the local slot is empty", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = "remote-env";
+        const threadId = "remote-main-thread";
+        relayDevice = {
+          signedGet: (route: string) =>
+            Effect.succeed({
+              status: 200,
+              bytes: new Uint8Array(),
+              body:
+                route === "/relay/v1/orchestrators"
+                  ? {
+                      items: [
+                        {
+                          slot: "main",
+                          machineId: "remote-device",
+                          environmentId,
+                          threadId,
+                          revision: "r1",
+                        },
+                      ],
+                    }
+                  : route.startsWith("/relay/v1/machines?")
+                    ? {
+                        items: [{ environmentId, label: "Remote device", connected: true }],
+                        nextCursor: null,
+                      }
+                    : {},
+            }),
+        } as unknown as Enrolment.RelayEnrolment;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            relayDevice = undefined;
+          }),
+        );
+        const { setCompanyDesignations } = yield* serveAgents({
+          projectShells: [...PROJECTS.values()],
+        });
+        yield* setCompanyDesignations({ main: null, projects: {}, choice: "deferred" });
+        const company = yield* (yield* mcpSessions)("company");
+        const remote = (yield* company.call("banneret_orchestrator", { action: "get" })).result
+          ?.structuredContent;
+        expect(remote).toMatchObject({
+          main: threadId,
+          mainEnvironmentId: environmentId,
+          projects: {},
+          elsewhere: [{ role: "main", environmentId, threadId }],
+        });
+        expect(remote).not.toHaveProperty("choice");
+        yield* setCompanyDesignations({ main: COMPANY_THREAD, projects: {} });
+        const local = (yield* company.call("banneret_orchestrator", { action: "get" })).result
+          ?.structuredContent;
+        expect(local).toMatchObject({ main: COMPANY_THREAD });
+        expect(local).not.toHaveProperty("mainEnvironmentId");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -6217,374 +7386,367 @@ describe("agent lease tools against the fake relay", () => {
       { chat: { agentAsks: { enabled: true } } },
     ),
   );
-  it.live(
-    "accepts a rule's question for a recipe on this machine once a budget allows it, and the run starts on it",
-    () =>
-      withFake(
-        (fake, relay) =>
-          onHub(
-            newTracker(),
-            Effect.gen(function* () {
-              yield* joinWithBoard(fake, relay);
-              const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
-              const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
-                offered: () => Effect.succeed(true),
-                projectInWorkspace: () => Effect.succeed(true),
-              });
-              const saved = yield* recipes["server.banneretRecipeSave"]({
-                relayOrigin: relay.origin,
-                name: "export-bot",
-                projectId: "project-company",
-                model: { instanceId: "codex", model: "gpt-x" },
-                instructions: "Summarize export failures.",
-                maxConcurrent: 2,
-                startWindowMinutes: 15,
-                maxPerHour: 6,
-                okBeforeRun: false,
-                output: { posting: "now", checkPresets: [], checkText: "" },
-              });
-              // A daily cap lives here, so this machine decides for the relay.
-              const budgets = yield* autoBudgetRpcHandlers(Effect.succeed(true));
-              yield* budgets["server.banneretAutoBudgetSet"]({
-                relayOrigin: relay.origin,
-                kind: "dailyCap",
-                cap: 5,
-              });
-              // The asker: another owner's agent that the owner's rule names.
-              const peer = yield* Effect.promise(() => enrolOn(fake, "member-d"));
-              yield* Effect.promise(() =>
-                peer.call("PUT", "chat/handles/h_peer", {
-                  threadRef: "peer-thread",
-                  name: "asker",
-                  provider: "claude",
-                  machineId: peer.machineId,
+  it.live("starts a rule-triggered recipe here once the budget allows", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
+              offered: () => Effect.succeed(true),
+              projectInWorkspace: () => Effect.succeed(true),
+            });
+            const saved = yield* recipes["server.banneretRecipeSave"]({
+              relayOrigin: relay.origin,
+              name: "export-bot",
+              projectId: "project-company",
+              model: { instanceId: "codex", model: "gpt-x" },
+              instructions: "Summarize export failures.",
+              maxConcurrent: 2,
+              startWindowMinutes: 15,
+              maxPerHour: 6,
+              okBeforeRun: false,
+              output: { posting: "now", checkPresets: [], checkText: "" },
+            });
+            // A daily cap lives here, so this machine decides for the relay.
+            const budgets = yield* autoBudgetRpcHandlers(Effect.succeed(true));
+            yield* budgets["server.banneretAutoBudgetSet"]({
+              relayOrigin: relay.origin,
+              kind: "dailyCap",
+              cap: 5,
+            });
+            // The asker: another owner's agent that the owner's rule names.
+            const peer = yield* Effect.promise(() => enrolOn(fake, "member-d"));
+            yield* Effect.promise(() =>
+              peer.call("PUT", "chat/handles/h_peer", {
+                threadRef: "peer-thread",
+                name: "asker",
+                provider: "claude",
+                machineId: peer.machineId,
+              }),
+            );
+            const subscribe = (by: typeof peer.call, id: string, description: string) =>
+              Effect.promise(() =>
+                by("PUT", `chat/conversations/c_general/members/${id}`, {
+                  agentLane: true,
+                  description,
                 }),
               );
-              const subscribe = (by: typeof peer.call, id: string, description: string) =>
-                Effect.promise(() =>
-                  by("PUT", `chat/conversations/c_general/members/${id}`, {
-                    agentLane: true,
-                    description,
-                  }),
+            yield* Effect.promise(() =>
+              peer.call("PUT", `chat/conversations/c_general/members/${peer.capabilities.me.id}`),
+            );
+            yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
+              agentLane: true,
+              description: "Summarizes export failures.",
+            });
+            yield* subscribe(peer.call, "h_peer", "Asks things.");
+            yield* device.signedChat("PATCH", "me/settings", {
+              agentAskPolicyEdit: {
+                kind: "rule",
+                add: true,
+                rule: { from: { agent: "h_peer" }, kinds: ["question"] },
+              },
+            });
+            const { threads, sent } = yield* answerThreads;
+            const deliveries = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                ...threads,
+                dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    turnItems: [],
+                  } as never),
+              }),
+            );
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
+            const taskKey = () => Effect.undefined;
+            // This machine's usage can be read: one account, well under any limit.
+            const guard = {
+              ...UsageGuard.defaultValue(),
+              status: Effect.succeed({
+                accounts: [
+                  {
+                    accountKey: "codex",
+                    enabled: false,
+                    reading: { kind: "percent", percent: 10, checkedAt: "2026-12-06T12:00:00Z" },
+                  },
+                ],
+                workspaces: [],
+                events: [],
+                person: true,
+              } as never),
+            };
+            const passOf = (hub: typeof deliveries) =>
+              hub.reconcile(device, taskKey).pipe(Effect.provideService(UsageGuard, guard));
+            const pass = passOf(deliveries);
+            const decision = () =>
+              device
+                .signedChat("GET", "me/settings")
+                .pipe(
+                  Effect.map(
+                    (r) =>
+                      (r.body as { agentAsks: { autoDecision: string } }).agentAsks.autoDecision,
+                  ),
                 );
-              yield* Effect.promise(() =>
-                peer.call("PUT", `chat/conversations/c_general/members/${peer.capabilities.me.id}`),
-              );
-              yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
-                agentLane: true,
-                description: "Summarizes export failures.",
-              });
-              yield* subscribe(peer.call, "h_peer", "Asks things.");
-              yield* device.signedChat("PATCH", "me/settings", {
-                agentAskPolicyEdit: {
-                  kind: "rule",
-                  add: true,
-                  rule: { from: { agent: "h_peer" }, kinds: ["question"] },
-                },
-              });
-              const { threads, sent } = yield* answerThreads;
-              const deliveries = yield* makeDeliveries.pipe(
-                Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                  ...threads,
-                  dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-                  getThreadRecords: () =>
-                    Effect.succeed({
-                      runs: [],
-                      attempts: [],
-                      providerTurns: [],
-                      turnItems: [],
-                    } as never),
-                }),
-              );
-              const feed = yield* RelayFeed.BanneretRelayFeed;
-              yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
-              const taskKey = () => Effect.undefined;
-              // This machine's usage can be read: one account, well under any limit.
-              const guard = {
-                ...UsageGuard.defaultValue(),
-                status: Effect.succeed({
-                  accounts: [
-                    {
-                      accountKey: "codex",
-                      enabled: false,
-                      reading: { kind: "percent", percent: 10, checkedAt: "2026-12-06T12:00:00Z" },
-                    },
-                  ],
-                  workspaces: [],
-                  events: [],
-                  person: true,
-                } as never),
-              };
-              const passOf = (hub: typeof deliveries) =>
-                hub.reconcile(device, taskKey).pipe(Effect.provideService(UsageGuard, guard));
-              const pass = passOf(deliveries);
-              const decision = () =>
-                device
-                  .signedChat("GET", "me/settings")
-                  .pipe(
-                    Effect.map(
-                      (r) =>
-                        (r.body as { agentAsks: { autoDecision: string } }).agentAsks.autoDecision,
-                    ),
-                  );
-              // A budget lives here, but this Hub holds no main orchestrator: it never writes autoDecision.
-              yield* pass;
-              expect(yield* decision()).toBe("relay");
-              // The Hub that holds the main orchestrator decides, and says so before any question comes.
-              yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
-              // (The answer is kept for a few seconds, so the deciding Hub is a fresh one.)
-              const deciding = yield* makeDeliveries.pipe(
-                Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                  ...threads,
-                  dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-                  getThreadRecords: () =>
-                    Effect.succeed({
-                      runs: [],
-                      attempts: [],
-                      providerTurns: [],
-                      turnItems: [],
-                    } as never),
-                }),
-              );
-              yield* deciding.bindAgentLane(feed.agentLane, feed.recipes);
-              yield* passOf(deciding);
-              expect(yield* decision()).toBe("owner_machine");
-              const root = (yield* Effect.promise(() =>
-                peer.call("POST", "chat/messages", {
-                  conversationId: "c_general",
-                  key: "peer-root",
-                  text: "Export check",
-                  lane: "agents",
-                  asHandle: "h_peer",
-                }),
-              )).body as { id: string };
-              const asked = yield* Effect.promise(() =>
-                peer.call("POST", "chat/asks", {
-                  asHandle: "h_peer",
-                  to: { kind: "agent", handle: saved.handleId },
-                  question: "Why did the export fail?",
-                  doneWhen: "Name the cause.",
-                  context: "Release export.",
-                  threadRootId: root.id,
-                  key: "ask-1",
-                }),
-              );
-              expect(asked.status, JSON.stringify(asked.body)).toBe(200);
-              // The next pass accepts the question: the owner's click is not needed.
-              yield* passOf(deciding);
-              const mine = () =>
-                device
-                  .signedChat("GET", "asks?limit=100&role=owner")
-                  .pipe(Effect.map((r) => (r.body as { items: Array<Record<string, any>> }).items));
-              expect((yield* mine())[0]).toMatchObject({
-                id: (asked.body as { id: string }).id,
-                state: "open",
-                byRule: true,
-                reason: "auto_accepted",
-              });
-              // A second pass accepts nothing more and counts nothing twice; the run started on the recipe's model.
-              yield* passOf(deciding);
-              const counted = (yield* budgets["server.banneretAutoBudgets"]({
-                relayOrigin: relay.origin,
-              })).today.overall;
-              expect(counted).toBe(1);
-              expect(sent).toHaveLength(1);
-              expect(sent[0]!.modelSelection).toMatchObject({
-                instanceId: "codex",
-                model: "gpt-x",
-              });
-            }),
-          ),
-        { chat: { agentAsks: { enabled: true } }, autoApprove: false },
-      ),
+            // A budget lives here, but this Hub holds no main orchestrator: it never writes autoDecision.
+            yield* pass;
+            expect(yield* decision()).toBe("relay");
+            // The Hub that holds the main orchestrator decides, and says so before any question comes.
+            yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
+            // (The answer is kept for a few seconds, so the deciding Hub is a fresh one.)
+            const deciding = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                ...threads,
+                dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    turnItems: [],
+                  } as never),
+              }),
+            );
+            yield* deciding.bindAgentLane(feed.agentLane, feed.recipes);
+            yield* passOf(deciding);
+            expect(yield* decision()).toBe("owner_machine");
+            const root = (yield* Effect.promise(() =>
+              peer.call("POST", "chat/messages", {
+                conversationId: "c_general",
+                key: "peer-root",
+                text: "Export check",
+                lane: "agents",
+                asHandle: "h_peer",
+              }),
+            )).body as { id: string };
+            const asked = yield* Effect.promise(() =>
+              peer.call("POST", "chat/asks", {
+                asHandle: "h_peer",
+                to: { kind: "agent", handle: saved.handleId },
+                question: "Why did the export fail?",
+                doneWhen: "Name the cause.",
+                context: "Release export.",
+                threadRootId: root.id,
+                key: "ask-1",
+              }),
+            );
+            expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+            // The next pass accepts the question: the owner's click is not needed.
+            yield* passOf(deciding);
+            const mine = () =>
+              device
+                .signedChat("GET", "asks?limit=100&role=owner")
+                .pipe(Effect.map((r) => (r.body as { items: Array<Record<string, any>> }).items));
+            expect((yield* mine())[0]).toMatchObject({
+              id: (asked.body as { id: string }).id,
+              state: "open",
+              byRule: true,
+              reason: "auto_accepted",
+            });
+            // A second pass accepts nothing more and counts nothing twice; the run started on the recipe's model.
+            yield* passOf(deciding);
+            const counted = (yield* budgets["server.banneretAutoBudgets"]({
+              relayOrigin: relay.origin,
+            })).today.overall;
+            expect(counted).toBe(1);
+            expect(sent).toHaveLength(1);
+            expect(sent[0]!.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-x" });
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } }, autoApprove: false },
+    ),
   );
-  it.live(
-    "keeps the agent chosen and the question waiting when the relay refuses a routed accept by rule",
-    () =>
-      withFake(
-        (fake, relay) =>
-          onHub(
-            newTracker(),
-            Effect.gen(function* () {
-              yield* joinWithBoard(fake, relay);
-              const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
-              const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
-                offered: () => Effect.succeed(true),
-                projectInWorkspace: () => Effect.succeed(true),
-              });
-              const saved = yield* recipes["server.banneretRecipeSave"]({
-                relayOrigin: relay.origin,
-                name: "export-bot",
-                projectId: "project-company",
-                model: { instanceId: "codex", model: "gpt-x" },
-                instructions: "Summarize export failures.",
-                maxConcurrent: 2,
-                startWindowMinutes: 15,
-                maxPerHour: 6,
-                okBeforeRun: false,
-                output: { posting: "now", checkPresets: [], checkText: "" },
-              });
-              // A daily cap lives here, so this machine decides for the relay.
-              const budgets = yield* autoBudgetRpcHandlers(Effect.succeed(true));
-              yield* budgets["server.banneretAutoBudgetSet"]({
-                relayOrigin: relay.origin,
-                kind: "dailyCap",
-                cap: 5,
-              });
-              // The asker: another owner's agent that the owner's rule names.
-              const peer = yield* Effect.promise(() => enrolOn(fake, "member-d"));
-              yield* Effect.promise(() =>
-                peer.call("PUT", "chat/handles/h_peer", {
-                  threadRef: "peer-thread",
-                  name: "asker",
-                  provider: "claude",
-                  machineId: peer.machineId,
+  it.live("keeps the agent and routed ask waiting after a relay refusal", () =>
+    withFake(
+      (fake, relay) =>
+        onHub(
+          newTracker(),
+          Effect.gen(function* () {
+            yield* joinWithBoard(fake, relay);
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const recipes = yield* recipeRpcHandlers(Effect.succeed(true), {
+              offered: () => Effect.succeed(true),
+              projectInWorkspace: () => Effect.succeed(true),
+            });
+            const saved = yield* recipes["server.banneretRecipeSave"]({
+              relayOrigin: relay.origin,
+              name: "export-bot",
+              projectId: "project-company",
+              model: { instanceId: "codex", model: "gpt-x" },
+              instructions: "Summarize export failures.",
+              maxConcurrent: 2,
+              startWindowMinutes: 15,
+              maxPerHour: 6,
+              okBeforeRun: false,
+              output: { posting: "now", checkPresets: [], checkText: "" },
+            });
+            // A daily cap lives here, so this machine decides for the relay.
+            const budgets = yield* autoBudgetRpcHandlers(Effect.succeed(true));
+            yield* budgets["server.banneretAutoBudgetSet"]({
+              relayOrigin: relay.origin,
+              kind: "dailyCap",
+              cap: 5,
+            });
+            // The asker: another owner's agent that the owner's rule names.
+            const peer = yield* Effect.promise(() => enrolOn(fake, "member-d"));
+            yield* Effect.promise(() =>
+              peer.call("PUT", "chat/handles/h_peer", {
+                threadRef: "peer-thread",
+                name: "asker",
+                provider: "claude",
+                machineId: peer.machineId,
+              }),
+            );
+            const subscribe = (by: typeof peer.call, id: string, description: string) =>
+              Effect.promise(() =>
+                by("PUT", `chat/conversations/c_general/members/${id}`, {
+                  agentLane: true,
+                  description,
                 }),
               );
-              const subscribe = (by: typeof peer.call, id: string, description: string) =>
-                Effect.promise(() =>
-                  by("PUT", `chat/conversations/c_general/members/${id}`, {
-                    agentLane: true,
-                    description,
-                  }),
+            yield* Effect.promise(() =>
+              peer.call("PUT", `chat/conversations/c_general/members/${peer.capabilities.me.id}`),
+            );
+            yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
+              agentLane: true,
+              description: "Summarizes export failures.",
+            });
+            yield* subscribe(peer.call, "h_peer", "Asks things.");
+            yield* device.signedChat("PATCH", "me/settings", {
+              agentAskPolicyEdit: {
+                kind: "rule",
+                add: true,
+                rule: { from: { agent: "h_peer" }, kinds: ["question"] },
+              },
+            });
+            const { threads } = yield* answerThreads;
+            const shell = yield* threads.getThreadShell(COMPANY_THREAD);
+            const snapshot = () => Effect.succeed({ threads: shell ? [shell] : [] } as never);
+            const deliveries = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                ...threads,
+                dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+                getShellSnapshot: snapshot,
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    turnItems: [],
+                  } as never),
+              }),
+            );
+            const feed = yield* RelayFeed.BanneretRelayFeed;
+            yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
+            const taskKey = () => Effect.undefined;
+            // This machine's usage can be read: one account, well under any limit.
+            const guard = {
+              ...UsageGuard.defaultValue(),
+              status: Effect.succeed({
+                accounts: [
+                  {
+                    accountKey: "codex",
+                    enabled: false,
+                    reading: { kind: "percent", percent: 10, checkedAt: "2026-12-06T12:00:00Z" },
+                  },
+                ],
+                workspaces: [],
+                events: [],
+                person: true,
+              } as never),
+            };
+            const passOf = (hub: typeof deliveries) =>
+              hub.reconcile(device, taskKey).pipe(Effect.provideService(UsageGuard, guard));
+            const pass = passOf(deliveries);
+            const decision = () =>
+              device
+                .signedChat("GET", "me/settings")
+                .pipe(
+                  Effect.map(
+                    (r) =>
+                      (r.body as { agentAsks: { autoDecision: string } }).agentAsks.autoDecision,
+                  ),
                 );
-              yield* Effect.promise(() =>
-                peer.call("PUT", `chat/conversations/c_general/members/${peer.capabilities.me.id}`),
-              );
-              yield* device.signedChat("PUT", `conversations/c_general/members/${saved.handleId}`, {
-                agentLane: true,
-                description: "Summarizes export failures.",
-              });
-              yield* subscribe(peer.call, "h_peer", "Asks things.");
-              yield* device.signedChat("PATCH", "me/settings", {
-                agentAskPolicyEdit: {
-                  kind: "rule",
-                  add: true,
-                  rule: { from: { agent: "h_peer" }, kinds: ["question"] },
-                },
-              });
-              const { threads } = yield* answerThreads;
-              const shell = yield* threads.getThreadShell(COMPANY_THREAD);
-              const snapshot = () => Effect.succeed({ threads: shell ? [shell] : [] } as never);
-              const deliveries = yield* makeDeliveries.pipe(
-                Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                  ...threads,
-                  dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-                  getShellSnapshot: snapshot,
-                  getThreadRecords: () =>
-                    Effect.succeed({
-                      runs: [],
-                      attempts: [],
-                      providerTurns: [],
-                      turnItems: [],
-                    } as never),
-                }),
-              );
-              const feed = yield* RelayFeed.BanneretRelayFeed;
-              yield* deliveries.bindAgentLane(feed.agentLane, feed.recipes);
-              const taskKey = () => Effect.undefined;
-              // This machine's usage can be read: one account, well under any limit.
-              const guard = {
-                ...UsageGuard.defaultValue(),
-                status: Effect.succeed({
-                  accounts: [
-                    {
-                      accountKey: "codex",
-                      enabled: false,
-                      reading: { kind: "percent", percent: 10, checkedAt: "2026-12-06T12:00:00Z" },
-                    },
-                  ],
-                  workspaces: [],
-                  events: [],
-                  person: true,
-                } as never),
-              };
-              const passOf = (hub: typeof deliveries) =>
-                hub.reconcile(device, taskKey).pipe(Effect.provideService(UsageGuard, guard));
-              const pass = passOf(deliveries);
-              const decision = () =>
-                device
-                  .signedChat("GET", "me/settings")
-                  .pipe(
-                    Effect.map(
-                      (r) =>
-                        (r.body as { agentAsks: { autoDecision: string } }).agentAsks.autoDecision,
-                    ),
-                  );
-              // A budget lives here, but this Hub holds no main orchestrator: it never writes autoDecision.
-              yield* pass;
-              expect(yield* decision()).toBe("relay");
-              // The Hub that holds the main orchestrator decides, and says so before any question comes.
-              yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
-              // (The answer is kept for a few seconds, so the deciding Hub is a fresh one.)
-              const deciding = yield* makeDeliveries.pipe(
-                Effect.provideService(ThreadManagementService.ThreadManagementService, {
-                  ...threads,
-                  dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-                  getShellSnapshot: snapshot,
-                  getThreadRecords: () =>
-                    Effect.succeed({
-                      runs: [],
-                      attempts: [],
-                      providerTurns: [],
-                      turnItems: [],
-                    } as never),
-                }),
-              );
-              yield* deciding.bindAgentLane(feed.agentLane, feed.recipes);
-              yield* passOf(deciding);
-              expect(yield* decision()).toBe("owner_machine");
-              const root = (yield* Effect.promise(() =>
-                peer.call("POST", "chat/messages", {
-                  conversationId: "c_general",
-                  key: "peer-root",
-                  text: "Export check",
-                  lane: "agents",
-                  asHandle: "h_peer",
-                }),
-              )).body as { id: string };
-              const asked = yield* Effect.promise(() =>
-                peer.call("POST", "chat/asks", {
-                  asHandle: "h_peer",
-                  to: { kind: "routed", person: ME },
-                  question: "Why did the export fail?",
-                  doneWhen: "Name the cause.",
-                  context: "Release export.",
-                  threadRootId: root.id,
-                  key: "ask-routed",
-                }),
-              );
-              expect(asked.status, JSON.stringify(asked.body)).toBe(200);
-              const askId = (asked.body as { id: string }).id;
-              const stored = () =>
-                device
-                  .signedChat("GET", "asks?role=owner")
-                  .pipe(
-                    Effect.map((r) =>
-                      (r.body as { items: Array<Record<string, any>> }).items.find(
-                        (a) => a.id === askId,
-                      )!,
-                    ),
-                  );
-              expect(yield* stored()).toMatchObject({ state: "waiting_owner", ruleMatch: true });
-              // The setting goes back to the relay before this machine's accept reaches it: the relay refuses it.
-              yield* device.signedChat("PATCH", "me/settings", {
-                agentAskPolicyEdit: { kind: "autoDecision", value: "relay" },
-              });
-              yield* passOf(deciding);
-              // Still waiting for the owner's click, with the agent chosen; nothing counted.
-              expect(yield* stored()).toMatchObject({
-                state: "waiting_owner",
-                to: { kind: "routed", handle: handleId(COMPANY_THREAD) },
-              });
-              expect(
-                (yield* budgets["server.banneretAutoBudgets"]({ relayOrigin: relay.origin })).today
-                  .overall,
-              ).toBe(0);
-            }),
-          ),
-        { chat: { agentAsks: { enabled: true } }, autoApprove: false },
-      ),
+            // A budget lives here, but this Hub holds no main orchestrator: it never writes autoDecision.
+            yield* pass;
+            expect(yield* decision()).toBe("relay");
+            // The Hub that holds the main orchestrator decides, and says so before any question comes.
+            yield* saveDesignations("ent-company", { main: COMPANY_THREAD, projects: {} });
+            // (The answer is kept for a few seconds, so the deciding Hub is a fresh one.)
+            const deciding = yield* makeDeliveries.pipe(
+              Effect.provideService(ThreadManagementService.ThreadManagementService, {
+                ...threads,
+                dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+                getShellSnapshot: snapshot,
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    runs: [],
+                    attempts: [],
+                    providerTurns: [],
+                    turnItems: [],
+                  } as never),
+              }),
+            );
+            yield* deciding.bindAgentLane(feed.agentLane, feed.recipes);
+            yield* passOf(deciding);
+            expect(yield* decision()).toBe("owner_machine");
+            const root = (yield* Effect.promise(() =>
+              peer.call("POST", "chat/messages", {
+                conversationId: "c_general",
+                key: "peer-root",
+                text: "Export check",
+                lane: "agents",
+                asHandle: "h_peer",
+              }),
+            )).body as { id: string };
+            const asked = yield* Effect.promise(() =>
+              peer.call("POST", "chat/asks", {
+                asHandle: "h_peer",
+                to: { kind: "routed", person: ME },
+                question: "Why did the export fail?",
+                doneWhen: "Name the cause.",
+                context: "Release export.",
+                threadRootId: root.id,
+                key: "ask-routed",
+              }),
+            );
+            expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+            const askId = (asked.body as { id: string }).id;
+            const stored = () =>
+              device
+                .signedChat("GET", "asks?role=owner")
+                .pipe(
+                  Effect.map((r) =>
+                    (r.body as { items: Array<Record<string, any>> }).items.find(
+                      (a) => a.id === askId,
+                    )!,
+                  ),
+                );
+            expect(yield* stored()).toMatchObject({ state: "waiting_owner", ruleMatch: true });
+            // The setting goes back to the relay before this machine's accept reaches it: the relay refuses it.
+            yield* device.signedChat("PATCH", "me/settings", {
+              agentAskPolicyEdit: { kind: "autoDecision", value: "relay" },
+            });
+            yield* passOf(deciding);
+            // Still waiting for the owner's click, with the agent chosen; nothing counted.
+            expect(yield* stored()).toMatchObject({
+              state: "waiting_owner",
+              to: { kind: "routed", handle: handleId(COMPANY_THREAD) },
+            });
+            expect(
+              (yield* budgets["server.banneretAutoBudgets"]({ relayOrigin: relay.origin })).today
+                .overall,
+            ).toBe(0);
+          }),
+        ),
+      { chat: { agentAsks: { enabled: true } }, autoApprove: false },
+    ),
   );
 
   it.live("runs a question read from the inbox as its own capped answer turn", () =>

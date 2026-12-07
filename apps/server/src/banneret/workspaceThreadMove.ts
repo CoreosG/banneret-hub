@@ -3,17 +3,19 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   BanneretThreadMoveError,
+  type LinkedMoveRolePlan,
   type OrchestrationV2ThreadShell,
   type ThreadMoveInput,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { featureEnabled } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
@@ -24,6 +26,7 @@ import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
 import { isScratchThread } from "./scratchThread.ts";
+import { freshRepositoryIdentity } from "./workspaceRepositoryIdentity.ts";
 
 export type MoveSession = Pick<AuthenticatedSession, "scopes"> & {
   readonly verifiedPerson?: Effect.Effect<boolean>;
@@ -31,10 +34,23 @@ export type MoveSession = Pick<AuthenticatedSession, "scopes"> & {
 
 const refused = (message: string) => new BanneretThreadMoveError({ message });
 const denied = () => refused("This session cannot move threads between those workspaces.");
+const isMoveError = Schema.is(BanneretThreadMoveError);
 const unreadable = () =>
   refused(
     "This machine's workspace records (workspaces.json or scratch-owners.json) could not be read. Repair them before moving threads.",
   );
+
+export const LinkedMoveWorkspace = Context.Reference<
+  | {
+      readonly workspaceId: string;
+      readonly whileConfirmed: <A, E, R>(
+        write: Effect.Effect<A, E, R>,
+      ) => Effect.Effect<A, E | BanneretThreadMoveError, R>;
+      readonly rolePlan?: LinkedMoveRolePlan;
+      readonly company: { readonly origin: string; readonly memberId: string } | null;
+    }
+  | undefined
+>("banneret/LinkedMoveWorkspace", { defaultValue: () => undefined });
 
 export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authorize")(function* (
   thread: OrchestrationV2ThreadShell,
@@ -62,19 +78,15 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
         !workspace.deleted && workspace.projectKeys.some((key) => key.startsWith("repo:")),
     );
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
-  const resolver = Option.getOrUndefined(yield* Effect.serviceOption(RepositoryIdentityResolver));
-  const resolveIdentity = needsFreshIdentity
-    ? Effect.fnUntraced(function* (root: string) {
-        const identity = yield* resolver?.resolve(root, { refresh: true }) ?? Effect.succeed(null);
-        return identity ?? (yield* denied());
-      })
-    : enrichment?.readRepositoryIdentity;
+  const linked = yield* LinkedMoveWorkspace;
+  const resolveIdentity =
+    linked || needsFreshIdentity ? freshRepositoryIdentity : enrichment?.readRepositoryIdentity;
   const source = yield* threadWorkspace(
     thread.id,
     thread.projectId,
     environmentId,
     resolveIdentity,
-  ).pipe(Effect.mapError(unreadable));
+  ).pipe(Effect.mapError((error) => (isMoveError(error) ? error : unreadable())));
   if (!source) return yield* denied();
   const projects = yield* ProjectService;
   let target = source.owner;
@@ -118,6 +130,13 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
   ) {
     return yield* denied();
   }
+  if (
+    linked &&
+    ((source.owner?.id ?? PERSONAL_KEY) !== linked.workspaceId ||
+      (target?.id ?? PERSONAL_KEY) !== linked.workspaceId ||
+      (source.owner?.kind !== "enterprise" && (source.owner || linked.company)))
+  )
+    return yield* denied();
   for (const workspace of new Set([source.owner, target])) {
     if (workspace?.kind === "enterprise") {
       if (!workspace.relay) return yield* denied();
@@ -125,7 +144,12 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
       if (
         enrolment.state !== "configured" ||
         enrolment.workspaceId !== workspace.id ||
-        enrolment.me?.admission !== "member"
+        enrolment.me?.admission !== "member" ||
+        (linked &&
+          (enrolment.featurePolicy?.linkedOrchestratorWrites?.enabled !== true ||
+            (linked.company &&
+              (linked.company.origin !== workspace.relay.origin ||
+                linked.company.memberId !== enrolment.me.id))))
       )
         return yield* denied();
       if (workspace.id === source.owner?.id && thread.issues?.length) {
