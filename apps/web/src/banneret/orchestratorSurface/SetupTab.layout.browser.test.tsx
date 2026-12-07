@@ -38,7 +38,11 @@ import { cleanUp, setUp, thread } from "./surface.testkit";
 import { forgetWatch, setWatchClient } from "./watchStore";
 
 vi.mock("../../state/entities", { spy: true });
-vi.mock("../../state/environments", () => ({ useConnectedEnvironmentIds: () => ["desk"] }));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useConnectedEnvironmentIds: () => [thread.environmentId],
+  useEnvironmentProviders: () => new Map(),
+}));
 vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed: vi.fn(() => null) }));
 vi.mock("../CallApprovals", async () => ({
   callApprovalsFeed: (await import("./surface.testkit")).heldAtom,
