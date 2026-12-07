@@ -379,7 +379,7 @@ it("changes a guard threshold even when usage is temporarily unreadable", async 
     ]);
 });
 
-it.fails("shows incoming and outgoing links from Environments [#520]", async () => {
+it("shows incoming and outgoing links from Environments [#520]", async () => {
   await using _app = await mountPersonal();
   await follow(settings, button("Environments"), button(/^Render scenarios,/));
   const details = page.getByRole("group", { name: "Details", exact: true });
