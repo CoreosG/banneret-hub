@@ -1,12 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  type AuthClientSession,
   type OrchestrationV2Run,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
@@ -17,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Receipts from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestration from "../orchestration-v2/Orchestrator.ts";
@@ -34,6 +38,8 @@ import * as Settings from "../serverSettings.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import { currentWorkAuthority } from "./workAuthority.ts";
+import { personStartedTurn } from "./plugins/threadSettings.ts";
+import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 
 const threadId = ThreadId.make("authority-interleavings");
 const projectId = ProjectId.make("project");
@@ -156,6 +162,63 @@ const world = Effect.fn(function* () {
     scheduledTick,
   };
 });
+
+it.effect("a verified WebSocket send keeps its message marker and effective run authority", () =>
+  Effect.gen(function* () {
+    const { threads, latest } = yield* world();
+    const sessionId = AuthSessionId.make("confirmed-desktop");
+    const ws = webSocketProvenance(
+      { sessionId },
+      {
+        listClientSessions: () =>
+          Effect.succeed([
+            {
+              sessionId,
+              current: true,
+              subject: "desktop-bootstrap",
+              client: { deviceType: "desktop" },
+            },
+          ] as AuthClientSession[]),
+      },
+      {
+        dispatchCommand: (command) => threads.dispatch(command),
+        launchThread: () => Effect.die("This test sends to an existing thread"),
+      },
+    );
+    const messageId = MessageId.make("verified-send");
+    yield* ws.dispatchCommand(
+      {
+        type: "message.dispatch",
+        commandId: CommandId.make("verified-send"),
+        threadId,
+        messageId,
+        text: "Work",
+        attachments: [],
+        modelSelection,
+        createdBy: "agent",
+        creationSource: "mobile",
+        dispatchMode: { type: "start_immediately" },
+      },
+      { managesProviders: false },
+    );
+    const messages = yield* threads.getMessagesById(threadId, [messageId]);
+    expect(messages.get(messageId)).toMatchObject({
+      createdBy: "user",
+      creationSource: "mobile",
+      personVerified: true,
+    });
+    expect(yield* personStartedTurn(threads, threadId, (yield* latest).id)).toBe(true);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "authority-ws-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect("a verified schedule queues its own run behind an unverified active run", () =>
   Effect.gen(function* () {
