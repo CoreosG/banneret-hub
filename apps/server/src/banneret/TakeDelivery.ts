@@ -1,3 +1,4 @@
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 // Banneret Hub: what a take does with the task once it is claimed (docs/hub/prd/PRD-ORCH-thread-header.md,
 // "Take options"). `planTake` refuses before anything is written; `routeTake` runs after the claim. A choice
 // that opens a chat starts it on the machine that wrote the claim, in a project of the task's own workspace.
@@ -256,6 +257,7 @@ const startHere = Effect.fn("TakeDelivery.startHere")(function* (
     task.title,
     CommandId.make("start-here-thread-" + key),
     choice.model,
+    (yield* VerifiedInputAuthor) === "user" ? "person" : "agent",
   );
   yield* sendTaskMessage(
     input,

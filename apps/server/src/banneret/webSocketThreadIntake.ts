@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
 import { withCreationProvenance } from "../orchestration-v2/ThreadManagementService.ts";
+import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { makeScratchLaunch } from "./scratchCreation.ts";
 
@@ -16,11 +17,15 @@ export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
     readonly launchThread: (input: LaunchInput) => Effect.Effect<LA, LE, LR>;
   },
 ) => {
-  const actor = isVerifiedPersonSession(session, auth).pipe(
-    Effect.map((verified) => (verified ? ("user" as const) : ("agent" as const))),
-  );
+  const actor = isVerifiedPersonSession(session, auth).pipe(Effect.map(inputAuthor));
   return {
     dispatchCommand: (...[command, sender]: DispatchArgs) => {
+      if (command.type === "runtime-request.respond" || command.type === "queued-run.edit")
+        return Effect.flatMap(actor, (createdBy) =>
+          intake
+            .dispatchCommand(command, sender)
+            .pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
+        );
       if (!("creationSource" in command)) return intake.dispatchCommand(command, sender);
       return Effect.flatMap(actor, (createdBy) =>
         intake.dispatchCommand(

@@ -1,3 +1,4 @@
+import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
@@ -1285,7 +1286,9 @@ export const takeTask = Effect.fn("LeaseService.takeTask")(
   function* (input: TaskLeaseTakeInput, threadId?: ThreadId, person = false, sandboxId?: string) {
     yield* requireTasks(input.relayOrigin);
     yield* planTake(input);
-    const answer: TaskLeaseResult = yield* takeOnce(input, threadId, person, sandboxId);
+    const answer: TaskLeaseResult = yield* takeOnce(input, threadId, person, sandboxId).pipe(
+      Effect.provideService(VerifiedInputAuthor, inputAuthor(person)),
+    );
     const { choice } = input;
     if (!choice || answer.outcome !== "taken") return answer;
     const destination =
@@ -2147,6 +2150,15 @@ export const sessionHandlers = (
 ) => {
   return {
     ...rpcHandlers,
+    [TASK_LEASE_WS_METHODS.sandboxHandoff]: (
+      input: Parameters<(typeof rpcHandlers)[typeof TASK_LEASE_WS_METHODS.sandboxHandoff]>[0],
+    ) =>
+      Effect.flatMap(person, (verified) =>
+        rpcHandlers[TASK_LEASE_WS_METHODS.sandboxHandoff](input).pipe(
+          Effect.provideService(VerifiedInputAuthor, inputAuthor(verified)),
+        ),
+      ),
+
     [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
       Effect.flatMap(person, (is) =>
         Orchestrator.selection(input, is ? "person" : "agent", {

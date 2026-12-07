@@ -1,3 +1,4 @@
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import { scratchThreadWorkspaceId } from "@t3tools/contracts";
@@ -691,7 +692,7 @@ export const sendTaskMessage = Effect.fn("BanneretOrchestrator.sendTaskMessage")
     text,
     attachments: [],
     mode: "queue",
-    createdBy: "user",
+    createdBy: yield* VerifiedInputAuthor,
     creationSource: "web",
   });
 });
@@ -710,7 +711,7 @@ export const sendTask = Effect.fn("BanneretOrchestrator.sendTask")(function* (
           "handoff-thread-" + relayHash([input.relayOrigin, task.url, task.claim].join("\n")),
         ),
         undefined,
-        "person",
+        (yield* VerifiedInputAuthor) === "user" ? "person" : "agent",
         (yield* (yield* ManagedProjectFolders).isScratchProject(parent.projectId))
           ? ((yield* readScratchWorkspaceId(parent.id)) ?? "personal")
           : undefined,

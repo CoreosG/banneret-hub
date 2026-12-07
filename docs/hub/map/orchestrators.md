@@ -38,7 +38,9 @@ Setting, clearing or creating the main orchestrator over WebSocket requires a ve
 An agent can request a set or clear, and each request needs approval from a verified person. A project
 change preserves the main slot, even when both roles name the same thread. Settling a replaced project
 orchestrator also requires a verified person. A WebSocket message counts as person-started only if
-its sending session was verified when it sent the message.
+its sending session was verified when it sent the message. Answering a runtime question or routing
+a task to the company main carries the verified status of the answering or routing session.
+Editing a queued prompt from an unverified session drops any existing person attribution.
 
 The Hub never makes a main orchestrator on its own. The first time a person opens the sidebar row with none set,
 a setup card asks. See "Setting up the main orchestrator".

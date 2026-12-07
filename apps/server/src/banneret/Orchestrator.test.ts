@@ -1,3 +1,4 @@
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import { Features } from "./Features.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -257,6 +258,7 @@ function modelWorld(options: {
   const parent = ThreadId.make("parent");
   const replacement = ThreadId.make("replacement");
   const created = ThreadId.make("created");
+  const sent: { readonly threadId: ThreadId; readonly createdBy: string }[] = [];
   const launched: Array<{ projectId: ProjectId; modelSelection: ModelSelection }> = [];
   const { relayOrigin } = ref;
   const project = { id: repo, workspaceRoot: "/repo" } as OrchestrationProjectShell;
@@ -293,7 +295,11 @@ function modelWorld(options: {
           ...liveThreadShell(id),
           projectId: id === parent || id === replacement ? repo : scratch,
         }),
-      sendToThread: () => Effect.succeed({} as ThreadManagementSendResult),
+      sendToThread: ({ threadId, createdBy }) =>
+        Effect.sync(() => {
+          sent.push({ threadId, createdBy });
+          return {} as ThreadManagementSendResult;
+        }),
     }),
   );
   const company = Workspaces.put({
@@ -314,7 +320,7 @@ function modelWorld(options: {
   );
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) =>
     company.pipe(Effect.andThen(effect), Effect.provide(services));
-  return { run, launched, relayOrigin, repo, scratch, parent, replacement };
+  return { run, launched, sent, relayOrigin, repo, scratch, parent, replacement };
 }
 
 const twoProviders = [
@@ -542,6 +548,28 @@ it.effect("a new-thread hand-off into a project uses that project's model", () =
       );
       expect(world.launched).toEqual([
         { projectId: world.repo, modelSelection: model("claudeAgent", "claude-default") },
+      ]);
+    }),
+  );
+});
+
+it.effect("sandbox and task delivery preserve the verified caller's provenance at main", () => {
+  const world = modelWorld({ providers: twoProviders });
+  return world.run(
+    Effect.gen(function* () {
+      yield* selection({ action: "set", relayOrigin: world.relayOrigin, threadId: world.parent });
+      const task = {
+        title: "Work",
+        url: "https://github.com/example/project/issues/1",
+        note: null,
+      };
+      yield* sendTask(ref, { ...task, claim: "sandbox" }, true);
+      yield* sendTask(ref, { ...task, claim: "task" }).pipe(
+        Effect.provideService(VerifiedInputAuthor, "user"),
+      );
+      expect(world.sent).toEqual([
+        { threadId: world.parent, createdBy: "agent" },
+        { threadId: world.parent, createdBy: "user" },
       ]);
     }),
   );

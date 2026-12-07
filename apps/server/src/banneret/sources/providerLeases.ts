@@ -1,3 +1,4 @@
+import { VerifiedInputAuthor } from "../messageProvenance.ts";
 // Banneret Hub: Take and Release when a company source owns tasks. The source's claim is the record: the
 // Hub calls its `tasks_claim` and `tasks_release` with the person's own sign-in and reads the answer back.
 // Nothing here writes to GitHub or sends a write to the relay. The write's states are in
@@ -338,6 +339,7 @@ const write = Effect.fn("BanneretProviderLeases.write")(function* (
     const handoff = options?.handoff;
     if (handoff && !card.lease) {
       intent = {
+        author: yield* VerifiedInputAuthor,
         claim: entry.key,
         sourceId: source.id,
         sourceUrl: source.url,
@@ -505,6 +507,7 @@ export const recoverHandoffs = Effect.fn("PluginHandoff.recover")(function* () {
         }
         if (yield* currentIntent(intent)) {
           yield* deliverTake(intent.input, intent).pipe(
+            Effect.provideService(VerifiedInputAuthor, intent.author ?? "agent"),
             Effect.catchIf(
               (error) => isNoOrchestrator(error) || isNoModel(error) || isNoPlace(error),
               () => Effect.void,
@@ -575,7 +578,9 @@ export const take = Effect.fn("BanneretProviderLeases.take")(function* (
         status: current,
       } as const;
     }
-    const routed = yield* routeTake(intent.input, intent, answer);
+    const routed = yield* routeTake(intent.input, intent, answer).pipe(
+      Effect.provideService(VerifiedInputAuthor, intent.author ?? "agent"),
+    );
     if ("destination" in routed || "handoffFailure" in routed)
       yield* removeIntent(intent.claim).pipe(Effect.ignore);
     return routed;

@@ -1,3 +1,4 @@
+import { queuedEditAttribution, VerifiedInputAuthor } from "../banneret/messageProvenance.ts";
 import { reminderDelivery } from "../banneret/memory/promptHook.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -12517,6 +12518,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      const createdBy = yield* VerifiedInputAuthor;
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
@@ -12545,7 +12547,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             text: command.feedback,
             attachments: [],
             streaming: false,
-            createdBy: "user",
+            createdBy,
             creationSource: "server",
             createdAt: now,
             updatedAt: now,
@@ -12584,7 +12586,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             inputIntent: "steer",
             text: command.feedback,
             attachments: [],
-            createdBy: "user",
+            createdBy,
             creationSource: "server",
           },
         });
@@ -12702,7 +12704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
-          createdBy: "user" as const,
+          createdBy,
           creationSource: "server" as const,
           dispatchMode,
         };
@@ -13455,6 +13457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const updatedAttribution = yield* queuedEditAttribution;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -13466,6 +13469,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
+        ...updatedAttribution,
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
@@ -13482,6 +13486,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
+          ...updatedAttribution,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),

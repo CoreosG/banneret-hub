@@ -1,3 +1,4 @@
+import { queuedEditAttribution, VerifiedInputAuthor } from "./messageProvenance.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -117,8 +118,8 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
     let actor: OrchestrationV2Actor | undefined;
     const intake = {
       dispatchCommand: (input: OrchestrationV2Command) =>
-        Effect.sync(() => {
-          actor = "createdBy" in input ? input.createdBy : undefined;
+        Effect.gen(function* () {
+          actor = "createdBy" in input ? input.createdBy : yield* VerifiedInputAuthor;
         }),
       launchThread: (input: { readonly createdBy?: OrchestrationV2Actor }) =>
         Effect.sync(() => {
@@ -139,6 +140,13 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       yield* ws.dispatchCommand(command as never, { managesProviders: false });
       expect(actor).toBe(expected);
       expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
+      for (const type of ["runtime-request.respond", "queued-run.edit"] as const) {
+        yield* ws.dispatchCommand({ type, threadId } as never, { managesProviders: false });
+        expect(actor).toBe(expected);
+      }
+      expect(
+        yield* queuedEditAttribution.pipe(Effect.provideService(VerifiedInputAuthor, expected)),
+      ).toEqual(expected === "user" ? {} : { createdBy: "agent", senderThreadId: undefined });
       yield* ws.launchThread({ ...command, initialMessage: { text: "Hello" } } as never);
       expect(actor).toBe(expected);
       expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
