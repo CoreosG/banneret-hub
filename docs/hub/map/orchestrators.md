@@ -44,8 +44,14 @@ person session. Relay deliveries, their paused replays, and imported history car
 Answering a runtime question or routing a task to the company main carries the verified status of
 the answering or routing session.
 Editing a queued prompt from an unverified session drops any existing person attribution.
-Auto and Always use the most recent actor who changed a run. Resuming, steering, editing,
-or moving work updates its authority in the same commit. A verified person can reauthorize it.
+Each accepted command that changes work advances a thread or run revision and records the actor's
+verified-person verdict in the same commit. Read receipts preserve the revision. Auto, Always, and
+provider sign-out use authority for the current revision. A held tool call also needs the revision
+at which it was authorized. A verified person can reauthorize a run by changing the work again.
+An unverified edit, provider switch, directory move, or release after workspace preparation removes
+person authority. A schedule change advances its own revision, including moves within a project.
+Already queued deliveries keep the schedule revision they were dispatched with. Forwarding a
+message between agents does not transfer person authority to the receiving run.
 Saving or re-enabling a schedule records the caller's verified attribution. A timing edit
 or a move of its bound thread reauthorizes the schedule too. Scheduled firings and manual runs from a verified person use the saved
 prompt's attribution. An unverified manual run, an older schedule without verified attribution,

@@ -44,7 +44,7 @@ import { threadWorkspace } from "./workspace.ts";
 import {
   callSetting,
   offMessage,
-  personStartedTurn,
+  personTurnRevision,
   registerBuiltinTool,
 } from "./threadSettings.ts";
 import { pluginsForThread } from "./session.ts";
@@ -96,6 +96,7 @@ const decode = Schema.decodeEffect(json);
 interface CallContext {
   caller: McpInvocationScope;
   transport?: StoredTransport;
+  authorityRevision?: number;
 }
 interface Machine {
   answering: (thread: ThreadId) => Effect.Effect<boolean, McpSchema.InvalidParams>;
@@ -248,10 +249,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         | Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>
         | SqlClient.SqlClient
       >();
-      const personAuthorized = (thread: ThreadId, turn: RunId) =>
-        personStartedTurn(threads, thread, turn).pipe(
+      const personRevision = (thread: ThreadId, turn: RunId) =>
+        personTurnRevision(threads, thread, turn).pipe(
           Effect.provideContext(services),
-          Effect.orElseSucceed(() => false),
+          Effect.orElseSucceed(() => undefined),
         );
       const revision = yield* SubscriptionRef.make(0);
       const changed = SubscriptionRef.update(revision, (n) => n + 1);
@@ -300,7 +301,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           const requireAuthority = Effect.gen(function* () {
             if (
               (row.authorized === "auto" || row.authorized === "rule") &&
-              (!(yield* current(row)) || !(yield* personAuthorized(thread, RunId.make(row.turn))))
+              (ctx.authorityRevision === undefined ||
+                !(yield* current(row)) ||
+                (yield* personRevision(thread, RunId.make(row.turn))) !== ctx.authorityRevision)
             )
               return yield* error(
                 "This turn's authority changed. Ask the person before trying again.",
@@ -498,11 +501,16 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               !isLinkedThread(shell) &&
               !shell.delegatedFrom;
             const bound = yield* destination(thread, transport?.endpoint);
+            const authorityRevision =
+              alwaysNeedsCard(name, args) || isRecipeRunThread(thread)
+                ? undefined
+                : yield* personRevision(thread, shell.activeRunId);
             const original = {
               args: yield* encode(args ?? {}),
               context: yield* encode({
                 caller: { ...scope, capabilities: [...scope.capabilities] },
                 transport,
+                authorityRevision,
               }),
             };
             const safe = yield* approvalSecrets(
@@ -512,14 +520,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               original.context,
             );
             if ("refusal" in safe) return resultError(safe.refusal);
-            // Auto and an always rule run a call without a card, only in a turn the person started.
-            const card = alwaysNeedsCard(name, args);
-            // A recipe's run never runs a call without its card, whatever its first message's id says.
-            const eligible =
-              !card &&
-              !safe.masked &&
-              !isRecipeRunThread(thread) &&
-              (yield* personAuthorized(thread, shell.activeRunId));
+            const eligible = !safe.masked && authorityRevision !== undefined;
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
             const turn = shell.activeRunId;

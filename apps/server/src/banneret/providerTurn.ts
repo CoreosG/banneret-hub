@@ -15,14 +15,13 @@ export const providerPromptAuthority = Effect.gen(function* () {
     run: Pick<OrchestrationV2Run, "threadId" | "id">,
     message: Pick<
       OrchestrationV2ConversationMessage,
-      "personVerified" | "linkedSender" | "senderThreadId" | "context"
+      "linkedSender" | "senderThreadId" | "personVerified" | "context"
     >,
   ) {
     if (
       Option.isNone(database) ||
-      !message.personVerified ||
       message.linkedSender ||
-      message.senderThreadId ||
+      (message.senderThreadId !== undefined && message.personVerified !== true) ||
       message.context?.guest
     )
       return false;

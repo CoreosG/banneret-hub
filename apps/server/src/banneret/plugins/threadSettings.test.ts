@@ -32,6 +32,8 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ProcessRunner, type ProcessRunOutput } from "../../processRunner.ts";
 import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { rememberDispatchingTurn } from "../dispatchingTurns.ts";
 import { Features, type FeatureService } from "../Features.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -459,13 +461,20 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService;
       const started = (thread: string) => personStartedTurn(threads, ThreadId.make(thread));
-      rememberDispatchingTurn(
-        ThreadId.make("worker"),
-        MessageId.make("message-worker"),
-        RunId.make("run-lead"),
-      );
+      for (const id of [
+        "mine",
+        "lead",
+        "laneOwner",
+        "linkedMessage",
+        "guest",
+        "guestEnded",
+        "review-abc",
+        "recipe-run-0123",
+      ]) {
+        yield* recordTestPersonAuthority(ThreadId.make(id), RunId.make("run-" + id));
+      }
       expect(yield* started("mine")).toBe(true);
-      expect(yield* started("worker")).toBe(true);
+      expect(yield* started("worker")).toBe(false);
       // An answer to another person's agent.
       expect(yield* started("answer")).toBe(false);
       // A relay chat message from another person.
@@ -489,7 +498,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       expect(yield* started("guestEnded")).toBe(false);
       expect(yield* started("loop")).toBe(false);
       expect(yield* started("far")).toBe(false);
-    }),
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
     {
       mine: { turn: {} },
       legacy: { turn: { createdBy: "user", creationSource: "web" } },
@@ -523,24 +532,21 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
   ),
 );
 
-it.effect("Auto follows a sender only through the turn that sent the message", () =>
+it.effect("a verified sender does not authorize the receiving run", () =>
   run(
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService;
-      const started = (thread: string) => personStartedTurn(threads, ThreadId.make(thread));
-      // The sender's current turn is the person's, but nothing says it sent the message.
-      expect(yield* started("unrecorded")).toBe(false);
-      // The message was sent during an earlier turn of the sender, not its current one.
+      yield* recordTestPersonAuthority(ThreadId.make("lead"), RunId.make("run-lead"));
       rememberDispatchingTurn(
-        ThreadId.make("earlier"),
-        MessageId.make("message-earlier"),
-        RunId.make("run-agent-turn"),
+        ThreadId.make("worker"),
+        MessageId.make("message-worker"),
+        RunId.make("run-lead"),
       );
-      expect(yield* started("earlier")).toBe(false);
-    }),
+      expect(yield* personStartedTurn(threads, ThreadId.make("lead"))).toBe(true);
+      expect(yield* personStartedTurn(threads, ThreadId.make("worker"))).toBe(false);
+    }).pipe(Effect.provide(Sqlite.layerMemory)),
     {
-      unrecorded: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
-      earlier: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
+      worker: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
       lead: { turn: {} },
     },
   ),

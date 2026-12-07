@@ -1056,8 +1056,9 @@ export const layer = Layer.effect(
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
-      const run = Hooks.runSchedule(findTask(task.id), trigger, function* (active) {
+      const run = Hooks.runSchedule(sql, findTask(task.id), trigger, function* (findTask) {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
+        const active = yield* findTask(task.id);
         if (active === null) {
           if (webhook !== undefined) {
             return yield* new WebhookDeliverySkipped({
@@ -1805,6 +1806,7 @@ export const layer = Layer.effect(
       if (updated.length === 0) {
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
+      yield* notifyChanged;
       return {
         task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
       };
@@ -1883,7 +1885,7 @@ export const layer = Layer.effect(
       if (input.threadIds.length === 0) return;
       const moved = yield* sql<{ task_id: ScheduledTaskId }>`
         UPDATE scheduled_tasks SET project_id = ${input.projectId}, created_by = ${Hooks.storeScheduleAuthor(yield* Hooks.VerifiedInputAuthor)}
-        WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
+        WHERE thread_id IN ${sql.in(input.threadIds)}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -2826,7 +2828,7 @@ export const layer = Layer.effect(
       list,
       subscribeList,
       upsert,
-      setEnabled: Hooks.enableScheduleAsCaller(sql, notifyChanged)(setEnabled),
+      setEnabled: Hooks.enableScheduleAsCaller(sql)(setEnabled),
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,

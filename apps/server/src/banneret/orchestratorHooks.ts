@@ -36,7 +36,10 @@ function prepareEventPayload<Event extends object>(
   const item =
     event.type === "turn-item.updated" && "type" in payload && payload.type === "user_message";
   if (!message && !item) return Effect.succeed(event);
-  if (command.type === "queued-run.edit") return Effect.map(queuedEditAttribution, apply);
+  if (command.type === "queued-run.edit")
+    return Effect.map(queuedEditAttribution, ({ personVerified, ...source }) =>
+      apply(message ? { ...source, personVerified } : source),
+    );
   if (command.type === "runtime-request.respond") {
     return Effect.map(VerifiedInputAuthor, (createdBy) =>
       apply({ createdBy, ...(message && createdBy === "user" ? { personVerified: true } : {}) }),

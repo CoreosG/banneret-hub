@@ -1,7 +1,5 @@
-// Banneret Hub: which turn of a sender thread sent an agent's message (docs/hub/map/safety.md). Auto
-// follows a message back to its sender only through the turn that sent it, never the sender's later
-// turns. Only an MCP call made from the sender thread itself records one, so a client that names a
-// sender thread records nothing. Kept in memory: after a restart the turn is unknown, and Auto asks.
+// Banneret Hub: only an MCP call from the sender thread records which turn sent a message.
+// The record lasts for the process lifetime and carries no person authority.
 import type { MessageId, OrchestrationV2ServerCommand, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

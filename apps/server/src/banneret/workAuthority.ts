@@ -2,18 +2,26 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ServerCommand,
   RunId,
-  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { readScheduleAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
+import { createScheduleRevisions, DispatchSchedule } from "./scheduleRevision.ts";
 
-const authority = Symbol("Banneret work authority");
-type Author = "opening" | "user" | "agent";
-type Change = { readonly threadId: ThreadId; readonly runId?: RunId; readonly author: Author };
+const stamp = Symbol("Banneret work revision");
+type Actor = "user" | "agent";
+type Change = {
+  readonly commandId: string;
+  readonly threadId: ThreadId;
+  readonly runId?: RunId;
+  readonly actor: Actor;
+};
+
+// A visit can write a read receipt. It cannot change the run or authorize its work.
+const readOnlyCommands: ReadonlySet<string> = new Set(["thread.visit"]);
 const QueueActivation = Context.Reference<ThreadId | null>("Banneret/QueueActivation", {
   defaultValue: () => null,
 });
@@ -27,11 +35,16 @@ export const withQueueActivation =
 
 export const openWorkAuthority = Effect.fn("Banneret.openWorkAuthority")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`CREATE TABLE IF NOT EXISTS banneret_work_authority (
+  yield* createScheduleRevisions(sql).pipe(Effect.orDie);
+  // Earlier provenance records did not cover every command. They cannot establish this revision.
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_work_revisions (
     revision INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
-    author TEXT NOT NULL CHECK (author IN ('opening', 'user', 'agent')),
+    actor TEXT NOT NULL CHECK (actor IN ('user', 'agent')),
+    person_verified INTEGER NOT NULL CHECK (person_verified IN (0, 1)),
+    schedule_id TEXT,
+    schedule_revision INTEGER,
     UNIQUE (thread_id, run_id)
   )`.pipe(Effect.orDie);
   return {
@@ -40,136 +53,102 @@ export const openWorkAuthority = Effect.fn("Banneret.openWorkAuthority")(functio
     ) {
       const activation = yield* QueueActivation;
       const actor = yield* VerifiedInputAuthor;
+      const schedule = yield* DispatchSchedule;
+      const changes = new Map<string, Change>();
+      const deleted = new Set<ThreadId>();
       for (const event of events) {
-        if (event.type === "thread.deleted") {
-          yield* sql`DELETE FROM banneret_work_authority WHERE thread_id = ${event.threadId}`;
-          continue;
-        }
-        let change = (event as { readonly [authority]?: Change })[authority];
-        // A command receipt can survive a restart before the resumed run starts.
+        if (event.type === "thread.deleted") deleted.add(event.threadId);
+        let change = (event as { readonly [stamp]?: Change })[stamp];
+        // Queue activation can be committed separately from the command that released it.
         if (
           event.threadId === activation &&
           event.type === "run.updated" &&
           event.payload.status === "starting"
         ) {
-          change = { threadId: event.threadId, runId: event.payload.id, author: actor };
+          change = {
+            commandId: event.id,
+            threadId: event.threadId,
+            runId: event.payload.id,
+            actor,
+          };
         }
-        if (!change) continue;
-        yield* sql`INSERT INTO banneret_work_authority (thread_id, run_id, author)
-          VALUES (${change.threadId}, ${change.runId ?? ""}, ${change.author})
-          ON CONFLICT (thread_id, run_id) DO UPDATE SET
-            revision = excluded.revision, author = excluded.author`;
+        if (change) {
+          const { commandId, threadId, runId } = change;
+          changes.set(
+            `${commandId.length}:${commandId}${threadId.length}:${threadId}${runId ?? ""}`,
+            change,
+          );
+        }
+      }
+      for (const thread of deleted) {
+        yield* sql`DELETE FROM banneret_work_revisions WHERE thread_id = ${thread}`;
+      }
+      for (const change of changes.values()) {
+        if (deleted.has(change.threadId)) continue;
+        yield* sql`INSERT INTO banneret_work_revisions
+          (thread_id, run_id, actor, person_verified, schedule_id, schedule_revision)
+          VALUES (${change.threadId}, ${change.runId ?? ""}, ${change.actor}, ${change.actor === "user" ? 1 : 0}, ${schedule?.id ?? null}, ${schedule?.revision ?? null})
+          ON CONFLICT (thread_id, run_id) DO UPDATE SET revision = excluded.revision,
+            actor = excluded.actor, person_verified = excluded.person_verified,
+            schedule_id = excluded.schedule_id, schedule_revision = excluded.schedule_revision`;
       }
     }),
   };
 });
 
-export const effectiveWorkAuthor = Effect.fn("Banneret.effectiveWorkAuthor")(function* (
+export const currentWorkAuthority = Effect.fn("Banneret.currentWorkAuthority")(function* (
   threadId: ThreadId,
   runId: RunId,
 ) {
-  const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
-  if (Option.isNone(sql)) return "opening" as const;
-  const client = sql.value;
-  const [row] = yield* client<{ author: Author }>`SELECT author FROM banneret_work_authority
-    WHERE thread_id = ${threadId} AND run_id IN (${runId}, '') ORDER BY revision DESC LIMIT 1`;
-  return row?.author ?? "opening";
+  const database = yield* Effect.serviceOption(SqlClient.SqlClient);
+  if (Option.isNone(database)) return undefined;
+  const sql = database.value;
+  const [authority] = yield* sql<{
+    revision: number;
+    actor: Actor;
+    person_verified: number;
+  }>`SELECT w.revision, w.actor,
+      CASE WHEN w.person_verified = 1 AND (w.schedule_id IS NULL OR w.schedule_revision = s.revision)
+        THEN 1 ELSE 0 END AS person_verified
+    FROM banneret_work_revisions w LEFT JOIN banneret_schedule_revisions s ON s.task_id = w.schedule_id
+    WHERE w.thread_id = ${threadId} AND w.run_id IN (${runId}, '')
+    ORDER BY w.revision DESC LIMIT 1`;
+  if (!authority) return undefined;
+  return {
+    actor: authority.actor,
+    personVerified: authority.person_verified === 1,
+    revision: authority.revision,
+  };
 });
 
-export const scheduleStillAuthorized = Effect.fn("Banneret.scheduleStillAuthorized")(function* (
-  id: ScheduledTaskId,
-) {
-  const optional = yield* Effect.serviceOption(SqlClient.SqlClient);
-  if (Option.isNone(optional)) return false;
-  const sql = optional.value;
-  const [row] = yield* sql<{
-    readonly created_by: string;
-  }>`SELECT created_by FROM scheduled_tasks WHERE task_id = ${id}`;
-  return row !== undefined && readScheduleAuthor(row.created_by) === "user";
-});
+export const effectiveWorkAuthor = (threadId: ThreadId, runId: RunId) =>
+  currentWorkAuthority(threadId, runId).pipe(
+    Effect.map((authority): Actor => (authority?.personVerified ? "user" : "agent")),
+  );
 
-const changesThreadWork = (command: OrchestrationV2ServerCommand) => {
-  switch (command.type) {
-    case "thread.project.adopt-folder":
-    case "thread.workspace.move":
-    case "thread.model-selection.set":
-    case "thread.runtime-mode.set":
-    case "thread.interaction-mode.set":
-    case "thread.handoff.update":
-    case "thread.unarchive":
-    case "thread.unsettle":
-      return true;
-    case "thread.metadata.update":
-      return command.worktreePath !== undefined || command.branch !== undefined;
-    default:
-      return false;
-  }
-};
-
-const changesRunWork = (command: OrchestrationV2ServerCommand) => {
-  switch (command.type) {
-    case "queue.resume":
-    case "queued-run.start":
-    case "queued-run.reorder":
-    case "queued-run.edit":
-    case "prepared-run.retry":
-    case "runtime-request.respond":
-    case "run.interrupt":
-    case "thread.stop":
-      return true;
-    default:
-      return false;
-  }
-};
-
-/** A transient stamp travels with the proposed event until its database transaction commits. */
+/** A stamp reaches the authority table only when the command's events commit. */
 export const stampWorkAuthority = Effect.fn("Banneret.stampWorkAuthority")(function* <
   Event extends object,
 >(command: OrchestrationV2ServerCommand, event: Event) {
-  const change = (threadId: ThreadId, runId: RunId | null | undefined, author: Author): Event => ({
-    ...event,
-    [authority]: { threadId, ...(runId != null && { runId }), author } satisfies Change,
-  });
+  if (readOnlyCommands.has(command.type)) return event;
   const domain = event as Partial<OrchestrationV2DomainEvent>;
-  const { threadId } = domain;
-  if (!threadId) return event;
-  if (domain.type === "run.created" && domain.payload) {
-    const resumed =
-      domain.payload.manualContinuationOfRunId !== undefined ||
-      domain.payload.restartContinuationOfRunId !== undefined ||
-      domain.payload.usageLimitContinuationOfRunId !== undefined;
-    const author = resumed ? yield* VerifiedInputAuthor : "opening";
-    return change(threadId, domain.payload.id, author);
-  }
-  if (
-    domain.type === "run.updated" &&
-    domain.payload &&
-    (changesRunWork(command) ||
-      (command.type === "message.dispatch" && domain.payload.queueHeld === false))
-  )
-    return change(threadId, domain.payload.id, yield* VerifiedInputAuthor);
-  if (
-    domain.type === "runtime-request.updated" &&
-    command.type === "runtime-request.respond" &&
-    domain.runId
-  )
-    return change(threadId, domain.runId, yield* VerifiedInputAuthor);
-  if (
-    domain.type === "turn-item.updated" &&
-    domain.payload?.type === "user_message" &&
-    domain.runId &&
-    (domain.payload.inputIntent === "steer" ||
-      domain.payload.inputIntent === "promoted_queued_to_steer")
-  )
-    return change(threadId, domain.runId, yield* VerifiedInputAuthor);
-  if (domain.type === "message.updated" && domain.runId && command.type === "queued-run.edit")
-    return change(threadId, domain.runId, yield* VerifiedInputAuthor);
-  if (
-    changesThreadWork(command) &&
-    domain.type?.startsWith("thread.") &&
-    "threadId" in command &&
-    domain.threadId === command.threadId
-  )
-    return change(threadId, null, yield* VerifiedInputAuthor);
-  return event;
+  if (!domain.threadId) return event;
+  const runId =
+    domain.runId ??
+    (domain.type === "run.created" || domain.type === "run.updated"
+      ? domain.payload?.id
+      : undefined) ??
+    ("runId" in command && "threadId" in command && command.threadId === domain.threadId
+      ? command.runId
+      : undefined);
+  const actor = yield* VerifiedInputAuthor;
+  return {
+    ...event,
+    [stamp]: {
+      commandId: command.commandId,
+      threadId: domain.threadId,
+      ...(runId ? { runId } : {}),
+      actor,
+    } satisfies Change,
+  };
 });

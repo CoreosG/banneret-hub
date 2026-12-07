@@ -165,6 +165,7 @@ import { approvalHandlers } from "../plugins/approvalHandlers.ts";
 import type { MemoryBoxes } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
+import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 
 const ENVIRONMENT = "env-agents-1";
@@ -798,6 +799,7 @@ describe("agent toolkit listing", () => {
   const serveAgents = (options: {
     readonly relistEvery?: Duration.Input;
     readonly beforeThreadShell?: Effect.Effect<void>;
+    readonly verifiedTurns?: boolean;
     readonly clock?: Clock.Clock;
     readonly threadServices?: Parameters<typeof localLayer>[2];
     readonly projectShells?: ReadonlyArray<OrchestrationProjectShell>;
@@ -812,6 +814,13 @@ describe("agent toolkit listing", () => {
         options.threadServices,
         options.projectShells,
       );
+      if (options.verifiedTurns) {
+        yield* Effect.forEach(
+          scopes.values(),
+          ({ thread }) => recordTestPersonAuthority(thread.threadId, RunId.make("active")),
+          { discard: true },
+        ).pipe(Effect.provide(local));
+      }
       yield* writeWorkspaces(ORIGIN).pipe(Effect.provide(local));
       yield* saveDesignations("ent-company", {
         main: ThreadId.make("scratch-main"),
@@ -1223,7 +1232,7 @@ describe("agent toolkit listing", () => {
   it.live("moves and copies a thread without an approval card", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* serveAgents({ threadServices: turnStartedBy("user", "web") });
+        yield* serveAgents({ threadServices: turnStartedBy("user", "web"), verifiedTurns: true });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
         const plan = yield* personal
@@ -1452,6 +1461,7 @@ describe("agent toolkit listing", () => {
       Effect.gen(function* () {
         const { setSetting } = yield* serveAgents({
           threadServices: turnStartedBy("user", "web"),
+          verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
@@ -1495,6 +1505,7 @@ describe("agent toolkit listing", () => {
           const { setSetting, setPersonalDesignations, readOrchestrators, decideApproval } =
             yield* serveAgents({
               threadServices: turnStartedBy("user", "web"),
+              verifiedTurns: true,
             });
           const personal = yield* (yield* mcpSessions)("scratch-solo");
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
@@ -1548,6 +1559,7 @@ describe("agent toolkit listing", () => {
         Effect.gen(function* () {
           const { setSetting } = yield* serveAgents({
             threadServices: turnStartedBy("user", "web"),
+            verifiedTurns: true,
           });
           const personal = yield* (yield* mcpSessions)("scratch-solo");
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
@@ -1575,6 +1587,7 @@ describe("agent toolkit listing", () => {
         const others = { guestShared: new Set<string>(), linked: new Set<string>() };
         yield* serveAgents({
           threadServices: turnStartedBy("user", "web", "turn-message", others),
+          verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
@@ -1601,6 +1614,7 @@ describe("agent toolkit listing", () => {
       Effect.gen(function* () {
         const { setSetting } = yield* serveAgents({
           threadServices: turnStartedBy("user", "web"),
+          verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
@@ -1622,6 +1636,7 @@ describe("agent toolkit listing", () => {
         const others = { guestShared: new Set<string>(), linked: new Set(["scratch-main"]) };
         yield* serveAgents({
           threadServices: turnStartedBy("user", "web", "turn-message", others),
+          verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const call = yield* personal
@@ -2625,6 +2640,7 @@ describe("agent toolkit listing", () => {
         Effect.gen(function* () {
           const { resolveNeeds, approvalCards } = yield* serveAgents({
             threadServices: turnStartedBy("user", "web"),
+            verifiedTurns: true,
           });
           const personal = yield* (yield* mcpSessions)("scratch-solo");
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));

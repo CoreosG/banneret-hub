@@ -1,4 +1,4 @@
-import { effectiveWorkAuthor, scheduleStillAuthorized } from "../workAuthority.ts";
+import { currentWorkAuthority } from "../workAuthority.ts";
 // Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
 // row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
 // screen alike.
@@ -55,7 +55,6 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { isLaneWake, isRecipeRunThread } from "../chat/LaneWake.ts";
-import { dispatchingTurn } from "../dispatchingTurns.ts";
 import * as AgentRelays from "../agents/AgentRelays.ts";
 import { toolFeatureAvailable, toolOffered } from "../agents/mcp.ts";
 import { Features } from "../Features.ts";
@@ -660,64 +659,44 @@ export const callSetting = Effect.fn("ThreadSettings.callSetting")(
   Effect.orElseSucceed(() => unknownTool),
 );
 
-const MAX_SENDER_HOPS = 3;
-
-/**
- * Effective authority comes from the last actor who changed the work. An unchanged run can inherit the
- * opening message's authority or the authority of the local run that sent it.
- */
-export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(function* (
+export const personTurnRevision = Effect.fn("ThreadSettings.personTurnRevision")(function* (
   threads: Threads,
   threadId: ThreadId,
   /** The thread's turn to check, when it is not the active one. */
   turn?: RunId,
 ) {
-  let current = threadId;
-  let runId: RunId | null | undefined = turn;
-  for (let hops = 0; hops <= MAX_SENDER_HOPS; hops++) {
-    if (current.startsWith("review-") || isRecipeRunThread(current)) return false;
-    const shell = yield* threads.getThreadShell(current);
-    if (!shell || isLinkedThread(shell) || isDelegatedAppThread(shell)) return false;
-    if (hops === 0) runId ??= shell.activeRunId;
-    if (!runId) return false;
-    const records = yield* threads.getThreadRecords(current, ["runs", "messages"], {
-      runIds: [runId],
-      messageRunIds: [runId],
-      messageRoles: ["user"],
-    });
-    // A guest's message reaches the thread as the host's own, so a shared thread never counts,
-    // nor a turn a guest's message is in after the share ends.
-    if (records.thread?.guestShare || records.messages.some((m) => m.context?.guest)) return false;
-    const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
-    // An answer turn, or a wake the relay's agent lane started, is never the person's own.
-    if (
-      !messageId ||
-      messageId.startsWith("chat-") ||
-      answeringAsk(messageId) ||
-      isLaneWake(messageId)
-    )
-      return false;
-    const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
-    if (!message || message.linkedSender) return false;
-    const author = yield* effectiveWorkAuthor(current, runId).pipe(
-      Effect.orElseSucceed(() => "agent" as const),
-    );
-    if (author !== "opening") return author === "user";
-    if (message.senderThreadId === undefined)
-      return (
-        message.createdBy === "user" &&
-        message.personVerified === true &&
-        (message.scheduledTaskId === undefined ||
-          (yield* scheduleStillAuthorized(message.scheduledTaskId).pipe(
-            Effect.orElseSucceed(() => false),
-          )))
-      );
-    if (message.senderThreadId === current) return false;
-    runId = dispatchingTurn(current, messageId);
-    current = message.senderThreadId;
-  }
-  return false;
+  if (threadId.startsWith("review-") || isRecipeRunThread(threadId)) return undefined;
+  const shell = yield* threads.getThreadShell(threadId);
+  if (!shell || isLinkedThread(shell) || isDelegatedAppThread(shell)) return undefined;
+  const runId = turn ?? shell.activeRunId;
+  if (!runId) return undefined;
+  const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
+    runIds: [runId],
+    messageRunIds: [runId],
+    messageRoles: ["user"],
+  });
+  if (records.thread?.guestShare || records.messages.some((m) => m.context?.guest))
+    return undefined;
+  const messageId = records.runs.find((run) => run.id === runId)?.userMessageId;
+  if (
+    !messageId ||
+    messageId.startsWith("chat-") ||
+    answeringAsk(messageId) ||
+    isLaneWake(messageId)
+  )
+    return undefined;
+  const message = (yield* threads.getMessagesById(threadId, [messageId])).get(messageId);
+  if (!message || message.linkedSender) return undefined;
+  const authority = yield* currentWorkAuthority(threadId, runId).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  return authority?.personVerified ? authority.revision : undefined;
 });
+
+export const personStartedTurn = (threads: Threads, threadId: ThreadId, turn?: RunId) =>
+  personTurnRevision(threads, threadId, turn).pipe(
+    Effect.map((revision) => revision !== undefined),
+  );
 
 /** What an Off row tells the agent. */
 export const offMessage = (name: string) =>
