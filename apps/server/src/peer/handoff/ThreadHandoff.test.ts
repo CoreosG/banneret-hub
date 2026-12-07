@@ -29,6 +29,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { attemptRefusedHandoff } from "../../banneret/handoffRefusal.testkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
@@ -720,25 +721,7 @@ it.live.each(["branch diverged", "checkout blocked", "recovering"] as const)(
           yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
         }
 
-        if (reason === "recovering") {
-          yield* a.orchestrator.dispatch({
-            type: "thread.handoff.update",
-            commandId: CommandId.make("command:handoff:recover-refusal"),
-            threadId,
-            expected: null,
-            handoff: {
-              state: "departing",
-              handoffId: "recover-refusal",
-              environmentId: box.environmentId,
-              label: "Box",
-              projectId: ProjectId.make("project:box"),
-              confirmingImport: true,
-            },
-          });
-          yield* a.handoff.settle(threadId);
-        } else {
-          yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
-        }
+        yield* attemptRefusedHandoff(a, threadId, box.environmentId, reason === "recovering");
         const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({
           state: "failed",
