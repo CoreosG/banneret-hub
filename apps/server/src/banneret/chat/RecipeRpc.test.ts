@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   BANNERET_RECIPE_WS_METHODS,
+  ThreadId,
   type BanneretRecipeSaveInput,
   type ChannelAction,
   type ChannelResult,
@@ -8,12 +9,17 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { guardLaneChat, makeLaneAccess, type LaneAccess } from "./LaneBriefs.ts";
 import { makeRecipeRunStore } from "./RecipeRuns.ts";
 import { recipeRpcHandlers, type RecipeAccess } from "./RecipeRpc.ts";
+import { makeRecipeSetups, recipeSetupRpcHandlers } from "./RecipeSetup.ts";
 import { makeRecipes, recipeHandleId } from "./Recipes.ts";
 
 const origin = "https://relay.example.test";
@@ -121,6 +127,92 @@ it.effect("a recipe switch and undo compare the model and replay an applied rece
     );
     expect((yield* store.get(origin, saved.id))?.model).toBe(own.model);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("hands back the same unsaved recipe form only to a verified person", () =>
+  Effect.gen(function* () {
+    reset();
+    const threadId = ThreadId.make("recipe-setup-00000000-0000-4000-8000-000000000001");
+    const start = {
+      threadId,
+      relayOrigin: origin,
+      conversationId: "c1",
+      projectId: "project-1",
+      form: {
+        name: "Unfinished ",
+        instructions: "",
+        description: "",
+        accounts: [
+          { accountKey: "work", on: true, underPercent: 75 },
+          { accountKey: "backup", on: true, underPercent: 65 },
+        ],
+        overrides: [{ requester: "person:p1", accounts: [], dailyCap: 12 }],
+      },
+    } as const;
+    const setups = yield* makeRecipeSetups;
+    const proposal = {
+      name: input.name,
+      instructions: input.instructions,
+      description: "Summarize failures.",
+      maxConcurrent: 1,
+      maxPerHour: 6,
+      startWindowMinutes: 15,
+      okBeforeRun: true,
+      output: { posting: "keep", checkPresets: [], checkText: "" },
+    } as const;
+    expect(yield* setups.propose(threadId, proposal)).toBe(false);
+    const m = BANNERET_RECIPE_WS_METHODS;
+    const agent = yield* recipeSetupRpcHandlers(Effect.succeed(false), access());
+    const person = yield* recipeSetupRpcHandlers(Effect.succeed(true), access());
+    expect((yield* agent[m.startSetup](start).pipe(Effect.flip)).code).toBe("not_person");
+    expect(yield* person[m.readSetup]({ threadId })).toBeNull();
+
+    yield* setups.add(start);
+    yield* setups.add({ ...start, conversationId: "c2", form: { name: "A stale retry" } });
+    expect(yield* person[m.readSetup]({ threadId })).toEqual({
+      threadId,
+      relayOrigin: origin,
+      conversationId: "c1",
+      projectId: "project-1",
+      form: start.form,
+      proposed: false,
+    });
+    expect(yield* setups.propose(threadId, proposal)).toBe(true);
+    expect((yield* agent[m.readSetup]({ threadId }).pipe(Effect.flip)).code).toBe("not_person");
+    const expected = {
+      threadId,
+      relayOrigin: origin,
+      conversationId: "c1",
+      projectId: "project-1",
+      form: { ...start.form, ...proposal },
+      proposed: true,
+    };
+    expect(yield* person[m.readSetup]({ threadId })).toEqual(expected);
+    expect(yield* person[m.readSetup]({ threadId })).toEqual(expected);
+    // An explicit empty list in the current proposal clears the seed's accounts.
+    expect(yield* setups.propose(threadId, { ...proposal, accounts: [] })).toBe(true);
+    expect((yield* person[m.readSetup]({ threadId }))?.form.accounts).toEqual([]);
+
+    const moved = yield* recipeSetupRpcHandlers(
+      Effect.succeed(true),
+      access({ projectInWorkspace: () => Effect.succeed(false) }),
+    );
+    expect(yield* moved[m.readSetup]({ threadId })).toBeNull();
+    expect(yield* (yield* makeRecipes).list(origin)).toEqual([]);
+    expect(calls).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layer,
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: () => Effect.succeed({ projectId: "project-1" } as never),
+        }),
+        Layer.mock(ProjectService)({}),
+        Layer.mock(ProviderRegistry)({}),
+        Layer.mock(ServerSettingsService)({}),
+      ),
+    ),
+  ),
 );
 
 it.effect("only a person saves, lists, deletes or decides on recipes", () =>

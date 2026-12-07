@@ -4,6 +4,7 @@ import appCss from "../../index.css?inline";
 import {
   CHAT_SECRET_NOTICE,
   EnvironmentId,
+  ThreadId,
   type BanneretFeedState,
   type BanneretFeedNeedsItem,
   type BanneretTeamPerson,
@@ -27,11 +28,12 @@ import {
   useEnvironmentProviders,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { storeEnrolmentView, useEnrolmentStore } from "../enrolmentStore";
+import { relayKey, storeEnrolmentView, useEnrolmentStore } from "../enrolmentStore";
 import { ChatsPage } from "./ChatsPage";
 import { AgentWakeSetting } from "./AgentSettings";
 import { useRelayFeedStore, feedRpc } from "../relayFeedStore";
 import { useWorkspacesStore } from "../workspacesStore";
+import { useOrchestrators } from "../orchestratorStore";
 import { EnterpriseSidebarRows } from "../EnterpriseSidebarRows";
 import { TabsFrame } from "../tabs/TabsFrame";
 import { useTabsStore } from "../tabs/tabsStore";
@@ -1437,6 +1439,12 @@ it("puts the brief back when subscribing fails", async () => {
 
 forEachViewport("recipe form keeps its model and context fields in the dialog", async (at) => {
   await using resources = new AsyncDisposableStack();
+  const savedOrchestrators = useOrchestrators.getState().byRelay;
+  resources.defer(() => useOrchestrators.setState({ byRelay: savedOrchestrators }));
+  const target = { environmentId: EnvironmentId.make("local"), relayOrigin: "https://chat.test" };
+  useOrchestrators.setState({
+    byRelay: { [relayKey(target)]: { main: ThreadId.make("orch-main"), projects: {} } },
+  });
   const { screen } = await openLaneChannel(resources, null);
   if (at.width < 1180)
     await screen
@@ -1457,6 +1465,16 @@ forEachViewport("recipe form keeps its model and context fields in the dialog", 
   expectInside(warning.element(), dialog.element().getBoundingClientRect(), "the recipe warning");
   expectInside(dialog.element(), windowRect(), "the recipe dialog");
   expectNoPageScroll();
+  await dialog.getByRole("radio", { name: "Keep for the orchestrator's approval" }).click();
+  const approver = dialog.getByRole("combobox", { name: "Approving orchestrator" });
+  await approver.selectOptions("main");
+  await expect.element(approver).toHaveValue("main");
+  approver.element().scrollIntoView({ block: "center" });
+  expectInside(
+    approver.element(),
+    dialog.element().getBoundingClientRect(),
+    "the approving orchestrator",
+  );
   await at.screenshot();
 });
 

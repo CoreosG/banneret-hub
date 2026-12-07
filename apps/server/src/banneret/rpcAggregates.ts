@@ -58,6 +58,8 @@ export const rpcAggregates = {
   "server.banneretRecipeDelete": "orchestration",
   "server.banneretRecipeRuns": "orchestration",
   "server.banneretRecipeKept": "orchestration",
+  "server.banneretRecipeStartSetup": "orchestration",
+  "server.banneretRecipeReadSetup": "orchestration",
   "server.banneretAutoBudgets": "orchestration",
   "server.banneretAutoBudgetSet": "orchestration",
   "server.banneretAskWaits": "orchestration",

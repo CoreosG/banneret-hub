@@ -5,6 +5,8 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { ThreadId } from "./baseSchemas.ts";
+import { RecipeBudget } from "./banneretAutoBudgets.ts";
 import { MemoryBoxes } from "./banneretThreadSettings.ts";
 
 export const BANNERET_RECIPE_WS_METHODS = {
@@ -13,6 +15,8 @@ export const BANNERET_RECIPE_WS_METHODS = {
   remove: "server.banneretRecipeDelete",
   runs: "server.banneretRecipeRuns",
   decide: "server.banneretRecipeKept",
+  startSetup: "server.banneretRecipeStartSetup",
+  readSetup: "server.banneretRecipeReadSetup",
 } as const;
 
 export const RECIPE_INSTRUCTIONS_MAX = 4000;
@@ -37,7 +41,7 @@ export const RecipeName = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9
 /** Output rules, all optional. */
 export const RecipeOutputRules = Schema.Struct({
   /** `now` posts the result as soon as the run ends; `keep` keeps every result for the owner's approval. */
-  posting: Schema.Literals(["now", "keep"]),
+  posting: Schema.Literals(["now", "keep", "orchestrator"]),
   /** Conditions for the run to keep its output back and ask the owner, besides the free text. */
   checkPresets: Schema.Array(Schema.Literals(RECIPE_CHECK_PRESETS)).check(Schema.isUnique()),
   checkText: Schema.String.check(Schema.isMaxLength(RECIPE_CHECK_TEXT_MAX)),
@@ -59,6 +63,7 @@ export const RecipeContext = Schema.Struct({
     Schema.isMaxLength(8),
   ),
   reportTo: Schema.optionalKey(RecipeReportTarget),
+  approvalTo: Schema.optionalKey(RecipeReportTarget),
 });
 export type RecipeContext = typeof RecipeContext.Type;
 
@@ -115,8 +120,12 @@ const RECIPE_RUN_STATES = [
   "awaiting_ok",
   "running",
   "stopping",
+  "drafting",
   "posting",
+  "posting_approved",
+  "discarding",
   "kept",
+  "reviewing",
   "posted",
   "discarded",
   "failed",
@@ -150,6 +159,9 @@ const RecipeRunCard = Schema.Struct({
   ]),
 });
 export type RecipeRunCard = typeof RecipeRunCard.Type;
+
+/** A relay card field containing the original message id of an expired recipe ask. */
+export const RECIPE_ORIGINAL_ASK_FIELD = "Original ask";
 
 export const RECIPE_DRAFT_MAX = 4000;
 
@@ -188,6 +200,50 @@ export class BanneretRecipeError extends Schema.TaggedError<BanneretRecipeError>
   },
 ) {}
 
+const { projectId: _setupProject, ...RecipeSetupFields } = RecipeFields;
+export const RecipeSetupProposal = Schema.Struct({
+  ...RecipeSetupFields,
+  description: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(240)),
+  accounts: Schema.optionalKey(RecipeBudget.fields.accounts),
+  overrides: Schema.optionalKey(RecipeBudget.fields.overrides),
+});
+export type RecipeSetupProposal = typeof RecipeSetupProposal.Type;
+
+/** Form input can be incomplete until the person reviews and saves it. */
+export const RecipeSetupForm = Schema.Struct({
+  name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
+  description: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(240))),
+  instructions: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(RECIPE_INSTRUCTIONS_MAX)),
+  ),
+  model: RecipeSetupProposal.fields.model,
+  context: RecipeSetupProposal.fields.context,
+  maxConcurrent: Schema.optionalKey(RecipeSetupProposal.fields.maxConcurrent),
+  startWindowMinutes: Schema.optionalKey(RecipeSetupProposal.fields.startWindowMinutes),
+  maxPerHour: Schema.optionalKey(RecipeSetupProposal.fields.maxPerHour),
+  okBeforeRun: Schema.optionalKey(RecipeSetupProposal.fields.okBeforeRun),
+  output: Schema.optionalKey(RecipeSetupProposal.fields.output),
+  accounts: RecipeSetupProposal.fields.accounts,
+  overrides: RecipeSetupProposal.fields.overrides,
+});
+export type RecipeSetupForm = typeof RecipeSetupForm.Type;
+
+export const RecipeSetupStart = Schema.Struct({
+  threadId: ThreadId,
+  relayOrigin: Schema.String,
+  conversationId: Schema.String,
+  projectId: Schema.String,
+  form: Schema.optionalKey(RecipeSetupForm),
+});
+export const RecipeSetupRead = Schema.Struct({
+  threadId: ThreadId,
+  relayOrigin: Schema.String,
+  conversationId: Schema.String,
+  projectId: Schema.String,
+  form: RecipeSetupForm,
+  proposed: Schema.Boolean,
+});
+
 const error = Schema.Union([BanneretRecipeError, EnvironmentAuthorizationError]);
 
 export const banneretRecipeRpcs = [
@@ -214,6 +270,16 @@ export const banneretRecipeRpcs = [
   Rpc.make(BANNERET_RECIPE_WS_METHODS.decide, {
     payload: BanneretRecipeKeptInput,
     success: Schema.Void,
+    error,
+  }),
+  Rpc.make(BANNERET_RECIPE_WS_METHODS.startSetup, {
+    payload: RecipeSetupStart,
+    success: Schema.Void,
+    error,
+  }),
+  Rpc.make(BANNERET_RECIPE_WS_METHODS.readSetup, {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.NullOr(RecipeSetupRead),
     error,
   }),
 ] as const;

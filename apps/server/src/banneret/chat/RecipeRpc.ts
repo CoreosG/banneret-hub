@@ -183,6 +183,16 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
       ) {
         return yield* fail("invalid", "Choose an orchestrator of this workspace on this machine.");
       }
+      if (
+        input.output.posting === "orchestrator" &&
+        (!input.context?.approvalTo ||
+          !(yield* (
+            access.reportAvailable?.(input.relayOrigin, input.context.approvalTo) ??
+            Effect.succeed(false)
+          )))
+      ) {
+        return yield* fail("invalid", "Choose an orchestrator of this workspace for approval.");
+      }
       const scanner = yield* relay.secretScanner.pipe(
         Effect.mapError(() => fail("secret", "The secret check is unavailable. Try again.")),
       );
