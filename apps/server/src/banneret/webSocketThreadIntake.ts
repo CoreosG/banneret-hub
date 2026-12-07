@@ -1,0 +1,47 @@
+import * as Effect from "effect/Effect";
+import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
+import type * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
+import { withCreationProvenance } from "../orchestration-v2/ThreadManagementService.ts";
+import { isVerifiedPersonSession } from "./personSession.ts";
+import { makeScratchLaunch } from "./scratchCreation.ts";
+
+type DispatchArgs = Parameters<typeof Intake.dispatchCommand>;
+type LaunchInput = Parameters<typeof Intake.launchThread>[0];
+
+export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
+  session: Pick<AuthenticatedSession, "sessionId">,
+  auth: Pick<EnvironmentAuth["Service"], "listClientSessions">,
+  intake: {
+    readonly dispatchCommand: (...args: DispatchArgs) => Effect.Effect<DA, DE, DR>;
+    readonly launchThread: (input: LaunchInput) => Effect.Effect<LA, LE, LR>;
+  },
+) => {
+  const actor = isVerifiedPersonSession(session, auth).pipe(
+    Effect.map((verified) => (verified ? ("user" as const) : ("agent" as const))),
+  );
+  return {
+    dispatchCommand: (...[command, sender]: DispatchArgs) => {
+      if (!("creationSource" in command)) return intake.dispatchCommand(command, sender);
+      return Effect.flatMap(actor, (createdBy) =>
+        intake.dispatchCommand(
+          withCreationProvenance(command, {
+            createdBy,
+            creationSource: command.creationSource ?? "web",
+          }),
+          sender,
+        ),
+      );
+    },
+    launchThread: (input: LaunchInput) =>
+      Effect.flatMap(actor, (createdBy) => intake.launchThread({ ...input, createdBy })),
+  };
+};
+
+export const wsIntake = Effect.fn("Banneret.webSocketThreadIntake")(function* (
+  session: AuthenticatedSession,
+  intake: Pick<typeof Intake, "dispatchCommand" | "launchThread">,
+) {
+  const auth = yield* EnvironmentAuth;
+  const scratchLaunch = yield* makeScratchLaunch(session);
+  return { scratchLaunch, ...webSocketProvenance(session, auth, intake) };
+});

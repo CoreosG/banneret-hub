@@ -1,5 +1,6 @@
 export { protectRecipeRpc } from "./chat/recipeSetupWs.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
+export { wsIntake } from "./webSocketThreadIntake.ts";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
   PERSON_DEVICE_WS_METHOD,

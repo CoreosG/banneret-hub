@@ -255,6 +255,7 @@ function modelWorld(options: {
   const repo = ProjectId.make("repo");
   const scratch = ProjectId.make("scratch");
   const parent = ThreadId.make("parent");
+  const replacement = ThreadId.make("replacement");
   const created = ThreadId.make("created");
   const launched: Array<{ projectId: ProjectId; modelSelection: ModelSelection }> = [];
   const { relayOrigin } = ref;
@@ -288,7 +289,10 @@ function modelWorld(options: {
     }),
     Layer.mock(ThreadManagementService)({
       getThreadShell: (id) =>
-        Effect.succeed({ ...liveThreadShell(id), projectId: id === parent ? repo : scratch }),
+        Effect.succeed({
+          ...liveThreadShell(id),
+          projectId: id === parent || id === replacement ? repo : scratch,
+        }),
       sendToThread: () => Effect.succeed({} as ThreadManagementSendResult),
     }),
   );
@@ -310,7 +314,7 @@ function modelWorld(options: {
   );
   const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) =>
     company.pipe(Effect.andThen(effect), Effect.provide(services));
-  return { run, launched, relayOrigin, repo, scratch, parent };
+  return { run, launched, relayOrigin, repo, scratch, parent, replacement };
 }
 
 const twoProviders = [
@@ -374,6 +378,20 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
       expect(yield* unconfirmed({ ...set, projectId: world.repo })).toMatchObject({
         main: world.parent,
         projects: { [world.repo]: world.parent },
+      });
+      const replaceProject = { ...set, projectId: world.repo, threadId: world.replacement };
+      expect(
+        yield* Effect.flip(unconfirmed({ ...replaceProject, replace: "settle" })),
+      ).toMatchObject({
+        detail: "Only a confirmed device of the person can settle a replaced project orchestrator.",
+      });
+      expect(yield* unconfirmed(get)).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.parent },
+      });
+      expect(yield* unconfirmed({ ...replaceProject, replace: "keep" })).toMatchObject({
+        main: world.parent,
+        projects: { [world.repo]: world.replacement },
       });
       expect(yield* person(clear)).toMatchObject({ main: null });
       expect(world.launched).toEqual([]);

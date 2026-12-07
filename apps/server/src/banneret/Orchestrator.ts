@@ -349,6 +349,15 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     return yield* unavailable(
       "Only a confirmed device of the person can change the main orchestrator.",
     );
+  if (
+    asker === "agent" &&
+    input.action === "set" &&
+    projectId !== undefined &&
+    input.replace === "settle"
+  )
+    return yield* unavailable(
+      "Only a confirmed device of the person can settle a replaced project orchestrator.",
+    );
   const { relayOrigin } = input;
   if (!(yield* featureEnabled("orchestrators", relayOrigin)))
     return yield* new TaskLeaseError({

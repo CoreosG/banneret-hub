@@ -8,7 +8,12 @@ import {
   BANNERET_WORKSPACES_WS_METHODS,
   DEFAULT_ORCHESTRATOR_WATCH_SETTINGS,
   ORCHESTRATOR_WATCH_METHOD,
+  CommandId,
+  MessageId,
+  RunId,
   ThreadId,
+  type OrchestrationV2Actor,
+  type OrchestrationV2Command,
   type AuthClientSession,
   type PersonDeviceRequest,
 } from "@t3tools/contracts";
@@ -16,6 +21,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import {
   countsAsPerson,
@@ -87,6 +94,56 @@ it.effect(
       for (const subject of ["cloud-connect", "one-time-token"])
         expect(yield* as("s1", [row("s1", subject, "desktop")])).toBe(false);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("WebSocket sends and initial messages use verified person provenance", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread");
+    const runId = RunId.make("run");
+    const messageId = MessageId.make("message");
+    const command = {
+      type: "message.dispatch",
+      commandId: CommandId.make("send"),
+      threadId,
+      messageId,
+      text: "Hello",
+      createdBy: "user",
+      creationSource: "web",
+    } as const;
+    const rows = [
+      row("owner", "desktop-bootstrap", "desktop"),
+      row("paired", "one-time-token", "desktop"),
+    ];
+    let actor: OrchestrationV2Actor | undefined;
+    const intake = {
+      dispatchCommand: (input: OrchestrationV2Command) =>
+        Effect.sync(() => {
+          actor = "createdBy" in input ? input.createdBy : undefined;
+        }),
+      launchThread: (input: { readonly createdBy?: OrchestrationV2Actor }) =>
+        Effect.sync(() => {
+          actor = input.createdBy;
+        }),
+    };
+    const threads = {
+      getThreadShell: () => Effect.succeed({ ...liveThreadShell(threadId), activeRunId: runId }),
+      getThreadRecords: () =>
+        Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }], messages: [] }),
+      getMessagesById: () => Effect.sync(() => new Map([[messageId, { createdBy: actor }]])),
+    } as never;
+    for (const [session, expected] of [
+      ["paired", "agent"],
+      ["owner", "user"],
+    ] as const) {
+      const ws = webSocketProvenance(caller(session), listing(rows), intake);
+      yield* ws.dispatchCommand(command as never, { managesProviders: false });
+      expect(actor).toBe(expected);
+      expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
+      yield* ws.launchThread({ ...command, initialMessage: { text: "Hello" } } as never);
+      expect(actor).toBe(expected);
+      expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
+    }
+  }).pipe(Effect.provide(layer)),
 );
 
 it("the dev token counts only when the server runs from source", () => {

@@ -1560,7 +1560,7 @@ export const layerWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const scratchLaunch = yield* BanneretRpc.makeScratchLaunch(currentSession);
+      const wsIntake = yield* BanneretRpc.wsIntake(currentSession, ThreadMessageIntake);
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -2196,7 +2196,7 @@ export const layerWsRpc = (
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
+                    : wsIntake.dispatchCommand(
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
                           creationSource:
@@ -2385,7 +2385,7 @@ export const layerWsRpc = (
                       }),
                     ),
                     Effect.flatMap((workspaceStrategy) =>
-                      ThreadMessageIntake.launchThread({
+                      wsIntake.launchThread({
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                         ...(input.reuseExistingThread === undefined
@@ -2418,7 +2418,7 @@ export const layerWsRpc = (
                         creationSource: input.creationSource ?? "web",
                       }),
                     ),
-                    scratchLaunch(input),
+                    wsIntake.scratchLaunch(input),
                     Effect.provide(intakeContext),
                   ),
                 )

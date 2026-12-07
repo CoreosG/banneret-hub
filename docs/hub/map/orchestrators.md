@@ -36,7 +36,9 @@ settlement never settles it.
 
 Setting, clearing or creating the main orchestrator over WebSocket requires a verified person session.
 An agent can request a set or clear, and each request needs approval from a verified person. A project
-change preserves the main slot, even when both roles name the same thread.
+change preserves the main slot, even when both roles name the same thread. Settling a replaced project
+orchestrator also requires a verified person. A WebSocket message counts as person-started only if
+its sending session was verified when it sent the message.
 
 The Hub never makes a main orchestrator on its own. The first time a person opens the sidebar row with none set,
 a setup card asks. See "Setting up the main orchestrator".
