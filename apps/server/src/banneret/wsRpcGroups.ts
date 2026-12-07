@@ -10,11 +10,9 @@ type GroupServices<R extends Rpc.Any, All> = RpcGroup.HandlersServices<
   Pick<All, Extract<keyof All, R["_tag"]>>
 >;
 
-type Registration<R extends Rpc.Any, All> = Effect.Effect<
-  Context.Context<Rpc.ToHandler<R>>,
-  never,
-  GroupServices<CoreRpc<R>, All> | GroupServices<BanneretRpc<R>, All>
->;
+type Services<R extends Rpc.Any, All> =
+  | GroupServices<CoreRpc<R>, All>
+  | GroupServices<BanneretRpc<R>, All>;
 
 /** Keep the remaining fork RPCs in their own inference group. */
 export function partitionWsRpcHandlers<R extends Rpc.Any>(requests: readonly R[]) {
@@ -24,15 +22,18 @@ export function partitionWsRpcHandlers<R extends Rpc.Any>(requests: readonly R[]
   const banneret = RpcGroup.make(...requests.filter(isBanneret));
 
   return {
-    toHandlers<All extends RpcGroup.HandlersFrom<R>>(handlers: All): Registration<R, All> {
+    toHandlers<All extends RpcGroup.HandlersFrom<R>>(handlers: All) {
       // Registration reads only the keys in each subgroup. Its service type uses
       // the original handler on each of those keys, without a broad handler constraint.
-      return Effect.gen(function* () {
+      const registration = Effect.gen(function* () {
         return Context.merge(
           yield* core.toHandlers(handlers as RpcGroup.HandlersFrom<CoreRpc<R>>),
           yield* banneret.toHandlers(handlers as RpcGroup.HandlersFrom<BanneretRpc<R>>),
         );
-      }) as Registration<R, All>;
+      });
+      return Effect.contextWith((context: Context.Context<Services<R, All>>) =>
+        Effect.provideContext(registration, Context.makeUnsafe<unknown>(context.mapUnsafe)),
+      );
     },
   };
 }
