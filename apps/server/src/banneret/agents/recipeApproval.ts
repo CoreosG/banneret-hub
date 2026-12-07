@@ -109,6 +109,8 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
   const row = deliveryId && (yield* store.get(origin, deliveryId));
   if (!row || !(yield* assigned(row)))
     return yield* denied("No draft is assigned to this orchestrator.");
+  if (action === "post" && (text === undefined || text !== row.draft))
+    return yield* denied("Include the exact current draft to approve posting this recipe result.");
   const edit = text?.trim();
   if (action === "edit") {
     if (!edit) return yield* denied("Enter the edited draft.");

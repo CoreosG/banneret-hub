@@ -912,7 +912,7 @@ it.effect("a thread holding a role is refused a move the relay cannot carry", ()
       const source = yield* hub(origin, home);
       yield* source.run(saveDesignations(COMPANY, { main: old, projects: {} }));
       expect((yield* source.run(guardRoles(old).pipe(Effect.flip))).message).toContain(
-        "A confirmed device must approve",
+        "Only a confirmed device of the person",
       );
       expect(yield* relayHeld(home)).toEqual([]);
       yield* source.run(guardRoles(old, true));

@@ -308,8 +308,8 @@ export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow"
 });
 
 /**
- * The project slot is written on the relay before this machine uses it. A retry can recover a project
- * slot already naming the imported thread. The main slot requires an explicit designation.
+ * A project slot may follow an imported thread after someone confirms the exact move here.
+ * The relay revision fences the change before this machine adopts the slot.
  */
 export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(function* (
   project: Pick<OrchestrationProjectShell, "id">,

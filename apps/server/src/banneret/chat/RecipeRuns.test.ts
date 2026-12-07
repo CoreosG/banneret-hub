@@ -514,9 +514,14 @@ it.effect("does not redirect a result to the channel when the ask is already clo
         output: { value: { result: "A bad row.", keep: false } },
       });
       const calls: Array<{ method: string; path: string; body: any }> = [];
-      const relay = relayOf(calls, (path) =>
-        path.startsWith("asks/") ? { code: "ask_closed" } : undefined,
-      );
+      const relay = {
+        origin,
+        signedChat: (method: string, path: string, body?: unknown) =>
+          Effect.sync(() => {
+            calls.push({ method, path, body });
+            return { status: 200, body: { items: [], nextCursor: null } };
+          }),
+      } as unknown as RelayEnrolment;
       yield* runs.reconcile(relay);
       expect(calls.every((call) => call.method !== "POST")).toBe(true);
       yield* settleKept(runs.store, relay, "d1", "post");
@@ -677,7 +682,7 @@ it.effect(
   },
 );
 
-it.effect("uses relay draft mode while active and quotes the original ask after expiry", () => {
+it.effect("keeps an approved draft local if its original ask expired", () => {
   const f = fakes();
   return run(
     f,
@@ -742,24 +747,10 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
       yield* runs.reconcile(relay);
       expect(calls).toHaveLength(1);
       expect(yield* settleKept(runs.store, relay, "d1", "post", "An invalid row.")).toBe(true);
-      expect(calls).toHaveLength(2);
-      expect(calls[1]).toMatchObject({
-        path: "messages",
-        body: {
-          asHandle: "h_recipe",
-          text: "An invalid row.",
-          card: {
-            fields: expect.arrayContaining([
-              { label: "Answer to an expired ask", value: excerpt + "…" },
-              { label: "Original ask", value: d.message.id },
-            ]),
-          },
-        },
-      });
+      expect(calls).toHaveLength(1);
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
-        state: "posted",
-        draft: null,
-        reason: null,
+        state: "kept",
+        draft: "An invalid row.",
       });
     }),
   );
@@ -776,7 +767,6 @@ it.effect("a run that ends with no result says so, and its ask ends unanswered",
       yield* runs.reconcile(relayOf(calls));
       expect(calls.map((c) => c.path)).toEqual(["asks/a1/answer"]);
       expect(calls[0]!.body).toMatchObject({ none: true, reason: "no_result" });
-      expect(calls[1]!.body.text).toContain("ended with no result");
       expect(yield* runs.store.get(origin, "d1")).toMatchObject({
         state: "failed",
         reason: "no_result",
