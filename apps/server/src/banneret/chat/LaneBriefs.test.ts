@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { RelayCallError } from "../relay/RelayClient.ts";
 import { channelAction } from "../relay/ChatSync.ts";
 import {
   guardLaneChat,
@@ -135,7 +136,14 @@ it.effect(
           Effect.suspend(() => {
             read.push(id);
             return id === "unavailable"
-              ? Effect.fail("Relay unavailable")
+              ? Effect.fail(
+                  new RelayCallError({
+                    status: 0,
+                    code: "network",
+                    message: "Relay unavailable",
+                    retryable: true,
+                  }),
+                )
               : Effect.succeed(id === "remote");
           }),
       });

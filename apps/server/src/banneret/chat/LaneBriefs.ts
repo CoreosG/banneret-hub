@@ -17,6 +17,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import type { RelayCallError } from "../relay/RelayClient.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { handleId } from "./AgentChat.ts";
 import { recipeDraftOnRelay } from "./RecipeAskDraft.ts";
@@ -72,7 +73,7 @@ export interface LaneAccess {
     relayOrigin: string,
     askId: string,
     action: "answer" | "askConfirm",
-  ) => Effect.Effect<boolean, unknown>;
+  ) => Effect.Effect<boolean, RelayCallError>;
   /** The agent is a thread on this machine that works in that relay's workspace now. */
   readonly localAgent: (relayOrigin: string, handle: string) => Effect.Effect<boolean>;
 }
