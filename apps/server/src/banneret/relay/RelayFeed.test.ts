@@ -259,6 +259,37 @@ it.effect(
   },
 );
 
+it.effect("only verified people can change thread chat settings", () => {
+  const calls: ChannelAction[] = [];
+  return Effect.gen(function* () {
+    const method = BANNERET_RELAY_FEED_WS_METHODS.chat;
+    const agent = RelayFeed.sessionRpcHandlers(Effect.succeed(false))[method];
+    const person = RelayFeed.sessionRpcHandlers(Effect.succeed(true))[method];
+    const relayOrigin = "https://relay.example.test";
+    const read = { kind: "threadChat", thread: "main" } as const;
+    const update = { ...read, settings: { name: "chief", wake: "everyone" } } as const;
+
+    expect(yield* agent({ relayOrigin, action: update })).toMatchObject({
+      ok: false,
+      code: "person_required",
+    });
+    expect(calls).toEqual([]);
+    expect(yield* agent({ relayOrigin, action: read })).toMatchObject({ ok: true });
+    expect(yield* person({ relayOrigin, action: update })).toMatchObject({ ok: true });
+    expect(calls).toEqual([read, update]);
+  }).pipe(
+    Effect.provide(
+      Layer.mock(RelayFeed.BanneretRelayFeed)({
+        chat: (_origin, action) =>
+          Effect.sync(() => {
+            calls.push(action);
+            return { ok: true, value: null };
+          }),
+      }),
+    ),
+  );
+});
+
 describe("BanneretRelayFeed", () => {
   it.live("retains verified role and pool availability on a tampered refresh", () =>
     withFake((fake, relay) =>

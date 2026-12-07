@@ -585,8 +585,16 @@ export const selection = (
   asker: "person" | "agent" = "agent",
   session?: MoveSession,
   expectedHolder?: ThreadId,
-) =>
-  designationLock
+) => {
+  // The session handler supplies the caller classification from isVerifiedPersonSession.
+  if (input.action === "configure" && asker !== "person")
+    return Effect.fail(
+      new TaskLeaseError({
+        reason: "refused",
+        detail: "Only the person at the app can change orchestrator settings.",
+      }),
+    );
+  return designationLock
     .withPermits(1)(select(input, asker, session, expectedHolder))
     .pipe(
       Effect.mapError((error) =>
@@ -595,6 +603,7 @@ export const selection = (
           : unavailable(error.message),
       ),
     );
+};
 
 export const subscribeDesignations = (relayOrigin: string | undefined) =>
   Stream.unwrap(

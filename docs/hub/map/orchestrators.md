@@ -218,7 +218,7 @@ it handles both project and workspace moves in one picker [apps/web/src/banneret
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | any (one item for Personal and one per company)                | Make my main orchestrator for `<workspace>`                                                            | `set` main for that workspace to this thread                               |
 | the main of that workspace                                     | Retire as main orchestrator for `<workspace>`                                                          | `set` main to null; the thread stays                                       |
-| the main of that workspace                                     | Orchestrator setup…                                                                                    | Opens Setup in the Orchestrator surface                               |
+| the main of that workspace                                     | Orchestrator setup…                                                                                    | Opens Setup in the Orchestrator surface                                    |
 | the main of that workspace                                     | Replace main orchestrator for `<workspace>`… (active threads of that workspace and No project threads) | `set` main to the picked thread, with the question below                   |
 | in a project of Personal or of a company, not its orchestrator | Use as this project's orchestrator                                                                     | `set` that project to this thread                                          |
 | the project orchestrator                                       | Demote (stop being this project's orchestrator)                                                        | `set` that project to null                                                 |
@@ -609,9 +609,10 @@ on the device. Empty sections stay hidden.
   baseline. Quiet hours, the hourly cap and **Pause new work** defer those notes. A verified person can also see
   Machines, Rules and skills, and Access in Personal. Company Machines lists the person’s machines enrolled
   there. Personal lists this machine and its links. Rules and skills follow the thread’s scope. In the main
-  orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. **Save changes**
-  sends the changed values and preserves the chat name. The section shows the machine memory setting with a
-  link to Settings, and explains how to designate a project orchestrator.
+  orchestrator, **Agent settings** holds Model, Tool access and, where offered, Who can wake it. The server
+  accepts changes to these settings from a verified person. **Save changes** sends the changed values and
+  preserves the chat name. The section shows the machine memory setting with a link to Settings and offers
+  to designate an orchestrator for the project from which the person opened the surface, in the same workspace.
   [Usage guard](providers.md#usage-guard)
 - In a workspace with chat enabled, Work also lists the person’s channels and direct messages. Open one to read
   and reply, including in a message thread. **Company chat** is also a separate entry in the surface menu.

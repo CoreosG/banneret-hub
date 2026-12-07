@@ -31,6 +31,8 @@ import { toolLevelCommands } from "../toolLevelCommands";
 import { isWorkspaceScratch, workspaceIdForProject } from "../workspaces.logic";
 import { useWorkspaces } from "../workspacesStore";
 import { SetupRow, TOOL_LEVELS } from "./SetupRow";
+import { useSurfaceState } from "./surfaceState";
+import { openingProjectKey } from "./surface";
 
 type Wake = typeof ChatWake.Type;
 const decodeWake = Schema.decodeUnknownOption(ChatWake);
@@ -49,7 +51,10 @@ export function MainOrchestratorSettings({
   const { relayOrigin } = scope.target;
   const id = useId();
   const shell = useQuietThreadShell(threadRef);
-  const project = useProject(shell ? { environmentId, projectId: shell.projectId } : null);
+  const openingProject = useSurfaceState(
+    (state) => state.openingProjects[openingProjectKey(threadRef, relayOrigin)] ?? null,
+  );
+  const project = useProject(openingProject);
   const workspaces = useWorkspaces();
   const here =
     project &&
@@ -257,7 +262,7 @@ export function MainOrchestratorSettings({
                 onClick={() =>
                   openSetupCard({
                     kind: "setup",
-                    scope,
+                    scope: { ...scope, target: { relayOrigin, environmentId: here.environmentId } },
                     project: { id: here.id, title: here.title },
                   })
                 }

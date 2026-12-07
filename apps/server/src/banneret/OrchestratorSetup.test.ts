@@ -525,15 +525,42 @@ it.effect("Configure changes the model and tool level of the main thread", () =>
     yield* w.run(
       Effect.gen(function* () {
         const none = yield* Effect.flip(
-          selection({ ...company, action: "configure", model: codex }),
+          selection({ ...company, action: "configure", model: codex }, "person"),
         );
         expect(none.message).toBe("Set up a main orchestrator for Guild first.");
         yield* selection({ ...company, action: "set", threadId: companyThread });
-        yield* selection({ ...company, action: "configure", model: codex, toolLevel: "none" });
+        yield* selection(
+          { ...company, action: "configure", model: codex, toolLevel: "none" },
+          "person",
+        );
         expect(yield* levelFor(companyThread, toolkitSource)).toBe("none");
         expect(w.commands).toMatchObject([
           { type: "thread.model-selection.set", threadId: companyThread, modelSelection: codex },
         ]);
+      }),
+      dir,
+    );
+  });
+});
+
+it.effect("Configure refuses an agent or an unverified caller before changing settings", () => {
+  const w = world();
+  return Effect.gen(function* () {
+    const dir = yield* w.folder;
+    yield* w.run(
+      Effect.gen(function* () {
+        yield* selection({ ...company, action: "set", threadId: companyThread });
+        const level = yield* levelFor(companyThread, toolkitSource);
+        for (const caller of ["agent", undefined] as const) {
+          for (const change of [{ model: codex }, { toolLevel: "none" as const }]) {
+            const error = yield* Effect.flip(
+              selectOrchestrator({ ...company, action: "configure", ...change }, caller),
+            );
+            expect(error).toMatchObject({ reason: "refused" });
+          }
+        }
+        expect(w.commands).toEqual([]);
+        expect(yield* levelFor(companyThread, toolkitSource)).toBe(level);
       }),
       dir,
     );

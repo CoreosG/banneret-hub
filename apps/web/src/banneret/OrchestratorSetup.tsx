@@ -62,7 +62,10 @@ import { QuietLine } from "./ui/QuietLine";
 import { useRouteProject } from "./useRouteProject";
 import { isWorkspaceScratch, workspaceIdForProject } from "./workspaces.logic";
 import { openWorkspaceDialog, useWorkspaces } from "./workspacesStore";
-import { showOrchestratorSetup } from "./orchestratorSurface/surface";
+import {
+  lendOrchestratorOpeningProject,
+  showOrchestratorSetup,
+} from "./orchestratorSurface/surface";
 import { navigateToThread } from "./threadMoveStore";
 import { SetupRow, TOOL_LEVELS } from "./orchestratorSurface/SetupRow";
 
@@ -90,6 +93,17 @@ export function OrchestratorSetupHost() {
     "orchestrators",
   );
   const navigate = useNavigate();
+  const project = useRouteProject()?.project;
+  const projectId = project?.id;
+  const projectEnvironment = project?.environmentId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- menu actions capture the route before navigating to the orchestrator
+  useEffect(
+    () =>
+      lendOrchestratorOpeningProject(
+        projectEnvironment && projectId ? { environmentId: projectEnvironment, projectId } : null,
+      ),
+    [projectEnvironment, projectId],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the card to toasts raised from stores
   useEffect(() => {
     lendSetupOpener((target) => {

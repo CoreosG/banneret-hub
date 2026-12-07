@@ -4,6 +4,7 @@ import "./tabs/tabsFrame.css";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   TaskLeaseError,
   ThreadId,
@@ -23,9 +24,9 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { readProject, readThreadShells, useQuietThreadShell } from "../state/entities";
+import { readProject, readThreadShells, useProject, useQuietThreadShell } from "../state/entities";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 import {
   Sidebar as SidebarFrame,
   SidebarGroup,
@@ -39,6 +40,12 @@ import { QuestionDialog } from "./ThreadMoveHost";
 import { memorySetting } from "./MemorySettings";
 import { MainOrchestratorSettings } from "./orchestratorSurface/MainOrchestratorSettings";
 import { SurfaceSection } from "./orchestratorSurface/SurfaceSection";
+import {
+  lendOrchestratorOpeningProject,
+  showOrchestratorSetup,
+} from "./orchestratorSurface/surface";
+import { useSurfaceState } from "./orchestratorSurface/surfaceState";
+import { useRightPanelStore } from "../rightPanelStore";
 import { OrchestratorSetupHost } from "./OrchestratorSetup";
 import { openSetupCard, showNoOrchestratorToast, useSetupCard } from "./orchestratorSetupStore";
 import { orchestratorUpdates, PERSONAL_ORIGIN, useOrchestrators } from "./orchestratorStore";
@@ -189,17 +196,22 @@ const cleanUp = (): Disposable => ({
     vi.mocked(readThreadShells).mockRestore();
     vi.mocked(useQuietThreadShell).mockRestore();
     vi.mocked(readProject).mockRestore();
+    vi.mocked(useProject).mockRestore();
     vi.mocked(orchestratorUpdates.subscribe).mockRestore();
   },
 });
 
 /** A joined company with agent chat, and the project on screen that belongs to it. */
-function joinedCompany() {
+function joinedCompany(projectEnvironment = env) {
   const scope = company("Guild");
   useEnrolmentStore.setState({
     views: {
       [env]: [
-        { state: "configured", relayOrigin: scope.target.relayOrigin, workspaceId: "w" },
+        {
+          state: "configured",
+          relayOrigin: scope.target.relayOrigin,
+          workspaceId: scope.workspaceId,
+        },
       ] as never,
     },
   });
@@ -214,7 +226,7 @@ function joinedCompany() {
         id: "guild",
         name: "Guild",
         kind: "enterprise",
-        projectKeys: [`path:${env}:/co/platform`],
+        projectKeys: [`path:${projectEnvironment}:/co/platform`],
         updatedAt: "2026-12-01T00:00:00Z",
         relay: { origin: scope.target.relayOrigin, displayName: "Guild" },
       },
@@ -223,7 +235,7 @@ function joinedCompany() {
   routed.value = {
     key: "route",
     project: {
-      environmentId: env,
+      environmentId: projectEnvironment,
       id: "platform",
       title: "Guild platform",
       workspaceRoot: "/co/platform",
@@ -508,6 +520,46 @@ it("the project section explains project orchestrators even with no project open
     .element(page.getByRole("button", { name: /Designate one for/ }))
     .not.toBeInTheDocument();
 });
+
+it.each([env, EnvironmentId.make("project-machine")])(
+  "Setup keeps its opening project on %s when the main orchestrator is in No project",
+  async (projectEnvironment) => {
+    using _storage = keepBrowserStorage();
+    using _clean = cleanUp();
+    const server = machine();
+    const scope = joinedCompany(projectEnvironment);
+    useFeatureChoices.setState({
+      [projectEnvironment]: [{ workspaceId: "guild", feature: "orchestrators", enabled: true }],
+    });
+    const threadRef = { environmentId: env, threadId: ThreadId.make("held") };
+    server.state.slot = { ...empty, main: threadRef.threadId };
+    const projectId = ProjectId.make("platform");
+    const project = routed.value?.project as NonNullable<ReturnType<typeof useProject>>;
+    vi.mocked(useQuietThreadShell).mockReturnValue(
+      mainShell({ projectId: ProjectId.make("scratch") }),
+    );
+    vi.mocked(useProject).mockImplementation((ref) =>
+      ref?.projectId === projectId && ref.environmentId === projectEnvironment ? project : null,
+    );
+    const previous = useSurfaceState.getState();
+    using _surface = {
+      [Symbol.dispose]() {
+        useRightPanelStore.getState().removeThread(threadRef);
+        useSurfaceState.setState(previous, true);
+      },
+    };
+    await using _screen = await render(app(scope).view);
+
+    await act(() => showOrchestratorSetup(threadRef, scope.target));
+    // The navigation to the main thread has replaced the route's project.
+    lendOrchestratorOpeningProject(null);
+    await page.getByRole("button", { name: "Designate one for Guild platform" }).click();
+    expect(useSetupCard.getState().card).toMatchObject({
+      project: { id: projectId, title: "Guild platform" },
+      scope: { target: { environmentId: projectEnvironment } },
+    });
+  },
+);
 
 it("Use an existing thread offers one Back, and an empty list one action", async () => {
   using _storage = keepBrowserStorage();
