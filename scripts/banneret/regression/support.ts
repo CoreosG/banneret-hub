@@ -173,7 +173,7 @@ export interface ListedTool {
  * Registers the tool agent as a provider until the returned restore runs. `read`
  * returns the listing its last "List tools" turn wrote.
  */
-export async function useToolAgent() {
+export async function useToolAgent(recipe?: { conversation: string; result: string }) {
   const folder = NodePath.join(HUB_HOME, "regression-agents");
   await NodeFSP.mkdir(folder, { recursive: true });
   const script = NodePath.join(folder, "tool-agent.mjs");
@@ -182,7 +182,12 @@ export async function useToolAgent() {
   await NodeFSP.rm(listing, { force: true });
   await NodeFSP.rm(`${listing}.calls`, { force: true });
   const restore = await editSettings((settings) =>
-    useAgent(settings, TOOL_AGENT_ID, [script, listing], "Tool Agent"),
+    useAgent(
+      settings,
+      TOOL_AGENT_ID,
+      [script, listing, ...(recipe === undefined ? [] : [JSON.stringify(recipe)])],
+      "Tool Agent",
+    ),
   );
   return {
     restore,
