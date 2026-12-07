@@ -60,10 +60,7 @@ export function ChannelMembers({
   const myAgents =
     channel.kind === "channel" && channel.me.member && !channel.archived && channel.agents !== "off"
       ? agents
-          .filter(
-            (h) =>
-              h.owner === enterprise.enrolment.me?.login && !members.some((m) => m.id === h.id),
-          )
+          .filter((h) => !members.some((m) => m.id === h.id))
           .map((agent) => ({
             ...agent,
             description:

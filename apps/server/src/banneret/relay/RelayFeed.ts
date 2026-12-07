@@ -2154,6 +2154,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
                         : channelAction(enrolment.signedChat, action, {
                             chatFlags,
                             pauseSupport: enrolment.pauseSupport,
+                            ownerId: Effect.map(enrolment.status, (view) => view.me?.id),
                           })
         : Effect.succeed(chatUnavailable);
     }),

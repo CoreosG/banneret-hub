@@ -687,6 +687,24 @@ export const ChatHandles = Schema.Struct({
   nextCursor: Schema.NullOr(Schema.String),
 });
 export type ChatHandles = typeof ChatHandles.Type;
+export const ChatMentionHandles = Schema.Struct({
+  items: Schema.Array(Schema.Struct({ id: Schema.String, login: Schema.String })),
+  nextCursor: Schema.NullOr(Schema.String),
+});
+
+export function ownChatHandles(page: ChatHandles, ownerId: string): ChatHandles {
+  return { ...page, items: page.items.filter((handle) => handle.owner.id === ownerId) };
+}
+
+export function chatMentionHandles(page: ChatHandles): typeof ChatMentionHandles.Type {
+  return {
+    nextCursor: page.nextCursor,
+    items: page.items.map((handle) => ({
+      id: handle.id,
+      login: handle.owner.login + "/" + (handle.shortName ?? handle.claimName),
+    })),
+  };
+}
 
 export const ChatDeliveries = Schema.Struct({
   items: Schema.Array(ChatDelivery),
@@ -1181,7 +1199,7 @@ export const ChatAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("addMember"), id: Id, member: Id }),
   Schema.Struct({ kind: Schema.Literal("applyWake"), wake: ChatWake }),
   Schema.Struct({ kind: Schema.Literal("settings"), id: Id, patch: ChatPatch }),
-  Schema.Struct({ kind: Schema.Literal("handles"), ...Page }),
+  Schema.Struct({ kind: Schema.Literals(["handles", "ownHandles", "mentionHandles"]), ...Page }),
   Schema.Struct({
     kind: Schema.Literal("ownerAsks"),
     state: Schema.Literals(["waiting_owner", "draft"]),
@@ -1357,6 +1375,8 @@ export function callChannel<A>(
     case "threadChat":
       throw new Error("Thread chat settings require the owning Hub.");
     case "handles":
+    case "ownHandles":
+    case "mentionHandles":
       return call("GET", "handles" + page);
     case "directory":
       return call("GET", "directory" + page);

@@ -10,6 +10,7 @@ import { chatRpc } from "./client";
 /** Why the relay refused an agent, in plain words. Its own message names accounts and rules. */
 function refusalReason(error: unknown) {
   const code = (error as { code?: unknown }).code;
+  if (code === "agent_paused") return "Resume this agent before adding it.";
   if (code === "capacity") return "The channel is full.";
   if (code === "forbidden")
     return "This channel won't accept it. You must be a member, and the channel must allow agents.";

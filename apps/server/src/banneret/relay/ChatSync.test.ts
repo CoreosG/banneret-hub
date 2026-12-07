@@ -62,3 +62,60 @@ it.effect.each([
     }
   }),
 );
+
+it.effect("only returns owned picker handles and checks pause again before adding one", () =>
+  Effect.gen(function* () {
+    const handle = (id: string, owner: string) => ({
+      id,
+      owner: { id: owner, login: owner },
+      machine: { id: "machine", label: "Test machine" },
+      claimName: "agent",
+      provider: "codex",
+      paused: false,
+      reachable: true,
+      wake: "everyone",
+      lanes: [{ conversationId: "channel", description: owner + " description" }],
+    });
+    let owned = handle("h_owned", "person-a");
+    const other = handle("h_other", "person-b");
+    const signedChat = vi.fn<RelayEnrolment["signedChat"]>((method, path) =>
+      Effect.succeed({
+        status: 200,
+        etag: undefined,
+        bytes: new Uint8Array(),
+        body:
+          method === "PUT"
+            ? {}
+            : path.includes("cursor=next")
+              ? { items: [owned], nextCursor: null }
+              : { items: [other], nextCursor: "next" },
+      }),
+    );
+    const options = { ownerId: Effect.succeed("person-a") };
+    const call = (action: Parameters<typeof channelAction>[1]) =>
+      channelAction(signedChat, action, options);
+
+    expect(yield* call({ kind: "ownHandles" })).toEqual({
+      ok: true,
+      value: { items: [], nextCursor: "next" },
+    });
+    expect(yield* call({ kind: "ownHandles", cursor: "next" })).toEqual({
+      ok: true,
+      value: { items: [owned], nextCursor: null },
+    });
+    expect(yield* call({ kind: "mentionHandles" })).toEqual({
+      ok: true,
+      value: { items: [{ id: other.id, login: "person-b/agent" }], nextCursor: "next" },
+    });
+    owned = { ...owned, paused: true };
+    const add = (member: string) => call({ kind: "addMember", id: "channel", member });
+    signedChat.mockClear();
+    expect(yield* add(owned.id)).toMatchObject({ ok: false, code: "agent_paused" });
+    expect(yield* add(other.id)).toMatchObject({ ok: false, code: "forbidden" });
+    expect(signedChat.mock.calls.map(([method]) => method)).toEqual(["GET", "GET", "GET", "GET"]);
+
+    owned = { ...owned, paused: false };
+    expect(yield* add(owned.id)).toMatchObject({ ok: true });
+    expect(signedChat).toHaveBeenLastCalledWith("PUT", "conversations/channel/members/h_owned");
+  }),
+);

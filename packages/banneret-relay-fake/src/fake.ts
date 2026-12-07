@@ -180,6 +180,7 @@ type ErrorCode =
   | "network_identity_mismatch"
   | "not_found"
   | "agent_ask_off"
+  | "agent_paused"
   | "agent_ask_paused"
   | "agent_ask_capped"
   | "agent_ask_depth"
@@ -771,6 +772,7 @@ const STATUS: Record<ErrorCode, number> = {
   network_identity_mismatch: 403,
   not_found: 404,
   agent_ask_off: 403,
+  agent_paused: 403,
   agent_ask_paused: 403,
   agent_ask_capped: 403,
   agent_ask_depth: 403,
@@ -7774,6 +7776,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               );
             // In a DM a subscription is not a membership: the participants stay the people.
             const laneOnly = !!c.dmKey && !!lane;
+            if (method === "PUT" && !laneOnly && !c.members.has(memberId) && held(person.id))
+              throw new RelayError("agent_paused", "Resume this agent before adding it.");
             if (
               method === "PUT" &&
               !laneOnly &&

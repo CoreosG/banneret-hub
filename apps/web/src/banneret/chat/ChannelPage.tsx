@@ -32,6 +32,7 @@ import { useEnterpriseFeed, type EnterpriseFeed } from "../useEnterpriseFeed";
 import { useTabsStore, keep } from "../tabs/tabsStore";
 import {
   handles,
+  mentionHandles,
   conversations,
   conversationTitle,
   offersConversation,
@@ -136,7 +137,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   const agents = useChatRead(
     () =>
       enterprise.feed.chatFlags?.includes("agents")
-        ? handles(enterprise.target)
+        ? handles(enterprise.target, "ownHandles")
         : Promise.resolve([]),
     revision,
   );
@@ -202,14 +203,17 @@ function ChannelView({ enterprise, id, root, focus }: View) {
     membershipChanged();
     setMembers(false);
   }
+  const canMentionOtherAgents =
+    flags.includes("agents") &&
+    flags.includes("others_agents") &&
+    enterprise.enrolment.me?.permissions.includes("agents.mention");
+  const otherMentions = useChatRead(
+    () => (canMentionOtherAgents ? mentionHandles(enterprise.target) : Promise.resolve([])),
+    revision + ":" + canMentionOtherAgents,
+  );
   const mentionable = [
     ...(people ?? []),
-    ...(flags.includes("agents") ? (agents.value ?? []) : []).filter(
-      (h) =>
-        (enterprise.enrolment.me?.permissions.includes("agents.mention") &&
-          enterprise.feed.chatFlags?.includes("others_agents")) ||
-        h.owner === enterprise.enrolment.me?.login,
-    ),
+    ...(canMentionOtherAgents ? (otherMentions.value ?? []) : (agents.value ?? [])),
   ];
   const laneTimeline = channel && (
     <Timeline

@@ -4,7 +4,11 @@ import {
   RelayClient,
   generateMachineKey,
 } from "../../packages/banneret-relay-fake/src/index.ts";
-import { callChannel } from "../../packages/contracts/src/banneretChat.ts";
+import {
+  callChannel,
+  chatMentionHandles,
+  ownChatHandles,
+} from "../../packages/contracts/src/banneretChat.ts";
 const sessions = new Map();
 async function enrol(relay, login, admission = "member") {
   const client = new RelayClient(relay.url),
@@ -53,6 +57,10 @@ async function enrol(relay, login, admission = "member") {
           body,
         ),
       );
+      if (action.kind === "ownHandles")
+        return { ok: true, value: ownChatHandles(result.body, me.id) };
+      if (action.kind === "mentionHandles")
+        return { ok: true, value: chatMentionHandles(result.body) };
       return {
         ok: true,
         value:
