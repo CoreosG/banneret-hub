@@ -356,6 +356,7 @@ forEachViewport("Personal Settings Memory", async (at) => {
   await expect.element(machine.getByText("Prefer a one-line recap.")).toBeVisible();
   const modelCard = machine.getByRole("heading", { name: "Memory models on Local" });
   await expect.element(modelCard).toBeVisible();
+  add.element().scrollIntoView({ block: "nearest", behavior: "instant" });
   expectUnclipped(add.element(), "New note");
   expectNoPageScroll();
   await at.screenshot();
