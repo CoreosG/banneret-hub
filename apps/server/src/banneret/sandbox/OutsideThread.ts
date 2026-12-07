@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- outside chat keeps its binding and empty cwd in the Hub state directory.
 import { outsideChatProof } from "./OutsideProof.ts";
 export { outsideChatEnabled } from "./OutsideProof.ts";
+export { setupProposalPolicy } from "../setupSync/proposalPolicy.ts";
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { ServerConfig } from "../../config.ts";
 import { RuntimePolicyResolveError } from "../../orchestration-v2/RuntimePolicy.ts";
@@ -77,7 +78,7 @@ const OUTSIDE_MCP_TOOLS: readonly string[] = [
 export const outsideToolAllowed = (name: string) => OUTSIDE_MCP_TOOLS.includes(name);
 
 export const OUTSIDE_SANDBOX_POLICY = "banneret-outside-sandbox";
-export const makeOutsideRuntimePolicy = Effect.gen(function* () {
+export const outsidePolicy = Effect.gen(function* () {
   const config = yield* Effect.serviceOption(ServerConfig);
   return Effect.fn("SandboxOutsideChat.runtime")(function* (
     input: { thread: OrchestrationV2AppThread; modelSelection: ModelSelection },

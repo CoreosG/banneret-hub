@@ -1,4 +1,4 @@
-import { isOutsideThread, makeOutsideRuntimePolicy } from "../banneret/sandbox/OutsideThread.ts";
+import * as Hub from "../banneret/sandbox/OutsideThread.ts";
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
@@ -15,7 +15,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { setupProposalPolicy } from "../banneret/setupSync/proposalPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -140,7 +139,7 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
-    const outsideRuntimePolicy = yield* makeOutsideRuntimePolicy;
+    const policy = yield* Hub.outsidePolicy;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -151,8 +150,7 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        if (isOutsideThread(input.thread.id))
-          return yield* outsideRuntimePolicy(input, instance?.driverKind);
+        if (Hub.isOutsideThread(input.thread.id)) return yield* policy(input, instance?.driverKind);
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
@@ -199,7 +197,7 @@ export const layerFromProjectStore: Layer.Layer<
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
-          ...setupProposalPolicy(input.thread.id, instance?.driverKind),
+          ...Hub.setupProposalPolicy(input.thread.id, instance?.driverKind),
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
         });
