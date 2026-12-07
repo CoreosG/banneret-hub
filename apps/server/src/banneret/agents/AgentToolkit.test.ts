@@ -585,6 +585,7 @@ const askPr = {
 };
 
 describe("agent toolkit listing", () => {
+  const listedThreadTools = [...threadToolNames, "banneret_recipe_approval"];
   // Upstream's tools stand in as one plain tool: the agent tools must never hide or break it.
   const UpstreamToolkit = Toolkit.make(
     Tool.make("upstream_tool", {
@@ -1383,6 +1384,7 @@ describe("agent toolkit listing", () => {
             "banneret_open_item",
             "banneret_orchestrator",
             "banneret_project_orchestrator",
+            "banneret_recipe_approval",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_thread_move",
@@ -1401,6 +1403,7 @@ describe("agent toolkit listing", () => {
           );
           expect(rows.map((row) => row.id)).toEqual([
             "banneret_orchestrator",
+            "banneret_recipe_approval",
             "banneret_usage_switch",
           ]);
         }),
@@ -2718,6 +2721,7 @@ describe("agent toolkit listing", () => {
             "banneret_open_item",
             "banneret_orchestrator",
             "banneret_project_orchestrator",
+            "banneret_recipe_approval",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
@@ -2773,6 +2777,7 @@ describe("agent toolkit listing", () => {
             "banneret_open_item",
             "banneret_orchestrator",
             "banneret_project_orchestrator",
+            "banneret_recipe_approval",
             "banneret_task",
             "banneret_team",
             "banneret_thread_move",
@@ -2882,6 +2887,7 @@ describe("agent toolkit listing", () => {
             "banneret_open_item",
             "banneret_orchestrator",
             "banneret_project_orchestrator",
+            "banneret_recipe_approval",
             "banneret_skills_get",
             "banneret_skills_list",
             "banneret_skills_propose",
@@ -3127,7 +3133,7 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("an all-external company still gets the join file, with no tool of Banneret's", () =>
+  it.live("an all-external company keeps the join file and the Hub's own thread tools", () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* resetRelay;
@@ -3144,7 +3150,7 @@ describe("agent toolkit listing", () => {
         yield* hub.setMemory(true);
         yield* hub.configureKnowledge;
         const company = yield* (yield* mcpSessions)("company");
-        expect(yield* company.tools).toEqual([...threadToolNames].sort().concat("upstream_tool"));
+        expect(yield* company.tools).toEqual([...listedThreadTools].sort().concat("upstream_tool"));
         expect(yield* company.resources).toEqual([JOIN_URI]);
         const read = (yield* company.read).result!.contents as ReadonlyArray<{ text: string }>;
         expect(read[0]!.text).toContain("Tasks and claims: not used at Example Company.");
@@ -3162,7 +3168,7 @@ describe("agent toolkit listing", () => {
         yield* setMemory(true);
         const company = yield* (yield* mcpSessions)("company");
         expect(yield* company.tools).toEqual(
-          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...listedThreadTools, "upstream_tool"].sort(),
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -3197,7 +3203,7 @@ describe("agent toolkit listing", () => {
             ...skillNames,
             "banneret_kb_search",
             ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
-            ...threadToolNames,
+            ...listedThreadTools,
             "upstream_tool",
           ];
           expect(yield* company.tools).toEqual(
@@ -3251,11 +3257,11 @@ describe("agent toolkit listing", () => {
         const company = yield* session("company");
         const readSkills = skillNames.filter((name) => name !== "banneret_skills_propose");
         expect(yield* solo.tools).toEqual(
-          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...listedThreadTools, "upstream_tool"].sort(),
         );
         yield* setMemory(false);
         expect(yield* solo.tools).toEqual(
-          [...readSkills, ...threadToolNames, "upstream_tool"].sort(),
+          [...readSkills, ...listedThreadTools, "upstream_tool"].sort(),
         );
         expect(yield* company.tools).not.toContain("banneret_memory_read");
         expect(yield* company.tools).not.toContain("banneret_skills_propose");
@@ -3267,17 +3273,17 @@ describe("agent toolkit listing", () => {
           expect(contents[0]!.text).not.toContain("Submit your proposed SKILL.md");
         }
         yield* setSoloSkills(false);
-        expect(yield* solo.tools).toEqual([...threadToolNames].sort().concat("upstream_tool"));
+        expect(yield* solo.tools).toEqual([...listedThreadTools].sort().concat("upstream_tool"));
         expect(yield* solo.resources).toEqual([]);
         expect((yield* solo.call("banneret_skills_list", {})).error).toBeDefined();
         yield* setMemory(true);
         expect(yield* company.tools).toEqual(expect.arrayContaining([...skillNames]));
         expect(yield* solo.tools).toEqual(
-          [...memoryNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...listedThreadTools, "upstream_tool"].sort(),
         );
         yield* setSoloSkills(true);
         expect(yield* solo.tools).toEqual(
-          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...listedThreadTools, "upstream_tool"].sort(),
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -3329,7 +3335,7 @@ describe("agent toolkit listing", () => {
               ...memoryNames,
               ...skillNames,
               ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
-              ...threadToolNames,
+              ...listedThreadTools,
               "upstream_tool",
             ].sort(),
           );
@@ -3635,9 +3641,10 @@ describe("agent toolkit listing", () => {
                     "banneret_open_item",
                     "banneret_orchestrator",
                     "banneret_project_orchestrator",
+                    "banneret_recipe_approval",
                     "upstream_tool",
                   ]
-                : [...memoryNames, ...offered, ...threadToolNames, "upstream_tool"].sort();
+                : [...memoryNames, ...offered, ...listedThreadTools, "upstream_tool"].sort();
             expect(yield* other.tools).toEqual(tools);
             expect(yield* other.prompts).toEqual([]);
             expect((yield* other.prompt("banneret_start_task")).error).toBeDefined();
@@ -3771,7 +3778,7 @@ describe("agent toolkit listing", () => {
         )) as { result: { capabilities: { tools?: { listChanged?: boolean } } } };
         expect(discover.result.capabilities.tools?.listChanged).toBe(true);
         expect(yield* toolNames).toEqual(
-          [...memoryNames, ...skillNames, ...threadToolNames, "upstream_tool"].sort(),
+          [...memoryNames, ...skillNames, ...listedThreadTools, "upstream_tool"].sort(),
         );
 
         const notices = yield* post("subscriptions/listen", {
@@ -3800,7 +3807,7 @@ describe("agent toolkit listing", () => {
             ...memoryNames,
             ...skillNames,
             ...BANNERET_AGENT_TOOLS.filter((name) => name !== "banneret_lease_withdraw"),
-            ...threadToolNames,
+            ...listedThreadTools,
             "upstream_tool",
           ].sort(),
         );
@@ -4911,9 +4918,9 @@ describe("agent lease tools against the fake relay", () => {
       CHAT,
     );
 
-  it("classifies every agent tool by whether it makes chat calls", () => {
-    // A new tool fails here until it is listed. One that makes chat calls also needs a test of
-    // its calls with recordChat.
+  it("classifies every tool by whether it uses the calling agent's chat session", () => {
+    // A new tool fails here until it is listed. Tools using the caller's chat
+    // session also need a test of their calls with recordChat.
     const chat = [
       "banneret_chat_read",
       "banneret_chat_search",
@@ -4927,7 +4934,7 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_agent_answer",
       "banneret_handoff_offer",
     ] as const;
-    const noChat = [
+    const withoutAgentChat = [
       "banneret_board",
       "banneret_needs",
       "banneret_task",
@@ -4943,11 +4950,16 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_pause",
       "banneret_kb_search",
       "banneret_memory_triage",
+      // Approval settles on the recipe's handle. Setup proposals stay on the Hub.
+      "banneret_recipe_approval",
+      "banneret_recipe_propose",
       ...threadToolNames,
       ...skillNames,
       ...memoryNames,
     ];
-    expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual([...chat, ...noChat].toSorted());
+    expect(Object.keys(AgentToolkit.tools).toSorted()).toEqual(
+      [...chat, ...withoutAgentChat].toSorted(),
+    );
     expect(BANNERET_CHAT_TOOLS.toSorted()).toEqual(chat.toSorted());
     expect(BANNERET_CHAT_WRITE_TOOLS.toSorted()).toEqual(
       chat
