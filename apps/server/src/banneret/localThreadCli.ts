@@ -2,7 +2,9 @@ import {
   type AuthSessionId,
   type BanneretWorkspace,
   CAPABILITIES_PATH,
+  OrchestratorMcpThreadListResult,
   RelayMe,
+  type ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -106,6 +108,7 @@ export const LocalThreadCliCall = Context.Reference<
       readonly target: string | undefined;
       readonly outsideWorkspace: Ref.Ref<boolean>;
       readonly lookupFailed: Ref.Ref<boolean>;
+      readonly listWorkspaceNames?: Map<ThreadId, string>;
     }
   | undefined
 >("banneret/LocalThreadCliCall", { defaultValue: () => undefined });
@@ -153,6 +156,7 @@ const threadTools = new Set([
   "t3_thread_launch",
 ]);
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
+const isThreadListResult = Schema.is(OrchestratorMcpThreadListResult);
 
 /** Only these tools see the scope. Other calls using the same bearer keep their usual authority. */
 export function withLocalThreadCliCall(registration: Registration): Registration {
@@ -171,11 +175,14 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           : undefined;
       const outsideWorkspace = yield* Ref.make(false);
       const lookupFailed = yield* Ref.make(false);
+      const listWorkspaceNames =
+        registration.tool.name === "t3_thread_list" ? new Map<ThreadId, string>() : undefined;
       const result = yield* registration.handle(args).pipe(
         Effect.provideService(LocalThreadCliCall, {
           target,
           outsideWorkspace,
           lookupFailed,
+          ...(listWorkspaceNames && { listWorkspaceNames }),
         }),
         Effect.result,
       );
@@ -199,9 +206,26 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           ],
         });
       }
-      return yield* result._tag === "Failure"
-        ? Effect.fail(result.failure)
-        : Effect.succeed(result.success);
+      if (result._tag === "Failure") return yield* Effect.fail(result.failure);
+      const reply = result.success;
+      if (
+        listWorkspaceNames?.size &&
+        reply instanceof McpSchema.CallToolResult &&
+        !reply.isError &&
+        isThreadListResult(reply.structuredContent)
+      ) {
+        const workspaceNames = Object.fromEntries(
+          reply.structuredContent.threads.flatMap(({ threadId }) => {
+            const name = listWorkspaceNames.get(threadId);
+            return name === undefined ? [] : [[threadId, name]];
+          }),
+        );
+        return new McpSchema.CallToolResult({
+          ...reply,
+          structuredContent: { ...reply.structuredContent, workspaceNames },
+        });
+      }
+      return reply;
     }),
   };
 }

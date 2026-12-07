@@ -533,7 +533,8 @@ Cross-workspace thread access on this machine depends on who is calling:
   identity, the CLI leaves the workspace unknown. Threads owned by a linked peer or shared with a guest are
   excluded. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
   the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
-  Listing still filters by the selected project. Show and send resolve a thread ID without switching workspaces.
+  Listing still filters by the selected project. Text rows show the workspace name between status and title.
+  The JSON output keeps the thread fields. Show and send resolve a thread ID without switching workspaces.
   An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN

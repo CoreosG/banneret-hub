@@ -1207,5 +1207,5 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
   ]),
-  configureThreadCli,
+  configureThreadCli(threadListCommand, withThreadTools, resolveProject, reportThreadErrors),
 );
