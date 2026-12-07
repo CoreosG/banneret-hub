@@ -44,8 +44,8 @@ vi.mock("../threadMenu", () => ({
     target: { environmentId: "desk", relayOrigin: "https://relay.test" },
   }),
 }));
-vi.mock("./inWorkspace", async () => ({
-  threadPlace: (await import("./surface.testkit")).placeOf,
+vi.mock("./inWorkspace", () => ({
+  threadPlace: () => "here",
 }));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),
