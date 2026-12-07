@@ -38,8 +38,9 @@ const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("A refused CLI send starts no provider"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapterV2["Service"];
 const database = Sqlite.layerMemory;
 const layer = Layer.mergeAll(
   database,
@@ -53,7 +54,10 @@ const layer = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "cli-send-refusal-" }).pipe(
     Layer.provideMerge(NodeServices.layer),
   ),
-  Layer.mock(ManagedProjectFolders)({ isScratchProject: () => Effect.succeed(true) }),
+  Layer.mock(ManagedProjectFolders)({
+    namedProjectsRoot: "/projects",
+    isScratchProject: () => Effect.succeed(true),
+  }),
 );
 
 it.effect(
@@ -134,7 +138,7 @@ it.effect(
             environmentId: EnvironmentId.make("local"),
             thread: undefined,
             client: { sessionId, label: "CLI", access: "full-access" },
-            capabilities: new Set(["orchestration"]),
+            capabilities: new Set(["orchestration"] as const),
             issuedAt: 0,
             requestNamespace: "cli-test",
           }),

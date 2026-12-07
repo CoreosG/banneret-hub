@@ -479,14 +479,12 @@ it.effect("refuses a launch into an Enterprise project whose enrolment was revok
       Effect.provide(
         Layer.mock(ProjectService)({
           getShell: () =>
-            Effect.succeed(
-              Option.some({
-                id: projectId,
-                workspaceRoot,
-                legacyScratch: false,
-                repositoryIdentity: null,
-              } as never),
-            ),
+            Effect.succeedSome({
+              id: projectId,
+              workspaceRoot,
+              legacyScratch: false,
+              repositoryIdentity: null,
+            } as never),
         }),
       ),
       Effect.provideService(BanneretEnrolment, {
