@@ -96,6 +96,10 @@ export class BanneretAgentRelays extends Context.Service<
     readonly workspaceRelay: (
       threadId: ThreadId,
     ) => Effect.Effect<string | null | undefined, OrchestratorMcpFailure>;
+    /** The relay of a named project in a company workspace. */
+    readonly projectRelay: (
+      projectId: ProjectId,
+    ) => Effect.Effect<string | undefined, OrchestratorMcpFailure>;
     readonly forThread: (
       threadId: ThreadId,
     ) => Effect.Effect<AgentRelay | null, OrchestratorMcpFailure>;
@@ -207,7 +211,8 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
 export const layer = Layer.effect(
   BanneretAgentRelays,
   Effect.gen(function* () {
-    const { forThread, workspaceRelay, workspaceScope } = yield* makeThreadRelayResolvers;
+    const { forThread, workspaceRelay, workspaceScope, projectRelay } =
+      yield* makeThreadRelayResolvers;
     const features = yield* Features;
     const feed = yield* BanneretRelayFeed;
     const enrolment = yield* BanneretEnrolment;
@@ -293,6 +298,7 @@ export const layer = Layer.effect(
       forThread,
       workspaceRelay,
       workspaceScope,
+      projectRelay,
       elsewhere,
       offered,
       offerInputs,

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
+import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { activeRun } from "../chat/AnswerTurn.ts";
 import { laneDataBlock, laneNonce } from "../chat/LaneText.ts";
@@ -10,7 +11,7 @@ import { resolveRecipeOrchestrator } from "../chat/RecipeReport.ts";
 import { makeRecipeRunStore, settleOrchestratorDraft, type RunRow } from "../chat/RecipeRuns.ts";
 import { levelFor, toolkitSource } from "../plugins/levels.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
-import { makeThreadRelayResolvers } from "./AgentRelays.ts";
+import { BanneretAgentRelays } from "./AgentRelays.ts";
 import { assertOwnCaller, ownScope } from "./threadHandlers.ts";
 
 export const RecipeApprovalTool = Tool.make("banneret_recipe_approval", {
@@ -35,6 +36,7 @@ export const RecipeApprovalTool = Tool.make("banneret_recipe_approval", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
+  dependencies: [McpInvocationContext, ThreadManagementService],
 });
 
 const denied = (message: string) =>
@@ -67,7 +69,7 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
     return yield* denied("Read and write tool access is required to change this draft.");
   }
   const store = yield* makeRecipeRunStore;
-  const { projectRelay, workspaceRelay } = yield* makeThreadRelayResolvers;
+  const { projectRelay, workspaceRelay } = yield* BanneretAgentRelays;
   const assigned = Effect.fnUntraced(function* (row: RunRow) {
     if (row.state !== "reviewing" || row.posting !== "orchestrator") return false;
     const target = (yield* store.configuration(row))?.approvalTo;

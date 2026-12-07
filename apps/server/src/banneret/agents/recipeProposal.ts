@@ -3,9 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
+import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { makeRecipeSetups } from "../chat/RecipeSetup.ts";
-import { makeThreadRelayResolvers } from "./AgentRelays.ts";
+import { BanneretAgentRelays } from "./AgentRelays.ts";
 import { assertOwnCaller } from "./threadHandlers.ts";
 
 export const RecipeProposalTool = Tool.make("banneret_recipe_propose", {
@@ -15,6 +16,7 @@ export const RecipeProposalTool = Tool.make("banneret_recipe_propose", {
   success: Schema.Void,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
+  dependencies: [McpInvocationContext, ThreadManagementService],
 });
 
 export const recipeProposalHandler = Effect.fn("BanneretAgents.recipeProposal")(function* (
@@ -26,7 +28,7 @@ export const recipeProposalHandler = Effect.fn("BanneretAgents.recipeProposal")(
   const setup = yield* setups.read(caller);
   const threads = yield* ThreadManagementService;
   const thread = setup && (yield* threads.getThreadShell(caller));
-  const resolve = yield* makeThreadRelayResolvers;
+  const resolve = yield* BanneretAgentRelays;
   if (
     !setup ||
     !thread ||

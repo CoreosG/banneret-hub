@@ -9,8 +9,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { guardLaneChat, makeLaneAccess, type LaneAccess } from "./LaneBriefs.ts";
@@ -199,11 +202,16 @@ it.effect("hands back the same unsaved recipe form only to a verified person", (
     expect(calls).toEqual([]);
   }).pipe(
     Effect.provide(
-      Layer.mock(ThreadManagementService)({
-        getThreadShell: () => Effect.succeed({ projectId: "project-1" } as never),
-      }),
+      Layer.mergeAll(
+        layer,
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: () => Effect.succeed({ projectId: "project-1" } as never),
+        }),
+        Layer.mock(ProjectService)({}),
+        Layer.mock(ProviderRegistry)({}),
+        Layer.mock(ServerSettingsService)({}),
+      ),
     ),
-    Effect.provide(layer),
   ),
 );
 
