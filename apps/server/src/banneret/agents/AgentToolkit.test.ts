@@ -79,6 +79,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
@@ -165,6 +166,7 @@ import { approvalHandlers } from "../plugins/approvalHandlers.ts";
 import type { MemoryBoxes } from "@t3tools/contracts";
 import { memorySettingsHandlers } from "../memory/settings.ts";
 import { skillCatalog } from "../skills/catalog.ts";
+import { raiseSensitiveCard } from "../sensitiveCards.ts";
 import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
 
@@ -1500,6 +1502,48 @@ describe("agent toolkit listing", () => {
         expect(yield* approvals.list("scratch-solo")).toHaveLength(1);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live(
+    "a background role conflict waits for a verified person on the existing approval card",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const account = yield* serveAgents({
+            threadServices: turnStartedBy("user", "web"),
+            verifiedTurns: true,
+          });
+          yield* account.setSetting("scratch-solo", "relay", "auto");
+          const environment = EnvironmentId.make(ENVIRONMENT);
+          const threadId = ThreadId.make("scratch-solo");
+          const approved = yield* Ref.make(false);
+          expect(
+            yield* raiseSensitiveCard(environment, {
+              key: "role-conflict",
+              threadId,
+              name: "orchestrator.reconcile",
+              target: { threadId, slot: "main", revision: "peer-revision" },
+              approve: Ref.set(approved, true).pipe(Effect.as(true)),
+            }),
+          ).toBe(true);
+          const approvals = yield* approvalMachine(environment);
+          const card = yield* firstHeld(approvals);
+          const decision = { id: card.id, reason: "", choice: "once" } as const;
+          expect(card).toMatchObject({ state: "pending", allowAlways: false });
+          expect(yield* Ref.get(approved)).toBe(false);
+          expect((yield* Effect.flip(account.decideApproval(false, decision))).message).toContain(
+            "confirmed device",
+          );
+          yield* account.decideApproval(true, decision);
+          yield* approvals.updates.pipe(
+            Stream.mapEffect(() => Ref.get(approved)),
+            Stream.filter(Boolean),
+            Stream.runHead,
+            Effect.timeout("2 seconds"),
+          );
+          expect(yield* Ref.get(approved)).toBe(true);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.live("holds project role changes on Auto until the exact card is approved", () =>
