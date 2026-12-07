@@ -20,6 +20,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Net from "@t3tools/shared/Net";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,7 @@ import {
 } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentAuth,
   ServerAuthInvalidCredentialError,
@@ -76,6 +78,51 @@ import { peerApprovalHeader, PeerWriteProof } from "./peerApproval.ts";
 import { pairingTransport } from "./peerPairingDispatch.ts";
 import { knownDispatch } from "./sensitiveActions.ts";
 import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
+
+const RawHttpRegistrations = Context.Reference<string[] | null>(
+  "banneret/test/RawHttpRegistrations",
+  { defaultValue: () => null },
+);
+
+const observeUnderlyingRouter = Layer.effect(
+  HttpRouter.HttpRouter,
+  Effect.gen(function* () {
+    const router = yield* HttpRouter.HttpRouter;
+    const mounted = yield* RawHttpRegistrations;
+    if (!mounted) return router;
+    const qualified = (path: string, prefix: string) =>
+      prefix ? HttpRouter.prefixPath(path, prefix) : path;
+    const observe = (target: HttpRouter.HttpRouter, prefix = ""): HttpRouter.HttpRouter => ({
+      ...target,
+      prefixed: (path) => observe(target.prefixed(path), qualified(path, prefix)),
+      add: (method, path, handler, options) =>
+        target
+          .add(method, path, handler, options)
+          .pipe(
+            Effect.tap(() =>
+              Effect.sync(() => mounted.push(`${method} ${qualified(path, prefix)}`)),
+            ),
+          ),
+      addAll: (routes) =>
+        target.addAll(routes).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              for (const { method, path } of routes)
+                mounted.push(`${method} ${qualified(path, prefix)}`);
+            }),
+          ),
+        ),
+    });
+    return observe(router);
+  }),
+);
+
+vi.mock(import("effect/http"), async (load) => {
+  const actual = await load();
+  const serve: typeof actual.HttpRouter.serve = (app, options) =>
+    actual.HttpRouter.serve(app.pipe(Layer.provide(observeUnderlyingRouter)), options);
+  return { ...actual, HttpRouter: { ...actual.HttpRouter, serve } };
+});
 
 const here = EnvironmentId.make("fixture-local");
 const decodeProof = Schema.decodeUnknownEffect(PeerWriteProof);
@@ -125,7 +172,8 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
       ),
       (watcher) => Effect.sync(() => watcher.close()),
     );
-    const mounted = new Set<string>();
+    const mounted: string[] = [];
+    const guarded: string[] = [];
     const server = yield* runServer.pipe(
       Effect.provideService(ServerConfig.ServerConfig, {
         ...config,
@@ -138,8 +186,9 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
         HOME: config.baseDir,
         PATH: hostEnvironment.PATH,
       }),
+      Effect.provideService(RawHttpRegistrations, mounted),
       Effect.provideService(HttpDispatchRoutes, (route) => {
-        mounted.add(route);
+        guarded.push(route);
       }),
       Effect.forkScoped,
     );
@@ -147,22 +196,49 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
       Effect.raceFirst(Fiber.join(server)),
       Effect.timeout("15 seconds"),
     );
-    expect([...mounted].filter((route) => !knownDispatch("http", route))).toEqual([]);
-    expect([...mounted]).toEqual(
+    expect(mounted.toSorted()).toEqual(guarded.toSorted());
+    expect(mounted.filter((route) => !knownDispatch("http", route))).toEqual([]);
+    expect(mounted).toEqual(
       expect.arrayContaining([
         "GET *",
         "POST /api/attachments/upload/*",
         "POST /api/workspace-files/upload/*",
       ]),
     );
-    const peer = [...mounted].filter((route) => / \/api\/(links|peer-link)\//.test(route));
+    const peer = mounted.filter((route) => / \/api\/(links|peer-link)\//.test(route));
     expect(peer).toContain(`POST ${peerPairingPath}`);
     expect(peer).toContain(`POST ${peerPairingApprovalPath}`);
     expect(peer.filter((route) => !knownDispatch("peer", route))).toEqual([]);
-    const plugin = [...mounted].filter((route) => route.includes(" /banneret/"));
+    const plugin = mounted.filter((route) => route.includes(" /banneret/"));
     expect(plugin).toContain("* /banneret/plugins/:source");
     expect(plugin.filter((route) => !knownDispatch("plugin", route))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(testServices)),
+);
+
+it.effect("sees registrations outside the dispatch guard", () =>
+  Effect.gen(function* () {
+    const mounted: string[] = [];
+    const guarded: string[] = [];
+    const app = Layer.merge(
+      HttpRouter.add("GET", "/api/projects", HttpServerResponse.empty()).pipe(
+        Layer.provide(httpDispatchLayer),
+      ),
+      HttpRouter.use((router) =>
+        router.prefixed("/fixture").add("POST", "/unguarded", HttpServerResponse.empty()),
+      ),
+    ).pipe(Layer.provide(observeUnderlyingRouter));
+    yield* HttpRouter.toHttpEffect(app).pipe(
+      Effect.provide(Layer.mock(EnvironmentAuth)({})),
+      Effect.provideService(RawHttpRegistrations, mounted),
+      Effect.provideService(HttpDispatchRoutes, (route) => {
+        guarded.push(route);
+      }),
+    );
+    expect(guarded).toContain("GET /api/projects");
+    expect(mounted.filter((route) => !guarded.includes(route))).toEqual([
+      "POST /fixture/unguarded",
+    ]);
+  }).pipe(Effect.provide(testServices)),
 );
 
 it.effect("an unclassified route fails the live router coverage check", () =>
