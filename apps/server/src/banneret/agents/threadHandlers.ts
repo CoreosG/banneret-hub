@@ -20,6 +20,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { wasConfirmedDevice } from "../personSession.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
@@ -37,10 +38,23 @@ export const reason = (error: unknown) =>
         message: error instanceof Error ? error.message : String(error),
       });
 
-/** A linked, delegated-by-link or guest-shared thread is someone else's, not this machine's person's. */
-const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (id: ThreadId) {
+/** A linked, delegated-by-link or guest-shared thread acts for its original owner. */
+export const someoneElses = Effect.fn("BanneretAgents.someoneElses")(function* (id: ThreadId) {
   const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(id, []);
   return !!(isLinkedThread(thread) || thread.delegatedFrom || thread.guestShare);
+});
+
+/** A confirmed incoming link establishes ownership of its threads, independently of caller authority. */
+export const isForeignOrganizationTarget = Effect.fn("BanneretAgents.foreignTarget")(function* (
+  id: ThreadId,
+) {
+  const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(id, []);
+  if (thread.guestShare || thread.delegatedFrom) return true;
+  return (
+    !!thread.linkOrigin &&
+    isLinkedThread(thread) &&
+    !(yield* wasConfirmedDevice(thread.linkOrigin.sessionId))
+  );
 });
 
 /** A linked or shared thread acts for someone else's session, not for this machine's person. */
@@ -98,11 +112,10 @@ export const moveHandler = Effect.fn("BanneretAgents.moveHandler")(function* (
     new OrchestratorMcpFailure({ code: "thread_not_found", message: "The thread was not found." });
   if (!thread) return yield* notFound();
   if (move.threadId !== caller) {
-    // Only threads this machine's person started: never one another person's link started here.
-    if (yield* someoneElses(move.threadId))
+    if (yield* isForeignOrganizationTarget(move.threadId))
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
-        message: "This thread was started through someone else's link, so an agent cannot move it.",
+        message: "This thread belongs to a shared or unconfirmed link, so an agent cannot move it.",
       });
     const filter = yield* makeWorkspaceThreadListFilter;
     const projects = yield* ProjectService;
@@ -177,9 +190,14 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
   const slot = input.projectId ? { projectId: input.projectId } : {};
   if (input.action === "get") {
     const { thread } = yield* (yield* OrchestratorV2).getThreadRecords(caller, []);
-    if (isLinkedThread(thread) || thread.guestShare)
+    if (isLinkedThread(thread) || thread.delegatedFrom || thread.guestShare)
       return yield* threadDesignation(scope, caller, thread.projectId);
-    return yield* selection({ ...base, action: "get" });
+    const designations = yield* selection({ ...base, action: "get" });
+    if (designations.main !== null || designations.mainOffline) return designations;
+    const remote = designations.elsewhere?.find((role) => role.role === "main");
+    if (!remote) return designations;
+    const { choice: _localChoice, ...view } = designations;
+    return { ...view, main: remote.threadId, mainEnvironmentId: remote.environmentId };
   }
   // A person who said they don't want one is not asked again by an agent: only their own row sets it up.
   const declined = Effect.fn("BanneretAgents.declined")(function* () {

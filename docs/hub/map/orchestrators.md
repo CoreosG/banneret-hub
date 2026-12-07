@@ -44,14 +44,15 @@ person session. Relay deliveries, their paused replays, and imported history car
 Answering a runtime question or routing a task to the company main carries the verified status of
 the answering or routing session.
 Editing a queued prompt from an unverified session drops any existing person attribution.
-Each accepted command that changes work advances a thread or run revision and records the actor's
-verified-person verdict in the same commit. Read receipts preserve the revision. Auto, Always, and
-provider sign-out use authority for the current revision. A held tool call also needs the revision
-at which it was authorized. A verified person can reauthorize a run by changing the work again.
-An unverified edit, provider switch, directory move, or release after workspace preparation removes
-person authority. A schedule change advances its own revision, including moves within a project.
-Already queued deliveries keep the schedule revision they were dispatched with. Forwarding a
-message between agents does not transfer person authority to the receiving run.
+Changes to thread or run inputs advance the revision in the store, including direct service writes.
+Each run has its own authority. Auto, Always, and provider sign-out require a verified actor at that
+run’s current revision. A held tool call also needs the revision at which it was authorized. Read
+receipts preserve authority, and background release or retry carries it forward only while the
+authorized revision is current. An unverified edit, provider switch, or directory move invalidates
+the earlier grant. A schedule change advances its own revision, including moves within a project.
+A bound schedule also needs the thread revision it was authorized against. Already queued deliveries
+keep the schedule revision they were dispatched with. Forwarding a message between agents does not
+transfer person authority to the receiving run.
 Saving or re-enabling a schedule records the caller's verified attribution. A timing edit
 or a move of its bound thread reauthorizes the schedule too. Scheduled firings and manual runs from a verified person use the saved
 prompt's attribution. An unverified manual run, an older schedule without verified attribution,
@@ -279,7 +280,9 @@ move threads over links, and no turn is running. Searching "machine" or "continu
 
 ### Following a move
 
-An orchestrator follows upstream's move to another machine; there is no second way to move one
+An orchestrator thread uses the ordinary handoff to another machine. A project role can follow the
+handoff. The imported thread arrives without the main role, which the person can give it with **Make
+my main orchestrator** on the destination.
 [apps/server/src/banneret/handoffGuard.ts] [apps/server/src/banneret/OrchestratorRelay.ts].
 
 - **The relay record.** In a company, every role set here is also written to the relay's record for the person
@@ -484,29 +487,68 @@ The setup card has no wake row in Personal.
 
 ### Agent tools
 
-Every thread is offered three tools, whatever its workspace. All write, so a thread's tool access level decides
-whether it may use them: a read-only thread cannot. A thread that came from a linked environment or a guest link
-is refused. Each call also checks the thread it acts on, as `t3_thread_transfer` does, so a thread cannot act on
-one whose modes are broader than its own [apps/server/src/banneret/agents/mcp.ts]
+A thread’s tool access level controls these tools. A read-only thread cannot write. The local and linked
+handlers check the named thread’s runtime and interaction modes against the caller’s ceiling [apps/server/src/banneret/agents/mcp.ts]
 [apps/server/src/banneret/agents/handlers.ts:368-390]:
 
-| Tool                    | Input                                                                                                                                                                                                | Effect                                                                                                                                                                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread if omitted)                                                                                                   | `plan`, `move` and `copy` of "Moving a thread"; a move of this thread waits for its turn to end                                                                                                   |
-| `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id); `projectId`; `threadId`; `replace`; `moveIn`                                                          | The agent can request a main set or clear, and a verified person must approve each call. The same approval is required for `replace: keep`. Only a verified person's session can create the main. |
-| `banneret_open_item`    | `action` create, update, list or close; `id`; `title`; `kind` answer, approve or decide; `project`; `show` open, closed or all; a briefing entry: `happened`, `findings`, `options`, `done`, `links` | See [Open items](#open-items)                                                                                                                                                                     |
+| Tool                    | Input                                                                                                                                                                                                | Effect                                                                                                                                                                                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret_thread_move`  | `action` plan, move or copy; `projectId` (null is No project); `threadId` (this thread for local calls if omitted); optional `environmentId`                                                         | `plan`, `move` and `copy` of "Moving a thread"; a local move of this thread waits for its turn to end                                                                                                                                                                  |
+| `banneret_orchestrator` | `action` get, set, clear or create; `workspace` (optional: the caller's own workspace, by id); `projectId`; `threadId`; `replace`; `moveIn`; optional `environmentId`                                | `get` reads designations. `clear` removes a project role only from its holder. Each local main set or clear, including Keep both, requires a verified person’s approval. Linked project replacements require `replace: keep`, which leaves the previous thread active. |
+| `banneret_open_item`    | `action` create, update, list or close; `id`; `title`; `kind` answer, approve or decide; `project`; `show` open, closed or all; a briefing entry: `happened`, `findings`, `options`, `done`, `links` | See [Open items](#open-items)                                                                                                                                                                                                                                          |
 
 The `get` action reads without approval or importing pending transcripts. Same-machine local threads receive
 the full designation view for their workspace. It returns `main: null` for an empty
 slot. An inactive main is retained and reported as offline. A single three-second deadline
 covers the access check and the read. On timeout, the tool returns a plain tool error with "Could not read the
-orchestrator in time." Main `set` and `clear` need an explicit approval even when Auto is on or an Always rule exists. Linked or shared
+orchestrator in time." When only a remote company main is designated, `get` returns its thread ID as `main` and
+its environment as `mainEnvironmentId`. A local main takes precedence. The `set`, `clear` and `create` actions
+go through exact-call approval. Main set and clear require personal approval even under Auto or Always. A `set` call has five seconds to check access, obtain approval and execute.
+A pending set approval expires with the call or when the Hub restarts. A set that starts executing also has a
+five-second execution deadline.
+Linked or shared
 threads receive `capability_denied` when they try to change a designation or use the thread move tool.
 **Agent decision, pending approval.** Linked and shared reads return `isMainOrchestrator`,
 `isProjectOrchestrator`, and `projectOrchestratorThreadId` for the caller's own thread and project. The project
 thread ID is null for an empty slot or when the holder is the host's Personal main. Restricting the read to the
 caller's project protects the host's Personal main thread ID and other projects' designations.
 [apps/server/src/banneret/agents/mcp.ts] [apps/server/src/banneret/plugins/approvals.ts]
+
+#### Organization across linked environments
+
+Passing a different `environmentId` sends the request to that machine. Supply a destination `threadId`.
+For `banneret_orchestrator`, supply `projectId` and use `set` or `clear`. The designation result includes only
+that project slot. The project write preserves the other stored slots. Setting, clearing or creating the
+main requires a verified person session on the destination.
+Every linked write needs a fresh verified person approval for that action and destination. Planning a
+move reads the destination. The receiving machine verifies the approval in the signed request before
+changing a role or moving or copying a thread. Setting an occupied project slot requires `replace: keep`,
+which leaves its old holder active.
+
+The origin checks the caller’s main designation and the active run’s initiating message before signing.
+The active turn must start with the person's message. A self-queued continuation follows the recorded
+sending turn back to that message. Relay, guest and linked messages are refused along the chain.
+The origin checks the run revision again before signing and before handing the approved request to the linked transport. The destination checks the signature,
+environment, expiry and write ceiling against the active incoming link. The pairing handshake binds the
+origin’s signing key to that session. A confirmed device on the destination confirms the incoming link in
+**Settings → Access**. Confirming an active incoming link lets local organization tools recognize the threads
+started by that exact pairing as the person's own, including after the link ends. Forwarded writes require
+an active confirmed link with a recorded signing key. Confirmation never counts as a person session.
+
+The destination checks that the thread and project belong to the same eligible workspace and that the
+thread belongs to the person on that machine. A company also needs a configured member on the destination
+and the relay’s `workflow.featureLocks.linkedOrchestratorWrites.enabled` set to `true`. With no company
+setting, company workspaces refuse the operation. A company main can act only for the same company member
+on the destination. The destination refreshes repository ownership and checks the company opt-in again
+before it moves a thread or updates a project designation. It consumes a valid signed request before
+deciding its outcome, including a no-op. Requests expire after 30 seconds.
+The ownership check refuses the operation if Git fails or times out. A confirmed ordinary folder or
+a repository with no remotes can belong to Personal if no workspace claims it.
+Before a write, it records the attempt with the verified origin thread and paired device. It updates that
+record on completion or if the outcome is uncertain.
+[apps/server/src/banneret/agents/linkedOrganization.ts]
+[apps/server/src/banneret/linkedOrchestratorProof.ts]
+[apps/server/src/banneret/personSession.ts]
 
 An agent works in **its own workspace and No project** only. Its workspace is the one its thread's project belongs to;
 for a No project thread, its stored workspace, with Personal as the fallback. A thread of a named Solo workspace has

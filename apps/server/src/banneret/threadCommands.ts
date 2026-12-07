@@ -1,4 +1,5 @@
 // Banneret Hub: the Banneret subcommands of `t3 thread`, gathered so upstream's thread.ts names one.
+import { linkedMoveCommand } from "./linkedOrganizationCli.ts";
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
 import { Command } from "effect/cli";
@@ -21,6 +22,7 @@ export const configureThreadCli =
         ) as ReadonlyArray<Command.Command<string, unknown, unknown, PE, PR>>),
         crossWorkspaceCommand,
         scratchOwnersCommand,
+        linkedMoveCommand,
       ]),
       Command.withGlobalFlags([threadWorkspaceFlag]),
     );

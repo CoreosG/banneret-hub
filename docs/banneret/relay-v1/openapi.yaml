@@ -9080,6 +9080,12 @@ components:
         false, the Hub locks the Relay row to Ask first.
       type: object
       properties:
+        linkedOrchestratorWrites:
+          description: A company opt-in for organization from confirmed linked environments. Off unless explicitly enabled.
+          type: object
+          required: [enabled]
+          properties:
+            enabled: {type: boolean}
         workspaceRelayAllow:
           deprecated: true
           type: object

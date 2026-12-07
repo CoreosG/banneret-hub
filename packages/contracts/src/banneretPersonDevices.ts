@@ -40,6 +40,7 @@ export const PersonDeviceStates = Schema.Struct({
       counts: Schema.Boolean,
       /** Paired with a link or T3 Connect and not yet confirmed. */
       confirmable: Schema.Boolean,
+      linkedDevice: Schema.optionalKey(Schema.Literals(["ownership", "organization"])),
       /** The session asking. */
       current: Schema.Boolean,
       /** What the device calls itself, and what it is: shown to the person only. */

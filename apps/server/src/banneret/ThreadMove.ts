@@ -33,6 +33,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { designationLock, dropThreadRoles, readDesignations } from "./OrchestratorState.ts";
 import {
   authorizeWorkspaceTransfer,
+  LinkedMoveWorkspace,
   workspaceDestination,
   type MoveSession,
 } from "./workspaceThreadMove.ts";
@@ -102,6 +103,7 @@ const endedRolesOf = Effect.fn("BanneretThreadMove.endedRoles")(function* (
     readonly workspaceId?: string;
   },
 ) {
+  const linked = yield* LinkedMoveWorkspace;
   const all = yield* readDesignations;
   const scopes = yield* loadScopes();
   const projects = yield* (yield* ProjectService).listShells();
@@ -110,6 +112,7 @@ const endedRolesOf = Effect.fn("BanneretThreadMove.endedRoles")(function* (
   for (const [key, state] of Object.entries(all)) {
     const scope = scopes.find((candidate) => candidate.key === key);
     if (
+      !linked &&
       state.main === threadId &&
       (target.workspaceId === undefined
         ? !target.scratch && !(targetShell && scope?.contains(targetShell))
@@ -444,7 +447,12 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       "This thread has work in its own folder. Copy it into the project instead.",
     );
   if (result.mode === "refused") return yield* refuse(result.reason ?? "This thread cannot move.");
-  if (result.endedRoles.length > 0 && (yield* VerifiedInputAuthor) !== "user") {
+  const linked = yield* LinkedMoveWorkspace;
+  if (
+    !linked?.roleChangeApproved &&
+    result.endedRoles.length > 0 &&
+    (yield* VerifiedInputAuthor) !== "user"
+  ) {
     const approval = yield* SensitiveCallApproval;
     if (
       approval?.name !== "banneret_thread_move" ||
@@ -454,19 +462,41 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       return yield* refuse(sensitiveApprovalRequired);
   }
   const thread = yield* readThread(input.threadId);
-  const access = yield* authorizeWorkspaceTransfer(thread, input, session, workspaceId);
+  const access = linked
+    ? undefined
+    : yield* authorizeWorkspaceTransfer(thread, input, session, workspaceId);
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");
   const fromScratch = yield* (yield* ManagedProjectFolders).isScratchProject(thread.projectId);
-  if (target.scratch && !fromScratch) {
-    yield* moveScratchOwner(thread.id, access.target?.id ?? "personal");
+  const progress = yield* progressOf(thread, target);
+  if (linked) {
+    const current = yield* readThread(input.threadId);
+    if (current.projectId !== thread.projectId || current.archivedAt)
+      return yield* refuse("The thread changed while this move was planned.");
+    yield* authorizeWorkspaceTransfer(current, input, session, workspaceId);
+    if (!linked.roleChangeApproved) {
+      const designations = yield* readDesignations.pipe(
+        Effect.mapError(failed("Could not read the thread's roles.")),
+      );
+      if (
+        Object.values(designations).some(({ projects }) =>
+          Object.entries(projects).some(
+            ([project, holder]) => holder === thread.id && project !== target.projectId,
+          ),
+        )
+      )
+        return yield* refuse(sensitiveApprovalRequired);
+    }
   }
-  yield* relocate(thread, target, yield* progressOf(thread, target));
+  if (target.scratch && !fromScratch) {
+    yield* moveScratchOwner(thread.id, access?.target?.id ?? linked?.workspaceId ?? "personal");
+  }
+  yield* relocate(thread, target, progress);
   // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
   if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
   yield* dropThreadRoles(thread.id, (workspace, role) =>
     role === "main"
-      ? !access.releasesMain || (access.target?.id ?? "personal") === workspace
+      ? !access?.releasesMain || (access.target?.id ?? "personal") === workspace
       : role.project === target.projectId,
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
   return { threadId: thread.id };
@@ -510,7 +540,10 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
 ) {
   if (input.destinationWorkspace) return yield* refuse("Choose a project to copy into.");
   const thread = yield* readThread(input.threadId);
-  const access = yield* authorizeWorkspaceTransfer(thread, input, session, undefined, "copy");
+  const linked = yield* LinkedMoveWorkspace;
+  const access = linked
+    ? undefined
+    : yield* authorizeWorkspaceTransfer(thread, input, session, undefined, "copy");
   if (thread.archivedAt) return yield* refuse("Restore this thread before copying it.");
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");
@@ -518,7 +551,13 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const commandId = CommandId.make(`thread-copy:${yield* random.uuidV4()}`);
   const copyId = ThreadId.make(`${commandId}:copy`);
-  const owner = target.scratch ? access.target?.id : undefined;
+  if (linked) {
+    const current = yield* readThread(input.threadId);
+    if (current.projectId !== thread.projectId || current.archivedAt)
+      return yield* refuse("The thread changed while this copy was planned.");
+    yield* authorizeWorkspaceTransfer(current, input, session, undefined, "copy");
+  }
+  const owner = target.scratch ? (access?.target?.id ?? linked?.workspaceId) : undefined;
   yield* (yield* ThreadManagementService)
     .dispatch({
       type: "thread.fork",

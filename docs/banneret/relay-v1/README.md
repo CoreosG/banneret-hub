@@ -1376,6 +1376,10 @@ opt-ins still apply. A lock set to off stops new use of the feature. Safety cont
 to work already running. A relay that serves a locked feature refuses new member operations for it with
 `403 feature_unavailable`. Enrolment, the capabilities and event feeds, and safety recovery stay reachable.
 
+`linkedOrchestratorWrites` is a company-only opt-in. The Hub permits a confirmed linked environment’s main
+orchestrator to move threads and change project designations in that company workspace only if the lock is
+explicitly enabled. The destination still checks the link, caller and target workspace.
+
 Changing locks changes `capabilitiesVersion` and the capabilities `ETag`, and sends `capabilities.changed`.
 An enrolled conditional GET with the current ETag returns a signed 304.
 

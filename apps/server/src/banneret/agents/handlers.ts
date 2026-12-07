@@ -6,6 +6,9 @@ import {
   OUTSIDE_WRITE_TOOL,
 } from "../sandbox/OutsideThread.ts";
 import { ServerConfig as OutsideServerConfig } from "../../config.ts";
+import { remoteTarget } from "../../peer/PeerForwarding.ts";
+import { linkedDesignationRequest, linkedMoveRequest } from "./linkedOrganization.ts";
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { trackThreadTake, withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
@@ -66,6 +69,7 @@ import {
   IssueTrackerKind,
   offeredReleaseReasons,
   TaskLeaseError,
+  type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -214,6 +218,23 @@ const make = Effect.gen(function* () {
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const threads = yield* ThreadManagementService;
   const providers = yield* Effect.serviceOption(ProviderRegistry);
+  const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
+  const writesOrganization = <
+    P extends {
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly threadId?: ThreadId | undefined;
+    },
+    A,
+    E,
+    R,
+  >(
+    handle: (input: P) => Effect.Effect<A, E, R>,
+  ) =>
+    McpToolAccess.either(
+      (input: P) => input.environmentId === undefined || input.environmentId === environmentId,
+      McpToolAccess.writesThreads((input: P) => [input.threadId], handle),
+      McpToolAccess.writesThreads(() => [], handle),
+    );
 
   const callerThread = Effect.map(
     McpInvocationContext.McpInvocationContext,
@@ -222,13 +243,18 @@ const make = Effect.gen(function* () {
 
   const threadContext =
     yield* Effect.context<
-      Effect.Services<
-        | ReturnType<typeof moveHandler>
-        | ReturnType<typeof orchestratorHandler>
-        | ReturnType<typeof checkTask>
-        | ReturnType<typeof takeTask>
-        | ReturnType<typeof releaseTask>
-        | ReturnType<typeof withdrawTask>
+      Exclude<
+        Effect.Services<
+          | ReturnType<typeof linkedMoveRequest>
+          | ReturnType<typeof linkedDesignationRequest>
+          | ReturnType<typeof moveHandler>
+          | ReturnType<typeof orchestratorHandler>
+          | ReturnType<typeof checkTask>
+          | ReturnType<typeof takeTask>
+          | ReturnType<typeof releaseTask>
+          | ReturnType<typeof withdrawTask>
+        >,
+        McpInvocationContext.McpInvocationContext
       >
     >();
   const openItemContext =
@@ -530,23 +556,21 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    banneret_thread_move: McpToolAccess.writesThreads(
-      (input) => [input.threadId],
-      (input) =>
-        callerThreadId.pipe(
-          Effect.flatMap((caller) => moveHandler(caller, input)),
-          Effect.mapError(reason),
-          Effect.provideContext(threadContext),
-        ),
+    banneret_thread_move: writesOrganization((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const destination = remoteTarget(scope, input.environmentId);
+        if (destination !== undefined) return yield* linkedMoveRequest(destination, input);
+        return yield* moveHandler(yield* callerThreadId, input);
+      }).pipe(Effect.mapError(reason), Effect.provideContext(threadContext)),
     ),
-    banneret_orchestrator: McpToolAccess.writesThreads(
-      (input) => [input.threadId],
-      (input) =>
-        callerThreadId.pipe(
-          Effect.flatMap((caller) => orchestratorHandler(caller, input)),
-          Effect.mapError(reason),
-          Effect.provideContext(threadContext),
-        ),
+    banneret_orchestrator: writesOrganization((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const destination = remoteTarget(scope, input.environmentId);
+        if (destination !== undefined) return yield* linkedDesignationRequest(destination, input);
+        return yield* orchestratorHandler(yield* callerThreadId, input);
+      }).pipe(Effect.mapError(reason), Effect.provideContext(threadContext)),
     ),
     banneret_open_item: McpToolAccess.actsAsCaller((input) =>
       Option.isNone(pauseDatabase)

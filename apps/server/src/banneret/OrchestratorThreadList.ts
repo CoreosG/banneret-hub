@@ -9,6 +9,8 @@ import { ServerConfig } from "../config.ts";
 import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import { advertiseMemoryOption } from "./memory/creationOption.ts";
 import * as Orchestrators from "../mcp/OrchestratorMcpService.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { fromSendingRun } from "./dispatchingTurns.ts";
 import { Features } from "./Features.ts";
 import { readDesignations } from "./OrchestratorState.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -24,10 +26,23 @@ export const toolSchema = (tool: Parameters<typeof advertisedJsonSchema>[0]) =>
 export const layer = Layer.effect(
   Orchestrators.OrchestratorMcpService,
   Effect.gen(function* () {
-    const upstream = scopeRelatedThreads(
+    const scoped = scopeRelatedThreads(
       yield* Orchestrators.OrchestratorMcpService,
       yield* Effect.serviceOption(ThreadDiscovery),
     );
+    const threads = yield* ThreadManagementService;
+    const upstream: Orchestrators.OrchestratorMcpService["Service"] = {
+      ...scoped,
+      sendToThread: Effect.fn("Banneret.sendToThread")(function* (scope, input) {
+        if (scope.thread?.threadId !== input.threadId)
+          return yield* scoped.sendToThread(scope, input);
+        // Self-sends keep the run that initiated the call, even if it ends during preparation.
+        const sender = yield* threads
+          .getThreadShell(input.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        return yield* scoped.sendToThread(scope, input).pipe(fromSendingRun(sender?.activeRunId));
+      }),
+    };
     const features = yield* Features;
     // Standalone upstream toolkits can be used without a Hub state directory.
     const config = yield* Effect.serviceOption(ServerConfig);

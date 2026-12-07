@@ -80,8 +80,8 @@ export const threadWorkspace = Effect.fn("Banneret.threadWorkspace")(function* <
     owner,
     scratch,
     root: project.value.workspaceRoot,
-    projectKey: project.value.repositoryIdentity
-      ? projectKeyFromRemote(project.value.repositoryIdentity.locator.remoteUrl)
+    projectKey: enriched.repositoryIdentity
+      ? projectKeyFromRemote(enriched.repositoryIdentity.locator.remoteUrl)
       : null,
     main: roles?.main === threadId,
     orchestrator: roles?.main === threadId || roles?.projects[projectId] === threadId,

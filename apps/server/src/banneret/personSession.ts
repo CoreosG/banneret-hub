@@ -14,6 +14,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
+import { linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
 import {
   isConfirmableDevice,
   pairingActivity,
@@ -89,6 +90,21 @@ export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")
   Effect.orElseSucceed(() => false),
 );
 
+/** Confirmation of the exact pairing remains evidence of ownership for work it already started. */
+export const wasConfirmedDevice = (sessionId: string) =>
+  Effect.map(readPersonDevices, (state) => state?.confirmed.includes(sessionId) === true);
+
+/** A request arriving over the link still needs its own live pairing. */
+export const confirmedIncomingDevice = Effect.fn("BanneretPersonDevices.confirmedIncoming")(
+  function* (sessionId: string) {
+    if (!(yield* wasConfirmedDevice(sessionId))) return undefined;
+    const [device] = yield* linkedOrchestratorDevices(sessionId).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    return device;
+  },
+);
+
 const refuse = (code: PersonDeviceError["code"], message: string) =>
   new PersonDeviceError({ code, message });
 
@@ -114,9 +130,12 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
       ? first.code
       : null;
   const canConfirm = current !== undefined && countsAsPerson(current, confirmed);
+  const links = yield* linkedOrchestratorDevices().pipe(Effect.orElseSucceed(() => []));
+  const devices = new Map(links.map((link) => [link.sessionId, link]));
   const listed = rows.map((row) => {
     const counts = countsAsPerson(row, confirmed);
     const { client } = row;
+    const linked = devices.get(row.sessionId);
     return {
       sessionId: row.sessionId,
       current: row.current,
@@ -131,7 +150,11 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         .filter(Boolean)
         .join(" · "),
       counts,
-      confirmable: !counts && isConfirmableDevice(row),
+      confirmable: linked ? !confirmed.has(row.sessionId) : !counts && isConfirmableDevice(row),
+      ...(linked && {
+        linkedDevice:
+          linked.publicKey === null ? ("ownership" as const) : ("organization" as const),
+      }),
     };
   });
   // Names, addresses and session ids are the person's: a session that does not count gets the count alone.
@@ -280,14 +303,17 @@ export const personDevicesHandler = (
           return yield* refuse("not_person", "Only a confirmed device can confirm another.");
         const target = rows.find((row) => row.sessionId === input.sessionId);
         if (!target) return yield* refuse("not_found", "That device is no longer paired.");
-        if (!isConfirmableDevice(target))
+        const linked =
+          !isConfirmableDevice(target) &&
+          (yield* linkedOrchestratorDevices(target.sessionId).pipe(Effect.orElseSucceed(() => [])))
+            .length === 1;
+        if (!isConfirmableDevice(target) && !linked)
           return yield* refuse("not_confirmable", "Only a paired device can be confirmed.");
-        const live = new Set(rows.map((row) => String(row.sessionId)));
-        const confirmed = new Set(state.confirmed.filter((id) => live.has(id)));
+        const confirmed = new Set(state.confirmed);
         if (input.confirmed) confirmed.add(input.sessionId);
         else {
           confirmed.delete(input.sessionId);
-          if (!rows.some((row) => countsAsPerson(row, confirmed)))
+          if (!linked && !rows.some((row) => countsAsPerson(row, confirmed)))
             return yield* refuse(
               "last_counting_device",
               "Confirm another device before unconfirming the last confirmed device.",

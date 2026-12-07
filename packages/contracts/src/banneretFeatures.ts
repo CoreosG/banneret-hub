@@ -45,11 +45,12 @@ export const BanneretFeature = Schema.Literals([
 export type BanneretFeature = typeof BanneretFeature.Type;
 
 const FeatureLock = Schema.Struct({ enabled: Schema.Boolean });
-export const BanneretFeatureLocks = Schema.Struct(
-  Object.fromEntries(
+export const BanneretFeatureLocks = Schema.Struct({
+  ...(Object.fromEntries(
     BanneretFeature.literals.map((key) => [key, Schema.optionalKey(FeatureLock)]),
-  ) as Record<BanneretFeature, Schema.optionalKey<typeof FeatureLock>>,
-);
+  ) as Record<BanneretFeature, Schema.optionalKey<typeof FeatureLock>>),
+  linkedOrchestratorWrites: Schema.optionalKey(FeatureLock),
+});
 export type BanneretFeatureLocks = typeof BanneretFeatureLocks.Type;
 /**
  * The locks plus the company's per-tool rules (`workflow.toolPolicy`) and per-role Memory rules

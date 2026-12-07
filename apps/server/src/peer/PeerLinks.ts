@@ -1,3 +1,4 @@
+import { pairingRedirect } from "../banneret/linkedOrchestratorProof.ts";
 import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
@@ -48,7 +49,6 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
-const peerLinkRedirectEndpoint = LINK_REDIRECT_URI;
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
@@ -252,6 +252,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const signedRedirect = pairingRedirect(LINK_REDIRECT_URI, environment, secrets, failStorage);
   const enabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -331,7 +332,7 @@ const make = Effect.gen(function* () {
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
     function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const LINK_REDIRECT_URI = `${peerLinkRedirectEndpoint}?environment=${encodeURIComponent((yield* environment.getDescriptor).environmentId)}`;
+      const LINK_REDIRECT_URI = yield* signedRedirect;
       const client = yield* clientFor(origin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
