@@ -1,4 +1,5 @@
 export { protectRecipeRpc } from "./chat/recipeSetupWs.ts";
+import { guardOutsideDispatch } from "./sandbox/OutsideTurn.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
 export { wsIntake } from "./webSocketThreadIntake.ts";
 import {
@@ -58,6 +59,18 @@ import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
 const isPersonDeviceError = Schema.is(PersonDeviceError);
+
+export const outsideDispatchGuard = Effect.fn("SandboxOutsideTurn.guard")(function* (
+  session: EnvironmentAuth.AuthenticatedSession,
+  serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
+) {
+  const context =
+    yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
+  const person = isVerifiedPersonSession(session, serverAuth).pipe(Effect.provideContext(context));
+  return (command: Parameters<typeof guardOutsideDispatch>[0]) =>
+    <A, E, R>(dispatch: Effect.Effect<A, E, R>) =>
+      guardOutsideDispatch(command, person).pipe(Effect.andThen(dispatch));
+});
 
 export const handlers = Effect.fnUntraced(function* (
   session: EnvironmentAuth.AuthenticatedSession,

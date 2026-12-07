@@ -42,7 +42,7 @@ const write = Effect.fn("SandboxHandoff.write")(function* (watch: typeof Watch.T
 });
 
 export const follow = (watch: Omit<typeof Watch.Type, "delivered">) =>
-  write({ ...watch, delivered: isOutsideThread(watch.threadId) ? "running" : "waiting" });
+  isOutsideThread(watch.threadId) ? Effect.void : write({ ...watch, delivered: "waiting" });
 
 export const hasHandoff = Effect.fn("SandboxHandoff.hasHandoff")(function* (
   relayOrigin: string,
@@ -115,6 +115,10 @@ export const refreshHandoffs = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const refresh = Effect.fn("SandboxHandoff.refresh")(function* (file: string) {
     const watch = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeWatch));
+    if (isOutsideThread(watch.threadId)) {
+      yield* fs.remove(file);
+      return;
+    }
     const caller = yield* relays.forThread(watch.threadId);
     if (caller?.relayOrigin !== watch.relayOrigin || caller.me.login !== watch.login) return;
     const relay = yield* enrolment.relay(watch.relayOrigin);

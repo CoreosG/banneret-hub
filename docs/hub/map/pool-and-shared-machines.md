@@ -117,14 +117,16 @@ challenge. The host verifies the request signature before creating the challenge
 reused requests. It checks that the booking still names the same running sandbox before and
 after the probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
 
-Live outside chat is off until the Hub and host are configured with a passing attended
-host proof. A person opens an outside chat from a running booking. Claude starts in an
-empty local directory with its built-in tools off. Its sandbox file tools and command tool
-use one signed operation per TLS challenge. Commands and writes go through the chat's
-approval checks, and plan mode permits reads only. The host tracks active tool calls for
-idle expiry. Disconnecting leaves the chat and booking in place until the booking ends.
-The existing claim suffix identifies the booking. Outside claim admission also checks a
-fresh proof from the requesting machine for the owner's running booking on that task.
+Live outside chat is off until Hub and the pool host are configured with a root-controlled
+attended proof signed by that host for the running Hub version and the attended run. A person
+opens an outside chat from a running booking. Claude starts in an empty local directory with its
+built-in tools off. Its sandbox file tools and command tool use one signed operation per TLS
+challenge. Commands and writes require approval each time. Plan mode permits reads only. Outside
+tools require a turn sent by a verified person. Booking notices do not start outside turns. The
+host tracks active tool calls for idle expiry. Disconnecting leaves the chat and booking in place
+until the booking ends. A claim for an outside booking comes from the bound chat or the verified
+person's Pool UI. Admission verifies a fresh proof from the requesting machine for the owner's
+running booking on that task.
 
 ### Offering a shared machine (joining a shared machine)
 

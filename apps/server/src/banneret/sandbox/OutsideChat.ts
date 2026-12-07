@@ -14,6 +14,8 @@ import { ServerConfig } from "../../config.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { outsideChatProof, outsideCheckOperation } from "./OutsideProof.ts";
+import { requireOutsidePersonTurn } from "./OutsideTurn.ts";
 import {
   isOutsideThread,
   outsideChatEnabled,
@@ -46,32 +48,52 @@ export const OutsideWrite = Schema.Union([
 ]);
 const isWrite = Schema.is(OutsideWrite);
 type Operation = typeof OutsideRead.Type | typeof OutsideWrite.Type;
+const encodeOperation = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Union([OutsideRead, OutsideWrite])),
+);
 
-const connect = Effect.fn("SandboxOutsideChat.connect")(function* (
-  relayOrigin: string,
-  bookingId: string,
-  operation?: Operation,
-  expectedMachine?: string,
-) {
-  const enrolment = yield* BanneretEnrolment;
-  const relay = yield* enrolment.relay(relayOrigin);
-  if (!relay?.connectSandbox) return yield* outsideUnavailable();
-  return yield* transport.withPermits(1)(
-    relay.connectSandbox(
+const connect = Effect.fn("SandboxOutsideChat.connect")(
+  function* (
+    relayOrigin: string,
+    bookingId: string,
+    operation?: Operation,
+    binding?: Pick<OutsideBinding, "host" | "sandboxMachineId">,
+    beforeCall: Effect.Effect<void, ReturnType<typeof outsideUnavailable>> = Effect.void,
+  ) {
+    const proof = yield* outsideChatProof();
+    if (!proof || proof.relayOrigin !== relayOrigin || (binding && proof.host !== binding.host))
+      return yield* outsideUnavailable();
+    const enrolment = yield* BanneretEnrolment;
+    const relay = yield* enrolment.relay(relayOrigin);
+    if (!relay?.connectSandbox) return yield* outsideUnavailable();
+    const body =
+      operation === undefined
+        ? outsideCheckOperation
+        : yield* encodeOperation(operation).pipe(Effect.mapError(outsideUnavailable));
+    yield* beforeCall;
+    const result = yield* relay.connectSandbox(
       bookingId,
-      operation === undefined ? undefined : JSON.stringify(operation),
-      expectedMachine,
-    ),
-  );
-});
+      body,
+      binding?.sandboxMachineId,
+      proof.host,
+    );
+    if (operation === undefined && result.tool?.ok !== true) return yield* outsideUnavailable();
+    return { ...result, host: proof.host };
+  },
+  (run) => transport.withPermits(1)(run),
+);
 
 const refresh = Effect.fn("SandboxOutsideChat.refresh")(function* (
   id: ThreadId,
   binding: OutsideBinding,
 ) {
-  const probe = yield* Effect.result(connect(binding.relayOrigin, binding.bookingId));
+  const probe = yield* Effect.result(
+    connect(binding.relayOrigin, binding.bookingId, undefined, binding),
+  );
   const state =
-    probe._tag === "Success" && probe.success.sandboxMachineId === binding.sandboxMachineId
+    probe._tag === "Success" &&
+    probe.success.host === binding.host &&
+    probe.success.sandboxMachineId === binding.sandboxMachineId
       ? "connected"
       : "disconnected";
   connections.set(id, state);
@@ -84,7 +106,7 @@ export const sandboxChatHandler = (person: Effect.Effect<boolean>) =>
   ): Effect.fn.Return<
     OutsideChatState,
     ReturnType<typeof outsideUnavailable>,
-    BanneretEnrolment | ServerConfig | ThreadManagementService | ProviderRegistry
+    ServerConfig | ThreadManagementService | ProviderRegistry
   > {
     if (!(yield* outsideChatEnabled())) return { state: "unavailable" };
     if (input.kind === "available") return { state: (yield* person) ? "available" : "unavailable" };
@@ -118,6 +140,7 @@ export const sandboxChatHandler = (person: Effect.Effect<boolean>) =>
     yield* writeOutsideBinding(stateDir, id, {
       relayOrigin: input.relayOrigin,
       bookingId: input.bookingId,
+      host: connection.host,
       sandboxMachineId: connection.sandboxMachineId,
       machine,
     });
@@ -145,16 +168,32 @@ export const callOutsideTool = Effect.fn("SandboxOutsideChat.tool")(function* (
   id: ThreadId,
   operation: Operation,
 ) {
-  if (!isOutsideThread(id) || !(yield* outsideChatEnabled())) return yield* outsideUnavailable();
+  const proof = yield* outsideChatProof();
+  if (!isOutsideThread(id) || !proof) return yield* outsideUnavailable();
   const binding = yield* readOutsideBinding((yield* ServerConfig).stateDir, id);
-  const thread = yield* (yield* ThreadManagementService)
-    .getThreadShell(id)
-    .pipe(Effect.mapError(outsideUnavailable));
-  if (!thread?.activeRunId || (isWrite(operation) && thread.interactionMode === "plan")) {
+  if (binding.host !== proof.host || binding.relayOrigin !== proof.relayOrigin)
+    return yield* outsideUnavailable();
+  const threads = yield* ThreadManagementService;
+  const personRun = yield* requireOutsidePersonTurn(threads, id);
+  const thread = yield* threads.getThreadShell(id).pipe(Effect.mapError(outsideUnavailable));
+  if (
+    thread?.activeRunId !== personRun ||
+    (isWrite(operation) && thread.interactionMode === "plan")
+  ) {
     return yield* outsideUnavailable();
   }
   const response = yield* Effect.result(
-    connect(binding.relayOrigin, binding.bookingId, operation, binding.sandboxMachineId),
+    connect(
+      binding.relayOrigin,
+      binding.bookingId,
+      operation,
+      binding,
+      requireOutsidePersonTurn(threads, id).pipe(
+        Effect.flatMap((run) =>
+          run === personRun ? Effect.void : Effect.fail(outsideUnavailable()),
+        ),
+      ),
+    ),
   );
   if (
     response._tag === "Failure" ||

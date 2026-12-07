@@ -97,7 +97,7 @@ import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
-import { requireSandboxAdmission } from "./SandboxAdmission.ts";
+import { OutsideClaimAuthority, requireSandboxAdmission } from "./SandboxAdmission.ts";
 
 /** How long a take waits before reading back who claimed first. */
 const alreadyTaken = (machine?: string) =>
@@ -1442,14 +1442,19 @@ const takeRpc = Effect.fn("LeaseService.rpc.take")(function* (
     const relay = yield* (yield* BanneretEnrolment.BanneretEnrolment).relay(input.relayOrigin);
     const booking = yield* (
       relay?.sandbox({ kind: "read", id: verifiedOutsideBooking }).pipe(Effect.option) ??
-      Effect.succeed(Option.none())
+      Effect.succeedNone
     );
     if (Option.getOrUndefined(booking)?.control !== "outside")
       return yield* new TaskLeaseError({
         reason: "refused",
         detail: "This outside booking cannot claim the task.",
       });
-    return yield* takeTask(input, undefined, person, verifiedOutsideBooking);
+    return yield* takeTask(input, undefined, person, verifiedOutsideBooking).pipe(
+      Effect.provideService(OutsideClaimAuthority, {
+        relayOrigin: input.relayOrigin,
+        bookingId: verifiedOutsideBooking,
+      }),
+    );
   }
   if (input.retryProjectStatus) return yield* takeTask(input, undefined, person);
   if (input.takeover) {

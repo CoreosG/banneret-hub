@@ -1,4 +1,5 @@
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
 import {
   isOutsideThread,
   outsideChatEnabled,
@@ -110,6 +111,8 @@ const toolkitLevels = Layer.unwrap(
           answeringThisAsk ||
           levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
+        if (isOutsideThread(thread.threadId))
+          yield* requireOutsidePersonTurn(threads, thread.threadId);
         if (!allowed)
           return yield* new McpSchema.InvalidParams({
             message: denied(target, toolkitSource, level),

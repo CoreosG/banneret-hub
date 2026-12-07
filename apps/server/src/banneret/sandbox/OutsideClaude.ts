@@ -1,4 +1,4 @@
-import { OUTSIDE_MCP_TOOLS } from "./OutsideThread.ts";
+import { OUTSIDE_READ_TOOL } from "./OutsideThread.ts";
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -23,6 +23,14 @@ export function restrictOutsideClaude(
   if (!outside) return options;
   const hubName = "t3-code";
   const hub = options.mcpServers?.[hubName];
+  const canUseTool: NonNullable<ClaudeAgentSdkQueryOptions["canUseTool"]> = async (...args) => {
+    const decision = await options.canUseTool?.(...args);
+    if (!decision) return { behavior: "deny", message: "Outside changes require approval." };
+    if (decision.behavior !== "allow") return decision;
+    // Keep an approval for this invocation only.
+    const { updatedPermissions: _permissions, ...once } = decision;
+    return once;
+  };
   // Build from the provider's selected model, transport and local sign-in.
   // Leave native tools, user settings, MCP plugins, hooks, and CLI flags out.
   return {
@@ -37,8 +45,11 @@ export function restrictOutsideClaude(
       ? {}
       : { pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable }),
     ...(hub === undefined ? {} : { mcpServers: { [hubName]: hub } }),
-    allowedTools: OUTSIDE_MCP_TOOLS.map((name) => `mcp__${hubName}__${name}`),
-    ...(options.canUseTool === undefined ? {} : { canUseTool: options.canUseTool }),
+    allowedTools: [
+      `mcp__${hubName}__${OUTSIDE_READ_TOOL}`,
+      `mcp__${hubName}__banneret_lease_check`,
+    ],
+    canUseTool,
     ...(options.onUserDialog === undefined ? {} : { onUserDialog: options.onUserDialog }),
     tools: [],
     permissionMode: "default",

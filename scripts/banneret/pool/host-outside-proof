@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 sys.dont_write_bytecode = True
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from outside_endpoint import request_signing_input, tool_signing_input
+from outside_endpoint import request_signing_input, root_file, tool_signing_input
+from outside_proof import ATTENDED_OPERATION, host_key, host_public_key, sign_proof
 
 
 def post(endpoint, path, body, ca_file):
@@ -55,7 +56,7 @@ def exchange(fixture, booking, endpoint, ca_file, require):
 
     # A holder of a challenge cannot change the approved operation.
     target = challenge()
-    operation = '{"kind":"list","path":"."}'
+    operation = ATTENDED_OPERATION
     signature = base64.b64encode(key.sign(tool_signing_input(origin, pin, target, operation))).decode()
     request = dict(nonce=target["nonce"], signature=signature, operation=operation + " ")
     code, _ = post(endpoint, "connect", request, ca_file)
@@ -97,12 +98,16 @@ def main():
 
     require = helpers["require"]
     subprocess.run([str(setup), "--check", "--size", args.size, "--image", args.image], check=True)
-    config = json.loads(Path("/etc/banneret-pool.json").read_text())
+    config = json.loads(root_file("/etc/banneret-pool.json").read_text())
     require(config.get("origin") == args.origin and config.get("limits", {}).get("id") == args.host
+            and config.get("hubVersion") == args.hub_version
             and config.get("runner", {}).get("outside_tools") == "attended",
             "Use the dedicated fixture host with runner.outside_tools set to attended")
     fixture = FixtureBookings(args.origin, args.host, args.sandbox_size, args.image.rsplit("@", 1)[1], "outside")
     state = Path("/var/lib/banneret-pool/bookings.json")
+    credential = json.loads(root_file(str(state.with_name("credential.json")), private=True).read_text())
+    require(credential["host"] == args.host and credential["origin"] == args.origin, "The enrolled host does not match the fixture")
+    signing_key = host_key(credential)
     runtime = Podman()
     try:
         fixture.enrol(args.hub_version)
@@ -124,12 +129,14 @@ def main():
     require(not unresolved, "Fixture cleanup needs attention")
     proof = dict(test="outside-no-seat", result="passed", bookingId=booking["id"],
                  sandboxMachineId=booking["machineId"], host=args.host,
-                 hubVersion=args.hub_version, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                 relayOrigin=args.origin, runId=fixture.run_id, hubVersion=args.hub_version, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     fd = os.open(evidence, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as output:
-        json.dump(proof, output)
+        json.dump(sign_proof(signing_key, proof), output)
         output.write("\n")
     print(f"PASS: fresh no-seat enrollment, authorized tool, replay refusal and cleanup. Proof saved to {evidence}")
+    print(json.dumps(dict(host=args.host, relayOrigin=args.origin, runId=fixture.run_id,
+                          hostPublicKey=host_public_key(signing_key))))
 
 
 if __name__ == "__main__":

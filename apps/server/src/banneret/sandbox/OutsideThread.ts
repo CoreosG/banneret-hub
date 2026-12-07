@@ -1,7 +1,11 @@
-import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
-import type { OrchestrationV2AppThread } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off -- outside chat keeps its binding and empty cwd in the Hub state directory.
-import * as NodeFS from "node:fs";
+import { outsideChatProof } from "./OutsideProof.ts";
+export { outsideChatEnabled } from "./OutsideProof.ts";
+import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
+import { ServerConfig } from "../../config.ts";
+import { RuntimePolicyResolveError } from "../../orchestration-v2/RuntimePolicy.ts";
+import type { ModelSelection, OrchestrationV2AppThread } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { BanneretRelayError, type ThreadId } from "@t3tools/contracts";
@@ -11,6 +15,7 @@ import * as Schema from "effect/Schema";
 const Binding = Schema.Struct({
   relayOrigin: Schema.String,
   bookingId: Schema.String,
+  host: Schema.String,
   sandboxMachineId: Schema.String,
   machine: Schema.String,
 });
@@ -26,42 +31,6 @@ export const outsideUnavailable = () =>
 
 const local = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: outsideUnavailable });
-
-const validProof = Schema.is(
-  Schema.Struct({
-    test: Schema.Literal("outside-no-seat"),
-    result: Schema.Literal("passed"),
-    bookingId: Schema.String,
-    sandboxMachineId: Schema.String,
-  }),
-);
-
-export const outsideChatEnabled = () =>
-  process.env.BANNERET_OUTSIDE_CHAT === "on" && !!process.env.BANNERET_OUTSIDE_CHAT_PROOF
-    ? local(async () => {
-        const file = process.env.BANNERET_OUTSIDE_CHAT_PROOF!;
-        if (!NodePath.isAbsolute(file)) return false;
-        const proof = await NodeFSP.open(
-          file,
-          NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
-        );
-        let result: unknown;
-        try {
-          const info = await proof.stat();
-          if (
-            !info.isFile() ||
-            info.size > 4096 ||
-            (info.mode & 0o022) !== 0 ||
-            (info.uid !== 0 && info.uid !== process.getuid?.())
-          )
-            return false;
-          result = JSON.parse(await proof.readFile("utf8"));
-        } finally {
-          await proof.close();
-        }
-        return validProof(result);
-      }).pipe(Effect.orElseSucceed(() => false))
-    : Effect.succeed(false);
 
 function folder(stateDir: string, id: ThreadId) {
   if (!/^outside-sandbox-[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid outside thread ID");
@@ -98,7 +67,7 @@ export const writeOutsideBinding = (stateDir: string, id: ThreadId, binding: Out
 
 export const OUTSIDE_READ_TOOL = "banneret_sandbox_read_files";
 export const OUTSIDE_WRITE_TOOL = "banneret_sandbox_change_files";
-export const OUTSIDE_MCP_TOOLS: readonly string[] = [
+const OUTSIDE_MCP_TOOLS: readonly string[] = [
   OUTSIDE_READ_TOOL,
   OUTSIDE_WRITE_TOOL,
   "banneret_lease_take",
@@ -108,19 +77,32 @@ export const OUTSIDE_MCP_TOOLS: readonly string[] = [
 export const outsideToolAllowed = (name: string) => OUTSIDE_MCP_TOOLS.includes(name);
 
 export const OUTSIDE_SANDBOX_POLICY = "banneret-outside-sandbox";
-export const outsideRuntimePolicy = Effect.fn("SandboxOutsideChat.runtime")(function* (
-  thread: Pick<OrchestrationV2AppThread, "id" | "interactionMode">,
-  driver: string | undefined,
-  stateDir: string | undefined,
-) {
-  if (driver !== "claudeAgent" || stateDir === undefined || !(yield* outsideChatEnabled()))
-    return yield* outsideUnavailable();
-  yield* readOutsideBinding(stateDir, thread.id);
-  const cwd = yield* emptyOutsideCwd(stateDir, thread.id);
-  return ProviderAdapterV2RuntimePolicy.make({
-    cwd,
-    runtimeMode: "approval-required",
-    interactionMode: thread.interactionMode,
-    sandboxPolicy: OUTSIDE_SANDBOX_POLICY,
+export const makeOutsideRuntimePolicy = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig);
+  return Effect.fn("SandboxOutsideChat.runtime")(function* (
+    input: { thread: OrchestrationV2AppThread; modelSelection: ModelSelection },
+    driver: string | undefined,
+  ) {
+    const { thread, modelSelection } = input;
+    const refusal = (cause: unknown) =>
+      new RuntimePolicyResolveError({
+        providerInstanceId: modelSelection.instanceId,
+        projectId: thread.projectId,
+        cause,
+      });
+    const proof = yield* outsideChatProof();
+    if (driver !== "claudeAgent" || Option.isNone(config) || !proof)
+      return yield* refusal("Outside sandbox chat requires Claude and a verified host setup.");
+    const { stateDir } = config.value;
+    const binding = yield* readOutsideBinding(stateDir, thread.id).pipe(Effect.mapError(refusal));
+    if (binding.relayOrigin !== proof.relayOrigin || binding.host !== proof.host)
+      return yield* refusal("The attended proof is for a different pool host.");
+    const cwd = yield* emptyOutsideCwd(stateDir, thread.id).pipe(Effect.mapError(refusal));
+    return ProviderAdapterV2RuntimePolicy.make({
+      cwd,
+      runtimeMode: "approval-required",
+      interactionMode: thread.interactionMode,
+      sandboxPolicy: OUTSIDE_SANDBOX_POLICY,
+    });
   });
 });

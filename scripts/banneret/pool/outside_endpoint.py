@@ -111,11 +111,11 @@ def verify_signature(public_key, signature, payload):
 
 
 class BookingProof:
-    def __init__(self, path, boot, origin, fingerprint, probe, now=time.time, *, tool=None, activity=None):
+    def __init__(self, path, boot, origin, fingerprint, probe, now=time.time, *, tool=None, activity=None, authorize=None):
         self.path, self.boot = path, boot
         self.origin, self.fingerprint = origin, fingerprint
         self.probe, self.now = probe, now
-        self.tool, self.activity = tool, activity
+        self.tool, self.activity, self.authorize = tool, activity, authorize
         self.pending = {}
         self.seen_requests = {}
         self.lock = threading.Lock()
@@ -202,6 +202,13 @@ class BookingProof:
             raise Refused()
         verify_signature(job["requesting_key"], signature,
                          tool_signing_input(self.origin, self.fingerprint, challenge, operation))
+        if self.authorize is not None and not self.authorize(operation):
+            raise Refused()
+        if operation == '{"kind":"check"}':
+            self.probe(job)
+            self.check_target(challenge, self.booking(booking_id, source))
+            result["tool"] = {"ok": True, "output": ""}
+            return result
         self.activity.begin(booking_id)
         try:
             self.probe(job)
@@ -331,7 +338,7 @@ def root_file(value, *, private=False):
     return path
 
 
-def endpoint(config, directory, boot, probe, *, tool=None, activity=None):
+def endpoint(config, directory, boot, probe, *, tool=None, activity=None, authorize=None):
     if config is None:
         return None
     address = ipaddress.ip_address(config["bind"])
@@ -354,7 +361,7 @@ def endpoint(config, directory, boot, probe, *, tool=None, activity=None):
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     proof = BookingProof(directory / "bookings.json", boot, origin, fingerprint, probe,
-                         tool=tool, activity=activity)
+                         tool=tool, activity=activity, authorize=authorize)
     return _Server((str(address), port), tls, proof)
 
 

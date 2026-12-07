@@ -4,7 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-const workspace = "/tmp/banneret-workspace";
+const workspace = process.argv[1] ?? "/tmp/banneret-workspace";
 const outputLimit = 12_000;
 const operation = JSON.parse(NodeFS.readFileSync(0, "utf8"));
 NodeFS.mkdirSync(workspace, { mode: 0o700, recursive: true });
@@ -115,7 +115,7 @@ function tool(args) {
         }
         return names.join("\n");
       } finally {
-        dir.NodeFS.closeSync();
+        dir.closeSync();
       }
     }
     case "search": {

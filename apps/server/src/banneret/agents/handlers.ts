@@ -88,7 +88,7 @@ import {
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { SANDBOX_CLAIM_REQUIRED } from "../relay/WorkflowDocument.ts";
-import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
+import { OutsideClaimAuthority, readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { type AgentRelay, BanneretAgentRelays } from "./AgentRelays.ts";
 import { verifyPushedWork } from "../chat/pushedWork.ts";
@@ -205,6 +205,7 @@ const encodeMemory = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const make = Effect.gen(function* () {
   const enrolment = yield* BanneretEnrolment;
+  const outsideConfig = yield* OutsideServerConfig;
   const relays = yield* BanneretAgentRelays;
   const feed = yield* BanneretRelayFeed;
   const projects = yield* Effect.serviceOption(ProjectService);
@@ -1123,12 +1124,18 @@ const make = Effect.gen(function* () {
       callerThreadId.pipe(
         Effect.flatMap((id) => callOutsideTool(id, operation)),
         Effect.mapError(poolFailure),
+        Effect.provideService(BanneretEnrolment, enrolment),
+        Effect.provideService(ThreadManagementService, threads),
+        Effect.provideService(OutsideServerConfig, outsideConfig),
       ),
     ),
     [OUTSIDE_WRITE_TOOL]: McpToolAccess.actsAsCaller(({ operation }) =>
       callerThreadId.pipe(
         Effect.flatMap((id) => callOutsideTool(id, operation)),
         Effect.mapError(poolFailure),
+        Effect.provideService(BanneretEnrolment, enrolment),
+        Effect.provideService(ThreadManagementService, threads),
+        Effect.provideService(OutsideServerConfig, outsideConfig),
       ),
     ),
     banneret_pool_status: McpToolAccess.readsAsCaller(() =>
@@ -1385,13 +1392,14 @@ const make = Effect.gen(function* () {
           const { thread, relay } = yield* requireRelay;
           const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
           const binding = isOutsideThread(thread.threadId)
-            ? yield* readOutsideBinding(
-                (yield* OutsideServerConfig).stateDir,
-                thread.threadId,
-              ).pipe(Effect.mapError(poolFailure))
+            ? yield* readOutsideBinding(outsideConfig.stateDir, thread.threadId).pipe(
+                Effect.mapError(poolFailure),
+              )
             : undefined;
           if (binding && binding.relayOrigin !== relayOrigin) return yield* notInCompany;
           const booking = binding?.bookingId ?? sandboxId;
+          const authorizeClaim = Effect.provideService(OutsideClaimAuthority, binding);
+
           if (retryProjectStatus) {
             const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
               Effect.provideContext(threadContext),
@@ -1412,7 +1420,7 @@ const make = Effect.gen(function* () {
               thread.threadId,
               false,
               booking,
-            ).pipe(Effect.provideContext(threadContext));
+            ).pipe(authorizeClaim, Effect.provideContext(threadContext));
           }
           if (sourceTask && booking !== undefined)
             return yield* new OrchestratorMcpFailure({
@@ -1439,7 +1447,7 @@ const make = Effect.gen(function* () {
           const result = yield* trackThreadTake(
             input,
             thread.threadId,
-            takeTask(input, thread.threadId, false, booking),
+            takeTask(input, thread.threadId, false, booking).pipe(authorizeClaim),
           ).pipe(
             Effect.provideContext(threadContext),
             Effect.mapError((error) =>
@@ -1451,14 +1459,6 @@ const make = Effect.gen(function* () {
             ),
           );
           if (result.outcome === "taken") {
-            if (binding)
-              yield* follow({
-                relayOrigin,
-                login: relay.me.login,
-                threadId: thread.threadId,
-                taskId,
-                id: binding.bookingId,
-              }).pipe(Effect.provideContext(watchContext), Effect.mapError(poolFailure));
             if (sourceTask)
               yield* updateTaskLink(
                 thread.threadId,

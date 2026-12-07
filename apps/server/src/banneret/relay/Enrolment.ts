@@ -552,6 +552,7 @@ export interface RelayEnrolment {
     id: string,
     operation?: string,
     expectedMachine?: string,
+    expectedHost?: string,
   ) => Effect.Effect<
     {
       readonly bookingId: string;
@@ -2376,6 +2377,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       id: string,
       operation?: string,
       expectedMachine?: string,
+      expectedHost?: string,
     ) {
       const unavailable = () =>
         new BanneretRelayError({
@@ -2403,6 +2405,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         receipt.control !== "outside" ||
         receipt.machineId === null ||
         (expectedMachine !== undefined && receipt.machineId !== expectedMachine) ||
+        (expectedHost !== undefined && host?.hostId !== expectedHost) ||
         endpoint === undefined ||
         Option.isNone(key)
       )
