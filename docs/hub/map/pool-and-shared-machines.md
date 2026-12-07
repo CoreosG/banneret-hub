@@ -81,6 +81,21 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 
 See the [shared-machine contract](../../banneret/relay-v1/README.md#shared-machines).
 
+### Sandbox control mode
+
+With the relay's sandbox control flag, its policy and the local host file offer the intersection
+of allowed modes. Each new booking keeps the mode in its signed request. The booking choice
+takes precedence over the machine's saved default. Inside is the initial default. A confirmed
+person session can change the default or choose a different mode for one booking. An agent's
+request uses the person's current preference.
+
+An outside booking starts a container without sign-in mounts. Its Hub refuses provider turns.
+On a shared host that allows no-seat bookings, a person without a seat or a mapped account
+gets a fresh account for that booking. The account has its own user manager, storage, quota
+and limits. Its UID stays reserved after cleanup. The host verifies container removal before
+removing the account, home, quota, subordinate IDs and slice configuration. A cleanup failure
+holds the slot until the administrator retries cleanup.
+
 ### Offering a shared machine (joining a shared machine)
 
 1. The host administrator installs the kit under `/opt/banneret-pool` and writes `/etc/banneret-pool.json`
@@ -379,8 +394,8 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
 - Seats cannot be removed; suspension and "active" are documented but not built →
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
-- Personal-machine sandboxes, outside control and bookings without a seat under a throwaway account are
-  **not yet available** in the shipped app.
+- Sandboxes on a person's own machine and the outside chat and tool connection are planned →
+  [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
 - A running booking on a silent host, or after a relay store wipe, can hold a slot → no PRD.
 - Seat port range, UID range and host paths are fixed in the host kit → no PRD.
 

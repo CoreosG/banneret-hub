@@ -1,13 +1,21 @@
 // Banneret Hub: handlers that overlay the person check on calls whose own modules know no session. A seat
 // request decision and a feature preference are the person's, so a session that does not count is refused.
-import { BanneretFeatureError, type BanneretFeatureChoice } from "@t3tools/contracts";
+import {
+  BANNERET_RELAY_WS_METHODS,
+  BanneretFeatureError,
+  type BanneretFeatureChoice,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Features from "./Features.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
+import { controlSetting } from "./sandbox/control.ts";
 
 export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   ...Enrolment.seatRequestHandlers(person),
+  [BANNERET_RELAY_WS_METHODS.sandboxControl]: controlSetting(person),
+  [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof Enrolment.sandboxBooking>[0]) =>
+    Enrolment.sandboxBooking(input, person),
   "server.banneretFeaturesSet": (choice: BanneretFeatureChoice) =>
     Effect.flatMap(person, (is) =>
       is
