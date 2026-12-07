@@ -34,6 +34,7 @@ import * as Schema from "effect/Schema";
 import rawFounder from "../../../../docs/banneret/relay-v1/examples/pool-founder-view.json";
 import { PoolFounderPage } from "./PoolFounderPage";
 import { PoolPage } from "./PoolPage";
+import { useSandboxControlDefault, useSandboxControlPerson } from "./SandboxControlSettings";
 import rawPool from "../../../../docs/banneret/relay-v1/examples/pool.json";
 import ownExample from "../../../../docs/banneret/relay-v1/examples/pool-resources-local.json";
 import { useEnvironmentScope } from "../state/session";
@@ -68,6 +69,7 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
 
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("./SandboxControlSettings", { spy: true });
 
 const LOCAL = EnvironmentId.make("local");
 const WORKSPACE_ID = "ent-0123456789abcdef";
@@ -2072,6 +2074,86 @@ it("names each person on the office map in a window too small for labels", async
   // The sprites are a pixel or two across at this fit, too small for a pointer: click through the DOM.
   personTargets(map.element())[0]!.click();
   await expect.element(page.getByTestId("person-panel")).toBeVisible();
+});
+
+async function openOutsidePool(stack: DisposableStack, verified: boolean) {
+  vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useSandboxControlPerson).mockReturnValue(verified);
+  vi.mocked(useSandboxControlDefault).mockReturnValue(["outside", vi.fn()]);
+  stack.defer(() => {
+    vi.mocked(useSandboxControlPerson).mockReset();
+    vi.mocked(useSandboxControlDefault).mockReset();
+  });
+  stack.use(vi.spyOn(enrolmentRpc, "pool")).mockResolvedValue({
+    ok: true,
+    value: {
+      ...poolExample,
+      bookings: [{ id: "outside-booking", hostId: "dev" }],
+      me: { workspaces: [] },
+      hosts: poolExample.hosts.map((host) => ({
+        ...host,
+        needsTemporaryAccount: true,
+        workspaces: "off",
+        policy: host.policy && { ...host.policy, control: ["inside", "outside"] },
+      })),
+    },
+  });
+  const book = stack.use(vi.spyOn(enrolmentRpc, "sandbox")).mockResolvedValue({
+    ok: true,
+    value: {
+      id: "outside-booking",
+      state: "running",
+      control: "outside",
+      temporaryAccount: true,
+      taskId: null,
+      place: null,
+      waitSeconds: null,
+      machineId: "sandbox",
+      endsAt: null,
+      reason: null,
+    },
+  });
+  const { emit, screen } = await openTeam(stack, "/pool", null);
+  await emit(state(["pool"], null));
+  return { screen, book };
+}
+
+forEachViewport("Pool offers outside control when a temporary account is required", async (at) => {
+  using stack = new DisposableStack();
+  const { screen } = await openOutsidePool(stack, true);
+  await using _screen = screen;
+  await expect.element(page.getByText("No sign-ins in this sandbox")).toBeVisible();
+  await expect.element(page.getByText(/Runs under a temporary account/)).toBeVisible();
+  const choice = page.getByRole("combobox", { name: "Control mode" });
+  await expect.element(choice).toHaveTextContent("From this machine");
+  await expect
+    .element(choice)
+    .toHaveAccessibleDescription(
+      "You have no seat on this machine, so the agent runs from your machine.",
+    );
+  await userEvent.click(choice);
+  await expect
+    .element(page.getByRole("option", { name: "Inside sandbox" }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await at.screenshot();
+});
+
+it("shows the Pool default as text and omits the mode on an unconfirmed booking", async () => {
+  using stack = new DisposableStack();
+  const { screen, book } = await openOutsidePool(stack, false);
+  await using _screen = screen;
+  await expect.element(page.getByText("Control mode · From this machine")).toBeVisible();
+  await expect
+    .element(page.getByRole("combobox", { name: "Control mode" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Book sandbox" }).click();
+  const launches = book.mock.calls
+    .map(([, action]) => action)
+    .filter((action) => action.kind === "launch");
+  expect(launches).toEqual([
+    { kind: "launch", hostId: "dev", size: "gpu", image: expect.any(String) },
+  ]);
 });
 
 forEachViewport("a team room whose board posts to a private channel says so", async (at) => {

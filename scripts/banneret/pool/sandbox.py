@@ -397,6 +397,15 @@ class Podman:
                 and data.get("me", {}).get("id") == job["person"]):
             return data["machineId"]
 
+    def probe_outside(self, job):
+        self.verify(job)
+        script = ("fetch('http://127.0.0.1:3793/.well-known/t3/environment',"
+                  "{signal:AbortSignal.timeout(2500)}).then(response=>{if(!response.ok)process.exitCode=1})"
+                  ".catch(()=>{process.exitCode=1})")
+        self.command(job, "exec", job["container_id"], "node", "-e", script)
+        if self.machine(job) != job["machine"]:
+            raise RuntimeError("Outside sandbox machine changed")
+
     def has_work(self, job):
         sql = "SELECT EXISTS(SELECT 1 FROM projection_thread_sessions WHERE active_turn_id IS NOT NULL) AS busy"
         script = ("const db=new(require('node:sqlite').DatabaseSync)('/tmp/banneret/userdata/statev2.sqlite',{readOnly:true});"
@@ -566,6 +575,8 @@ class Bookings:
         if self.personal_owner is not None:
             self.jobs[key]["personal"] = host["id"]
             self.jobs[key]["network_allow"] = self.network_allow
+        if control == OUTSIDE:
+            self.jobs[key].update(requesting_machine=offer["machineId"], requesting_key=offer["publicKey"])
         if "throwaway" in seat:
             self.jobs[key].update(throwaway=seat["throwaway"], account_phase="reserved")
         if control == INSIDE and self.sign_ins:
@@ -717,6 +728,8 @@ class Bookings:
                         {"missingSignIns": j.get("missing_sign_ins", [])}
                         if j.get("control") != OUTSIDE and "missing_sign_ins" in flags else {}
                     )
+                    if "throwaway" in j and "sandbox_control" in flags:
+                        sign_ins["temporaryAccount"] = True
                     reply=self.send(j,"running", **sign_ins)
                     if reply:
                         relay_until = timestamp(reply["endsAt"]) if reply.get("endsAt") is not None else None

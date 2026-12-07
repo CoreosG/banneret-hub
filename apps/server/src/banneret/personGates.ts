@@ -17,6 +17,7 @@ export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   ...Enrolment.personalPoolHandlers(person),
   ...personalPoolHandlers(person),
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: controlSetting(person),
+  [BANNERET_RELAY_WS_METHODS.sandboxConnect]: Enrolment.sandboxConnectHandler(person),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof Enrolment.sandboxBooking>[0]) =>
     Enrolment.sandboxBooking(input, person),
   "server.banneretFeaturesSet": (choice: BanneretFeatureChoice) =>

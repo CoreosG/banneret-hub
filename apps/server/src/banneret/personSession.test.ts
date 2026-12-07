@@ -44,6 +44,12 @@ import {
   personDevicesHandler,
   sweepUnusedPairings,
 } from "./personSession.ts";
+import { Features } from "./Features.ts";
+import {
+  BanneretEnrolment,
+  rpcHandlers as enrolmentHandlers,
+  type RelayEnrolment,
+} from "./relay/Enrolment.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { bookingControl } from "./sandbox/control.ts";
 import { rpcHandlers as watchHandlers } from "./OrchestratorWatch.ts";
@@ -675,26 +681,84 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
       row("agent", "one-time-token", "desktop"),
     ];
     const config = yield* ServerConfig.ServerConfig;
+    const person = (id: string) =>
+      as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
     const setting = (id: string) =>
-      personGatedHandlers(
-        as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
-      )[BANNERET_RELAY_WS_METHODS.sandboxControl];
+      personGatedHandlers(person(id))[BANNERET_RELAY_WS_METHODS.sandboxControl];
     const refusal = { code: "not_person" };
     expect(yield* setting("person")({ kind: "read" })).toBe("inside");
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(
       refusal,
     );
-    expect(yield* Effect.flip(bookingControl("outside", Effect.succeed(false)))).toMatchObject(
-      refusal,
-    );
-    expect(yield* setting("person")({ kind: "set", control: "outside" })).toBe("outside");
-    expect(yield* bookingControl(undefined, Effect.succeed(false))).toBe("outside");
-    expect(yield* Effect.flip(bookingControl("inside", Effect.succeed(false)))).toMatchObject(
-      refusal,
-    );
+    expect(yield* bookingControl(undefined, person("agent"))).toBe("inside");
+    expect(yield* bookingControl("outside", person("person"))).toBe("outside");
+    expect(yield* setting("person")({ kind: "read" })).toBe("inside");
+
+    for (const defaultMode of ["inside", "outside"] as const) {
+      expect(yield* setting("person")({ kind: "set", control: defaultMode })).toBe(defaultMode);
+      expect(yield* bookingControl(undefined, person("agent"))).toBe(defaultMode);
+      for (const explicit of ["inside", "outside"] as const) {
+        expect(yield* Effect.flip(bookingControl(explicit, person("agent")))).toMatchObject(
+          refusal,
+        );
+      }
+    }
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "inside" }))).toMatchObject(
       refusal,
     );
     expect(yield* setting("person")({ kind: "set", control: "inside" })).toBe("inside");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("only a confirmed person can sign a connection proof for an outside sandbox", () =>
+  Effect.gen(function* () {
+    const rows = [
+      row("person", "desktop-bootstrap", "desktop"),
+      row("agent", "one-time-token", "desktop"),
+    ];
+    const config = yield* ServerConfig.ServerConfig;
+    const input = { relayOrigin: "https://relay.example.com", id: "booking" };
+    const method = BANNERET_RELAY_WS_METHODS.sandboxConnect;
+    let lookups = 0;
+    let probes = 0;
+    const relayStub = {
+      connectSandbox: (id: string) =>
+        Effect.sync(() => {
+          probes++;
+          return { bookingId: id, sandboxMachineId: "sandbox" };
+        }),
+    } satisfies Pick<RelayEnrolment, "connectSandbox">;
+    const services = Layer.merge(
+      Layer.succeed(Features, { ...Features.defaultValue(), enabled: () => Effect.succeed(true) }),
+      Layer.succeed(BanneretEnrolment, {
+        ...BanneretEnrolment.defaultValue(),
+        relay: () =>
+          Effect.sync(() => {
+            lookups++;
+            return relayStub as unknown as RelayEnrolment;
+          }),
+      }),
+    );
+    const handlers = (sessionId: string) =>
+      personGatedHandlers(
+        as(sessionId, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      );
+    const test = Effect.gen(function* () {
+      expect(yield* Effect.flip(enrolmentHandlers[method](input))).toMatchObject({
+        code: "not_person",
+      });
+      expect(yield* Effect.flip(handlers("agent")[method](input))).toMatchObject({
+        code: "not_person",
+      });
+      expect(lookups).toBe(0);
+      expect(probes).toBe(0);
+      expect(yield* handlers("person")[method](input)).toEqual({
+        bookingId: "booking",
+        sandboxMachineId: "sandbox",
+      });
+      expect(lookups).toBe(1);
+      expect(probes).toBe(1);
+    });
+    yield* test.pipe(Effect.provide(services));
   }).pipe(Effect.provide(layer)),
 );

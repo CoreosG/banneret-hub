@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- Names the workspace per attempt.
 import { BANNERET_SETTINGS_WS_METHODS, ChatThread, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +14,6 @@ import { laneChannel, OWNER_LOGIN } from "./lane-fixture.ts";
 import { personClient } from "./sessions.ts";
 import { joinCompany, TOOL_AGENT_ID, useToolAgent } from "./support.ts";
 
-const COMPANY = "Recipe Company";
 const RECIPE = "release-check";
 const BRIEF = "Report release checks in one short sentence.";
 const RESULT = "The release checks passed.";
@@ -26,11 +26,12 @@ test(
   async ({ app, t3, screen }) => {
     const origin = app.baseUrl ?? "";
     const folder = await t3.project("recipe-project");
+    const company = `Recipe Company ${Date.now().toString(36)}`;
     const relay = await joinCompany(
       origin,
       {
         autoApprove: false,
-        displayName: COMPANY,
+        displayName: company,
         chat: { agentAsks: { enabled: true } },
       },
       OWNER_LOGIN,
@@ -38,7 +39,7 @@ test(
     try {
       await t3.open();
       await screen.getByRole("button", "Switch workspace").tap();
-      await screen.getByRole("menuitemradio", new RegExp(`^${COMPANY}`)).tap();
+      await screen.getByRole("menuitemradio", new RegExp(`^${company} `)).tap();
       const channel = await laneChannel(relay, "recipe-lane");
       const agent = await useToolAgent({ conversation: channel.id, result: RESULT });
       try {
@@ -87,11 +88,32 @@ test(
                   value: null,
                 }).pipe(Effect.ignore),
               );
+              const model = { instanceId: TOOL_AGENT_ID, model: "default" } as const;
+              // The settings watcher publishes the model after registering the test agent.
+              yield* person.subscribeServerConfig({}).pipe(
+                Stream.filter((event) => {
+                  const providers =
+                    event.type === "snapshot"
+                      ? event.config.providers
+                      : event.type === "providerStatuses"
+                        ? event.payload.providers
+                        : [];
+                  return providers.some(
+                    (provider) =>
+                      provider.instanceId === model.instanceId &&
+                      provider.enabled &&
+                      provider.installed &&
+                      provider.models.some((candidate) => candidate.slug === model.model),
+                  );
+                }),
+                Stream.runHead,
+                Effect.timeout("30 seconds"),
+              );
               const recipe = yield* person["server.banneretRecipeSave"]({
                 relayOrigin: relay.url,
                 name: RECIPE,
                 projectId: project.id,
-                model: { instanceId: TOOL_AGENT_ID, model: "default" },
+                model,
                 instructions: BRIEF,
                 maxConcurrent: 1,
                 maxPerHour: 6,

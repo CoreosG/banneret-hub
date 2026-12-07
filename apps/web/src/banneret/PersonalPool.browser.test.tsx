@@ -137,6 +137,12 @@ async function open(
   stack.defer(() => useWorkspacesStore.setState(previous));
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(env);
   vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  vi.mocked(useEnvironmentSessionId).mockReturnValue("person-session");
+  vi.mocked(askDevices).mockResolvedValue(device(true));
+  stack.defer(() => {
+    vi.mocked(useEnvironmentSessionId).mockReset();
+    vi.mocked(askDevices).mockReset();
+  });
   vi.spyOn(enrolmentRpc, "personalSettings").mockResolvedValue({ ok: true, value: status });
   const style = document.createElement("style");
   style.textContent = appCss;
@@ -237,11 +243,7 @@ it("keeps company Settings separate while enrolment, Pool and runtime readings a
   stack.defer(() => {
     useEnrolmentStore.setState(previousEnrolment);
     useFeatureChoices.setState(previousFeatures, true);
-    vi.mocked(useEnvironmentSessionId).mockReset();
-    vi.mocked(askDevices).mockReset();
   });
-  vi.mocked(useEnvironmentSessionId).mockReturnValue("person-session");
-  vi.mocked(askDevices).mockResolvedValue(device(true));
   const pool = Promise.withResolvers<Awaited<ReturnType<typeof enrolmentRpc.pool>>>();
   const runtime = Promise.withResolvers<Awaited<ReturnType<typeof enrolmentRpc.personalRuntime>>>();
   const poolRead = vi.spyOn(enrolmentRpc, "pool").mockReturnValue(pool.promise);

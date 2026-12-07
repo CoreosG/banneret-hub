@@ -84,8 +84,8 @@ See the [shared-machine contract](../../banneret/relay-v1/README.md#shared-machi
 With the relay's sandbox control flag, its policy and the local host file offer the intersection
 of allowed modes. Each new booking keeps the mode in its signed request. The booking choice
 takes precedence over the machine's saved default. Inside is the initial default. A confirmed
-person session can change the default or choose a different mode for one booking. An agent's
-request uses the person's current preference.
+person session can change the default or explicitly choose a mode for one booking. A request
+from any other session must omit the mode and uses the saved default.
 
 An outside booking starts a container without sign-in mounts. Its Hub refuses provider turns.
 On a shared host that allows no-seat bookings, a person without a seat or a mapped account
@@ -103,6 +103,19 @@ Outside collaborators need a ready or active seat for inside bookings by default
 bookings also require member admission by default, including when a seat exists. A relay operator
 can opt in using `pool.sandboxes.allow_outside_collaborators`. Pool permissions and host eligibility
 still apply. An account mapping count only affects host-account eligibility.
+
+The Pool card offers the modes the host allows. When a temporary account is required, the
+booking choice is outside only. The booking card shows the absence of sign-ins and identifies
+a temporary account when the host reports it. Settings → Banneret shows the selected
+machine's default mode and names Claude as the provider for outside control. Pool and Settings
+show a mode selector only to a confirmed person session. Other sessions see the default as text.
+
+A configured host offers one TLS endpoint on its private network. To verify the direct
+connection, the Hub reads the owner’s running booking, checks the host’s certificate pin
+and uses the enrolled machine key from the signed booking to request and answer a fresh
+challenge. The host verifies the request signature before creating the challenge and rejects
+reused requests. It checks that the booking still names the same running sandbox before and
+after the probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
 
 ### Offering a shared machine (joining a shared machine)
 

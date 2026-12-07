@@ -49,14 +49,17 @@ function HostCard({
   pool,
   taskId,
   target,
+  canRequest,
+  canChooseMode,
 }: {
   pool: PoolResources;
   taskId?: string | undefined;
   host: PoolResources["hosts"][number];
   seat: PoolResources["me"]["workspaces"][number] | undefined;
   target: RelayTarget;
+  canRequest: boolean;
+  canChooseMode: boolean;
 }) {
-  const canRequest = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const [receipt, setReceipt] = useState<typeof WorkspaceReceipt.Type | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -153,7 +156,11 @@ function HostCard({
           Request a workspace on a shared machine
         </Button>
       )}
-      <SandboxControls {...{ pool, taskId, target }} hostId={host.hostId} enabled={canRequest} />
+      <SandboxControls
+        {...{ pool, taskId, target, canChooseMode }}
+        hostId={host.hostId}
+        enabled={canRequest}
+      />
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -187,7 +194,7 @@ function PersonalHostCard({
   );
   const reading = runtime?.ok && runtime.value?.hostId === host.hostId ? runtime.value : null;
   const enabled = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const companyPerson = useSandboxControlPerson(target.environmentId, !local && enabled);
+  const person = useSandboxControlPerson(target.environmentId, enabled);
   const label = owner?.label ?? host.personalLabel ?? "Personal machine";
   const count = (local ?? reading)?.allowlist.length;
   const slots = host.policy?.limits.sandbox_slots;
@@ -239,9 +246,8 @@ function PersonalHostCard({
       <SandboxControls
         {...{ pool, target, taskId }}
         hostId={host.hostId}
-        enabled={
-          enabled && host.reporting && (local !== undefined || (companyPerson && reading !== null))
-        }
+        enabled={enabled && host.reporting && (local !== undefined || (person && reading !== null))}
+        canChooseMode={person}
         personalLabel={label}
         signInsUnavailable={(local ?? reading)?.signInsUnavailable ?? false}
         checkingSignIns={!local && !reading}
@@ -303,6 +309,10 @@ function CompanyPoolPage({ taskId }: { taskId?: string | undefined }) {
 
   const enabled = enterprise?.feed.sections.includes("pool") ?? false;
   const pool = usePoolResources(enterprise?.target ?? null, enabled);
+  const environmentId = enterprise?.environmentId ?? null;
+  const canRequest = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const hasControlModes = pool?.hosts.some((host) => host.policy?.control !== undefined) ?? false;
+  const canChooseMode = useSandboxControlPerson(environmentId, canRequest && hasControlModes);
   if (!enterprise || !enabled) return null;
   return (
     <SidebarInset role="main" className="scrollbar-gutter-both h-dvh overflow-y-auto">
@@ -348,6 +358,8 @@ function CompanyPoolPage({ taskId }: { taskId?: string | undefined }) {
                   pool={pool}
                   host={host}
                   target={enterprise.target}
+                  canRequest={canRequest}
+                  canChooseMode={canChooseMode}
                   seat={pool.me.workspaces.find((w) => w.hostId === host.hostId)}
                 />
               ),

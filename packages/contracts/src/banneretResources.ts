@@ -67,12 +67,17 @@ export const WorkspaceReceipt = S.Struct({
   hostId: S.String,
   state: S.Literals(["asked", "approved", "ready_to_join", "active", "suspended", "removed"]),
 });
+export const OutsideSandboxEndpoint = S.Struct({
+  origin: S.String,
+  certificateSha256: S.String.check(S.isPattern(/^[0-9a-f]{64}$/)),
+});
 export const SandboxControlMode = S.Literals(poolControlModes);
 export const SandboxControlSetting = S.Union([
   S.Struct({ kind: S.Literal("read") }),
   S.Struct({ kind: S.Literal("set"), control: SandboxControlMode }),
 ]);
 export const SandboxReceipt = S.Struct({
+  temporaryAccount: S.optionalKey(S.Literal(true)),
   control: S.optionalKey(SandboxControlMode),
   missingSignIns: S.optionalKey(S.Array(S.Literals(poolSignInProviders))),
   proposedEndsAt: S.optionalKey(S.String),
@@ -131,6 +136,7 @@ export const PoolResources = S.Struct({
   bookings: S.Array(S.Struct({ id: S.String, hostId: S.String })),
   hosts: S.Array(
     S.Struct({
+      needsTemporaryAccount: S.optionalKey(S.Literal(true)),
       hostId: S.String,
       kind: S.optionalKey(S.Literal("personal")),
       personalLabel: S.optionalKey(S.String),
@@ -141,6 +147,7 @@ export const PoolResources = S.Struct({
       policy: S.NullOr(
         S.Struct({
           warnings: WarningPolicy,
+          outsideEndpoint: S.optionalKey(OutsideSandboxEndpoint),
           control: S.optionalKey(S.Array(SandboxControlMode)),
           queuePolicy: S.optionalKey(poolRuntimePolicy),
           limits: S.Struct({

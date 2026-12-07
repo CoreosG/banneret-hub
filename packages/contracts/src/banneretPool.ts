@@ -181,6 +181,7 @@ export const poolSignInProviders = ["claudeAgent", "codex", "cursor"] as const;
 export type PoolMissingSignIns = ReadonlyArray<(typeof poolSignInProviders)[number]>;
 
 export type PoolSandbox = {
+  readonly temporaryAccount?: true;
   readonly control?: PoolControlMode;
   readonly missingSignIns?: PoolMissingSignIns;
   readonly proposedEndsAt?: string;
@@ -222,7 +223,13 @@ export type PoolPolicy = PoolLimitsPolicy & {
   readonly directives: readonly PoolDirective[];
 };
 
+export type PoolOutsideEndpoint = {
+  readonly origin: string;
+  readonly certificateSha256: string;
+};
+
 export type PoolLimitsPolicy = {
+  readonly outsideEndpoint?: PoolOutsideEndpoint;
   readonly control?: readonly PoolControlMode[];
   readonly queuePolicy?: PoolRuntimePolicy;
   readonly limits: PoolHostLimits;
@@ -238,6 +245,7 @@ export type PoolView = {
     PoolSwitches & {
       readonly kind?: "personal";
       readonly hostId: string;
+      readonly needsTemporaryAccount?: true;
       readonly policy: PoolLimitsPolicy | null;
       readonly reporting: boolean;
       readonly contention: HostContention | null;
@@ -280,6 +288,7 @@ export type PoolSandboxRequest = {
 
 export type PoolHostFacts = {
   readonly personalRuntime?: PoolRuntimePolicy;
+  readonly outsideEndpoint?: PoolOutsideEndpoint;
   readonly control?: readonly PoolControlMode[];
   readonly mappedAccountCount?: number;
   readonly limits: PoolHostLimits;
@@ -316,6 +325,7 @@ export type PoolNextResponse = {
 };
 
 export type PoolStateUpdate = {
+  readonly temporaryAccount?: true;
   readonly missingSignIns?: PoolMissingSignIns;
   readonly endsAt?: string;
   readonly offerId: string;
