@@ -219,7 +219,10 @@ function ThreadHeader({
     : [];
   const outside = thread.threadId.startsWith("outside-sandbox-");
   const sandbox =
-    useEnrolmentStore((state) => state.machines[id]?.sandbox === true) && !outside && !embedded && !hidden;
+    useEnrolmentStore((state) => state.machines[id]?.sandbox === true) &&
+    !outside &&
+    !embedded &&
+    !hidden;
   const role = useOrchestratorRole(thread);
   const showOrchestrator = !embedded && !hidden && role !== null;
   const hasChips = outside || showPauseChip || memoryOpen || sandbox || showOrchestrator;
