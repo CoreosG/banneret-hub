@@ -429,9 +429,8 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     let operation: string | undefined;
     let response: HttpServerResponse.HttpServerResponse;
     const custom = yield* fakeForgeReply(request, url.pathname);
-    if (custom !== undefined) {
-      response = HttpServerResponse.jsonUnsafe(custom);
-    } else if (url.pathname.startsWith(gitPrefix)) {
+    if (custom !== undefined) response = HttpServerResponse.jsonUnsafe(custom);
+    else if (url.pathname.startsWith(gitPrefix)) {
       // Dumb HTTP: a static info/refs makes git fall back to reading the bare repository's files.
       response = yield* serveGit(url.pathname.slice(gitPrefix.length));
     } else if (url.pathname === "/api/graphql") {
