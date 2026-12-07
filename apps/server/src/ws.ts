@@ -2207,7 +2207,7 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext), wsIntake.guardOutside(command)),
+                  ).pipe(wsIntake.guardOutside(command, intakeContext)),
                 )
                 .pipe(
                   Effect.tap((result) =>

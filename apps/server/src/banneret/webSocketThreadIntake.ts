@@ -1,3 +1,5 @@
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts";
+import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import type * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -57,8 +59,13 @@ export const wsIntake = Effect.fn("Banneret.webSocketThreadIntake")(function* (
     yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
   const person = isVerifiedPersonSession(session, auth).pipe(Effect.provideContext(context));
   const guardOutside =
-    (command: DispatchArgs[0]) =>
-    <A, E, R>(dispatch: Effect.Effect<A, E, R>) =>
-      guardOutsideDispatch(command, person).pipe(Effect.andThen(dispatch));
+    <Services>(command: DispatchArgs[0], services: Context.Context<Services>) =>
+    <A, E, R>(
+      dispatch: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E | EnvironmentAuthorizationError, Exclude<R, Services>> =>
+      guardOutsideDispatch(command, person).pipe(
+        Effect.andThen(dispatch),
+        Effect.provideContext(services),
+      );
   return { scratchLaunch, guardOutside, ...webSocketProvenance(session, auth, intake) };
 });
