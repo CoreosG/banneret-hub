@@ -17,8 +17,10 @@ const activityWriteInterval = Duration.toMillis(Duration.minutes(5));
 export const pairingInactivityCutoff = (now: number) =>
   now - Duration.toMillis(Duration.days(7)) - activityWriteInterval;
 
-export const isConfirmableDevice = (row: Pick<AuthClientSession, "subject" | "client">) =>
-  row.client.deviceType !== "bot" && confirmableSubjects.has(row.subject);
+export const isConfirmableDevice = (row: {
+  readonly subject: string;
+  readonly client: Pick<AuthClientSession["client"], "deviceType">;
+}) => row.client.deviceType !== "bot" && confirmableSubjects.has(row.subject);
 
 export const pairingActivity = (row: Pick<AuthClientSession, "issuedAt" | "lastConnectedAt">) =>
   (row.lastConnectedAt ?? row.issuedAt).epochMilliseconds;

@@ -1342,6 +1342,13 @@ it.effect(
           "--base-dir",
           home,
         ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      const readReceipt = Effect.map(TestConsole.logLines, (lines) => {
+        const printed = lines.at(-1);
+        const receipt =
+          typeof printed === "string" ? /--cancel (\S+)$/.exec(printed)?.[1] : undefined;
+        if (receipt === undefined) throw new Error("The CLI did not print a withdrawal receipt.");
+        return receipt;
+      });
       // A person's answer to every open request, made as the app would: only this changes a grant.
       const answerAll = (decision: "confirm" | "decline") =>
         Effect.gen(function* () {
@@ -1360,8 +1367,7 @@ it.effect(
         });
       const listed0 = (yield* TestConsole.logLines).length;
       yield* run("grant", "withdraw-me");
-      const printed = (yield* TestConsole.logLines).at(-1)!;
-      const receipt = printed.split("--cancel ").at(-1)!;
+      const receipt = yield* readReceipt;
       const id = receipt.split(".")[0]!;
       expect(receipt).not.toBe(id);
       expect(yield* Effect.flip(run("grant", "--cancel", id))).toBeDefined();
@@ -1370,11 +1376,7 @@ it.effect(
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
       expect(yield* Effect.flip(run("grant", "--cancel", receipt))).toBeDefined();
       yield* run("grant", "person-can-withdraw");
-      const personRequest = (yield* TestConsole.logLines)
-        .at(-1)!
-        .split("--cancel ")
-        .at(-1)!
-        .split(".")[0]!;
+      const personRequest = (yield* readReceipt).split(".")[0]!;
       const config = yield* resolveCliAuthConfig({ baseDir: Option.some(home) }, Option.none(), {
         quietLogs: true,
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
@@ -1391,12 +1393,10 @@ it.effect(
         Effect.provide(
           EnvironmentAuth.layerRuntime.pipe(Layer.provide(ServerConfig.layer(config))),
         ),
-        Effect.provide(NodeCrypto.layer),
       );
       const cancelAs = (token: string) =>
         run("grant", "--cancel", personRequest, "--person-token-stdin").pipe(
           Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(token)) })),
-          Effect.provide(NodeCrypto.layer),
         );
       expect(yield* Effect.flip(cancelAs(unconfirmed.token))).toBeDefined();
       yield* cancelAs(person.token);
@@ -1572,7 +1572,9 @@ it.effect(
         "CrossWorkspaceError",
       );
     }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      ),
       Effect.scoped,
     ),
 );
