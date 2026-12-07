@@ -11,9 +11,13 @@ interface RelayReply {
   readonly body: unknown;
 }
 
+interface FixtureKey {
+  readonly publicKey: string;
+}
+
 interface TestRelayClient {
   readonly send: (
-    key: { readonly publicKey: string },
+    key: FixtureKey,
     method: string,
     target: string,
     options: { readonly token?: string; readonly device?: string; readonly body?: unknown },
@@ -24,17 +28,20 @@ interface TestRelayClient {
 interface FakeRelayModule {
   readonly startFakeRelay: (options: FakeRelayOptions) => Promise<FakeRelay>;
   readonly RelayClient: new (origin: string) => TestRelayClient;
-  readonly generateMachineKey: () => { readonly publicKey: string };
+  readonly generateMachineKey: () => FixtureKey;
+  readonly keyFromSeed: (seed: Uint8Array) => FixtureKey;
 }
 
 // Resolve the fake and its dependencies from its own package.
 const FAKE_RELAY = new URL("../../../packages/banneret-relay-fake/src/index.ts", import.meta.url);
 export const fakeRelayModule = () => import(FAKE_RELAY.href) as Promise<FakeRelayModule>;
 
-export async function enrolPerson(relay: FakeRelay, login: string) {
+export async function enrolPerson(relay: FakeRelay, login: string, sandboxImage?: string) {
   const { RelayClient, generateMachineKey } = await fakeRelayModule();
   const client = new RelayClient(relay.url);
   const key = generateMachineKey();
+  const deviceSuffix =
+    sandboxImage === undefined ? "fixture" : key.publicKey.replace(/[^a-z0-9]/gi, "").slice(0, 12);
   const bodyOf = (reply: RelayReply) => {
     if (reply.status >= 400) {
       throw new Error(`Relay returned ${reply.status}: ${JSON.stringify(reply.body)}`);
@@ -46,14 +53,14 @@ export async function enrolPerson(relay: FakeRelay, login: string) {
       body: {
         publicKey: key.publicKey,
         machine: {
-          environmentId: `env-${login}-fixture`,
+          environmentId: `env-${login}-${deviceSuffix}`,
           label: "Relay fixture",
           kind: "laptop",
           hostname: "test-host",
           os: "Linux",
           hubVersion: "0.4.2",
           policyFingerprint: null,
-          sandbox: { enabled: false, image: null },
+          sandbox: { enabled: sandboxImage !== undefined, image: sandboxImage ?? null },
         },
       },
     }),
@@ -64,8 +71,10 @@ export async function enrolPerson(relay: FakeRelay, login: string) {
       body: { pairingId: pending.pairingId },
     }),
   ) as { token: string; machineId: string };
+  const send = (method: string, path: string, body?: unknown) =>
+    client.send(key, method, `/relay/v1/${path}`, { token, device: machineId, body });
   const call = async (method: string, path: string, body?: unknown) =>
-    bodyOf(await client.send(key, method, `/relay/v1/${path}`, { token, device: machineId, body }));
+    bodyOf(await send(method, path, body));
   const {
     me: { id, login: confirmedLogin },
   } = (await call("GET", "capabilities")) as {
@@ -75,6 +84,7 @@ export async function enrolPerson(relay: FakeRelay, login: string) {
     me: { id, login: confirmedLogin },
     machineId,
     call,
+    send,
     control: client.control.bind(client),
   };
 }
