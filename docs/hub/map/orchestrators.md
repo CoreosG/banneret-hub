@@ -580,6 +580,15 @@ only). `thread cross-workspace grant --link <session> <thread>` names that incom
 filters the incoming list or checks the claim on a named link. The environment a peer claims cannot
 select a link or grant access. A new link session needs a new grant.
 
+The peer transcript stream, history pages and items use the same incoming link and authenticated
+sender check. A link can read a thread it owns without a sender credential. Otherwise the server
+requires a current grant for the authenticated sending thread. Missing access and missing threads
+both return `404 thread_not_found`. An open stream checks access before sending each chunk and
+closes when a periodic check finds access gone. A verified person's viewer sends a credential for
+the first configured outgoing sender on that link. The Hub reads the sender from its protected
+configuration and uses it only while the local thread is live. The browser sends the target ID
+and never receives the sender credential.
+
 The CLI lists grants and labels both link directions. Settings → Environments shows outgoing links
 from the selected environment and the live incoming sessions paired there. A confirmed session can
 read those incoming sessions. Grants attach to one incoming session and one calling thread. Settings

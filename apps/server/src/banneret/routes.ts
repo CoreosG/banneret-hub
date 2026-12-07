@@ -1,6 +1,7 @@
 import * as RecipeSetupScanner from "./chat/recipeSetupScanner.ts";
 import * as RecipeSetupSearch from "./chat/recipeSetupSearch.ts";
 import * as RecipeSetupGuest from "./chat/recipeSetupGuest.ts";
+import { peerTranscriptAccess } from "./peerTranscriptAccess.ts";
 import * as RecipeSetupHttp from "./chat/recipeSetupHttp.ts";
 import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
@@ -36,6 +37,7 @@ export const files = Layer.mergeAll(
   WorkspaceFiles.layerUploadRoute,
   WorkspaceFiles.layerDownloadRoute,
   RecipeSetupHttp.peerPrivacy,
+  peerTranscriptAccess,
 );
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.

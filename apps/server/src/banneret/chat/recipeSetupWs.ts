@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Rpc from "effect/rpc/Rpc";
+import { installPeerTranscriptViewer } from "../peerTranscriptViewer.ts";
 import { guardOutsideDispatch } from "../sandbox/OutsideTurn.ts";
 import {
   guardSetupRpc,
@@ -94,6 +95,7 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   ...auth: Parameters<typeof makeSetupOwnerCheck>
 ) {
   const person = yield* makeSetupOwnerCheck(...auth);
+  yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
   const table = handlers as Record<string, Handler>;
   const author = person.pipe(Effect.map(inputAuthor));
