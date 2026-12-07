@@ -28,7 +28,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpServerRequest } from "effect/http";
-import { vi } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { pairingLifecycleOf } from "./pairingActivity.ts";
@@ -457,10 +456,11 @@ it.effect("only a confirmed device with write access can remove stale unconfirme
 );
 
 it.effect(
-  "the background sweep expires unattended pairings at seven days without a person online",
+  "the sweep expires unattended pairings after the inactivity window and write interval",
   () =>
     Effect.gen(function* () {
-      yield* TestClock.adjust("6 days");
+      yield* TestClock.adjust("7 days");
+      yield* TestClock.adjust("4 minutes");
       let rows = [row("waiting", "one-time-token", "mobile")];
       const sessions = {
         listActive: () => Effect.succeed(rows),
@@ -471,18 +471,21 @@ it.effect(
           }),
       };
       yield* sweepUnusedPairings(sessions);
-      yield* TestClock.adjust("23 hours");
       expect(rows).toHaveLength(1);
-      yield* TestClock.adjust("2 hours");
-      yield* Effect.promise(() => vi.waitFor(() => expect(rows).toEqual([])));
+
+      yield* TestClock.adjust("1 minute");
+      yield* sweepUnusedPairings(sessions);
+      expect(rows).toEqual([]);
+      const at = yield* DateTime.now;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const audit = yield* fs.readFileString(`${stateDir}/banneret/pairing-cleanup-audit.jsonl`);
       expect(JSON.parse(audit.trim())).toMatchObject({
         event: "unused-pairing-removed",
+        at: at.epochMilliseconds,
         reason: "expiry",
       });
-    }).pipe(Effect.provide(layer), Effect.scoped),
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("the session store preserves a newly active pairing when cleanup reaches its write", () =>
