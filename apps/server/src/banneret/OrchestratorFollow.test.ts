@@ -32,7 +32,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import { guardRoles, importLayer } from "./handoffGuard.ts";
 import { isLinkedThread } from "./linkedThread.ts";
-import { releaseDeparted, selection } from "./Orchestrator.ts";
+import { releaseDeparted, selection as selectOrchestrator } from "./Orchestrator.ts";
 import { followRoles, rolesToFollow, syncCompanyQuietly } from "./OrchestratorRelay.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
 import { designationLock, readDesignations, saveDesignations } from "./OrchestratorState.ts";
@@ -41,6 +41,9 @@ import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
 import { RelayCallError } from "./relay/RelayClient.ts";
 import { readScratchOwners, recordScratchOwner } from "./ScratchOwnership.ts";
 import * as Workspaces from "./Workspaces.ts";
+
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
 
 const repo = ProjectId.make("repo");
 const scratch = ProjectId.make("scratch");
@@ -674,6 +677,50 @@ it.effect(
         expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: null } });
       }),
     ),
+);
+
+it.effect("relay project replacement cannot settle the thread that still holds main", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { origin, home, away } = yield* world;
+      const source = yield* asHome(origin, home);
+      const other = yield* hub(origin, away);
+      yield* source.run(selection({ action: "set", threadId: old, relayOrigin: origin }));
+      yield* source.run(
+        selection({ action: "set", projectId: repo, threadId: old, relayOrigin: origin }),
+      );
+      yield* other.run(
+        selection({
+          action: "set",
+          projectId: repo,
+          threadId: arrived,
+          replace: "settle",
+          relayOrigin: origin,
+        }),
+      );
+      expect(yield* relayHeld(away)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ slot: "main", environmentId: "machine-a", threadId: old }),
+          expect.objectContaining({
+            threadId: arrived,
+            previous: expect.objectContaining({ settle: true }),
+          }),
+        ]),
+      );
+      yield* source.run(
+        Effect.gen(function* () {
+          const scope = (yield* loadScopes()).find(
+            (candidate) => candidate.relayOrigin === origin,
+          )!;
+          yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
+        }),
+      );
+      expect(source.settled).toEqual([]);
+      expect(yield* source.run(readDesignations)).toMatchObject({
+        company: { main: old, projects: {} },
+      });
+    }),
+  ),
 );
 
 it.effect("two mains nobody took over are both left alone", () =>

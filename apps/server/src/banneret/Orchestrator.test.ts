@@ -38,7 +38,11 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { clearThreadDesignations, selection, sendTask } from "./Orchestrator.ts";
+import {
+  releaseInactiveProjectRoles,
+  selection as selectOrchestrator,
+  sendTask,
+} from "./Orchestrator.ts";
 import * as Workspaces from "./Workspaces.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
@@ -53,6 +57,9 @@ import {
   newTracker,
   ref,
 } from "./lease/leaseTracker.testkit.ts";
+
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
 
 it.effect(
   "routes a confirmed claim once through the project, the main or a new scratch main",
@@ -177,14 +184,14 @@ it.effect(
         threadId: second,
       });
       yield* release();
-      yield* clearThreadDesignations(second);
+      yield* releaseInactiveProjectRoles(second);
       expect((yield* selection({ action: "get", relayOrigin })).projects).toEqual({});
       expect((yield* take(withHandoff)).destination).toMatchObject({
         kind: "sent",
         threadId: main,
       });
       yield* release();
-      yield* clearThreadDesignations(main);
+      yield* selection({ action: "set", relayOrigin, threadId: null }, "person");
       expect(yield* readScratchWorkspaceId(main)).toBe("company");
       expect((yield* selection({ action: "get", relayOrigin })).main).toBeNull();
       expect((yield* take(ref)).outcome).toBe("taken");
@@ -355,6 +362,7 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
         detail: "Only a confirmed device of the person can change the main orchestrator.",
       };
 
+      expect(yield* Effect.flip(selectOrchestrator(set))).toMatchObject(refusal);
       expect(yield* Effect.flip(unconfirmed(set))).toMatchObject(refusal);
       expect(yield* Effect.flip(unconfirmed({ action: "create", relayOrigin }))).toMatchObject(
         refusal,

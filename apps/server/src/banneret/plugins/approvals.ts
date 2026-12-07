@@ -1,4 +1,5 @@
-import { alwaysNeedsCard } from "../usageGuard/toolGate.ts";
+import { ConfirmedMainChange } from "../OrchestratorState.ts";
+import { alwaysNeedsCard, mainChangeAction } from "../usageGuard/toolGate.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
 import { isLinkedThread } from "../linkedThread.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -306,6 +307,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             return yield* error("The tool source changed.");
           yield* permitted;
           if (row.source === toolkitSource) {
+            const mainChange = mainChangeAction(row.name, args);
+            if (mainChange && row.authorized !== "person")
+              return yield* error(
+                "A confirmed device of the person must approve this main orchestrator change.",
+              );
             return yield* server.callTool({ name: row.name, arguments: args }).pipe(
               Effect.provideService(McpSchema.McpServerClient, client),
               Effect.provideService(McpInvocationContext, {
@@ -313,6 +319,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 capabilities: new Set(ctx.caller.capabilities),
               }),
               Effect.provideService(replay, row.name),
+              Effect.provideService(ConfirmedMainChange, mainChange),
             );
           }
           const records = yield* threads.getThreadRecords(thread, []);
@@ -553,12 +560,18 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         ),
         decide: Effect.fn(
           function* (id, choice, actor, reason) {
-            yield* expire(
+            const existing = yield* expire(
               yield* Effect.try({
                 try: () => store.get(id),
                 catch: () => error("Call approval not found."),
               }),
             );
+            if (
+              choice === "always" &&
+              existing.source === toolkitSource &&
+              mainChangeAction(existing.name, yield* decodeArgs(existing.args))
+            )
+              return yield* error("This call needs approval each time.");
 
             const { call: row, won } = yield* Effect.try({
               try: () => store.decide(id, choice, actor, reason),

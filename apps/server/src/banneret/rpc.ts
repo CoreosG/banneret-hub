@@ -95,7 +95,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...(yield* recipeSetupRpcHandlers(person, recipeAccess)),
     ...(yield* autoBudgetRpcHandlers(person)),
     ...WorktreeJanitor.rpcHandlers,
-    ...ThreadMove.rpcHandlers(session),
+    ...ThreadMove.rpcHandlers({ ...session, verifiedPerson: person }),
     ...(yield* openItemRpcHandlers(person)),
     ...(yield* projectOrchestratorRpcHandlers(person)),
     ...(yield* needsResolveRpcHandlers(person)),

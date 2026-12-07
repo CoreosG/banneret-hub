@@ -53,7 +53,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import { ServerSettingsService } from "../serverSettings.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { heldContinuations } from "./HeldContinuations.ts";
-import { selection } from "./Orchestrator.ts";
+import { selection as selectOrchestrator } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
 import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
@@ -77,7 +77,11 @@ import {
 } from "./lease/ThreadLeaseOwnership.ts";
 import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 
+const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
+  selectOrchestrator(input, asker, session, expectedHolder);
+
 const moveSession = { scopes: [AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope] };
+const personMoveSession = { ...moveSession, verifiedPerson: Effect.succeed(true) };
 const move = (input: Parameters<typeof moveThread>[0], session = moveSession) =>
   moveThread(input, session);
 const plan = (input: Parameters<typeof planThread>[0], session = moveSession) =>
@@ -552,12 +556,20 @@ it.effect(
           threadId: id("in-company"),
         });
         expect(
-          (yield* plan({ threadId: id("in-company"), projectId: personal })).endedRoles,
+          (yield* plan({ threadId: id("in-company"), projectId: personal }, personMoveSession))
+            .endedRoles,
         ).toEqual([
           { role: "main", workspace: "Company" },
           { role: "project", project: company },
         ]);
-        yield* move({ threadId: id("in-company"), projectId: personal });
+        const input = { threadId: id("in-company"), projectId: personal };
+        expect(yield* Effect.flip(move(input, moveSession))).toMatchObject({
+          message:
+            "Only a confirmed device of the person can move a main orchestrator to another workspace.",
+        });
+        expect(w.commands).toEqual([]);
+        expect((yield* selection({ action: "get", relayOrigin })).main).toBe(input.threadId);
+        yield* move(input, personMoveSession);
         // The main role ended, so the person is to be asked again.
         expect(yield* selection({ action: "get", relayOrigin })).toEqual({
           main: null,
@@ -704,6 +716,37 @@ it.effect("a replace that would settle a working thread changes nothing", () => 
       );
       expect(error.message).toContain("still working");
       expect((yield* selection({ action: "get" })).main).toBe(id("in-personal"));
+    }),
+  );
+});
+
+it.effect("replacing or clearing a project slot preserves the same holder's main role", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      const holder = id("in-company");
+      const replacement = id("in-other");
+      w.patch("in-other", { projectId: company });
+      yield* selection({ action: "set", relayOrigin, threadId: holder });
+      yield* selection({ action: "set", relayOrigin, projectId: company, threadId: holder });
+      expect(
+        yield* selection({
+          action: "set",
+          relayOrigin,
+          projectId: company,
+          threadId: replacement,
+          replace: "settle",
+        }),
+      ).toMatchObject({ main: holder, projects: { [company]: replacement } });
+      expect(w.commands.some((command) => command.type === "thread.settle")).toBe(false);
+      expect(
+        yield* selection({
+          action: "set",
+          relayOrigin,
+          projectId: company,
+          threadId: null,
+        }),
+      ).toMatchObject({ main: holder, projects: {} });
     }),
   );
 });
@@ -933,8 +976,11 @@ it.effect("an agent's orchestrator tool acts in its own workspace, named by its 
       expect((yield* Effect.flip(asCompany({ workspace: "personal" }))).message).toContain(
         "own workspace (Company)",
       );
-      const set = yield* asCompany({ action: "set", workspace: companyWorkspaceId });
-      expect(set).toMatchObject({ main: id("in-company") });
+      expect(
+        yield* Effect.flip(asCompany({ action: "set", workspace: companyWorkspaceId })),
+      ).toMatchObject({
+        message: "Only a confirmed device of the person can change the main orchestrator.",
+      });
       expect(
         yield* orchestratorHandler(id("in-personal"), { action: "get", workspace: "personal" }),
       ).toMatchObject({ main: null });
@@ -1106,8 +1152,17 @@ it.effect("retags No project on the same machine and updates workspace visibilit
       const input = destination("in-scratch");
       const roles = [{ role: "main", workspace: "Personal" }];
       expect(yield* visible("in-personal")).toHaveLength(1);
-      expect(yield* plan(input, moveSession)).toEqual({ mode: "move", endedRoles: roles });
-      yield* move(input, moveSession);
+      expect(yield* plan(input, moveSession)).toMatchObject({
+        mode: "refused",
+        reason:
+          "Only a confirmed device of the person can move a main orchestrator to another workspace.",
+      });
+      expect(yield* Effect.flip(move(input, moveSession))).toMatchObject({
+        message:
+          "Only a confirmed device of the person can move a main orchestrator to another workspace.",
+      });
+      expect(yield* plan(input, personMoveSession)).toEqual({ mode: "move", endedRoles: roles });
+      yield* move(input, personMoveSession);
       expect(yield* readScratchOwners).toMatchObject({ "in-scratch": "studio" });
       expect(w.threads.get("in-scratch")).toMatchObject({
         projectId: scratch,
@@ -1388,7 +1443,10 @@ it.effect(
               }),
             ),
           ),
-        ).toHaveProperty("message", "This session cannot move threads between those workspaces.");
+        ).toHaveProperty(
+          "message",
+          "Only a confirmed device of the person can change the main orchestrator.",
+        );
         expect(
           yield* Effect.flip(moveThread({ threadId: id("in-personal"), projectId: company })),
         ).toHaveProperty("message", "This session cannot move threads between those workspaces.");

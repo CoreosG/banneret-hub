@@ -2075,7 +2075,7 @@ export const rpcHandlers = {
     });
   }, Effect.mapError(memoryRpcError)),
   [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
-    Orchestrator.selection(input),
+    Orchestrator.selection(input, "agent"),
   [TASK_LEASE_WS_METHODS.orchestratorChanges]: (input: {
     readonly relayOrigin?: string | undefined;
   }) => Orchestrator.subscribeDesignations(input.relayOrigin),
@@ -2149,7 +2149,10 @@ export const sessionHandlers = (
     ...rpcHandlers,
     [TASK_LEASE_WS_METHODS.orchestrator]: (input: OrchestratorSelection) =>
       Effect.flatMap(person, (is) =>
-        Orchestrator.selection(input, is ? "person" : "agent", session),
+        Orchestrator.selection(input, is ? "person" : "agent", {
+          ...session,
+          verifiedPerson: Effect.succeed(is),
+        }),
       ),
     // Where a task goes is the person's call, and a take is marked the person's only when this session is.
     [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (

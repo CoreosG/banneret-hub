@@ -363,6 +363,8 @@ export type OrchestratorElsewhere = typeof OrchestratorElsewhere.Type;
 
 export const OrchestratorDesignations = Schema.Struct({
   main: Schema.NullOr(ThreadId),
+  /** This machine still holds the main designation, but its thread is unavailable. */
+  mainOffline: Schema.optionalKey(Schema.Literal(true)),
   projects: Schema.Record(Schema.String, ThreadId),
   /** Present only while `main` is null and the person has answered the setup card. */
   choice: Schema.optional(OrchestratorChoice),

@@ -27,6 +27,7 @@ import { resolveNewThreadModel } from "../../../web/src/banneret/newThreadModel.
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import {
+  ConfirmedMainChange,
   designationChanges,
   designationLock,
   designationView,
@@ -34,6 +35,7 @@ import {
   emptyDesignations,
   readDesignations,
   saveDesignations,
+  saveProjectDesignationLocked,
 } from "./OrchestratorState.ts";
 import { Features, featureEnabled } from "./Features.ts";
 import { loadScopes, PERSONAL_KEY, type DesignationScope } from "./OrchestratorScope.ts";
@@ -47,6 +49,7 @@ import {
   rolesElsewhereQuietly,
   slotOfProject,
   syncCompanyQuietly,
+  syncProjectDesignationQuietly,
 } from "./OrchestratorRelay.ts";
 import * as Effect from "effect/Effect";
 
@@ -74,9 +77,6 @@ export const isNoOrchestrator = (
 ): error is TaskLeaseError & { readonly reason: "no_orchestrator" } =>
   isTaskLeaseError(error) && error.reason === "no_orchestrator";
 
-export const clearThreadDesignations = (threadId: ThreadId) =>
-  designationLock.withPermits(1)(dropThreadRoles(threadId));
-
 /** Every company's relay record and this machine's designations, brought alike. Nothing is replaced. */
 const reconcileCompanies = Effect.gen(function* () {
   for (const scope of yield* loadScopes())
@@ -95,16 +95,24 @@ export const releaseDeparted = Effect.fn("BanneretOrchestrator.releaseDeparted")
   if (yield* releaseDepartedRoles(threadId, destination)) yield* reconcileCompanies;
 });
 
-const releaseThreadRoles = Effect.fn("BanneretOrchestrator.releaseThreadRoles")(function* (
-  threadId: ThreadId,
-) {
-  const held = Object.values(yield* readDesignations).some(
-    (state) => state.main === threadId || Object.values(state.projects).includes(threadId),
+/** Lifecycle events carry no verified person authority. Retain the main slot while it is offline. */
+export const releaseInactiveProjectRoles = (threadId: ThreadId) =>
+  designationLock.withPermits(1)(
+    Effect.gen(function* () {
+      const all = yield* readDesignations;
+      if (!Object.values(all).some((state) => Object.values(state.projects).includes(threadId)))
+        return;
+      yield* dropThreadRoles(threadId, (_workspace, role) => role === "main");
+      for (const scope of yield* loadScopes()) {
+        if (scope.relayOrigin === undefined) continue;
+        for (const [projectId, holder] of Object.entries(all[scope.key]?.projects ?? {})) {
+          if (holder !== threadId) continue;
+          const slot = yield* slotOfProject(projectId as ProjectId);
+          if (slot) yield* syncProjectDesignationQuietly(scope.relayOrigin, slot, threadId, null);
+        }
+      }
+    }),
   );
-  yield* clearThreadDesignations(threadId);
-  // Most threads that settle hold no role: only a held one is worth asking the relay about.
-  if (held) yield* reconcileCompanies;
-});
 
 /** A thread that has moved to another machine gives up its roles once the relay names where it went. */
 const dropDepartedRoles = Effect.gen(function* () {
@@ -154,7 +162,7 @@ export const lifecycle = Layer.effectDiscard(
           (event.type === "thread.settled" ||
           event.type === "thread.archived" ||
           event.type === "thread.deleted"
-            ? releaseThreadRoles(event.threadId)
+            ? releaseInactiveProjectRoles(event.threadId)
             : event.type === "thread.metadata-updated" &&
                 event.payload.handoff?.state === "departed"
               ? // The thread keeps its role until the relay names the thread it moved to.
@@ -326,12 +334,17 @@ export const threadDesignation = (
 
 const select = Effect.fn("BanneretOrchestrator.select")(function* (
   input: OrchestratorSelection,
-  asker: "person" | "agent" = "person",
+  asker: "person" | "agent",
   session?: MoveSession,
+  expectedHolder?: ThreadId,
 ) {
+  const projectId = input.action === "set" ? input.projectId : undefined;
   if (
-    asker !== "person" &&
-    (input.action === "create" || (input.action === "set" && !input.projectId))
+    asker === "agent" &&
+    input.action !== "get" &&
+    projectId === undefined &&
+    (input.action !== "set" ||
+      (yield* ConfirmedMainChange) !== (input.threadId === null ? "clear" : "set"))
   )
     return yield* unavailable(
       "Only a confirmed device of the person can change the main orchestrator.",
@@ -386,10 +399,21 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   });
   const { all, state, ...current } = yield* read();
   let { currentProjects, main } = current;
+  const scopedView = () => ({
+    ...designationView(state, { main, projects: currentProjects }),
+    ...(state.main !== null && main === null ? { mainOffline: true as const } : {}),
+  });
+  if (
+    input.action === "set" &&
+    input.threadId === null &&
+    expectedHolder !== undefined &&
+    (projectId ? currentProjects[projectId] : state.main) !== expectedHolder
+  )
+    return scopedView();
   if (input.action === "get") {
     const elsewhere = yield* rolesElsewhereQuietly(scope);
     return {
-      ...designationView(state, { main, projects: currentProjects }),
+      ...scopedView(),
       ...(elsewhere.length > 0 ? { elsewhere } : {}),
     };
   }
@@ -398,13 +422,13 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   const wantedSlot =
     input.action === "create"
       ? "main"
-      : input.action === "set" && input.threadId
-        ? input.projectId
-          ? yield* slotOfProject(input.projectId)
-          : "main"
-        : undefined;
+      : projectId !== undefined
+        ? yield* slotOfProject(projectId)
+        : input.action === "set" && input.threadId
+          ? "main"
+          : undefined;
   const remote =
-    company && wantedSlot !== undefined
+    company && wantedSlot !== undefined && (input.action !== "set" || input.threadId !== null)
       ? (yield* rolesElsewhereQuietly(scope)).find((role) => role.slot === wantedSlot)
       : undefined;
   if (remote !== undefined && replaced === undefined)
@@ -412,11 +436,16 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
       `Choose whether to settle the orchestrator on ${remote.machine}, or keep both.`,
     );
   let old: ThreadId | null = null;
+  let settleOld = false;
   if (input.action === "set" && input.threadId) {
     const id = input.threadId;
     const thread = yield* activeThread(id);
-    const slotHolder = input.projectId ? currentProjects[input.projectId] : main;
+    const slotHolder = projectId ? currentProjects[projectId] : state.main;
     old = slotHolder && slotHolder !== id ? slotHolder : null;
+    settleOld =
+      old !== null &&
+      input.replace === "settle" &&
+      (projectId === undefined || !Object.values(all).some((roles) => roles.main === old));
     if (!(yield* valid(id, input.projectId))) {
       const movable = thread && !input.projectId && !(yield* inside(thread.projectId, thread.id));
       if (!movable || (yield* folders.isScratchProject(thread.projectId)))
@@ -436,7 +465,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
         return yield* unavailable(
           `Choose whether to settle ${oldThread?.title ?? "the current orchestrator"}.`,
         );
-      if (input.replace === "settle") {
+      if (settleOld) {
         const records = yield* threads.getThreadRecords(old, ["runs", "runtimeRequests"], {
           turnItemTypes: [],
         });
@@ -490,15 +519,29 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
     projects: currentProjects,
     ...(input.action === "choose" ? { choice: input.choice } : {}),
   };
-  const saved = yield* saveDesignations(scope.key, next);
-  if (company)
+  let saved: OrchestratorDesignations;
+  if (input.action === "set" && projectId !== undefined) {
+    yield* saveProjectDesignationLocked(scope.key, projectId, input.threadId);
+    if (relayOrigin !== undefined && wantedSlot !== undefined)
+      yield* syncProjectDesignationQuietly(
+        relayOrigin,
+        wantedSlot,
+        state.projects[projectId],
+        input.threadId,
+        input.replace,
+      );
+    saved = scopedView();
+  } else {
+    saved = yield* saveDesignations(scope.key, next);
+  }
+  if (company && projectId === undefined)
     yield* syncCompanyQuietly(
       scope,
       wantedSlot === undefined
         ? null
         : { slot: wantedSlot, settle: remote !== undefined && replaced === "settle" },
     );
-  if (input.action === "set" && old && input.replace === "settle") {
+  if (old && settleOld) {
     const oldThread = yield* threads.getThreadShell(old);
     yield* threads
       .dispatch({
@@ -521,11 +564,12 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
 
 export const selection = (
   input: OrchestratorSelection,
-  asker: "person" | "agent" = "person",
+  asker: "person" | "agent" = "agent",
   session?: MoveSession,
+  expectedHolder?: ThreadId,
 ) =>
   designationLock
-    .withPermits(1)(select(input, asker, session))
+    .withPermits(1)(select(input, asker, session, expectedHolder))
     .pipe(
       Effect.mapError((error) =>
         isNoModel(error) || (isTaskLeaseError(error) && error.reason === "feature_unavailable")

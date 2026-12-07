@@ -1,12 +1,7 @@
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
-import {
-  clearScratchOwner,
-  moveScratchOwner,
-  readScratchOwners,
-  readScratchWorkspaceId,
-} from "./ScratchOwnership.ts";
+import { clearScratchOwner, moveScratchOwner, readScratchOwners } from "./ScratchOwnership.ts";
 import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
@@ -356,10 +351,10 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
       ),
     );
   }
-  yield* dropThreadRoles(
-    thread.id,
-    (workspace, role) =>
-      workspace === target.workspaceId && (role === "main" || role.project === projectId),
+  yield* dropThreadRoles(thread.id, (workspace, role) =>
+    role === "main"
+      ? !target.releasesMain || workspace === target.workspaceId
+      : workspace === target.workspaceId && role.project === projectId,
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
   if (projectId !== thread.projectId) yield* moveTasks(thread.id, projectId);
   return { threadId: thread.id };
@@ -456,16 +451,9 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   yield* relocate(thread, target, yield* progressOf(thread, target));
   // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
   if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
-  const scopes = yield* loadScopes();
-  const projects = yield* (yield* ProjectService).listShells();
-  const shell = projects.find((project) => project.id === target.projectId);
-  const scratchOwner = target.scratch ? yield* readScratchWorkspaceId(thread.id) : null;
   yield* dropThreadRoles(thread.id, (workspace, role) =>
     role === "main"
-      ? (target.scratch && (scratchOwner ?? "personal") === workspace) ||
-        (!target.scratch &&
-          shell !== undefined &&
-          scopes.find((scope) => scope.key === workspace)?.contains(shell) === true)
+      ? !access.releasesMain || (access.target?.id ?? "personal") === workspace
       : role.project === target.projectId,
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
   return { threadId: thread.id };
@@ -498,7 +486,7 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
 ) {
   if (input.destinationWorkspace) return yield* refuse("Choose a project to copy into.");
   const thread = yield* readThread(input.threadId);
-  const access = yield* authorizeWorkspaceTransfer(thread, input, session);
+  const access = yield* authorizeWorkspaceTransfer(thread, input, session, undefined, "copy");
   if (thread.archivedAt) return yield* refuse("Restore this thread before copying it.");
   const target = yield* resolveTarget(input.projectId, true);
   if (target === null) return yield* refuse("That project no longer exists.");

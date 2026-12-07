@@ -196,10 +196,12 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
     );
   }
   if (input.action === "clear") {
-    const current = yield* selection({ ...base, action: "get" });
-    const holder = input.projectId ? current.projects[input.projectId] : current.main;
-    if (holder !== target) return current;
-    return yield* selection({ ...base, ...slot, action: "set", threadId: null });
+    return yield* selection(
+      { ...base, ...slot, action: "set", threadId: null },
+      "agent",
+      undefined,
+      target,
+    );
   }
   if (!(yield* (yield* ThreadManagementService).getThreadShell(target)))
     return yield* new OrchestratorMcpFailure({
@@ -207,14 +209,17 @@ export const orchestratorHandler = Effect.fn("BanneretAgents.orchestratorHandler
       message: "The thread was not found.",
     });
   if (!input.projectId) yield* declined();
-  return yield* selection({
-    ...base,
-    ...slot,
-    action: "set",
-    threadId: target,
-    ...(input.replace ? { replace: input.replace } : {}),
-    ...(input.moveIn ? { moveIn: true } : {}),
-  });
+  return yield* selection(
+    {
+      ...base,
+      ...slot,
+      action: "set",
+      threadId: target,
+      ...(input.replace ? { replace: input.replace } : {}),
+      ...(input.moveIn ? { moveIn: true } : {}),
+    },
+    "agent",
+  );
 });
 
 /**

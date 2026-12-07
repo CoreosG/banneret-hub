@@ -13,8 +13,10 @@ import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
+import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { featureEnabled } from "./Features.ts";
+import { readDesignations } from "./OrchestratorState.ts";
 import { PERSONAL_KEY } from "./OrchestratorScope.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
@@ -23,7 +25,9 @@ import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
 import { isScratchThread } from "./scratchThread.ts";
 
-export type MoveSession = Pick<AuthenticatedSession, "scopes">;
+export type MoveSession = Pick<AuthenticatedSession, "scopes"> & {
+  readonly verifiedPerson?: Effect.Effect<boolean>;
+};
 
 const refused = (message: string) => new BanneretThreadMoveError({ message });
 const denied = () => refused("This session cannot move threads between those workspaces.");
@@ -37,13 +41,34 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
   input: ThreadMoveInput,
   session?: MoveSession,
   scratchWorkspace?: string,
+  action: "move" | "copy" = "move",
 ) {
   const environmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
   const destination = input.destinationWorkspace;
   if (destination && destination.environmentId !== environmentId)
     return yield* refused("Different machine");
+  const mainWorkspaces =
+    action === "move"
+      ? Object.entries(yield* readDesignations).filter(([, roles]) => roles.main === thread.id)
+      : [];
+  const person =
+    mainWorkspaces.length > 0 && (yield* session?.verifiedPerson ?? Effect.succeed(false));
+  const workspaces = yield* readForMemory;
+  const needsFreshIdentity =
+    !person &&
+    mainWorkspaces.length > 0 &&
+    workspaces.some(
+      (workspace) =>
+        !workspace.deleted && workspace.projectKeys.some((key) => key.startsWith("repo:")),
+    );
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
-  const resolveIdentity = enrichment?.readRepositoryIdentity;
+  const resolver = Option.getOrUndefined(yield* Effect.serviceOption(RepositoryIdentityResolver));
+  const resolveIdentity = needsFreshIdentity
+    ? Effect.fnUntraced(function* (root: string) {
+        const identity = yield* resolver?.resolve(root, { refresh: true }) ?? Effect.succeed(null);
+        return identity ?? (yield* denied());
+      })
+    : enrichment?.readRepositoryIdentity;
   const source = yield* threadWorkspace(
     thread.id,
     thread.projectId,
@@ -51,7 +76,6 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
     resolveIdentity,
   ).pipe(Effect.mapError(unreadable));
   if (!source) return yield* denied();
-  const workspaces = yield* readForMemory;
   const projects = yield* ProjectService;
   let target = source.owner;
   if (destination || scratchWorkspace !== undefined) {
@@ -78,8 +102,17 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
       target = owner;
     }
   }
+  const workspaceId = target?.id ?? PERSONAL_KEY;
+  const crossesWorkspace = source.owner?.id !== target?.id;
+  const releasesMain =
+    mainWorkspaces.length > 0 &&
+    (crossesWorkspace || mainWorkspaces.some(([id]) => id !== workspaceId));
+  if (releasesMain && !person)
+    return yield* refused(
+      "Only a confirmed device of the person can move a main orchestrator to another workspace.",
+    );
   if (
-    source.owner?.id !== target?.id &&
+    crossesWorkspace &&
     (!session?.scopes.includes(AuthEnvironmentMaintainScope) ||
       !session.scopes.includes(AuthOrchestrationOperateScope))
   ) {
@@ -122,7 +155,7 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
         message: "Move and copy threads is off in one of these workspaces.",
       });
   }
-  return { environmentId, source, target, workspaces, resolveIdentity };
+  return { environmentId, source, target, workspaces, resolveIdentity, releasesMain };
 });
 
 /**
@@ -134,10 +167,14 @@ export const workspaceDestination = Effect.fn("BanneretThreadMove.workspaceDesti
   input: ThreadMoveInput,
   session?: MoveSession,
 ) {
-  const { source, target } = yield* authorizeWorkspaceTransfer(thread, input, session);
+  const { source, target, releasesMain } = yield* authorizeWorkspaceTransfer(
+    thread,
+    input,
+    session,
+  );
   const workspaceId = target?.id ?? PERSONAL_KEY;
   const scratch = source.scratch || (yield* isScratchThread(thread));
   if (scratch && (source.owner?.id ?? PERSONAL_KEY) === workspaceId)
-    return { kind: "current", workspaceId, projectId: thread.projectId } as const;
-  return { kind: "scratch", workspaceId, projectId: thread.projectId } as const;
+    return { kind: "current", workspaceId, projectId: thread.projectId, releasesMain } as const;
+  return { kind: "scratch", workspaceId, projectId: thread.projectId, releasesMain } as const;
 });

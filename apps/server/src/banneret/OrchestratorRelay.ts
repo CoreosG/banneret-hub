@@ -126,7 +126,10 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
       other && record.previous?.environmentId === here && record.previous.threadId === thread;
     if (superseded) {
       // The person chose Settle: end the thread first; one still working waits for the next look.
-      if (record.previous?.settle === true) {
+      const alsoMain =
+        slot !== "main" &&
+        Object.values(yield* readDesignations).some((roles) => roles.main === thread);
+      if (record.previous?.settle === true && !alsoMain) {
         const settled = yield* settleReplaced(thread, record.revision).pipe(
           Effect.catch((cause) =>
             Effect.as(Effect.logWarning("Could not settle the replaced orchestrator", cause), true),
@@ -185,6 +188,39 @@ export const syncCompanyQuietly = (scope: DesignationScope, explicit: ExplicitSl
   syncCompany(scope, explicit).pipe(
     Effect.catch(warn("Could not sync orchestrators with the relay")),
   );
+
+/** Publish just the project slot a call authorized. The relay revision fences concurrent changes. */
+export const syncProjectDesignationQuietly = Effect.fn("BanneretOrchestratorRelay.syncProject")(
+  function* (
+    relayOrigin: string,
+    slot: string,
+    previous: ThreadId | undefined,
+    holder: ThreadId | null,
+    replace?: "keep" | "settle",
+  ) {
+    const relay = yield* joinedRelay(relayOrigin);
+    if (!relay) return;
+    const records = yield* readRelayDesignations(relay);
+    if (!records) return;
+    const record = records.find((candidate) => candidate.slot === slot);
+    const here = yield* (yield* ServerEnvironment).getEnvironmentId;
+    if (holder === null) {
+      if (record?.environmentId === here && record.threadId === previous)
+        yield* deleteRelayDesignation(relay, slot, record.revision);
+      return;
+    }
+    if (record?.environmentId === here && record.threadId === holder) return;
+    if (record && record.environmentId !== here && !replace) return;
+    yield* putRelayDesignation(
+      relay,
+      slot,
+      record?.revision ?? null,
+      holder,
+      record !== undefined && record.environmentId !== here && replace === "settle",
+    );
+  },
+  Effect.catch(warn("Could not sync project orchestrator with the relay")),
+);
 
 /** The person's roles that the company's relay names on their other machines. */
 const rolesElsewhere = Effect.fn("BanneretOrchestratorRelay.rolesElsewhere")(function* (
