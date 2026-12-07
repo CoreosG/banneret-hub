@@ -1,5 +1,4 @@
-import { outsideClaude } from "../../banneret/sandbox/OutsideClaude.ts";
-import { claudeMemoryLaunch } from "../../banneret/memory/modeLaunch.ts";
+import { claudeLaunch, claudeMcp } from "../../banneret/sandbox/OutsideClaude.ts";
 import { chatToolHistoryInput } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -14516,8 +14515,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const outside = outsideClaude(turnInput.runtimePolicy.sandboxPolicy);
-          const mcpSession = outside.session(yield* mcpSessions.read(turnInput.threadId));
+          const mcpSession = claudeMcp(turnInput, yield* mcpSessions.read(turnInput.threadId));
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -14735,7 +14733,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const memory = yield* claudeMemoryLaunch(turnInput.threadId, adapterOptions, input);
+          const memory = yield* claudeLaunch(turnInput, adapterOptions, input);
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
@@ -14812,7 +14810,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 .open({
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
-                  options: outside.options(memory.options(queryOptions)),
+                  options: memory.options(queryOptions),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })

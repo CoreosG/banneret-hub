@@ -1,9 +1,12 @@
 import { OUTSIDE_READ_TOOL, OUTSIDE_SANDBOX_POLICY } from "./OutsideThread.ts";
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Effect from "effect/Effect";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionConfig,
 } from "@t3tools/provider-core/server/mcpSession";
+import { claudeMemoryLaunch } from "../memory/modeLaunch.ts";
 
 function outsideMcpSession(session: McpProviderSessionConfig | undefined, outside: boolean) {
   return outside && session
@@ -16,13 +19,22 @@ function outsideMcpSession(session: McpProviderSessionConfig | undefined, outsid
     : session;
 }
 
-export function outsideClaude(sandboxPolicy: unknown) {
-  const outside = sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
-  return {
-    session: (session: McpProviderSessionConfig | undefined) => outsideMcpSession(session, outside),
-    options: (options: ClaudeAgentSdkQueryOptions) => restrictOutsideClaude(options, outside),
-  };
-}
+type ClaudeTurn = Pick<ProviderAdapterV2TurnInput, "threadId" | "runtimePolicy">;
+type MemoryLaunch = Parameters<typeof claudeMemoryLaunch>;
+
+const isOutside = (turn: ClaudeTurn) => turn.runtimePolicy.sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
+
+export const claudeMcp = (turn: ClaudeTurn, session: McpProviderSessionConfig | undefined) =>
+  outsideMcpSession(session, isOutside(turn));
+
+export const claudeLaunch = (turn: ClaudeTurn, adapter: MemoryLaunch[1], input: MemoryLaunch[2]) =>
+  claudeMemoryLaunch(turn.threadId, adapter, input).pipe(
+    Effect.map((memory) => ({
+      record: memory.record,
+      options: (options: ClaudeAgentSdkQueryOptions) =>
+        restrictOutsideClaude(memory.options(options), isOutside(turn)),
+    })),
+  );
 
 export function restrictOutsideClaude(
   options: ClaudeAgentSdkQueryOptions,

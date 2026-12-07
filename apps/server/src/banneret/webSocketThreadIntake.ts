@@ -4,6 +4,7 @@ import type * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
 import { withCreationProvenance } from "../orchestration-v2/ThreadManagementService.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
+import { guardOutsideDispatch } from "./sandbox/OutsideTurn.ts";
 import { makeScratchLaunch } from "./scratchCreation.ts";
 
 type DispatchArgs = Parameters<typeof Intake.dispatchCommand>;
@@ -52,5 +53,12 @@ export const wsIntake = Effect.fn("Banneret.webSocketThreadIntake")(function* (
 ) {
   const auth = yield* EnvironmentAuth;
   const scratchLaunch = yield* makeScratchLaunch(session);
-  return { scratchLaunch, ...webSocketProvenance(session, auth, intake) };
+  const context =
+    yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
+  const person = isVerifiedPersonSession(session, auth).pipe(Effect.provideContext(context));
+  const guardOutside =
+    (command: DispatchArgs[0]) =>
+    <A, E, R>(dispatch: Effect.Effect<A, E, R>) =>
+      guardOutsideDispatch(command, person).pipe(Effect.andThen(dispatch));
+  return { scratchLaunch, guardOutside, ...webSocketProvenance(session, auth, intake) };
 });
