@@ -1,6 +1,10 @@
-module.exports = async function reportMainTypecheck(github, context) {
+module.exports = async function reportMainFailure(
+  github,
+  context,
+  { check, description, diagnostics },
+) {
   const { owner, repo } = context.repo;
-  const title = `Main typecheck failed at ${context.sha.slice(0, 12)}`;
+  const title = `Main ${check} failed at ${context.sha.slice(0, 12)}`;
   const existing = await github.rest.search.issuesAndPullRequests({
     q: `repo:${owner}/${repo} is:issue in:title "${title}"`,
   });
@@ -11,8 +15,6 @@ module.exports = async function reportMainTypecheck(github, context) {
     owner,
     repo,
     title,
-    body:
-      `The server or contracts typecheck failed on main at \`${context.sha}\`.\n\n` +
-      `[Open the CI run](${run}) for compiler diagnostics.`,
+    body: `${description} at \`${context.sha}\`.\n\n[Open the CI run](${run}) for ${diagnostics}.`,
   });
 };
