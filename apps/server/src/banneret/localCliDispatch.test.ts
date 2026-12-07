@@ -130,7 +130,6 @@ it.effect(
         .pipe(
           Effect.provideService(LocalThreadCliCall, {
             target: threadId,
-            memberships: new Map(),
             outsideWorkspace: yield* Ref.make(false),
             lookupFailed: yield* Ref.make(false),
           }),

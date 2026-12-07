@@ -106,7 +106,6 @@ export const LocalThreadCliCall = Context.Reference<
       readonly target: string | undefined;
       readonly outsideWorkspace: Ref.Ref<boolean>;
       readonly lookupFailed: Ref.Ref<boolean>;
-      readonly memberships: Map<string, string | undefined>;
     }
   | undefined
 >("banneret/LocalThreadCliCall", { defaultValue: () => undefined });
@@ -137,16 +136,13 @@ const currentMemberWorkspace = Effect.fn("Banneret.localCliMemberWorkspace")(fun
     : undefined;
 });
 
-/** Recheck with the joined relay, once per tool call. A saved workspace is only a project claim. */
+/** A saved workspace is only a claim. Read the joined relay for each authorization. */
 export const localCliWorkspaceAllowed = Effect.fn("Banneret.localCliWorkspaceAllowed")(function* (
   workspace: BanneretWorkspace | null,
-  memberships: Map<string, string | undefined>,
 ) {
   if (workspace?.kind !== "enterprise") return true;
   const origin = workspace.relay?.origin;
-  if (origin === undefined) return false;
-  if (!memberships.has(origin)) memberships.set(origin, yield* currentMemberWorkspace(origin));
-  return memberships.get(origin) === workspace.id;
+  return origin !== undefined && (yield* currentMemberWorkspace(origin)) === workspace.id;
 });
 
 const threadTools = new Set([
@@ -180,7 +176,6 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           target,
           outsideWorkspace,
           lookupFailed,
-          memberships: new Map(),
         }),
         Effect.result,
       );

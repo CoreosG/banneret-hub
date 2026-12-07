@@ -517,8 +517,9 @@ Cross-workspace thread access on this machine depends on who is calling:
   granted and each thread keeps its own workspace.
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
-  from the enrolled relay. Threads owned by a linked peer or shared with a guest are excluded. The Hub checks
-  again under the write lock for a send and after a wait before returning its result. If it cannot look up
+  from the enrolled relay. If repository claims could determine a project's workspace and Git returns no
+  identity, the CLI leaves the workspace unknown. Threads owned by a linked peer or shared with a guest are
+  excluded. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
   the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
   Listing still filters by the selected project. Show and send resolve a thread ID without switching workspaces.
   An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each

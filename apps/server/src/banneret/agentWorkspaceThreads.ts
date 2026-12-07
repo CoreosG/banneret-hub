@@ -1,6 +1,7 @@
 import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   OrchestrationV2ForceStopThreadError,
+  type BanneretWorkspace,
   type OrchestrationV2ServerCommand,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2ThreadShell as ThreadShell,
@@ -95,30 +96,39 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     selected: LocalCliWorkspaceSelection,
     targets: ReadonlyArray<T>,
-    fresh = false,
   ) {
     const call = yield* LocalThreadCliCall;
     if (call === undefined || selected === localCliLookupFailed) return [];
-    const memberships = fresh ? new Map<string, string | undefined>() : call.memberships;
     const owned = yield* assigned(
       targets.filter((thread) => thread.deletedAt === null && !isLinkedThread(thread)),
     );
     if (owned.length === 0) return owned;
-    const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned).pipe(
+    const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, true).pipe(
       Effect.option,
     );
     if (Option.isNone(resolved)) return [];
     const workspaceOf = resolved.value ?? (() => null);
-    const visible: T[] = [];
+    const candidates: { thread: T; workspace: BanneretWorkspace | null; matches: boolean }[] = [];
     for (const thread of owned) {
       const workspace = workspaceOf(thread);
       if (workspace === undefined) continue;
       const matches = selected === null || (workspace?.id ?? "personal") === selected;
       if (!matches && call.target !== thread.id) continue;
-      if (!(yield* localCliWorkspaceAllowed(workspace, memberships))) continue;
       // The shell only counts pending guest messages. Read the share itself, even when it is empty.
       const records = yield* engine.getThreadRecords(thread.id, []).pipe(Effect.option);
       if (Option.isNone(records) || records.value.thread.guestShare != null) continue;
+      candidates.push({ thread, workspace, matches });
+    }
+    // Authorize each workspace once for this result, after reading the local candidates.
+    const allowed = new Set(
+      yield* Effect.filter(
+        new Set(candidates.map(({ workspace }) => workspace)),
+        localCliWorkspaceAllowed,
+      ),
+    );
+    const visible: T[] = [];
+    for (const { thread, workspace, matches } of candidates) {
+      if (!allowed.has(workspace)) continue;
       if (matches) visible.push(thread);
       else yield* Ref.set(call.outsideWorkspace, true);
     }
@@ -479,7 +489,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (selection === undefined || selection === localCliLookupFailed) return false;
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) return false;
-    return (yield* localCliThreads(caller, selection, [target], true)).length > 0;
+    return (yield* localCliThreads(caller, selection, [target])).length > 0;
   });
   const cliCaller = Effect.gen(function* () {
     const caller = yield* scope;

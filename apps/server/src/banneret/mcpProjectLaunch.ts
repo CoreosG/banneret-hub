@@ -14,6 +14,7 @@ import {
 } from "./localThreadCli.ts";
 import { scratchWorkspaceForMcpLaunch, withScratchWorkspace } from "./scratchCreation.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
+import { readProjectWorkspaceIdentity } from "./workspaceThreadListFilter.ts";
 import { readForMemory } from "./Workspaces.ts";
 
 export const prepareMcpThreadLaunch = Effect.fnUntraced(function* (
@@ -42,21 +43,17 @@ export const prepareMcpThreadLaunch = Effect.fnUntraced(function* (
     if (workspaces.length === 0) return null;
     const project = yield* (yield* ProjectService).getShell(projectId);
     if (Option.isNone(project)) return undefined;
-    const enrichment = yield* Effect.serviceOption(ProjectEnrichmentService);
-    const repositoryIdentity = Option.isSome(enrichment)
-      ? yield* enrichment.value.readRepositoryIdentity(project.value.workspaceRoot)
-      : project.value.repositoryIdentity;
-    const owner = ownerOf(
-      ownersByKey(workspaces),
-      { ...project.value, repositoryIdentity },
-      scope.environmentId,
+    const owners = ownersByKey(workspaces);
+    const identified = yield* readProjectWorkspaceIdentity(
+      project.value,
+      Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService)),
+      owners.keys().some((key) => key.startsWith("repo:")),
     );
+    if (identified === undefined) return undefined;
+    const owner = ownerOf(owners, identified, scope.environmentId);
     return owner === null ? undefined : (owner ?? null);
   }).pipe(Effect.provide(NodePath.layer), Effect.mapError(unavailable));
-  if (
-    targetWorkspace === undefined ||
-    !(yield* localCliWorkspaceAllowed(targetWorkspace, new Map()))
-  )
+  if (targetWorkspace === undefined || !(yield* localCliWorkspaceAllowed(targetWorkspace)))
     return yield* unavailableProject();
   return {
     launchThread: (input: Parameters<typeof launchThread>[0]) =>

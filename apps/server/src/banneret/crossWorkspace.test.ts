@@ -10,12 +10,14 @@ import {
   CommandId,
   CAPABILITIES_PATH,
   EnvironmentId,
+  type OrchestrationProjectShell,
   type MilestoneEvent,
   MilestoneId,
   MessageId,
   OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
+  type RepositoryIdentity,
   RunId,
   type ScheduledTask,
   ThreadId,
@@ -59,6 +61,7 @@ import {
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "../workflows/Workflows.ts";
@@ -147,24 +150,26 @@ const shells = [personalThread, companyThread, orchestrator, peerThread].map((id
 }));
 const peer = (access: "full-access" | "approval-required") =>
   caller({ client: { sessionId: "peer", label: "Peer", linked: true, access } });
-const shellSnapshot = (threadIds?: ReadonlyArray<ThreadId>) => ({
+const shellSnapshot = (threadIds?: ReadonlyArray<ThreadId>, entries = shells) => ({
   schemaVersion: 1,
   snapshotSequence: 0,
-  threads: shells.filter((shell) => threadIds === undefined || threadIds.includes(shell.id)),
+  threads: entries.filter((shell) => threadIds === undefined || threadIds.includes(shell.id)),
   archivedThreads: [],
 });
-const threadMocks = Layer.mergeAll(
-  Layer.mock(ThreadManagementService)({
-    getThreadShell: (id) => Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
-    getShellSnapshot: (options) => Effect.succeed(shellSnapshot(options?.threadIds)),
-    listProjectThreads: () => Effect.succeed(shells),
-    sendToThread: () => Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
-    waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
-    interruptThread: () => Effect.succeed({ type: "no_active_run" as const }),
-    dispatch: () => Effect.succeed({ sequence: 0 } as never),
-  }),
-  Layer.mock(OrchestratorV2)({ dispatch: () => Effect.succeed({ sequence: 0 } as never) }),
-);
+const makeThreadMocks = (entries = shells) =>
+  Layer.mergeAll(
+    Layer.mock(ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed(entries.find((shell) => shell.id === id) ?? null),
+      getShellSnapshot: (options) => Effect.succeed(shellSnapshot(options?.threadIds, entries)),
+      listProjectThreads: () => Effect.succeed(entries),
+      sendToThread: () => Effect.succeed({ delivery: "queued" } as ThreadManagementSendResult),
+      waitForThread: ({ threadId }) => Effect.succeed({ threadId, run: null, timedOut: false }),
+      interruptThread: () => Effect.succeed({ type: "no_active_run" as const }),
+      dispatch: () => Effect.succeed({ sequence: 0 } as never),
+    }),
+    Layer.mock(OrchestratorV2)({ dispatch: () => Effect.succeed({ sequence: 0 } as never) }),
+  );
+const threadMocks = makeThreadMocks();
 const ownWorkspaces = Effect.gen(function* () {
   yield* put({ workspaces: [company] });
   yield* recordScratchOwner(companyThread, company.id);
@@ -179,9 +184,18 @@ const grantTo = (threadId: ThreadId) =>
 const setup = Effect.fn("test.crossWorkspaceReach")(function* (
   guestShared: boolean | Ref.Ref<boolean> = false,
   finishWait: Effect.Effect<void> = Effect.void,
+  project?: OrchestrationProjectShell,
 ) {
   yield* ownWorkspaces;
-  const mocks = yield* Layer.build(threadMocks);
+  const mocks = yield* Layer.build(
+    project === undefined
+      ? threadMocks
+      : makeThreadMocks(
+          shells.map((shell) =>
+            shell.id === companyThread ? { ...shell, projectId: project.id } : shell,
+          ),
+        ),
+  );
   const engine = Context.get(mocks, OrchestratorV2);
   const service = Context.get(mocks, ThreadManagementService);
   const [threads] = yield* makeAgentWorkspaceThreads(
@@ -200,9 +214,9 @@ const setup = Effect.fn("test.crossWorkspaceReach")(function* (
             }) as never,
         ),
     },
-    { listShells: () => Effect.succeed([]) },
+    { listShells: () => Effect.succeed(project === undefined ? [] : [project]) },
   );
-  const target = { threadId: companyThread, projectId: scratch };
+  const target = { threadId: companyThread, projectId: project?.id ?? scratch };
   return (scope: McpInvocationScope, threadId = companyThread) =>
     Effect.gen(function* () {
       const listed = (yield* threads.listProjectThreads({ includeSubagents: false })).map(
@@ -265,7 +279,6 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
       target: companyThread,
       outsideWorkspace,
       lookupFailed: yield* Ref.make(false),
-      memberships: new Map(),
     };
     const companyReach = reach(cli).pipe(Effect.provideService(LocalThreadCliCall, call));
     const bind = (selected: Option.Option<string>) =>
@@ -337,7 +350,6 @@ it.effect(
             target: companyThread,
             outsideWorkspace,
             lookupFailed: yield* Ref.make(false),
-            memberships: new Map(),
           }),
           Effect.provideService(BanneretEnrolment, {
             ...enrolment,
@@ -364,6 +376,14 @@ it.effect(
           });
         };
       expect(yield* run(status, answer("member"))).toEqual(all);
+      let accepted = false;
+      const afterListing: RelayEnrolment["signedGet"] = (target) =>
+        Effect.suspend(() => {
+          const admission = accepted ? "outside" : "member";
+          accepted = true;
+          return answer(admission)(target);
+        });
+      expect(yield* run(status, afterListing)).toEqual({ ...none, company: true });
       // The enrolment still shows the last accepted member state when the new reply says outside.
       expect(yield* run(status, answer("outside"))).toEqual(none);
       expect(yield* run({ ...status, state: "revoked" }, answer("member"))).toEqual(none);
@@ -397,7 +417,6 @@ it.effect("hides guest-shared threads from local CLI listing, reads and sends", 
           target: companyThread,
           outsideWorkspace,
           lookupFailed: yield* Ref.make(false),
-          memberships: new Map(),
         }),
       ),
     ).toEqual(none);
@@ -423,7 +442,6 @@ it.effect("discards a CLI wait result when the thread gains a guest share during
         target: companyThread,
         outsideWorkspace: yield* Ref.make(false),
         lookupFailed: yield* Ref.make(false),
-        memberships: new Map(),
       }),
       Effect.forkScoped,
     );
@@ -451,7 +469,6 @@ it.effect("denies Personal thread access when the CLI workspace lookup fails", (
           target: personalThread,
           outsideWorkspace: yield* Ref.make(false),
           lookupFailed,
-          memberships: new Map(),
         }),
       ),
     ).toEqual(none);
@@ -501,6 +518,86 @@ it.effect("refuses a launch into an Enterprise project whose enrolment was revok
       Effect.flip,
     );
     expect(failure.message).toBe("The project is no longer available.");
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.live("refuses every CLI thread operation when the repo ownership lookup times out", () =>
+  Effect.gen(function* () {
+    const workspaceRoot = "/company-repo";
+    const identity: RepositoryIdentity = {
+      canonicalKey: "github.com/example/company",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/company.git",
+      },
+    };
+    const project: OrchestrationProjectShell = {
+      id: ProjectId.make("company-project"),
+      title: "Test company project",
+      workspaceRoot,
+      // The project shell can still carry the last successful lookup.
+      repositoryIdentity: identity,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: company.updatedAt,
+      updatedAt: company.updatedAt,
+    };
+    const relayOrigin = "https://company.example";
+    const fixtures = Layer.mergeAll(
+      Layer.mock(ProjectService)({ getShell: () => Effect.succeedSome(project) }),
+      Layer.mock(ProjectEnrichmentService)({
+        readRepositoryIdentity: () =>
+          Effect.never.pipe(
+            Effect.timeoutOrElse({
+              duration: "1 millis",
+              orElse: () => Effect.succeed(null),
+            }),
+          ),
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const reach = yield* setup(false, Effect.void, project);
+      yield* put({
+        workspaces: [
+          {
+            ...company,
+            kind: "enterprise",
+            updatedAt: "2026-02-01T00:00:00Z",
+            projectKeys: [`repo:${identity.canonicalKey}`],
+            relay: { origin: relayOrigin, displayName: company.name },
+          },
+        ],
+      });
+      yield* seedLink("cli", "Thread CLI");
+      yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+        Effect.provideService(threadWorkspaceFlag, Option.none()),
+      );
+      const enrolment = yield* BanneretEnrolment;
+      yield* Effect.gen(function* () {
+        expect(yield* reach(cli)).toEqual(none);
+        expect(yield* reach(cli, personalThread)).toEqual(all);
+        const failure = yield* Effect.flip(prepareMcpThreadLaunch(undefined, cli, project.id));
+        expect(failure.message).toBe("The project is no longer available.");
+      }).pipe(
+        Effect.provideService(LocalThreadCliCall, {
+          target: companyThread,
+          outsideWorkspace: yield* Ref.make(false),
+          lookupFailed: yield* Ref.make(false),
+        }),
+        Effect.provideService(BanneretEnrolment, {
+          ...enrolment,
+          relay: () =>
+            Effect.succeed({
+              status: Effect.succeed({
+                state: "revoked",
+                relayOrigin,
+                workspaceId: company.id,
+              }),
+            } as RelayEnrolment),
+        }),
+      );
+    }).pipe(Effect.provide(fixtures));
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
