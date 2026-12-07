@@ -12,9 +12,11 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
@@ -66,6 +68,7 @@ export const handlers = Effect.fnUntraced(function* (
   const person = isVerifiedPersonSession(session, serverAuth).pipe(
     Effect.provideContext(personContext),
   );
+  const sessions = Option.getOrUndefined(yield* Effect.serviceOption(SessionStore));
   const laneAccess = yield* makeLaneAccess;
   const recipeAccess = yield* makeRecipeAccess;
   return {
@@ -123,6 +126,7 @@ export const handlers = Effect.fnUntraced(function* (
       personDevicesHandler(
         session,
         serverAuth,
+        sessions,
       )(input).pipe(
         Effect.provideContext(personContext),
         Effect.mapError((cause) =>

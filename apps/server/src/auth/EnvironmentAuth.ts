@@ -57,7 +57,7 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { guardRevocation, guardRevokeOthers } from "../banneret/personSession.ts";
+import * as Devices from "../banneret/personSession.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -932,6 +932,7 @@ export const make = Effect.gen(function* () {
         }
         return Effect.succeed(session);
       }),
+      Effect.tap((session) => Devices.recordAuthenticatedPairingActivity(session, sessions)),
     );
   };
 
@@ -1511,7 +1512,7 @@ export const make = Effect.gen(function* () {
     if (currentSessionId === targetSessionId) {
       return yield* new ServerAuthForbiddenOperationError({});
     }
-    yield* guardRevocation(config, listClientSessions, currentSessionId, targetSessionId);
+    yield* Devices.guardRevocation(config, listClientSessions, currentSessionId, targetSessionId);
     const targetProofKey = Option.getOrUndefined(yield* proofKeyOf(targetSessionId));
     // Revoking the caller's own device would cut off the caller too.
     if (
@@ -1525,7 +1526,7 @@ export const make = Effect.gen(function* () {
 
   const revokeOtherClientSessions: EnvironmentAuth["Service"]["revokeOtherClientSessions"] =
     Effect.fn("EnvironmentAuth.revokeOtherClientSessions")(function* (currentSessionId) {
-      yield* guardRevokeOthers(config, listClientSessions, currentSessionId);
+      yield* Devices.guardRevokeOthers(config, listClientSessions, currentSessionId);
       const currentProofKey = yield* sessions
         .proofKeyThumbprintOf(currentSessionId)
         .pipe(Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })));

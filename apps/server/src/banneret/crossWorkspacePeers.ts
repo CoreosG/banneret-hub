@@ -168,7 +168,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const open = yield* requests.pending();
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
-          return { person: false, grants: [], requests: [], waiting: open.length };
+          return { person: false, grants: [], requests: [], incoming: [], waiting: open.length };
         const rows = yield* grants.listLinks;
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
@@ -185,6 +185,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             };
           }),
           requests: yield* described(open),
+          incoming: yield* sessions.all,
           waiting: open.length,
         };
       },

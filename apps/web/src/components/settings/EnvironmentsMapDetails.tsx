@@ -19,6 +19,7 @@ import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
+import { FleetLinksSkeleton, IncomingLinks } from "../../banneret/CrossWorkspaceAccess";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -260,13 +261,13 @@ function FleetSummary({
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
-  if (summary.loading) return <p className={SECTION}>{gt`Loading…`}</p>;
+  if (summary.loading) return <FleetLinksSkeleton className={SECTION} />;
   return (
     <div className={SECTION}>
       <Heading
         detail={
           summary.loading
-            ? gt`Loading links…`
+            ? null
             : attention > 0
               ? gt({
                   context: "after a count of links: how many of those links have a problem",
@@ -631,7 +632,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
-function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
+function linksNote(node: FleetEnvironmentNode, gt: GT): ReactNode {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
@@ -643,7 +644,7 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
     case "error":
       return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":
-      return gt`Loading linked environments…`;
+      return <FleetLinksSkeleton />;
     case "loaded":
       return null;
   }
@@ -812,9 +813,9 @@ function NodeDetails({
               ? gt`${plural(
                   { count: out.length },
                   {
-                    "=0": "Links to no one",
-                    one: part`Links to ${n} machine`,
-                    other: part`Links to ${n} machines`,
+                    "=0": "No outgoing links",
+                    one: part`${n} outgoing link`,
+                    other: part`${n} outgoing links`,
                   },
                 )}`
               : null
@@ -824,7 +825,7 @@ function NodeDetails({
           labelOf={(edge) => labelOf(edge.to)}
           onSelect={onSelect}
         />
-        {linkedFrom}
+        <IncomingLinks environmentId={node.environmentId}>{linkedFrom}</IncomingLinks>
       </div>
     </>
   );

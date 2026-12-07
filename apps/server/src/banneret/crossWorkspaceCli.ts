@@ -1,22 +1,27 @@
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AuthAccessWriteScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as SqlError from "effect/sql/SqlError";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { type LinkSession, type OutgoingLink, linkSessions } from "./peerLinkEnvironment.ts";
-import { personRequests } from "./personRequests.ts";
+import { personRequests, type PersonRequestAction } from "./personRequests.ts";
+import { isVerifiedPersonSession } from "./personSession.ts";
 
 class CrossWorkspaceError extends Schema.TaggedError<CrossWorkspaceError>()("CrossWorkspaceError", {
   detail: Schema.String,
@@ -28,7 +33,20 @@ class CrossWorkspaceError extends Schema.TaggedError<CrossWorkspaceError>()("Cro
 }
 
 const isCrossWorkspaceError = Schema.is(CrossWorkspaceError);
-const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
+const threadArgument = Argument.String("thread").pipe(
+  Argument.withDescription("Thread id."),
+  Argument.optional,
+);
+const cancelFlag = Flag.String("cancel").pipe(
+  Flag.withDescription("Withdraw a pending request with its private receipt."),
+  Flag.optional,
+);
+const personTokenFlag = Flag.Boolean("person-token-stdin").pipe(
+  Flag.withDescription(
+    "Read a confirmed device's bearer token from stdin to withdraw by request id.",
+  ),
+  Flag.withDefault(false),
+);
 const fromFlag = Flag.String("from").pipe(
   Flag.withDescription(
     "With list: show only the sessions that claim this environment. The claim is the peer's own and is not verified, so --from never picks a link.",
@@ -43,13 +61,14 @@ const linkFlag = Flag.String("link").pipe(
 );
 
 const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
-  function* <A>(
+  function* <A, R>(
     flags: { readonly baseDir: Option.Option<string> },
     run: (
       grants: Effect.Success<typeof crossWorkspaceGrants>,
       links: Effect.Success<typeof linkSessions>,
       requests: Effect.Success<typeof personRequests>,
-    ) => Effect.Effect<A, CrossWorkspaceError | SqlError.SqlError>,
+      config: ServerConfig.ServerConfig["Service"],
+    ) => Effect.Effect<A, CrossWorkspaceError | SqlError.SqlError, R>,
   ) {
     const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
       quietLogs: true,
@@ -58,7 +77,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
       const grants = yield* crossWorkspaceGrants;
       const requests = yield* personRequests;
       yield* requests.ready;
-      return yield* run(grants, yield* linkSessions, requests);
+      return yield* run(grants, yield* linkSessions, requests, config);
     }).pipe(
       Effect.provide(
         SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
@@ -141,51 +160,112 @@ const named = (threadId: ThreadId, link: Pick<LinkSession, "linkId" | "label"> |
     : `${threadId} through link ${link.linkId} (${link.label ?? "no name"})`;
 
 /** The one thing a shell may do for a person: ask. The app asks the person, and the answer is theirs. */
-const waiting = (what: string) =>
-  Console.log(`Waiting for confirmation in the app: ${what}. The request expires in 24 hours.`);
+const waiting = (what: string, action: PersonRequestAction, receipt: string | null) =>
+  Console.log(
+    `Waiting for confirmation in the app: ${what}. The request expires in 24 hours.` +
+      (receipt === null
+        ? " This change already has an open request."
+        : `\nTo withdraw your request: banneret thread cross-workspace ${action} --cancel ${receipt}`),
+  );
 
-const grantCommand = Command.make("grant", {
+const requestFlags = {
   ...projectLocationFlags,
   from: fromFlag,
   link: linkFlag,
   thread: threadArgument,
-}).pipe(
+  cancel: cancelFlag,
+  personTokenStdin: personTokenFlag,
+};
+
+const verifyPersonToken = Effect.fn("Banneret.verifyRequestWithdrawalSession")(
+  function* (_config: ServerConfig.ServerConfig["Service"]) {
+    const { stdin } = yield* Stdio.Stdio;
+    const input = yield* stdin.pipe(
+      Stream.decodeText(),
+      Stream.scan(
+        () => "",
+        (token, chunk) => token + chunk,
+      ),
+      Stream.takeUntil((token) => token.length > 16_384),
+      Stream.runLast,
+    );
+    const token = Option.getOrElse(input, () => "");
+    if (token.length > 16_384) return false;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* SessionStore;
+    const verified = yield* sessions.verify(token.trim());
+    return (
+      verified.proofKeyThumbprint === undefined &&
+      verified.scopes.includes(AuthAccessWriteScope) &&
+      (yield* isVerifiedPersonSession(verified, auth))
+    );
+  },
+  (effect, config) =>
+    effect.pipe(
+      Effect.provide(
+        EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(ServerConfig.layer(config))),
+      ),
+      Effect.orElseSucceed(() => false),
+    ),
+);
+
+const grantCommand = Command.make("grant", requestFlags).pipe(
   Command.withDescription(
     "Let one thread list, read, message and wait on threads in every workspace on this machine.",
   ),
-  Command.withHandler((flags) =>
-    withGrants(flags, (_grants, links, requests) =>
-      Effect.gen(function* () {
-        const threadId = yield* decodeThreadId(flags.thread);
-        const link = yield* resolveLink(links, flags);
-        yield* requests.ask("grant", threadId, link?.linkId);
-        yield* waiting(`grant ${named(threadId, link)} access to every workspace here`);
-      }),
-    ),
-  ),
+  Command.withHandler((flags) => requestChange("grant", flags)),
 );
 
-const revokeCommand = Command.make("revoke", {
-  ...projectLocationFlags,
-  from: fromFlag,
-  link: linkFlag,
-  thread: threadArgument,
-}).pipe(
+const revokeCommand = Command.make("revoke", requestFlags).pipe(
   Command.withDescription("Return a thread to its own workspace."),
-  Command.withHandler((flags) =>
-    withGrants(flags, (_grants, links, requests) =>
-      Effect.gen(function* () {
-        const threadId = yield* decodeThreadId(flags.thread);
-        // A link that ended can still hold a grant; `--link` revokes it whether or not it is live.
-        const link = Option.isSome(flags.link)
+  Command.withHandler((flags) => requestChange("revoke", flags)),
+);
+
+function requestChange(
+  action: PersonRequestAction,
+  flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly from: Option.Option<string>;
+    readonly link: Option.Option<string>;
+    readonly thread: Option.Option<string>;
+    readonly cancel: Option.Option<string>;
+    readonly personTokenStdin: boolean;
+  },
+) {
+  return withGrants(flags, (_grants, links, requests, config) =>
+    Effect.gen(function* () {
+      if (Option.isSome(flags.cancel)) {
+        if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
+          return yield* new CrossWorkspaceError({
+            detail: "Use --cancel without a thread, --from or --link.",
+          });
+        const person = flags.personTokenStdin && (yield* verifyPersonToken(config));
+        if (!(yield* requests.withdraw(action, flags.cancel.value.trim(), person)))
+          return yield* new CrossWorkspaceError({
+            detail: "No pending request you can withdraw matches that receipt or id.",
+          });
+        yield* Console.log("Request withdrawn.");
+        return;
+      }
+      if (Option.isNone(flags.thread) || flags.personTokenStdin)
+        return yield* new CrossWorkspaceError({
+          detail: "Give a thread id to request a change, or use --cancel to withdraw a request.",
+        });
+      const threadId = yield* decodeThreadId(flags.thread.value);
+      // An ended link can still hold a grant. A revoke can name it directly.
+      const link =
+        action === "revoke" && Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
-        yield* requests.ask("revoke", threadId, link?.linkId);
-        yield* waiting(`return ${named(threadId, link)} to its own workspace`);
-      }),
-    ),
-  ),
-);
+      const request = yield* requests.askFromCli(action, threadId, link?.linkId);
+      const what =
+        action === "grant"
+          ? `grant ${named(threadId, link)} access to every workspace here`
+          : `return ${named(threadId, link)} to its own workspace`;
+      yield* waiting(what, action, request.receipt);
+    }),
+  );
+}
 
 const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFlag }).pipe(
   Command.withDescription(

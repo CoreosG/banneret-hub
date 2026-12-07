@@ -304,9 +304,12 @@ On a headless machine with no confirmed device, pair a device and run `banneret 
 interactive terminal as the operating-system account that owns the app’s data. Select the paired device and enter
 the code shown in that device’s **Settings → Access**. [Confirmation rules](safety.md#banneret-settings)
 
-The `banneret cross-workspace` commands ask to add or remove access. A device recognized as the person must
+The `banneret thread cross-workspace` commands ask to add or remove access. A device recognized as the person must
 approve the request in **Settings → Access** on the machine that received it. Requests expire after 24 hours.
-`banneret cross-workspace list` reads the existing access. CLI sessions have no device-confirmation authority.
+`banneret thread cross-workspace list` reads the existing access and lists both link directions. To withdraw
+your own pending request, rerun `grant` or `revoke` with `--cancel <receipt>` as printed when it was created.
+A confirmed device with an unbound bearer session can withdraw any pending request using its id and
+`--person-token-stdin`. The CLI itself has no device-confirmation authority.
 [apps/server/src/banneret/crossWorkspaceCli.ts]
 
 ### Installing the command

@@ -11,12 +11,14 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "../components/settings/itemRows";
+import { formatAccessTimestamp } from "../components/settings/ConnectionsSettings.logic";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { useClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useFirstDeviceStatus } from "./firstDeviceStatus";
@@ -51,6 +53,83 @@ const ask = async (environmentId: EnvironmentId): Promise<Loaded> => {
     ? { kind: "ready", ...reply.value }
     : { kind: "failed", message: failure(reply.cause, "Could not load the grants.") };
 };
+
+export function FleetLinksSkeleton({ className = "" }: { readonly className?: string }) {
+  return (
+    <span role="status" aria-label="Reading links" className={`block ${className}`}>
+      <span className="block h-4" aria-hidden>
+        <span className="block h-2 w-14 translate-y-1 rounded bg-muted-foreground/15" />
+      </span>
+    </span>
+  );
+}
+
+export function IncomingLinks({
+  environmentId,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly children: ReactNode;
+}) {
+  const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
+  const [snapshot, setSnapshot] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly confirmedAt: typeof confirmedAt;
+    readonly value: Loaded;
+  } | null>(null);
+  const loaded: Loaded =
+    snapshot?.environmentId === environmentId && snapshot.confirmedAt === confirmedAt
+      ? snapshot.value
+      : { kind: "loading" };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read actual incoming sessions on the selected machine
+  useEffect(() => {
+    if (!canRead) return;
+    let active = true;
+    void ask(environmentId).then((next) => {
+      if (active) setSnapshot({ environmentId, confirmedAt, value: next });
+    });
+    return () => {
+      active = false;
+    };
+  }, [canRead, environmentId, confirmedAt]);
+
+  if (!canRead) return children;
+  if (loaded.kind === "loading") return <FleetLinksSkeleton />;
+  if (loaded.kind === "failed")
+    return <p className="text-muted-foreground">Could not read incoming links.</p>;
+  if (!loaded.person)
+    return (
+      <>
+        {children}
+        <p className="text-muted-foreground">Confirm this device to see incoming links.</p>
+      </>
+    );
+  if (loaded.incoming.length === 0)
+    return <p className="text-muted-foreground">No incoming links.</p>;
+  return (
+    <section className="space-y-1">
+      <h4 className="font-medium text-foreground">Incoming links</h4>
+      <p className="text-muted-foreground">
+        A cross-workspace grant here applies to an incoming link and one thread calling through it.
+      </p>
+      <ul className="max-h-48 divide-y divide-border/60 overflow-y-auto">
+        {loaded.incoming.map((link) => (
+          <li
+            key={link.linkId}
+            className="flex flex-wrap justify-between gap-x-3 py-1.5 [overflow-wrap:anywhere]"
+          >
+            <span>{link.label ?? "Unnamed link"}</span>
+            <span className="text-muted-foreground">
+              Paired {formatAccessTimestamp(link.pairedAt, timestampFormat)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 const requestTitle = (request: BanneretPersonRequest) =>
   `${request.action === "grant" ? "Give" : "Take away"} cross-workspace access: ${

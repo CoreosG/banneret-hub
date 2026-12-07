@@ -5,9 +5,10 @@
 //   pending --confirm, a verified person, before expiry--> confirmed   (the grant or revoke is written in the
 //                                                                      same transaction as this transition)
 //   pending --decline, a verified person-------------------> declined
+//   pending --withdraw, creator's receipt or verified person-> withdrawn
 //   pending --24 hours pass---------------------------------> expired   (a row past `expires_at` reads as
 //                                                                      expired; nothing else writes it)
-//   confirmed, declined and expired are final.
+//   confirmed, declined, withdrawn and expired are final.
 //
 // Each transition is one compare-and-set from `pending`, so two decisions never both apply. Nothing applies a
 // row because it says `confirmed`: only `decide` applies, and only after its own transition succeeds. A row an
@@ -26,7 +27,7 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 const PERSON_REQUEST_TTL = Duration.hours(24);
 
 export type PersonRequestAction = "grant" | "revoke";
-export type PersonRequestState = "pending" | "confirmed" | "declined" | "expired";
+export type PersonRequestState = "pending" | "confirmed" | "declined" | "withdrawn" | "expired";
 
 export interface PersonRequest {
   readonly id: string;
@@ -59,7 +60,7 @@ const stateOf = (row: Row, now: number): PersonRequestState =>
     ? row.expires_at <= now
       ? "expired"
       : "pending"
-    : row.state === "confirmed" || row.state === "declined"
+    : row.state === "confirmed" || row.state === "declined" || row.state === "withdrawn"
       ? row.state
       : "expired";
 
@@ -93,6 +94,9 @@ export interface Decided {
   readonly refusal?: string;
 }
 
+const receiptHash = (secret: string) =>
+  NodeCrypto.createHash("sha256").update(secret).digest("hex");
+
 export const personRequests = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const grants = yield* crossWorkspaceGrants;
@@ -112,6 +116,10 @@ export const personRequests = Effect.gen(function* () {
     yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS banneret_person_requests_open
       ON banneret_person_requests (action, thread_id, ifnull(link_id, ''))
       WHERE state = 'pending'`;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_person_request_receipts (
+      request_id TEXT PRIMARY KEY NOT NULL REFERENCES banneret_person_requests (id),
+      digest TEXT NOT NULL
+    )`;
   });
 
   const find = (id: string) =>
@@ -119,28 +127,56 @@ export const personRequests = Effect.gen(function* () {
       Effect.map((rows) => rows[0]),
     );
 
-  const ask = Effect.fn("PersonRequests.ask")(function* (
+  const askFromCli = Effect.fn("PersonRequests.ask")(function* (
     action: PersonRequestAction,
     threadId: ThreadId,
     linkId?: string,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const id = NodeCrypto.randomUUID();
+    const secret = NodeCrypto.randomBytes(32).toString("base64url");
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         // A request past its time no longer holds the place of a new one.
         yield* sql`UPDATE banneret_person_requests SET state = 'expired', decided_at = ${now}
           WHERE state = 'pending' AND expires_at <= ${now}`;
-        yield* sql`INSERT OR IGNORE INTO banneret_person_requests
+        const inserted = yield* sql<{
+          readonly id: string;
+        }>`INSERT OR IGNORE INTO banneret_person_requests
           (id, action, thread_id, link_id, state, created_at, expires_at)
           VALUES (${id}, ${action}, ${threadId}, ${linkId ?? null}, 'pending', ${now},
-            ${now + Duration.toMillis(PERSON_REQUEST_TTL)})`;
+            ${now + Duration.toMillis(PERSON_REQUEST_TTL)}) RETURNING id`;
+        if (inserted.length > 0) {
+          yield* sql`INSERT INTO banneret_person_request_receipts (request_id, digest)
+            VALUES (${id}, ${receiptHash(secret)})`;
+          return { id, receipt: `${id}.${secret}` };
+        }
         const open = yield* sql<Row>`SELECT * FROM banneret_person_requests
           WHERE state = 'pending' AND action = ${action} AND thread_id = ${threadId}
             AND ifnull(link_id, '') = ${linkId ?? ""}`;
-        return open[0]!.id;
+        // A duplicate invocation never gets the creating invocation's receipt.
+        return { id: open[0]!.id, receipt: null };
       }),
     );
+  });
+
+  const withdraw = Effect.fn("PersonRequests.withdraw")(function* (
+    action: PersonRequestAction,
+    handle: string,
+    verifiedPerson: boolean,
+  ) {
+    const [id, secret, ...extra] = handle.split(".");
+    if (!id || extra.length > 0 || (!verifiedPerson && !secret)) return false;
+    const now = yield* Clock.currentTimeMillis;
+    const moved = yield* sql<{ readonly id: string }>`UPDATE banneret_person_requests
+      SET state = 'withdrawn', decided_at = ${now}
+      WHERE id = ${id} AND action = ${action} AND state = 'pending' AND expires_at > ${now}
+        AND (${verifiedPerson ? 1 : 0} = 1 OR EXISTS (
+          SELECT 1 FROM banneret_person_request_receipts
+          WHERE request_id = ${id} AND digest = ${receiptHash(secret ?? "")}
+        ))
+      RETURNING id`;
+    return moved.length > 0;
   });
 
   const pending = Effect.fn("PersonRequests.pending")(function* () {
@@ -210,5 +246,12 @@ export const personRequests = Effect.gen(function* () {
   // `decide` is a person's answer: `check` runs on a confirmation, from what the server knows now, and
   // returns why the request cannot be applied, which leaves it pending. A request that is not pending
   // is answered with the state it is in.
-  return { ready, ask, pending, state, decide };
+  return {
+    ready,
+    askFromCli,
+    pending,
+    state,
+    decide,
+    withdraw,
+  };
 });

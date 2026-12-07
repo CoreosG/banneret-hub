@@ -85,15 +85,17 @@ type State = {
   firstDeviceAvailable: boolean;
   firstDeviceCode: string | null;
   unconfirmed: number;
+  unused: number;
   devices: Array<PersonDeviceStates["devices"][number]>;
 };
 
-function machine(canConfirm: boolean) {
+function machine(canConfirm: boolean, stale = false) {
   const state: State = {
     canConfirm,
     firstDeviceAvailable: false,
     firstDeviceCode: null,
     unconfirmed: 2,
+    unused: canConfirm && stale ? 1 : 0,
     devices: [
       device("desk", "Desktop app", "Desktop · macOS", {
         counts: true,
@@ -111,6 +113,10 @@ function machine(canConfirm: boolean) {
       if (request.action === "confirm") {
         const target = state.devices.find((row) => row.sessionId === request.sessionId);
         if (target) Object.assign(target, { counts: true, confirmable: false });
+      }
+      if (request.action === "remove-unused") {
+        state.devices = state.devices.filter((row) => row.sessionId !== id("tablet"));
+        state.unused = 0;
       }
       const waiting = state.devices.filter((row) => row.confirmable).length;
       // A device that does not count is told how many wait, not who.
@@ -131,7 +137,7 @@ function machine(canConfirm: boolean) {
 }
 
 forEachViewport("a device that does not count yet offers Confirm and Revoke", async (at) => {
-  machine(true);
+  machine(true, true);
   canRead.value = true;
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
   await expect.element(page.getByText("Pixel 9")).toBeVisible();
@@ -146,6 +152,9 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
   await vi.waitFor(() =>
     expectClickable(page.getByRole("button", { name: "Revoke" }).first().element(), "Revoke"),
   );
+  await vi.waitFor(() =>
+    expectClickable(page.getByRole("button", { name: "Remove unused" }).element(), "Remove unused"),
+  );
   expectNoPageScroll();
   await at.screenshot();
 
@@ -157,6 +166,20 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
     { environmentId, input: { action: "confirm", sessionId: id("phone"), confirmed: true } },
   );
   await expect.element(page.getByText("Studio iPad")).toBeVisible();
+});
+
+it("removes unused pairings through the selected environment", async () => {
+  machine(true, true);
+  canRead.value = true;
+  await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
+  await userEvent.click(page.getByRole("button", { name: "Remove unused" }));
+  await expect.element(page.getByText("Studio iPad")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Pixel 9")).toBeVisible();
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
+    { environmentId, input: { action: "remove-unused" } },
+  );
 });
 
 it("revokes a device that has not been confirmed", async () => {
@@ -180,6 +203,7 @@ it("a device that is not confirmed itself is told how many wait, with no names o
     )
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Pixel 9");
+  await expect.element(page.getByRole("button", { name: "Remove unused" })).not.toBeInTheDocument();
   expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
   expect(page.getByRole("button", { name: "Revoke" }).elements()).toHaveLength(0);
 });

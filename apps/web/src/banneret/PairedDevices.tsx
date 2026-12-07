@@ -139,12 +139,39 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     setBusy(null);
   };
 
+  const removeUnused = async () => {
+    setBusy("remove-unused");
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, devices, {
+      environmentId,
+      input: { action: "remove-unused" },
+    });
+    setBusy(null);
+    if (reply._tag === "Success") setStates(reply.value);
+    else setProblem(failure(reply.cause, "Could not remove unused devices."));
+  };
+
   return (
     <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
       <SettingsRow
         title="Confirm a device only if it is yours."
-        description="Until you do, it can't approve or change settings."
-      />
+        description={
+          states.unused > 0
+            ? "Until confirmed, devices can't approve or change settings. Remove unused clears pairings inactive for at least 7 days."
+            : "Until you do, it can't approve or change settings."
+        }
+      >
+        {states.unused > 0 ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void removeUnused()}
+          >
+            {busy === "remove-unused" ? "Removing…" : "Remove unused"}
+          </Button>
+        ) : null}
+      </SettingsRow>
       {waiting.map((device) => (
         <div key={device.sessionId} className={ITEM_ROW_CLASSNAME}>
           <div className={ITEM_ROW_INNER_CLASSNAME}>

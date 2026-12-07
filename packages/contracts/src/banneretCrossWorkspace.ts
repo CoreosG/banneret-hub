@@ -44,11 +44,20 @@ export const BanneretPersonRequest = Schema.Struct({
 });
 export type BanneretPersonRequest = typeof BanneretPersonRequest.Type;
 
+const BanneretIncomingLink = Schema.Struct({
+  linkId: Schema.String,
+  label: Schema.NullOr(Schema.String),
+  /** The peer's unverified claim. */
+  environmentId: Schema.NullOr(EnvironmentId),
+  pairedAt: Schema.String,
+});
+
 export const BanneretPeerGrantList = Schema.Struct({
   /** Whether the session is a person's. Any other session gets no grant, request or name: `waiting` alone. */
   person: Schema.Boolean,
   grants: Schema.Array(BanneretPeerGrant),
   requests: Schema.Array(BanneretPersonRequest),
+  incoming: Schema.Array(BanneretIncomingLink),
   waiting: Schema.Int,
 });
 export type BanneretPeerGrantList = typeof BanneretPeerGrantList.Type;
@@ -73,7 +82,7 @@ export type BanneretPeerGrantAct = typeof BanneretPeerGrantAct.Type;
 
 /** What a decision came to. `refusal` says why a confirmation was held back; the request stays pending. */
 export const BanneretPersonDecision = Schema.Struct({
-  state: Schema.Literals(["pending", "confirmed", "declined", "expired"]),
+  state: Schema.Literals(["pending", "confirmed", "declined", "withdrawn", "expired"]),
   refusal: Schema.optionalKey(Schema.String),
 });
 export type BanneretPersonDecision = typeof BanneretPersonDecision.Type;

@@ -78,6 +78,7 @@ export type ListActiveAuthSessionsInput = typeof ListActiveAuthSessionsInput.Typ
 export const RevokeAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
+  inactiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString),
 });
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
@@ -352,12 +353,13 @@ export const make = Effect.gen(function* () {
   const revokeSessionRows = SqlSchema.findAll({
     Request: RevokeAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
-    execute: ({ sessionId, revokedAt }) =>
+    execute: ({ sessionId, revokedAt, inactiveSince }) =>
       sql`
         UPDATE auth_sessions
         SET revoked_at = ${revokedAt}
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
+          ${inactiveSince === undefined ? sql`` : sql`AND coalesce(last_connected_at, issued_at) <= ${inactiveSince}`}
         RETURNING session_id AS "sessionId"
       `,
   });

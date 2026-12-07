@@ -66,22 +66,33 @@ export const readPersonDevices = Effect.map(ServerConfig, ({ stateDir }) =>
   readPersonDevicesAt(stateDir),
 );
 
-function appendBootstrapAudit(file: string, confirmation: typeof Done.Type) {
-  const path = NodePath.join(NodePath.dirname(file), "first-device-audit.jsonl");
+function appendAudit(path: string, entry: object) {
   const { O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK, O_WRONLY } = NodeFS.constants;
   const fd = NodeFS.openSync(path, O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_WRONLY, 0o600);
   try {
-    if (!NodeFS.fstatSync(fd).isFile()) throw new Error("The first-device audit is not a file.");
-    const { at, fingerprint } = confirmation;
-    NodeFS.appendFileSync(
-      fd,
-      JSON.stringify({ event: "first-device-confirmation-authorized", at, fingerprint }) + "\n",
-    );
+    if (!NodeFS.fstatSync(fd).isFile()) throw new Error("The device audit is not a file.");
+    NodeFS.appendFileSync(fd, JSON.stringify(entry) + "\n");
     NodeFS.fsyncSync(fd);
   } finally {
     NodeFS.closeSync(fd);
   }
 }
+
+export const auditPairingRemoval = Effect.fn("BanneretPersonDevices.auditRemoval")(function* (
+  sessionId: string,
+  at: number,
+  reason: "expiry" | "manual",
+) {
+  const { stateDir } = yield* ServerConfig;
+  const fingerprint = NodeCrypto.createHash("sha256").update(sessionId).digest("hex").slice(0, 12);
+  const entry = { event: "unused-pairing-removed", at, fingerprint, reason };
+  yield* Effect.logInfo("Removed an unused device pairing", entry);
+  yield* Effect.try({
+    try: () =>
+      appendAudit(NodePath.join(stateDir, "banneret", "pairing-cleanup-audit.jsonl"), entry),
+    catch: failure,
+  }).pipe(Effect.ignore({ log: true }));
+});
 
 export const updatePersonDevices = <A, E, R>(
   update: (state: State) => Effect.Effect<{ next?: State; value: A }, E, R>,
@@ -114,8 +125,14 @@ export const updatePersonDevices = <A, E, R>(
                 flush: true,
               });
               // Record the authorization before publishing it. A failed append leaves the code pending.
-              if (record.first?.kind === "pending" && next.first?.kind === "confirmed")
-                appendBootstrapAudit(file, next.first);
+              if (record.first?.kind === "pending" && next.first?.kind === "confirmed") {
+                const { at, fingerprint } = next.first;
+                appendAudit(NodePath.join(NodePath.dirname(file), "first-device-audit.jsonl"), {
+                  event: "first-device-confirmation-authorized",
+                  at,
+                  fingerprint,
+                });
+              }
               NodeFS.renameSync(temporary, file);
             } finally {
               NodeFS.rmSync(temporary, { force: true });
