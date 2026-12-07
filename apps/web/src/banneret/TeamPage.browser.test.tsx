@@ -135,7 +135,7 @@ const card = (id: string, key: string, title: string, holder?: string): Banneret
   restsOn: [],
 });
 
-const BOARD = (): BanneretFeedBoardRead => ({
+const BOARD = (extraCards: ReadonlyArray<BanneretBoardCard> = []): BanneretFeedBoardRead => ({
   value: {
     boards: [
       {
@@ -153,6 +153,7 @@ const BOARD = (): BanneretFeedBoardRead => ({
             card("t_profile", "47", "Profile blocks", "bo-example"),
             card("t_limits", "51", "Rate limits for invites", "ada-example"),
             card("t_docs", "53", "Write the hub docs"),
+            ...extraCards,
           ],
         },
       },
@@ -984,7 +985,25 @@ describe("Team page", () => {
     using stack = new DisposableStack();
     const { emit, router, screen } = await openTeam(stack, "/");
     await using _screen = screen;
-    await emit(state(ALL, teamRead(TEAM())));
+    await emit({
+      ...state([...ALL, "feed"], teamRead(TEAM())),
+      board: BOARD([card("t_bo", "59", "bo-example")]),
+      feed: {
+        fetchedAt: ago(0),
+        value: {
+          entries: [
+            {
+              id: "feed-bo",
+              summary: "bo-example",
+              type: "built",
+              at: ago(1),
+              importance: "normal",
+            },
+          ],
+          nextCursor: null,
+        },
+      },
+    });
     await expect.element(sidebar().getByRole("button", { name: "Team" })).toBeVisible();
     await userEvent.keyboard("/");
     const search = page.getByTestId("company-search");
@@ -993,6 +1012,12 @@ describe("Team page", () => {
     const people = search.getByRole("group", { name: "People" });
     await expect.element(people.getByText("bo-example")).toBeVisible();
     await userEvent.fill(search.getByRole("combobox"), "bo-ex");
+    await expect
+      .element(search.getByRole("option").first())
+      .toHaveAttribute("data-hit", "person:p_bo");
+    await userEvent.fill(search.getByRole("combobox"), "BO-EXAMPLE");
+    await expect.element(search.getByRole("group", { name: "Board cards" })).toBeVisible();
+    await expect.element(search.getByRole("group", { name: "Feed" })).toBeVisible();
     await expect
       .element(search.getByRole("option").first())
       .toHaveAttribute("data-hit", "person:p_bo");

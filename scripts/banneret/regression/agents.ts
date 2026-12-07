@@ -1,5 +1,6 @@
 // Stand-ins for paid agents. The tool agent is a local ACP agent that, asked to "List tools",
-// writes the MCP tool listing its thread is offered to the file named by its first argument. The
+// writes the MCP tool listing its thread is offered to the file named by its first argument; asked to
+// "CALL <tool> <json>", it calls that tool and appends what the Hub answered to `<that file>.calls`. The
 // title writer is a fake `codex` whose generated titles are made of the folder names it ran in.
 
 /** Saved as a `.mjs` file and registered as an ACP provider (see `useAgent`). */
@@ -13,7 +14,7 @@ const say = (sessionId, text) => send({ method: "session/update", params: { sess
   update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
 const mcpBySession = new Map();
 
-async function listTools(mcp) {
+async function connect(mcp) {
   const headers = {
     accept: "application/json, text/event-stream",
     "content-type": "application/json",
@@ -40,6 +41,18 @@ async function listTools(mcp) {
   await post({ id: 1, method: "initialize", params: { protocolVersion: "2025-03-26",
     capabilities: {}, clientInfo: { name: "regression-tool-agent", version: "1" } } });
   await post({ method: "notifications/initialized" });
+  return post;
+}
+
+/** Calls one tool the way an agent does and returns what the Hub answered, whether it succeeded or not. */
+async function callTool(mcp, name, args) {
+  const post = await connect(mcp);
+  const reply = await post({ id: 2, method: "tools/call", params: { name, arguments: args } });
+  return reply.error ? { error: reply.error } : reply.result;
+}
+
+async function listTools(mcp) {
+  const post = await connect(mcp);
   const tools = [];
   let cursor;
   for (let id = 2; ; id++) {
@@ -67,7 +80,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: { sessionId } });
     } else if (method === "session/prompt") {
       const text = params.prompt.map((part) => part.text ?? "").join("\n");
-      if (text.includes("List tools")) {
+      const call = /CALL (\S+) (\{[^\n]*\})/.exec(text);
+      if (call) {
+        const result = await callTool(mcpBySession.get(params.sessionId), call[1], JSON.parse(call[2]));
+        writeFileSync(out + ".calls", JSON.stringify(result) + "\n", { flag: "a" });
+        say(params.sessionId, "Called " + call[1] + ".");
+      } else if (text.includes("List tools")) {
         const tools = await listTools(mcpBySession.get(params.sessionId));
         writeFileSync(out, JSON.stringify(tools));
         say(params.sessionId, "Listed " + tools.length + " tools.");

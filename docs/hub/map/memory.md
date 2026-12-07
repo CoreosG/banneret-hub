@@ -590,7 +590,33 @@ same check authorizes changes to limits, models and the roundup.
   `<stateDir>/banneret/memory-roundup.json`. The count of what waits in To review is read quietly and never
   pushed; the items come back only while the roundup is due, only in the main orchestrator's chat, and only for
   notes whose origin chat is in this workspace. It adds to
-  no badge. A daily roundup comes due once per day, after the client reports it shown.
+  no badge. A daily roundup comes due once per day, after the client reports it shown. A read with no chat
+  returns the mode alone, so Settings can show it. A chat read by a session other than a verified person
+  returns the mode and filtered workspace count without reading proposal text.
+
+### The memory chip's screens
+
+All under [apps/web/src/banneret/memoryChip/](../../../apps/web/src/banneret/memoryChip/). Tokens and shares only,
+never money. Nothing here adds to a badge, plays a sound or pushes a notice. A control is drawn only for a
+verified person, as returned by the corresponding memory RPC. Other sessions read values and the server refuses
+changes from them.
+
+- **The chip** sits beside the Banneret chip in the composer: "Memory: 7.8k tokens/turn (4%)", or "Memory 4%" in a
+  narrow composer, and only tokens when the provider reports no window. It shows "Memory: index only" when the
+  budget could not be measured. It turns amber over the warning limit and re-reads every 30 seconds while the
+  window is visible and when its popover opens. The popover shows the two marked limits, what the state means,
+  and the tokens for rules, note titles, chat summary and path notes when measured. The shipped 5% and 10%
+  limits are read from the server. A verified person can edit both in the popover, subject to the company
+  ceiling. A measured zero hides the chip.
+- **Memory models** are a card under Settings › Memory, per machine, shown when memory is on: who answers now, the
+  last fallback, the ordered list with each entry's status and reason (answering now, next in line, unavailable,
+  skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. The server identifies
+  entries that run on this machine. Other sessions see the Same provider only setting as text. With no entry
+  able to answer, the card shows the server's warning.
+- **The roundup** setting (Off, Once a day, When I open the main chat) sits under the memory models. The roundup
+  card appears in the main orchestrator's chat only, when the server says one is due: the notes waiting in To
+  review. **Open To review** opens the Orchestrator's Memory tab and expands the queue. **Later** dismisses
+  the card. It marks itself shown when it appears, so a daily one does not repeat that day.
 
 ### Provider switch notice
 
@@ -742,8 +768,6 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
-- Planned, not built. The composer's memory chip with its budget line, and the screens for the memory models
-  and the roundup (their server side is built).
 - Planned, not built. The approved direction adds learning from idle chats, settable fade times, matching of
   notes against providers' own files so that a note is not delivered twice. The "New
   notes go to" picker is removed. See
@@ -751,7 +775,7 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 - Planned, not built. Memory work uses the chat's own provider (summaries) or the generator chosen per
   orchestrator (reminders). The approved direction replaces both with the ordered list of memory models in
   Settings › Memory. The list, its fallback and the same-provider-only option are built on the server and find
-  repeats today; summaries and reminders do not use it yet, and the Settings screen and the chip are not built.
+  repeats today; summaries and reminders do not use it yet.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 

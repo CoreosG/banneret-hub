@@ -1,6 +1,7 @@
 // Another machine for the regression suite: a second server on its own home with its own label,
 // so the sidebar and the picker can tell the two machines apart (the upstream scenario helper
 // gives both servers the same label).
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -12,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { APP_DIR } from "../../e2e.config.ts";
 import { ScenarioError } from "../../scenarios/shell.ts";
@@ -35,6 +37,7 @@ const run = Effect.fn("regression.machine")(function* (
   label: string,
   settings: Readonly<Record<string, unknown>>,
   devUrl: string,
+  env: NodeJS.ProcessEnv,
   paired: (target: { readonly host: string; readonly token: string }) => void,
 ) {
   const path = yield* Path.Path;
@@ -46,6 +49,10 @@ const run = Effect.fn("regression.machine")(function* (
   const settingsFile = path.join(home, "userdata/settings.json");
   const current = yield* decodeSettings(yield* fs.readFileString(settingsFile));
   yield* fs.writeFileString(settingsFile, yield* encodeSettings({ ...current, ...settings }));
+  const credential = (yield* SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
+    Effect.provide(NodeCrypto.layer),
+  )).replaceAll("-", "");
+  yield* fs.writeFileString(path.join(home, "browser-dev-token"), credential, { mode: 0o600 });
   const token = yield* Deferred.make<string>();
   const server = yield* start({
     cwd: APP_DIR,
@@ -68,6 +75,9 @@ const run = Effect.fn("regression.machine")(function* (
       T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
       ...SCENARIO_MACHINE_ENV,
       T3CODE_ENVIRONMENT_LABEL: label,
+      T3CODE_MODE: "web",
+      T3CODE_DEV_AUTH_TOKEN: credential,
+      ...env,
     },
     onLine: (line) => {
       const value = /^Token:\s*(\S+)/.exec(line)?.[1];
@@ -91,11 +101,12 @@ export function startMachine(
   devUrl: string,
   label: string,
   settings: Readonly<Record<string, unknown>> = {},
+  env: NodeJS.ProcessEnv = {},
 ): Machine {
   const home = `${HUB_HOME}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   const pairing = Promise.withResolvers<{ readonly host: string; readonly token: string }>();
   const server = Effect.runFork(
-    run(home, label, settings, devUrl, pairing.resolve).pipe(
+    run(home, label, settings, devUrl, env, pairing.resolve).pipe(
       Effect.scoped,
       Effect.provide([NodeServices.layer, NetService.layer]),
     ),

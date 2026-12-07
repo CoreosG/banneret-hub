@@ -438,6 +438,7 @@ export function parseBanneretRelayAddress(input: string): BanneretRelayAddress {
   return { ok: true, origin: url.origin };
 }
 
+export { poolControlModes } from "./banneretPool.ts";
 export type * from "./banneretPool.ts";
 
 export {

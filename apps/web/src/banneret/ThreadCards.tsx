@@ -16,6 +16,7 @@ import { ThreadHeldContinue } from "./HeldContinue";
 import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
 import { ThreadSignIns } from "./SourceSignIns";
+import { MemoryRoundupCard } from "./memoryChip/MemoryRoundup";
 import { UsageSwitchCards } from "./usageGuard/UsageSwitchCard";
 import { TimelineCardsContext, type TimelineCard } from "./timelineCards";
 import "./threadCards.css";
@@ -174,6 +175,7 @@ export function ThreadCards({
                   <ThreadOpenItems {...thread} />
                   <ThreadSignIns {...thread} />
                   <UsageSwitchCards thread={thread} />
+                  <MemoryRoundupCard thread={thread} />
                 </>
               ),
               wrapTimeline,

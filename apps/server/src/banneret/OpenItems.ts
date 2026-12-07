@@ -326,6 +326,7 @@ export const makeOpenItems = Effect.gen(function* () {
   });
 
   const create = (input: {
+    readonly id?: string;
     readonly holder: OpenItemHolder;
     readonly thread: ThreadId;
     readonly project: ProjectId | null;
@@ -343,10 +344,12 @@ export const makeOpenItems = Effect.gen(function* () {
           return yield* fail("invalid", "A project orchestrator reports on its own project.");
         yield* sweep();
         const at = yield* now;
-        const [made] = yield* sql<{
-          readonly id: string;
-        }>`SELECT 'oi_' || lower(hex(randomblob(12))) AS id`.pipe(Effect.orDie);
-        const id = made!.id;
+        const id =
+          input.id ??
+          (yield* sql<{
+            readonly id: string;
+          }>`SELECT 'oi_' || lower(hex(randomblob(12))) AS id`.pipe(Effect.orDie))[0]!.id;
+        if (input.id && (yield* readRow(id))) return yield* readExisting(id);
         const first = identify([], 0, input.entry);
         yield* sql
           .withTransaction(
@@ -538,6 +541,11 @@ export const makeOpenItems = Effect.gen(function* () {
           return yield* fail("closed", `That open item is already ${row.status}.`);
         // Every decision names the revision the person saw.
         if (input.revision !== row.revision) return yield* stale();
+        if (row.kind === "report") {
+          if (input.action !== "dismiss")
+            return yield* fail("invalid", "A report can only be dismissed.");
+          return yield* save("dismissed", { action: "dismiss", by: "person", at }, round);
+        }
         if (input.action === "decideLater") return yield* save("decided_later", null, round);
         const item = yield* full(row);
         const chosen =

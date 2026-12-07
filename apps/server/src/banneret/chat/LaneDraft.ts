@@ -14,6 +14,7 @@ import { ProviderInstallationGate } from "../../provider/ProviderInstallationGat
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { selection } from "../Orchestrator.ts";
 import { UsageGuard } from "../usageGuard/Guard.ts";
+import { EphemeralTextGeneration } from "./EphemeralTextGeneration.ts";
 
 export const laneDraftUnavailable = (message: string) =>
   new BanneretLaneError({ code: "draft_unavailable", message });
@@ -89,17 +90,18 @@ export const draftWithOrchestrator = Effect.fn("BanneretLane.draftWithOrchestrat
       instanceId,
       runner({
         operation: "generateThreadTitle",
-        requireEphemeral: true,
         cwd,
         modelSelection,
         outputSchema,
         prompt: laneDraftPrompt(field, words),
-      }),
+      }).pipe(Effect.provideService(EphemeralTextGeneration, true)),
     );
   }).pipe(
     Effect.scoped,
     Effect.timeout("45 seconds"),
-    Effect.mapError(() => laneDraftUnavailable("The orchestrator could not draft this. Try again.")),
+    Effect.mapError(() =>
+      laneDraftUnavailable("The orchestrator could not draft this. Try again."),
+    ),
   );
   return result.text.trim();
 });

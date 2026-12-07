@@ -2744,23 +2744,26 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     ];
   };
 
-  // README, Task: the card plus the preview and the sign-off record.
-  const taskView = (task: BoardTask, index: number, viewer: Person) => ({
-    ...cardView(task, index, Date.now(), viewer),
-    ...(task.preview === null ? {} : { preview: task.preview }),
-    ...(task.checked === null
-      ? {}
-      : {
-          checked: {
-            by: task.checked.by,
-            at: iso(task.checked.at),
-            valid: task.checked.valid,
-            ...(task.checked.ignoredReason === undefined
-              ? {}
-              : { ignoredReason: task.checked.ignoredReason }),
-          },
-        }),
-  });
+  // TaskRead omits the project item, which belongs to the project board card.
+  const taskView = (task: BoardTask, index: number, viewer: Person) => {
+    const { projectItem: _projectItem, ...card } = cardView(task, index, Date.now(), viewer);
+    return {
+      ...card,
+      ...(task.preview === null ? {} : { preview: task.preview }),
+      ...(task.checked === null
+        ? {}
+        : {
+            checked: {
+              by: task.checked.by,
+              at: iso(task.checked.at),
+              valid: task.checked.valid,
+              ...(task.checked.ignoredReason === undefined
+                ? {}
+                : { ignoredReason: task.checked.ignoredReason }),
+            },
+          }),
+    };
+  };
 
   // README, Feed and graveyard. Entries are stored newest first and paged by offset, like the other lists.
   const historyScope = (task: BoardTask): HistoryScope | undefined => {

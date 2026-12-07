@@ -25,7 +25,6 @@ export type Operation = Exclude<keyof ProviderTextGeneration, "runStructured">;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
-  readonly requireEphemeral?: true;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;

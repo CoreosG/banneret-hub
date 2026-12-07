@@ -1,10 +1,11 @@
 // Banneret Hub: recipes (PRD-ORCH-thread-header R60 to R62, R68, R69). A recipe is saved on this machine
 // only; the relay knows its handle (kind `recipe`, a name, this machine) and nothing else. A person saves,
 // changes and deletes it from the Hub: an agent session gets `not_person`, and no tool offers it.
-import { RECIPE_CHECK_PRESETS, type BanneretRecipe } from "@t3tools/contracts";
+import { RECIPE_CHECK_PRESETS, RecipeContext, type BanneretRecipe } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off - a stable synchronous hash for a handle made from a recipe id.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export interface RecipeRow {
@@ -23,6 +24,7 @@ export interface RecipeRow {
   readonly posting: string;
   readonly check_presets: string;
   readonly check_text: string;
+  readonly context_json?: string | null;
 }
 
 export const encodePresets = (presets: readonly string[]) => JSON.stringify(presets);
@@ -51,6 +53,11 @@ export const recipeChecks = (recipe: Pick<RecipeRow, "check_presets" | "check_te
   return [...presets, ...(recipe.check_text.trim() ? [recipe.check_text.trim()] : [])].join("; ");
 };
 
+const storedContext = Schema.fromJsonString(RecipeContext);
+const encodeContext = Schema.encodeSync(storedContext);
+export const recipeContext = (row: RecipeRow) =>
+  row.context_json ? Schema.decodeSync(storedContext)(row.context_json) : undefined;
+
 export const recipeView = (row: RecipeRow): BanneretRecipe => ({
   id: row.id,
   handleId: row.handle_id,
@@ -58,6 +65,7 @@ export const recipeView = (row: RecipeRow): BanneretRecipe => ({
   projectId: row.project_id,
   ...(row.model_instance &&
     row.model && { model: { instanceId: row.model_instance, model: row.model } }),
+  ...(row.context_json && { context: recipeContext(row)! }),
   instructions: row.instructions,
   maxConcurrent: row.max_concurrent,
   startWindowMinutes: row.start_window_minutes,
@@ -80,33 +88,84 @@ export const makeRecipes = Effect.gen(function* () {
     check_presets TEXT NOT NULL, check_text TEXT NOT NULL,
     PRIMARY KEY (origin, id)
   )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_context (
+    origin TEXT NOT NULL, id TEXT NOT NULL, configuration TEXT NOT NULL,
+    PRIMARY KEY (origin, id)
+  )`.pipe(Effect.orDie);
+  yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_switch_receipts (
+    origin TEXT NOT NULL, id TEXT NOT NULL, receipt TEXT NOT NULL,
+    PRIMARY KEY (origin, id, receipt)
+  )`.pipe(Effect.orDie);
+  const recipesWithContext = sql`banneret_recipes LEFT JOIN banneret_recipe_context USING(origin, id)`;
+  const fields = sql`banneret_recipes.*, banneret_recipe_context.configuration AS context_json`;
   return {
     list: (origin: string) =>
-      sql<RecipeRow>`SELECT * FROM banneret_recipes WHERE origin = ${origin} ORDER BY name`.pipe(
+      sql<RecipeRow>`SELECT ${fields} FROM ${recipesWithContext} WHERE origin = ${origin} ORDER BY name`.pipe(
         Effect.orDie,
       ),
     get: (origin: string, id: string) =>
-      sql<RecipeRow>`SELECT * FROM banneret_recipes WHERE origin = ${origin} AND id = ${id}`.pipe(
+      sql<RecipeRow>`SELECT ${fields} FROM ${recipesWithContext} WHERE origin = ${origin} AND id = ${id}`.pipe(
         Effect.orDie,
         Effect.map((rows) => rows[0]),
       ),
     byHandle: (origin: string, handle: string) =>
-      sql<RecipeRow>`SELECT * FROM banneret_recipes WHERE origin = ${origin} AND handle_id = ${handle}`.pipe(
+      sql<RecipeRow>`SELECT ${fields} FROM ${recipesWithContext} WHERE origin = ${origin} AND handle_id = ${handle}`.pipe(
         Effect.orDie,
         Effect.map((rows) => rows[0]),
       ),
-    put: (row: RecipeRow) =>
-      sql`INSERT OR REPLACE INTO banneret_recipes
+    put: (row: RecipeRow, context?: RecipeContext) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT OR REPLACE INTO banneret_recipes
         (origin, id, handle_id, name, project_id, model_instance, model, instructions, max_concurrent,
          start_window_minutes, max_per_hour, ok_before_run, posting, check_presets, check_text)
         VALUES (${row.origin}, ${row.id}, ${row.handle_id}, ${row.name}, ${row.project_id},
           ${row.model_instance}, ${row.model}, ${row.instructions}, ${row.max_concurrent},
           ${row.start_window_minutes}, ${row.max_per_hour}, ${row.ok_before_run}, ${row.posting},
-          ${row.check_presets}, ${row.check_text})`.pipe(Effect.orDie, Effect.asVoid),
+          ${row.check_presets}, ${row.check_text})`;
+            if (context)
+              yield* sql`INSERT OR REPLACE INTO banneret_recipe_context (origin, id, configuration)
+        VALUES (${row.origin}, ${row.id}, ${encodeContext(context)})`;
+            else
+              yield* sql`DELETE FROM banneret_recipe_context WHERE origin = ${row.origin} AND id = ${row.id}`;
+          }),
+        )
+        .pipe(Effect.orDie),
+    switchModel: (input: {
+      origin: string;
+      id: string;
+      projectId: string;
+      key: string;
+      before: NonNullable<BanneretRecipe["model"]>;
+      after: NonNullable<BanneretRecipe["model"]>;
+    }) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const { origin, id, projectId, key, before, after } = input;
+            const receipt = yield* sql`SELECT 1 FROM banneret_recipe_switch_receipts
+        WHERE origin = ${origin} AND id = ${id} AND receipt = ${key}`;
+            if (receipt.length !== 0) return true;
+            const moved =
+              yield* sql`UPDATE banneret_recipes SET model_instance = ${after.instanceId}, model = ${after.model}
+        WHERE origin = ${origin} AND id = ${id} AND project_id = ${projectId}
+          AND model_instance = ${before.instanceId} AND model = ${before.model} RETURNING id`;
+            if (moved.length === 0) return false;
+            yield* sql`INSERT INTO banneret_recipe_switch_receipts (origin, id, receipt) VALUES (${origin}, ${id}, ${key})`;
+            return true;
+          }),
+        )
+        .pipe(Effect.orDie),
     remove: (origin: string, id: string) =>
-      sql`DELETE FROM banneret_recipes WHERE origin = ${origin} AND id = ${id}`.pipe(
-        Effect.orDie,
-        Effect.asVoid,
-      ),
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`DELETE FROM banneret_recipes WHERE origin = ${origin} AND id = ${id}`;
+            yield* sql`DELETE FROM banneret_recipe_context WHERE origin = ${origin} AND id = ${id}`;
+            yield* sql`DELETE FROM banneret_recipe_switch_receipts WHERE origin = ${origin} AND id = ${id}`;
+          }),
+        )
+        .pipe(Effect.orDie),
   };
 });

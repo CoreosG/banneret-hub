@@ -5,6 +5,8 @@ import {
   BANNERET_RECIPE_WS_METHODS,
   BanneretRecipeError,
   ProjectId,
+  capMemoryBoxes,
+  memoryChoices,
   type BanneretRecipeDeleteInput,
   type BanneretRecipeKeptInput,
   type BanneretRecipeRunsInput,
@@ -16,8 +18,12 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
+import { Features } from "../Features.ts";
+import { loadScopes } from "../OrchestratorScope.ts";
+import { readDesignations } from "../OrchestratorState.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { makeAutoBudgets } from "./AutoBudgets.ts";
@@ -33,6 +39,16 @@ import {
 /** What the recipe checks need from the rest of the server. */
 export interface RecipeAccess {
   /** The relay offers the agent lane and recipes now (its chat flags). */
+  readonly modelAvailable?: (
+    model: NonNullable<BanneretRecipeSaveInput["model"]>,
+  ) => Effect.Effect<boolean>;
+  readonly reportAvailable?: (
+    origin: string,
+    target: NonNullable<NonNullable<BanneretRecipeSaveInput["context"]>["reportTo"]>,
+  ) => Effect.Effect<boolean>;
+  readonly allowedBoxes?: (
+    origin: string,
+  ) => Effect.Effect<NonNullable<BanneretRecipeSaveInput["context"]>["memoryBoxes"]>;
   readonly offered: (relayOrigin: string) => Effect.Effect<boolean>;
   /** The project belongs to this relay's company on this machine. */
   readonly projectInWorkspace: (relayOrigin: string, projectId: string) => Effect.Effect<boolean>;
@@ -48,8 +64,53 @@ export const makeRecipeAccess = Effect.gen(function* () {
       )
     : Option.none();
   const feed = yield* BanneretRelayFeed;
+  const registry = yield* ProviderRegistry;
+  const features = yield* Features;
+  const reportContext =
+    yield* Effect.context<
+      Effect.Services<ReturnType<typeof loadScopes> | typeof readDesignations>
+    >();
   return {
     offered: feed.recipes,
+    allowedBoxes: Effect.fn("BanneretRecipes.allowedBoxes")(
+      function* (origin: string) {
+        const scope = (yield* loadScopes()).find((scope) => scope.relayOrigin === origin);
+        const policy = scope ? yield* features.memoryPolicy(origin, scope.key) : null;
+        return memoryChoices({
+          company: policy === null ? null : policy?.ordinary,
+          hasProject: true,
+        });
+      },
+      Effect.provideContext(reportContext),
+      Effect.orElseSucceed(() => ["chat"] as const),
+    ),
+    reportAvailable: Effect.fn("BanneretRecipes.reportAvailable")(
+      function* (
+        origin: string,
+        target: Parameters<NonNullable<RecipeAccess["reportAvailable"]>>[1],
+      ) {
+        const scope = (yield* loadScopes()).find((scope) => scope.relayOrigin === origin);
+        if (!scope) return false;
+        const designation = (yield* readDesignations)[scope.key];
+        return Boolean(
+          target.kind === "main" ? designation?.main : designation?.projects[target.projectId],
+        );
+      },
+      Effect.provideContext(reportContext),
+      Effect.orElseSucceed(() => false),
+    ),
+    modelAvailable: (pick: NonNullable<BanneretRecipeSaveInput["model"]>) =>
+      registry.getProviders.pipe(
+        Effect.map((providers) =>
+          providers.some(
+            (provider) =>
+              provider.instanceId === pick.instanceId &&
+              provider.enabled &&
+              provider.installed &&
+              provider.models.some((model) => model.slug === pick.model),
+          ),
+        ),
+      ),
     projectInWorkspace: Effect.fn("BanneretRecipes.projectInWorkspace")(
       function* (relayOrigin: string, projectId: string) {
         if (Option.isNone(resolvers)) return false;
@@ -104,13 +165,32 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         return yield* fail("not_found", "That recipe is gone.");
       if (!(yield* access.projectInWorkspace(input.relayOrigin, input.projectId)))
         return yield* fail("invalid", "Choose a project of this workspace on this machine.");
+      if (
+        input.model &&
+        access.modelAvailable &&
+        !(
+          input.model.instanceId === existing?.model_instance &&
+          input.model.model === existing?.model
+        ) &&
+        !(yield* access.modelAvailable(input.model))
+      ) {
+        return yield* fail("invalid", "Choose a model available on this machine.");
+      }
+      if (
+        input.context?.reportTo &&
+        access.reportAvailable &&
+        !(yield* access.reportAvailable(input.relayOrigin, input.context.reportTo))
+      ) {
+        return yield* fail("invalid", "Choose an orchestrator of this workspace on this machine.");
+      }
       const scanner = yield* relay.secretScanner.pipe(
         Effect.mapError(() => fail("secret", "The secret check is unavailable. Try again.")),
       );
       if (
         scanner.has({ text: input.instructions }) ||
         scanner.has({ text: input.output.checkText }) ||
-        scanner.has({ text: input.name })
+        scanner.has({ text: input.name }) ||
+        (input.context?.files.some((file) => scanner.has({ text: file })) ?? false)
       )
         return yield* fail(
           "secret",
@@ -152,8 +232,18 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
         check_presets: encodePresets(input.output.checkPresets),
         check_text: input.output.checkText,
       };
-      yield* recipes.put(row);
-      return view(row);
+      const context =
+        input.context && access.allowedBoxes
+          ? {
+              ...input.context,
+              memoryBoxes: capMemoryBoxes(
+                input.context.memoryBoxes,
+                yield* access.allowedBoxes(input.relayOrigin),
+              ).boxes,
+            }
+          : input.context;
+      yield* recipes.put(row, context);
+      return view((yield* recipes.get(input.relayOrigin, id)) ?? row);
     }),
     // Deleting removes its subscriptions and retires its handle; runs in progress finish.
     [BANNERET_RECIPE_WS_METHODS.remove]: Effect.fn("BanneretRecipes.remove")(function* (
@@ -177,6 +267,11 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
       input: BanneretRecipeRunsInput,
     ) {
       yield* person;
+      if (input.card !== undefined) {
+        const run = yield* runs.forCard(input.relayOrigin, input.card);
+        if (!run || !(yield* access.projectInWorkspace(input.relayOrigin, run.project))) return [];
+        return [toRecipeRun(run)];
+      }
       return (yield* runs.list(input.relayOrigin, input.recipeId)).map(toRecipeRun);
     }),
     [BANNERET_RECIPE_WS_METHODS.decide]: Effect.fn("BanneretRecipes.decide")(function* (

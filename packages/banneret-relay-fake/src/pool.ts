@@ -1,6 +1,7 @@
 // @effect-diagnostics globalDate:off nodeBuiltinImport:off - in-memory relay protocol fixture.
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
+import { poolControlModes } from "@t3tools/contracts";
 import type {
   PoolConfig,
   PoolCeilings,
@@ -48,7 +49,12 @@ function slotCount(slots: PoolSlots, size: string) {
   return Object.hasOwn(slots, size) ? slots[size]! : 0;
 }
 
-const poolFlags: readonly PoolFlag[] = ["queue_policy", "missing_sign_ins", "oom_kill"];
+const poolFlags: readonly PoolFlag[] = [
+  "queue_policy",
+  "missing_sign_ins",
+  "oom_kill",
+  "sandbox_control",
+];
 
 export function queueSettings({
   wait_limit,
@@ -158,6 +164,10 @@ export function createPool(
         id: local.id,
         workspaces: local.workspaces === "on" ? configured.workspaces : "off",
         showNames: local.showNames === "on" ? configured.showNames : "off",
+        ...(config?.sandbox_control && {
+          noSeatBookings:
+            local.noSeatBookings === "on" && configured.noSeatBookings === "on" ? "on" : "off",
+        }),
         sandbox_slots: Object.fromEntries(
           names.map((name) => [
             name,
@@ -218,6 +228,25 @@ export function createPool(
     }
   };
   const mustHost = (id: string) => hosts.get(id) ?? fail("not_offered", "Host has not reported.");
+  const controlOffered = (
+    report: ReturnType<typeof mustHost>,
+    owner: string,
+    request: PoolSandboxRequest,
+  ) => {
+    if (!config?.sandbox_control) return request.control === undefined;
+    const mode = request.control ?? "inside";
+    if (!report.policy.control?.includes(mode)) return false;
+    if (report.facts.control === undefined) return mode === "inside";
+    const hasAccount = report.facts.workspaces.some(
+      (seat) =>
+        seat.personId === owner && (seat.state === "active" || seat.state === "ready_to_join"),
+    );
+    return (
+      hasAccount ||
+      report.policy.limits.noSeatBookings === "on" ||
+      (report.facts.mappedAccountCount ?? 0) > 0
+    );
+  };
   const owned = (owner: string, id: string) => {
     const b = bookings.get(id);
     return b?.owner === owner ? b : fail("not_found", "Unknown sandbox.");
@@ -301,9 +330,26 @@ export function createPool(
         facts.workspaces.some((seat) => seat.resources.warnings.oomKill !== undefined)
       )
         fail("malformed", "oomKill requires the oom_kill Pool flag.");
+      if (
+        !config.sandbox_control &&
+        (facts.control !== undefined ||
+          facts.mappedAccountCount !== undefined ||
+          facts.limits.noSeatBookings !== undefined)
+      )
+        fail("malformed", "Control facts require the sandbox_control Pool flag.");
+      if (
+        facts.control === undefined &&
+        (facts.mappedAccountCount !== undefined || facts.limits.noSeatBookings === "on")
+      )
+        fail("malformed", "Control facts require the host's supported modes.");
       refresh();
       const policy = {
         ...clamp(facts, requestedFor(host)),
+        ...(config.sandbox_control && {
+          control: (config.sandboxes.control ?? poolControlModes).filter((mode) =>
+            (facts.control ?? ["inside"]).includes(mode),
+          ),
+        }),
         warnings: config.warnings,
         ...(newQueue && { queuePolicy }),
       };
@@ -417,8 +463,10 @@ export function createPool(
       };
     },
     enqueue(owner: string, request: PoolSandboxRequest, proof: Proof) {
-      const { policy } = mustHost(request.hostId);
-      if (slotCount(policy.limits.sandbox_slots, request.size) <= 0)
+      const report = mustHost(request.hostId);
+      if (!controlOffered(report, owner, request))
+        fail("not_offered", "This host does not offer that sandbox control mode for you.");
+      if (slotCount(report.policy.limits.sandbox_slots, request.size) <= 0)
         fail("not_offered", "This host does not offer that sandbox size.");
       refresh();
       if (!config?.sandboxes.images.some((i) => i.digest === request.image))
@@ -434,6 +482,7 @@ export function createPool(
       const ahead = queueFor(request).length;
       const id = NodeCrypto.randomUUID();
       const view: PoolSandbox = {
+        ...(config?.sandbox_control && { control: request.control ?? "inside" }),
         taskId: request.taskId ?? null,
         id,
         state: "waiting",
@@ -472,6 +521,17 @@ export function createPool(
         pending.length >= slotCount(report.facts.contention.freeSlots, size)
       )
         return { offer: null, directives: directives(host) };
+      for (const booking of waiting(host)) {
+        if (!controlOffered(report, booking.owner, booking.request))
+          booking.view = {
+            ...booking.view,
+            state: "ended",
+            reason: "not_offered",
+            place: null,
+            waitSeconds: null,
+          };
+      }
+      refresh();
       const b = waiting(host).find(
         (b) =>
           b.request.size === size &&
@@ -565,6 +625,8 @@ export function createPool(
         return fail("stale_offer", "Offer is no longer current.", current);
       if (event.missingSignIns !== undefined && !config?.missing_sign_ins)
         return fail("malformed", "missingSignIns requires the missing_sign_ins Pool flag.");
+      if (b.view.control === "outside" && event.missingSignIns !== undefined)
+        return fail("malformed", "Outside sandboxes do not report sign-ins.");
       const acknowledge = () => {
         const { missingSignIns, ...view } = b.view;
         const signIns = event.missingSignIns ?? missingSignIns;
