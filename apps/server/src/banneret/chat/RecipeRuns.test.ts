@@ -680,7 +680,7 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
       yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
       const runs = yield* makeRuns();
       const d = delivery({}, true);
-      const excerpt = "x".repeat(983) + "👩‍💻" + "e\u0301";
+      const excerpt = "x".repeat(983) + "👩‍💻e\u0301";
       const question = excerpt + "👨‍👩‍👧‍👦 needs attention?";
       const person = { id: "p1", login: "person-b" };
       const ask = {
