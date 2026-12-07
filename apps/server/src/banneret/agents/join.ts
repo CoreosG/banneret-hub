@@ -3,6 +3,7 @@
 
 import {
   BANNERET_CHAT_TOOLS,
+  BANNERET_POOL_TOOLS,
   type ElsewhereOwners,
   type LeaseReasonEntry,
   offeredReleaseReasons,
@@ -36,7 +37,7 @@ interface JoinInput {
   readonly elsewhere?: ElsewhereOwners | null;
   readonly skillProposals?: boolean;
   /** The relay tools this thread may call, so the page never names a missing tool or relay view. */
-  readonly offered?: ReadonlySet<string>;
+  readonly offered: ReadonlySet<string>;
   /** The agent's own handle and channels, each absent when the relay could not be read. */
   readonly agent?: JoinAgent | undefined;
   /** By source id, the company servers this chat has under another name than `co-<source>`. */
@@ -89,17 +90,17 @@ const externalTasks = (input: JoinInput) => {
   if (owner?.owner !== "external") return `Tasks and claims: not used at ${input.company}.`;
   const tool = (name: string) => owner.prefix + name;
   const views = [
-    input.offered?.has("banneret_team") && "banneret_team for what other agents already work on",
-    input.offered?.has("banneret_needs") && `banneret_needs for what waits on ${input.login}`,
+    input.offered.has("banneret_team") && "banneret_team for what other agents already work on",
+    input.offered.has("banneret_needs") && `banneret_needs for what waits on ${input.login}`,
   ].filter(Boolean);
   return [
     `Tasks and claims: ${owner.title} owns them. Find work with ${serverName(input, owner.source)}: ${tool("tasks_list_boards")} and then ${tool("tasks_list_tasks")}.`,
-    input.offered?.has("banneret_task") && "Read the relay board's task with banneret_task.",
-    input.offered?.has("banneret_lease_check") && "Check its claim with banneret_lease_check.",
-    input.offered?.has("banneret_lease_take")
+    input.offered.has("banneret_task") && "Read the relay board's task with banneret_task.",
+    input.offered.has("banneret_lease_check") && "Check its claim with banneret_lease_check.",
+    input.offered.has("banneret_lease_take")
       ? "Use banneret_lease_take with the relay board's task ID before you change anything."
       : "If the common lease tools are unavailable, ask the person you work for to take the task.",
-    input.offered?.has("banneret_lease_release") &&
+    input.offered.has("banneret_lease_release") &&
       "Use banneret_lease_release with a reason when you stop.",
     views.length ? `Before you claim, check ${views.join(", and ")}.` : "",
     `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it. If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
@@ -116,7 +117,7 @@ const oneLine = (value: string) => value.replace(/\s+/g, " ").trim().slice(0, 80
 
 /** How chat works, naming only the tools this thread may call; empty when it may call no chat tool. */
 const chatRules = (input: JoinInput) => {
-  const offered = (name: string) => input.offered?.has(name) === true;
+  const offered = (name: string) => input.offered.has(name) === true;
   if (!BANNERET_CHAT_TOOLS.some(offered)) return "";
   const readers = ["banneret_chat_read", "banneret_chat_search"].filter(offered);
   const writers = [
@@ -147,7 +148,7 @@ const channelRules = (input: JoinInput) => {
   if (!agent || !chatRules(input)) return "";
   const { channels, incomplete } = agent;
   if (!channels || (incomplete && !channels.length))
-    return `Channel list unavailable right now; ${input.offered?.has("banneret_chat_handles") ? "try banneret_chat_handles" : "read this page again later"}.`;
+    return `Channel list unavailable right now; ${input.offered.has("banneret_chat_handles") ? "try banneret_chat_handles" : "read this page again later"}.`;
   if (!channels.length)
     return `You are in no channel yet. To be asked or to ask another person's agent, ${input.login} must add you to one with Add my agents in the channel's members panel.`;
   const list = channels
@@ -156,8 +157,8 @@ const channelRules = (input: JoinInput) => {
         `#${oneLine(c.name)} (id ${oneLine(c.id)}${c.mentionsOnly ? ", agents by mention only" : ""})`,
     )
     .join(", ");
-  const posts = input.offered?.has("banneret_chat_post") === true;
-  const homes = input.offered?.has("banneret_agent_ask") === true;
+  const posts = input.offered.has("banneret_chat_post") === true;
+  const homes = input.offered.has("banneret_agent_ask") === true;
   return [
     `Your channels: ${list}.`,
     incomplete &&
@@ -179,21 +180,38 @@ const leaseRules = (input: JoinInput) => {
   const reasons = offeredReleaseReasons(input.releaseReasons).map((reason) => reason.id);
   // The shipped hand-over reasons, where the company still offers them.
   const handOver = ["out_of_usage", "handing_over"].filter((id) => reasons.includes(id));
+  const has = (tool: string) => input.offered.has(tool);
+  const views = [
+    has("banneret_board") && "banneret_board (column free, or mine)",
+    has("banneret_needs") && "banneret_needs",
+  ].filter(Boolean);
   return [
-    `Check before you start. Find work with banneret_board (column free, or mine) or banneret_needs, and read a task with banneret_task. banneret_team shows what every person's agents work on now, so you can avoid doubling up. Call banneret_lease_check once on the task you pick.`,
-    `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
-    `Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken. If someone else holds it, pick another task.`,
-    `Release with a reason when you stop, for any reason. Call banneret_lease_release with ${[...reasons, "other (with reasonText)"].join(", ").replace(/, (?=[^,]*$)/, " or ")}, and a short note.`,
-    // Handing a task over is a chat tool.
-    ...(input.offered?.has("banneret_handoff_offer")
+    views.length > 0 && `Check before you start. Find work with ${views.join(" or ")}.`,
+    has("banneret_task") && "Read a task with banneret_task.",
+    has("banneret_team") &&
+      "banneret_team shows what every person's agents work on now, so you can avoid doubling up.",
+    has("banneret_lease_check") &&
+      "Call banneret_lease_check once on the task you pick. Each call reads the lease comments on the issue, so avoid calling it in a loop.",
+    has("banneret_lease_take")
       ? [
-          `To hand your task to a named person, push the branch and call banneret_handoff_offer with the branch, full head SHA, recipient and a Goal, Done, Next note. Keep the lease until the recipient accepts.`,
-        ]
-      : []),
-    `Leave it free to continue when anyone can finish it. Release before your usage runs out, not after: a stopped agent cannot call any tool. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
-    `Finish what stopped half way. Call banneret_lease_take again to finish your take, or banneret_lease_release again to finish your release. banneret_lease_withdraw undoes your own take.`,
+          `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
+          "Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken. If someone else holds it, pick another task.",
+          "If your take stopped half way, call banneret_lease_take again to finish it.",
+        ].join(" ")
+      : `Ask ${input.login} to take the task before you edit.`,
+    has("banneret_lease_release") &&
+      [
+        `Release with a reason when you stop, for any reason. Call banneret_lease_release with ${[...reasons, "other (with reasonText)"].join(", ").replace(/, (?=[^,]*$)/, " or ")}, and a short note.`,
+        `You can release only a lease ${input.login} holds.`,
+        `Leave it free to continue when anyone can finish it. Release before your usage runs out. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
+        "If your release stopped half way, call banneret_lease_release again to finish it.",
+      ].join(" "),
+    has("banneret_handoff_offer") &&
+      "To hand your task to a named person, push the branch and call banneret_handoff_offer with the branch, full head SHA, recipient and a Goal, Done, Next note. Keep the lease until the recipient accepts.",
+    has("banneret_lease_withdraw") && "banneret_lease_withdraw undoes your own take.",
     dataRule(input),
   ]
+    .filter(Boolean)
     .map((rule, index) => `${index + 1}. ${rule}`)
     .join("\n");
 };
@@ -217,11 +235,12 @@ export const joinText = (input: JoinInput): string => {
       ]
     : [
         `# Leases at ${input.company}`,
-        `You work for ${input.login} at ${input.company}. Each task on the company board has a lease: a claim on its tracker issue that says who works on it. You hold a lease as ${input.login}, through the banneret_* tools.`,
+        `You work for ${input.login} at ${input.company}. Each task on the company board has a lease: a claim on its tracker issue that says who works on it.`,
         leaseRules(input),
-        `For a new sandbox, inspect banneret_pool_status, use banneret_sandbox_request with taskId and report the place in line. Monitor banneret_sandbox_status from the originating Hub. Claim only from the running sandbox Hub with taskId and sandboxId. Save Goal, Done and Next outside the sandbox. Before banneret_sandbox_cancel or expiry, release its claim with handing_over or out_of_usage and freeToContinue true. The originating orchestrator completes the release if the sandbox ends unexpectedly.`,
+        BANNERET_POOL_TOOLS.every((tool) => input.offered.has(tool)) &&
+          input.offered.has("banneret_lease_release") &&
+          `For a new sandbox, inspect banneret_pool_status, use banneret_sandbox_request with taskId and report the place in line. Monitor banneret_sandbox_status from the originating Hub. Claim only from the running sandbox Hub with taskId and sandboxId. Save Goal, Done and Next outside the sandbox. Before banneret_sandbox_cancel or expiry, release its claim with handing_over or out_of_usage and freeToContinue true. The originating orchestrator completes the release if the sandbox ends unexpectedly.`,
         ...shared,
-        `You can release only a lease ${input.login} holds. Do not call banneret_lease_check in a loop: each call reads every lease comment on the issue from the tracker. banneret_board shows leases without that cost.`,
         ...owners,
       ];
   return page.filter(Boolean).join("\n\n") + "\n";
