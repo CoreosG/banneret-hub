@@ -157,7 +157,7 @@ function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
-  const draft = title(router);
+  const readDraftTitle = title(router, () => write());
   const write = () => {
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage) return;
@@ -182,7 +182,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? draft.read(),
+      threadTitle: thread?.title ?? readDraftTitle(),
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),
@@ -226,7 +226,6 @@ function startDocumentTitle(router: AppRouter): void {
   subscribeClientSettings(write);
   onCurrentMessagesChange(write);
   router.subscribe("onResolved", updateOpenThread);
-  draft.watch(write);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
 

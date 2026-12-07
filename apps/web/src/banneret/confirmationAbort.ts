@@ -1,10 +1,20 @@
-export function trackConfirmationAbort(
+export function trackConfirmationAbort<T extends { resolve: (confirmed: boolean) => void }>(
   signal: AbortSignal | undefined,
-  pending: { resolve: (confirmed: boolean) => void },
-  cancel: () => void,
+  pending: T,
+  queue: T[],
+  respond: (confirmed: boolean) => void,
 ): void {
   if (signal === undefined) return;
   const resolve = pending.resolve;
+  const cancel = () => {
+    const index = queue.indexOf(pending);
+    if (index >= 0) {
+      queue.splice(index, 1);
+      pending.resolve(false);
+    } else {
+      respond(false);
+    }
+  };
   pending.resolve = (confirmed) => {
     signal.removeEventListener("abort", cancel);
     resolve(confirmed);

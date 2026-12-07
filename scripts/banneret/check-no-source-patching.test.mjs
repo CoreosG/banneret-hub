@@ -44,8 +44,15 @@ test("permits unchanged upstream hooks and rejects edits and duplicate hooks", (
 
 test("checks which fork exports a Vite config wires into the build", () => {
   const file = "apps/web/vite.config.ts";
-  const brand = 'import { banneretBrandPlugin as brand } from "../../scripts/banneret/brand.mjs";';
-  NodeAssert.deepEqual(checkSource(file, brand + "\nexport default { plugins: [brand()] };"), []);
+  const config = 'import { defineConfig } from "../../scripts/banneret/webVite.mjs";';
+  NodeAssert.deepEqual(
+    checkSource(file, config + "\nexport default defineConfig(() => ({}));"),
+    [],
+  );
+  NodeAssert.match(
+    checkSource(file, config.replace("defineConfig", "banneretBrandPlugin"))[0],
+    /webVite\.mjs/,
+  );
   const plugin = 'export default { plugins: [import("../../scripts/banneret/fixture.mjs")] };';
   NodeAssert.match(checkSource(file, plugin)[0], /fixture\.mjs/);
 });
