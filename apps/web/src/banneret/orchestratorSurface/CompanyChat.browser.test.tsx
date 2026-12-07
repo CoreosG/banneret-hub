@@ -14,6 +14,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { expectInside, expectNoPageScroll, forEachViewport, windowRect } from "../test/viewports";
+import * as recipes from "../chat/recipes";
 import { chatRpc } from "../chat/client";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
@@ -23,6 +25,7 @@ import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorRole } from "./role";
 import { cleanUp, places, setUp, thread } from "./surface.testkit";
 
+vi.mock("../chat/recipes", { spy: true });
 vi.mock("../../state/entities", { spy: true });
 vi.mock("../../state/environments", () => ({ useConnectedEnvironmentIds: () => ["desk"] }));
 vi.mock("../useEnterpriseFeed", () => ({ useEnterpriseFeed: vi.fn(() => null) }));
@@ -101,8 +104,17 @@ async function startRelay(resources: AsyncDisposableStack) {
   return { channel: id, root };
 }
 
-const mountPanel = () => {
-  const root = createRootRoute({ component: () => <OrchestratorPanel threadRef={thread} /> });
+const mountPanel = (inSidebar = false) => {
+  const root = createRootRoute({
+    component: () =>
+      inSidebar ? (
+        <aside className="ml-auto flex h-dvh w-[min(100%,28rem)] border-s">
+          <OrchestratorPanel threadRef={thread} />
+        </aside>
+      ) : (
+        <OrchestratorPanel threadRef={thread} />
+      ),
+  });
   return render(
     <RouterProvider
       router={
@@ -362,4 +374,70 @@ it("counts every unread message in the folded summary, not only mentions", async
   await using screen = await mountPanel();
   await page.getByRole("button", { name: /^Company chat/ }).click();
   await expect.element(screen.getByText(`${expected} unread`)).toBeVisible();
+});
+
+forEachViewport("Work opens the exact recipe draft in Company chat", async (at) => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  await using resources = new AsyncDisposableStack();
+  const { channel } = await startRelay(resources);
+  setUp({});
+  vi.mocked(useOrchestratorRole).mockReturnValue(company);
+  vi.mocked(useEnterpriseFeed).mockReturnValue(
+    feed({ flags: [...FLAGS, "agent_lane", "recipes"] }),
+  );
+  const common = {
+    recipeId: "release-check",
+    recipeName: "release-check",
+    state: "kept" as const,
+    conversationId: channel,
+    createdAt: "2026-12-06T09:12:00.000Z",
+  };
+  const runs = [
+    {
+      ...common,
+      deliveryId: "delivery-first",
+      invocation: { from: "teammate", text: "Review the release notes." },
+      draft: "Release notes draft.",
+    },
+    {
+      ...common,
+      deliveryId: "delivery-second",
+      createdAt: "2026-12-06T10:12:00.000Z",
+      invocation: { from: "teammate", text: "Review the migration notes." },
+      draft: "The migration needs a rollback step.",
+    },
+  ];
+  resources.use(vi.spyOn(recipes, "recipeRuns")).mockResolvedValue(runs);
+  const decide = resources.use(vi.spyOn(recipes, "decideKept")).mockResolvedValue(undefined);
+  await using screen = await mountPanel(true);
+  const row = screen.getByTestId("needs-row").filter({ hasText: "Review the migration notes." });
+  await expect.element(row).toBeVisible();
+  expect(row.element().querySelector("time")?.dateTime).toBe(runs[1]?.createdAt);
+  await at.screenshot("Needs you");
+  await row.getByRole("button", { name: "Open" }).click();
+  const chat = screen.getByTestId("company-chat-view");
+  await expect.element(chat.getByText(/#platform · Agents lane/)).toBeVisible();
+  const review = chat.getByRole("region", { name: "Recipe draft review" });
+  await expect.element(review.getByText("The migration needs a rollback step.")).toBeVisible();
+  await expect.element(chat.getByText("Release notes draft.")).not.toBeInTheDocument();
+  await expect.element(review.getByText("Not posted · only you see this draft")).toBeVisible();
+  await vi.waitFor(() => {
+    expectInside(review.element(), windowRect(), "the outlined draft");
+    expectNoPageScroll();
+  });
+  await at.screenshot();
+  await review.getByRole("button", { name: "Edit" }).click();
+  await review
+    .getByRole("textbox", { name: "Recipe draft" })
+    .fill("Document the rollback command.");
+  await review.getByRole("button", { name: "Post" }).click();
+  expect(decide).toHaveBeenCalledWith(
+    expect.anything(),
+    "delivery-second",
+    "post",
+    "Document the rollback command.",
+  );
+  await chat.getByRole("button", { name: "Back to Work" }).click();
+  await expect.element(row).toBeVisible();
 });

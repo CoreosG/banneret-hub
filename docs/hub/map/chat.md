@@ -304,7 +304,7 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
     project orchestrator in this workspace. The server stores one private draft for that role. The role resolves
     against the current designation. A missing designation returns the draft to the owner. In its owner's
     conversation, the assigned role can post, edit or discard with Read and write access, or pass at any tool
-    level. A pass returns the draft to the person. **Keep for my approval** always routes to the person.
+    level. A pass returns the draft to the person. **Hold for me** is the default and always routes to the person.
     A staged relay draft can only be posted, edited or discarded by the verified person.
     [apps/server/src/banneret/agents/recipeApproval.ts]
   - **Ask drafts.** When a relay delivers an ask in draft mode, the Hub stages its answer privately on the
@@ -313,15 +313,13 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
     says the ask expired, an approved draft posts to the same lane from the recipe handle, with **Answer to
     an expired ask**, a grapheme-safe excerpt of the original question and a link to its message.
     The local draft is cleared on post or discard. [apps/server/src/banneret/chat/RecipeRuns.ts]
-  - **Guided setup.** The approved direction uses a dedicated setup chat in the selected project's workspace.
-    The local setup service keeps the unsaved form against that chat, project and channel. It fills the form
-    from the chat's current proposal and preserves fields omitted by the proposal. Only the verified person
-    can retrieve the form or save the recipe. Reading the form leaves it available for another review. The
-    form entry and return path need their UX mockup review before implementation.
+  - **Guided setup.** **Guide me in chat** opens a private chat in the selected project's workspace.
+    **Back to recipe form** loads the unsaved form with the latest proposal and preserves fields the agent
+    omitted. Only the verified person can retrieve the form or save the recipe.
     [apps/server/src/banneret/chat/RecipeSetup.ts]
-  - **Panel draft link.** The approved direction keeps the Work tab's Needs you row as **Open** and takes the
-    owner to the exact draft in the panel's Company chat surface. This navigation needs its UX mockup review
-    before implementation.
+  - **Panel draft link.** In the orchestrator's Work tab, **Open** on a recipe draft in Needs you opens
+    Company chat at that draft in the Agents lane. The original ask and its time identify the draft in
+    Needs you. A kept draft stays private until it is posted.
 - **Auto-accept budgets** (part K). When a budget lives on this machine (a usage guard account that is on, a recipe's
   account list, or a daily cap) the Hub sets the policy's `autoDecision` to `owner_machine`, and back to `relay` when
   none is left. The relay then keeps a question that matched an auto rule waiting, marked `ruleMatch`, and this machine

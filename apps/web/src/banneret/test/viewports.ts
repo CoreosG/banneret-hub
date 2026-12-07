@@ -31,7 +31,7 @@ const LAYOUT_VIEWPORTS: readonly LayoutViewport[] = [
 
 export interface AtViewport extends LayoutViewport {
   /** Marks the moment to capture and, with VITE_LAYOUT_SHOTS set, saves what the window shows. */
-  readonly screenshot: () => Promise<void>;
+  readonly screenshot: (state?: string) => Promise<void>;
 }
 
 // Playwright sets a device scale factor per browser context, so one test changes it over the
@@ -158,8 +158,8 @@ export function forEachViewport(
     const captured: string[] = [];
     await body({
       ...viewport,
-      screenshot: async () => {
-        const path = `${slug(name)}/${viewport.id}.png`;
+      screenshot: async (state) => {
+        const path = `${slug(name)}/${state ? slug(state) + "/" : ""}${viewport.id}.png`;
         // A DevTools capture takes focus from test files running in other pages, so captures
         // happen only in a pass that runs one file at a time.
         if (import.meta.env.VITE_LAYOUT_SHOTS) await capture(path, viewport);

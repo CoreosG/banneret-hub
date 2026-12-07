@@ -14,12 +14,16 @@ import {
   RECIPE_START_WINDOW_MINUTES,
   type BanneretRecipe,
   type RecipeContext,
+  type RecipeSetupForm,
+  ThreadId,
   memoryBoxes,
 } from "@t3tools/contracts";
-import { EyeIcon, LockIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { EyeIcon, LockIcon, MessageSquareIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useId, useState, type FormEvent } from "react";
 
+import { randomUUID } from "../../lib/utils";
 import { useEnvironmentProviders } from "../../state/environments";
 import { Button } from "../../components/ui/button";
 import {
@@ -39,7 +43,7 @@ import { chatErrorMessage, chatRpc, handles, useChatRead } from "./client";
 import { DESCRIPTION_MAX } from "./lane";
 import { useUsageGuard } from "../usageGuard/store";
 import { useRecipeProjects } from "./recipeProjects";
-import { deleteRecipe, saveRecipe } from "./recipes";
+import { deleteRecipe, saveRecipe, startRecipeSetup, useRecipeSavePermission } from "./recipes";
 
 const decodeSettings = Schema.decodeUnknownSync(ChatSettings);
 const PRESET_LABEL: Record<(typeof RECIPE_CHECK_PRESETS)[number], string> = {
@@ -72,6 +76,7 @@ export function RecipeForm({
   conversationName,
   recipes,
   current,
+  setup,
   close,
   saved,
 }: {
@@ -84,21 +89,29 @@ export function RecipeForm({
   recipes: readonly BanneretRecipe[];
   /** Set when changing a subscription: the recipe and the description kept here. */
   current?: { recipe: BanneretRecipe; description: string };
+  setup?: { projectId: string; form: RecipeSetupForm; proposed: boolean };
   close: () => void;
   saved: () => void;
 }) {
   const ids = useId();
+  const navigate = useNavigate();
+  const canSave = useRecipeSavePermission(target.environmentId);
   const projects = useRecipeProjects(target.environmentId, workspaceId);
   const [pick, setPick] = useState(current?.recipe.id ?? "");
   const start = current?.recipe ?? recipes.find((r) => r.id === pick);
-  const [name, setName] = useState(start?.name ?? "");
-  const [projectId, setProjectId] = useState(start?.projectId ?? projects[0]?.id ?? "");
-  const [model, setModel] = useState(start?.model);
-  const [boxes, setBoxes] = useState(start?.context?.memoryBoxes ?? EMPTY_CONTEXT.memoryBoxes);
-  const [skills, setSkills] = useState(start?.context?.skills.join("\n") ?? "");
-  const [files, setFiles] = useState(start?.context?.files.join("\n") ?? "");
-  const [reportTo, setReportTo] = useState(start?.context?.reportTo);
-  const [approvalTo, setApprovalTo] = useState(start?.context?.approvalTo);
+  const seed = setup?.form;
+  const context = seed?.context ?? start?.context;
+  const output = seed?.output ?? start?.output;
+  const [name, setName] = useState(seed?.name ?? start?.name ?? "");
+  const [projectId, setProjectId] = useState(
+    setup?.projectId ?? start?.projectId ?? projects[0]?.id ?? "",
+  );
+  const [model, setModel] = useState(seed?.model ?? start?.model);
+  const [boxes, setBoxes] = useState(context?.memoryBoxes ?? EMPTY_CONTEXT.memoryBoxes);
+  const [skills, setSkills] = useState(context?.skills.join("\n") ?? "");
+  const [files, setFiles] = useState(context?.files.join("\n") ?? "");
+  const [reportTo, setReportTo] = useState(context?.reportTo);
+  const [approvalTo, setApprovalTo] = useState(context?.approvalTo);
   const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
   const reportProjects = projects.filter((project) => designations?.projects[project.id]);
   const providers = (useEnvironmentProviders().get(target.environmentId) ?? []).filter(
@@ -118,14 +131,18 @@ export function RecipeForm({
     modelOptions.some(({ models }) =>
       models.some(({ pick }) => modelKey(pick) === modelKey(model)),
     );
-  const [instructions, setInstructions] = useState(start?.instructions ?? "");
-  const [maxConcurrent, setMaxConcurrent] = useState(start?.maxConcurrent ?? 1);
-  const [windowMinutes, setWindowMinutes] = useState(
-    start?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES,
+  const [instructions, setInstructions] = useState(seed?.instructions ?? start?.instructions ?? "");
+  const [maxConcurrent, setMaxConcurrent] = useState(
+    seed?.maxConcurrent ?? start?.maxConcurrent ?? 1,
   );
-  const [perHour, setPerHour] = useState(start?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
+  const [windowMinutes, setWindowMinutes] = useState(
+    seed?.startWindowMinutes ?? start?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES,
+  );
+  const [perHour, setPerHour] = useState(
+    seed?.maxPerHour ?? start?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR,
+  );
   // On unless a person turned it off for this recipe.
-  const [okBeforeRun, setOkBeforeRun] = useState(start?.okBeforeRun ?? true);
+  const [okBeforeRun, setOkBeforeRun] = useState(seed?.okBeforeRun ?? start?.okBeforeRun ?? true);
   // Part K: the accounts a run may use when a rule accepts a question for it, and overrides for requesters.
   const usage = useUsageGuard(target.environmentId);
   const budget = useChatRead(() => autoBudgets(target), "form");
@@ -149,21 +166,27 @@ export function RecipeForm({
     );
   }, "form");
   const saved0 = start ? budget.value?.recipes.find((r) => r.recipeId === start.id) : undefined;
-  const [entries, setEntries] = useState<readonly BudgetEntry[] | undefined>();
-  const [overrides, setOverrides] = useState<readonly BudgetOverride[] | undefined>();
+  const [entries, setEntries] = useState<readonly BudgetEntry[] | undefined>(seed?.accounts);
+  const [overrides, setOverrides] = useState<readonly BudgetOverride[] | undefined>(
+    seed?.overrides,
+  );
   const accountEntries = entries ?? saved0?.accounts ?? [];
   const overrideList = overrides ?? saved0?.overrides ?? [];
   const [posting, setPosting] = useState<BanneretRecipe["output"]["posting"]>(
-    start?.output.posting ?? "now",
+    output?.posting ?? "keep",
   );
-  const [presets, setPresets] = useState<readonly string[]>(start?.output.checkPresets ?? []);
-  const [checkText, setCheckText] = useState(start?.output.checkText ?? "");
-  const [description, setDescription] = useState(current?.description ?? "");
+  const [presets, setPresets] = useState<BanneretRecipe["output"]["checkPresets"]>(
+    output?.checkPresets ?? [],
+  );
+  const [checkText, setCheckText] = useState(output?.checkText ?? "");
+  const [description, setDescription] = useState(seed?.description ?? current?.description ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [savedRecipeId, setSavedRecipeId] = useState<string>();
   // Choosing another existing recipe loads its fields into the form.
   const choose = (id: string) => {
     setPick(id);
+    setSavedRecipeId(undefined);
     const next = recipes.find((r) => r.id === id);
     setName(next?.name ?? "");
     setProjectId(next?.projectId ?? projects[0]?.id ?? "");
@@ -180,53 +203,96 @@ export function RecipeForm({
     setOverrides(undefined);
     setPerHour(next?.maxPerHour ?? RECIPE_DEFAULT_PER_HOUR);
     setOkBeforeRun(next?.okBeforeRun ?? true);
-    setPosting(next?.output.posting ?? "now");
+    setPosting(next?.output.posting ?? "keep");
     setPresets(next?.output.checkPresets ?? []);
     setCheckText(next?.output.checkText ?? "");
   };
   const text = description.trim();
   const ready =
+    canSave &&
     (posting !== "orchestrator" || approvalTo !== undefined) &&
     NAME.test(name) &&
     projectId !== "" &&
     instructions.trim().length > 0 &&
     text.length > 0 &&
     text.length <= DESCRIPTION_MAX;
+  const fields = {
+    context: {
+      memoryBoxes: boxes,
+      skills: contextLines(skills),
+      files: contextLines(files),
+      ...(reportTo && { reportTo }),
+      ...(posting === "orchestrator" && approvalTo && { approvalTo }),
+    },
+    instructions,
+    maxConcurrent,
+    startWindowMinutes: windowMinutes,
+    maxPerHour: perHour,
+    okBeforeRun,
+    output: {
+      posting,
+      checkPresets: presets,
+      checkText: checkText.trim(),
+    },
+  };
+  const canGuide =
+    !current &&
+    !start &&
+    !setup &&
+    !savedRecipeId &&
+    canSave &&
+    projects.some((project) => project.id === projectId);
+  const [setupThreadId] = useState(() => ThreadId.make("recipe-setup-" + randomUUID()));
+  async function guide() {
+    if (!canGuide || busy || text.length > DESCRIPTION_MAX) return;
+    setBusy(true);
+    setError("");
+    try {
+      await startRecipeSetup(target, {
+        threadId: setupThreadId,
+        conversationId,
+        projectId,
+        form: {
+          ...fields,
+          ...(model && { model }),
+          name,
+          description: text,
+          accounts: accountEntries,
+          overrides: overrideList,
+        },
+      });
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: target.environmentId, threadId: setupThreadId },
+      });
+      close();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not open the setup chat.");
+      setBusy(false);
+    }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ready || busy) return;
     setBusy(true);
     setError("");
+    const existingId = savedRecipeId ?? start?.id;
     let recipe: BanneretRecipe;
     try {
       recipe = await saveRecipe(target, {
-        ...(start && { id: start.id }),
+        ...(existingId && { id: existingId }),
         name,
         projectId,
         ...(model && { model }),
-        context: {
-          memoryBoxes: boxes,
-          skills: contextLines(skills),
-          files: contextLines(files),
-          ...(reportTo && { reportTo }),
-          ...(posting === "orchestrator" && approvalTo && { approvalTo }),
-        },
+        ...fields,
         instructions: instructions.trim(),
-        maxConcurrent,
-        startWindowMinutes: windowMinutes,
-        maxPerHour: perHour,
-        okBeforeRun,
-        output: {
-          posting,
-          checkPresets: presets as BanneretRecipe["output"]["checkPresets"],
-          checkText: checkText.trim(),
-        },
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the recipe.");
       setBusy(false);
       return;
     }
+    setSavedRecipeId(recipe.id);
     try {
       await chatRpc.run(target, {
         kind: "subscribeLane",
@@ -260,7 +326,7 @@ export function RecipeForm({
     close();
   }
   async function remove() {
-    if (!current || busy) return;
+    if (!current || !canSave || busy) return;
     setBusy(true);
     try {
       await deleteRecipe(target, current.recipe.id);
@@ -286,7 +352,28 @@ export function RecipeForm({
           </DialogHeader>
           <DialogPanel data-lane-recipe>
             <div className="grid gap-4">
-              {!current && recipes.length > 0 && (
+              {!current && !setup && !start && !savedRecipeId && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+                  <p className="max-w-xs text-sm text-muted-foreground">
+                    Start a private chat to fill in this form with an agent.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !canGuide || text.length > DESCRIPTION_MAX}
+                    onClick={() => void guide()}
+                  >
+                    <MessageSquareIcon />
+                    Guide me in chat
+                  </Button>
+                </div>
+              )}
+              {setup?.proposed && (
+                <p className="text-sm text-muted-foreground">
+                  Review the proposed fields before saving.
+                </p>
+              )}
+              {!current && !setup && recipes.length > 0 && (
                 <label className="grid gap-1 text-sm" htmlFor={ids + "-pick"}>
                   <span className="font-medium">Recipe</span>
                   <select
@@ -589,11 +676,11 @@ export function RecipeForm({
                   <input
                     type="radio"
                     name={ids + "-posting"}
-                    aria-label="Keep for my approval"
+                    aria-label="Hold for me"
                     checked={posting === "keep"}
                     onChange={() => setPosting("keep")}
                   />
-                  Keep for my approval
+                  Hold for me
                   <span className="text-xs text-muted-foreground">(nothing posts by itself)</span>
                 </label>
                 {(designations?.main ||
@@ -712,7 +799,7 @@ export function RecipeForm({
               <Button
                 type="button"
                 variant="destructive-outline"
-                disabled={busy}
+                disabled={busy || !canSave}
                 onClick={() => void remove()}
               >
                 Delete recipe

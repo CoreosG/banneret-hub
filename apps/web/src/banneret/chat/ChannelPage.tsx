@@ -51,6 +51,8 @@ import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
 import { LaneColumn, LaneSwitch, LaneTab, LaneViewControl, useLaneLayout } from "./LaneColumn";
 import { laneOffered, laneViewOf, subscribedAgents } from "./lane";
+import { RecipeSetupReview } from "./RecipeSetupReview";
+import { RecipeDraftReview } from "./RecipeDraftReview";
 import { RecipeRunLink } from "./RecipeRunLink";
 import { recipes as readRecipes, recipesOffered } from "./recipes";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -70,8 +72,16 @@ type View = {
   id: string;
   root: string | undefined;
   focus?: string | undefined;
+  recipeSetup?: string | undefined;
+  recipeDraft?: string | undefined;
 };
-export function ChannelPage({ id, root, focus }: Omit<View, "enterprise">) {
+export function ChannelPage({
+  id,
+  root,
+  focus,
+  recipeSetup,
+  recipeDraft,
+}: Omit<View, "enterprise">) {
   const enterprise = useEnterpriseFeed();
   if (!enterprise?.feed.sectionsKnown || !enterprise.feed.sections.includes("chat"))
     return enterprise?.feed.elsewhere?.chat ? (
@@ -81,11 +91,13 @@ export function ChannelPage({ id, root, focus }: Omit<View, "enterprise">) {
     );
   return (
     <ChannelView
-      key={relayKey(enterprise.target) + "/" + id + "/" + (focus ?? "")}
+      key={[relayKey(enterprise.target), id, focus, recipeDraft].join("/")}
       enterprise={enterprise}
       id={id}
       root={enterprise.feed.chatFlags?.includes("threads") ? root : undefined}
       focus={focus}
+      recipeSetup={recipeSetup}
+      recipeDraft={recipeDraft}
     />
   );
 }
@@ -124,7 +136,7 @@ export function DmPrivacy({
     </>
   );
 }
-function ChannelView({ enterprise, id, root, focus }: View) {
+function ChannelView({ enterprise, id, root, focus, recipeSetup, recipeDraft }: View) {
   const { environmentId, relayOrigin } = enterprise.target;
   const load = () => conversations({ environmentId, relayOrigin });
   const flags = enterprise.feed.chatFlags ?? [];
@@ -170,7 +182,9 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   // Wide enough for the lane beside the channel; below that it is one column with a People | Agents switch.
   const wide = useMediaQuery({ min: 1180 });
   const lane = useLaneLayout();
-  const [narrowLane, setNarrowLane] = useState<"people" | "agents">("people");
+  const [narrowLane, setNarrowLane] = useState<"people" | "agents" | null>(
+    recipeSetup ? "agents" : null,
+  );
   const view = channel ? laneViewOf(channel) : "separate";
   const subscribed = subscribedAgents(roster.value ?? []);
   // The person's recipes live on this machine; the relay only knows their handles.
@@ -211,20 +225,32 @@ function ChannelView({ enterprise, id, root, focus }: View) {
         h.owner === enterprise.enrolment.me?.login,
     ),
   ];
-  const laneTimeline = channel && (
-    <Timeline
-      key="agents-lane"
-      enterprise={enterprise}
-      channel={channel}
-      root={undefined}
-      lane="agents"
-      people={mentionable}
-      query=""
-      open={open}
-      tabId={tabId}
-      membershipChanged={membershipChanged}
-      missing={missing}
+  const selectedLane = narrowLane ?? (recipeDraft ? "agents" : "people");
+  const draftReview = recipesOn && channel?.me.member && recipeDraft && (
+    <RecipeDraftReview
+      key={recipeDraft}
+      target={enterprise.target}
+      conversationId={id}
+      deliveryId={recipeDraft}
     />
+  );
+  const laneTimeline = channel && (
+    <>
+      {draftReview}
+      <Timeline
+        key="agents-lane"
+        enterprise={enterprise}
+        channel={channel}
+        root={undefined}
+        lane="agents"
+        people={mentionable}
+        query=""
+        open={open}
+        tabId={tabId}
+        membershipChanged={membershipChanged}
+        missing={missing}
+      />
+    </>
   );
   return (
     <SidebarInset data-chat-shell role="main">
@@ -409,14 +435,27 @@ function ChannelView({ enterprise, id, root, focus }: View) {
               onCancel={() => setConfirmLeave(false)}
               onLeave={() => void leaveChannel(channel)}
             />
+            {recipeSetup && recipesOn && channel.me.member && (
+              <RecipeSetupReview
+                key={recipeSetup}
+                threadId={recipeSetup}
+                target={enterprise.target}
+                workspaceId={enterprise.workspace.id}
+                conversationId={id}
+                conversationName={channel.kind === "channel" ? channel.name : title}
+                close={() => open()}
+                saved={membershipChanged}
+              />
+            )}
+            {view === "combined" && draftReview}
             {laneOn && view === "separate" && !wide && (
               <LaneSwitch
-                lane={narrowLane}
+                lane={selectedLane}
                 change={setNarrowLane}
                 peopleUnread={channel.me.unread}
               />
             )}
-            {laneOn && view === "separate" && !wide && narrowLane === "agents" ? (
+            {laneOn && view === "separate" && !wide && selectedLane === "agents" ? (
               <LaneColumn
                 target={enterprise.target}
                 channel={channel}
@@ -424,12 +463,15 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 me={me?.login}
                 mine={mineToSubscribe}
                 recipes={recipeList.value ?? []}
-                recipesOn={recipesOn}
+                recipesOn={recipesOn && recipeList.value !== undefined && !recipeList.error}
                 workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked={false}
                 width={lane.layout.width}
-                collapse={() => lane.setCollapsed(true)}
+                collapse={() => {
+                  if (recipeDraft) open();
+                  lane.setCollapsed(true);
+                }}
                 resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
               >
                 {laneTimeline}
@@ -454,7 +496,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
           {laneOn &&
             view === "separate" &&
             wide &&
-            (lane.layout.collapsed ? (
+            (lane.layout.collapsed && !recipeDraft ? (
               <LaneTab open={() => lane.setCollapsed(false)} />
             ) : (
               <LaneColumn
@@ -464,12 +506,15 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 me={me?.login}
                 mine={mineToSubscribe}
                 recipes={recipeList.value ?? []}
-                recipesOn={recipesOn}
+                recipesOn={recipesOn && recipeList.value !== undefined && !recipeList.error}
                 workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked
                 width={lane.layout.width}
-                collapse={() => lane.setCollapsed(true)}
+                collapse={() => {
+                  if (recipeDraft) open();
+                  lane.setCollapsed(true);
+                }}
                 resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
               >
                 {laneTimeline}
@@ -672,7 +717,7 @@ export function Timeline({
   const [editing, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** In the Combined stream a top-level post goes to the people lane unless this says otherwise. */
-  const [postTo, setPostTo] = useState<"people" | "agents">("people");
+  const [postTo, setPostTo] = useState<"people" | "agents" | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const pendingKey = useRef<{ text: string; key: string } | null>(null);
   const last = items.at(-1)?.seq;

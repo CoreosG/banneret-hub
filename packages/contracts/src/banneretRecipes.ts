@@ -138,7 +138,7 @@ export const BanneretRecipeRun = Schema.Struct({
   recipeId: Schema.String,
   recipeName: Schema.String,
   state: Schema.Literals(RECIPE_RUN_STATES),
-  /** Who invoked the recipe and what they wrote, to the owner only: the "Run?" item quotes it. */
+  /** Who invoked the recipe and what they wrote, to the owner only: the review item quotes it. */
   invocation: Schema.optionalKey(Schema.Struct({ from: Schema.String, text: Schema.String })),
   conversationId: Schema.String,
   /** The run's chat, which only the owner opens. */

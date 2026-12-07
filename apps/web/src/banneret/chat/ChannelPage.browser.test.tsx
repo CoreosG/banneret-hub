@@ -41,6 +41,7 @@ import * as Schema from "effect/Schema";
 import { ChatConversations, ChatConversation, ChatMessages } from "@t3tools/contracts";
 import { DmPrivacy, ChannelPage } from "./ChannelPage";
 import { NeedsRow } from "../TodayRows";
+import { RecipeSetupNotice } from "./RecipeSetupNotice";
 import { chatRpc } from "./client";
 import { keepBrowserStorage } from "../test/browserStorage";
 import systemLines from "../../../../../docs/banneret/relay-v1/examples/chat-system-lines.json";
@@ -109,6 +110,11 @@ const recipeStore = vi.hoisted(() => ({
   runs: [] as Array<Record<string, any>>,
   saves: [] as Array<Record<string, any>>,
   decisions: [] as Array<[string, string]>,
+  person: true,
+  started: undefined as
+    | Omit<typeof import("@t3tools/contracts").RecipeSetupStart.Type, "relayOrigin">
+    | undefined,
+  proposed: undefined as import("@t3tools/contracts").RecipeSetupForm | undefined,
 }));
 const budgets = vi.hoisted(() => ({ saved: [] as Array<Record<string, any>> }));
 vi.mock("./autoBudgets", async (original) => ({
@@ -136,7 +142,24 @@ vi.mock("./recipeProjects", () => ({
 }));
 vi.mock("./recipes", async (original) => ({
   ...(await original<typeof import("./recipes")>()),
-  recipes: async () => recipeStore.items,
+  recipes: async () => {
+    if (!recipeStore.person) throw new Error("Only a person can manage recipes.");
+    return recipeStore.items;
+  },
+  useRecipeSavePermission: () => recipeStore.person,
+  startRecipeSetup: async (_target: unknown, input: NonNullable<typeof recipeStore.started>) => {
+    recipeStore.started = input;
+  },
+  readRecipeSetup: async (_environmentId: unknown, threadId: string) => {
+    const started = recipeStore.started;
+    if (!recipeStore.person || started?.threadId !== threadId) return null;
+    return {
+      ...started,
+      relayOrigin: "https://chat.test",
+      form: { ...started.form, ...recipeStore.proposed },
+      proposed: recipeStore.proposed !== undefined,
+    };
+  },
   saveRecipe: async (_target: unknown, input: Record<string, any>) => {
     recipeStore.saves.push(input);
     const id = input.id ?? "r_" + input.name;
@@ -442,12 +465,32 @@ async function setupChannel(
     getParentRoute: () => shell,
     path: "/channels/$channelId",
     component: () => {
-      const search = route.useSearch() as { thread?: string; message?: string };
+      const search = route.useSearch() as {
+        thread?: string;
+        message?: string;
+        recipeSetup?: string;
+      };
       return (
         <ChannelPage
           id={(route.useParams() as { channelId: string }).channelId}
           root={search.thread}
           focus={search.message}
+          recipeSetup={search.recipeSetup}
+        />
+      );
+    },
+  });
+  const setupChat = createRoute({
+    getParentRoute: () => shell,
+    path: "/$environmentId/$threadId",
+    component: () => {
+      const { environmentId, threadId } = setupChat.useParams();
+      return (
+        <RecipeSetupNotice
+          thread={{
+            environmentId: EnvironmentId.make(environmentId),
+            threadId: ThreadId.make(threadId),
+          }}
         />
       );
     },
@@ -455,6 +498,7 @@ async function setupChannel(
   const router = createRouter({
     routeTree: shell.addChildren([
       route,
+      setupChat,
       createRoute({ getParentRoute: () => shell, path: "/chats", component: ChatsPage }),
       createRoute({ getParentRoute: () => shell, path: "/", component: () => null }),
     ]),
@@ -1223,6 +1267,9 @@ async function openLaneChannel(
   recipeStore.runs = [];
   recipeStore.saves = [];
   recipeStore.decisions = [];
+  recipeStore.person = true;
+  recipeStore.started = undefined;
+  recipeStore.proposed = undefined;
   const setup = await setupChannel(resources, "lane", size);
   const screen = await render(<RouterProvider router={setup.router} />, { router: false });
   resources.use(screen);
@@ -1535,7 +1582,7 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
   await dialog.getByRole("textbox", { name: /Skills/ }).fill("export-check");
   await dialog.getByRole("textbox", { name: /Files/ }).fill("docs/run.md");
   await dialog.getByRole("textbox", { name: "Public description" }).fill(description);
-  await dialog.getByRole("radio", { name: "Keep for my approval" }).click();
+  await expect.element(dialog.getByRole("radio", { name: "Hold for me" })).toBeChecked();
   await dialog.getByRole("checkbox", { name: "It changes code" }).click();
   await proof("agent-lane-recipe");
   await dialog.getByRole("button", { name: "Save and subscribe" }).click();
@@ -1731,4 +1778,76 @@ it("shows one stream in the Combined view, marks agent posts, and posts to the l
       expect.objectContaining({ kind: "post", text: "Only agents read this.", lane: "agents" }),
     ),
   );
+});
+
+forEachViewport("guided recipe setup returns to the unsaved form", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, null);
+  if (at.width < 1180)
+    await screen
+      .getByRole("group", { name: "Lane" })
+      .getByRole("button", { name: "Agents" })
+      .click();
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("radio", { name: "Hold for me" })).toBeChecked();
+  const guide = dialog.getByRole("button", { name: "Guide me in chat" });
+  await expect.element(guide).toBeEnabled();
+  expectClickable(guide.element(), "Guide me in chat");
+  await at.screenshot("Form entry");
+  await dialog.getByRole("textbox", { name: "Recipe name" }).fill("release-check");
+  await dialog.getByRole("textbox", { name: "Public description" }).fill("Checks release notes.");
+  await guide.click();
+  await expect.element(screen.getByText("Only you see this setup chat")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Save and subscribe" }))
+    .not.toBeInTheDocument();
+  await at.screenshot("Setup chat");
+  recipeStore.proposed = { instructions: "Summarize missing release notes." };
+  await screen.getByRole("button", { name: "Back to recipe form" }).click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Recipe name" }))
+    .toHaveValue("release-check");
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Public description" }))
+    .toHaveValue("Checks release notes.");
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Instructions" }))
+    .toHaveValue("Summarize missing release notes.");
+  await expect.element(dialog.getByRole("radio", { name: "Hold for me" })).toBeChecked();
+  const save = dialog.getByRole("button", { name: "Save and subscribe" });
+  await expect.element(save).toBeEnabled();
+  expectClickable(save.element(), "Save and subscribe");
+  expect(recipeStore.saves).toEqual([]);
+  await at.screenshot();
+  await save.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(recipeStore.saves).toMatchObject([{ name: "release-check", output: { posting: "keep" } }]);
+});
+
+it("withholds the recipe setup hand-back from an unverified session", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { screen, router, channelId } = await openLaneChannel(resources, {
+    width: 1440,
+    height: 900,
+  });
+  recipeStore.started = {
+    threadId: ThreadId.make("recipe-setup-00000000-0000-4000-8000-000000000001"),
+    projectId: "project-export",
+    conversationId: channelId,
+    form: {
+      name: "release-check",
+      description: "Looks for missing release notes.",
+      instructions: "Summarize omissions.",
+    },
+  };
+  recipeStore.person = false;
+  await router.navigate({
+    href: "/channels/" + channelId + "?recipeSetup=" + recipeStore.started.threadId,
+  });
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("This recipe setup is unavailable.");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(recipeStore.saves).toEqual([]);
 });

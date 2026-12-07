@@ -1,4 +1,5 @@
 import { createContext, useContext, useRef, type ComponentProps, type ReactNode } from "react";
+import { RecipeSetupNotice } from "./chat/RecipeSetupNotice";
 import { KeyRoundIcon } from "lucide-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
@@ -170,6 +171,9 @@ export function ThreadCards({
               ],
               footer: (
                 <>
+                  {thread.threadId.startsWith("recipe-setup-") && (
+                    <RecipeSetupNotice key={thread.threadId} thread={thread} />
+                  )}
                   {footer}
                   <ThreadHeldContinue {...thread} />
                   <ThreadOpenItems {...thread} />
