@@ -1,6 +1,6 @@
 import appCss from "../index.css?inline";
 import { EnvironmentId } from "@t3tools/contracts";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { RecipeRunNeeds } from "./RecipeRunNeeds";
@@ -20,12 +20,12 @@ vi.mock("./chat/recipes", () => ({
 
 const target = { environmentId: EnvironmentId.make("local"), relayOrigin: "https://chat.test" };
 
-beforeEach(() => {
+function applyStyles(): Disposable {
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
-  return () => style.remove();
-});
+  return { [Symbol.dispose]: () => style.remove() };
+}
 
 it("asks 'Run <recipe>?' with the invocation quoted, and Run or Skip answers it", async () => {
   calls.decisions = [];
@@ -48,6 +48,7 @@ it("asks 'Run <recipe>?' with the invocation quoted, and Run or Skip answers it"
       createdAt: "2026-12-06T12:00:00.000Z",
     },
   ];
+  using styles = applyStyles();
   await using screen = await render(<RecipeRunNeeds target={target} />);
   await expect.element(screen.getByText("Run export-bot?")).toBeVisible();
   // What someone wrote is a quote, labelled as a message and never as an instruction.
@@ -73,6 +74,7 @@ it("Skip answers it the other way", async () => {
       invocation: { from: "person-a", text: "Check the export." },
     },
   ];
+  using styles = applyStyles();
   await using screen = await render(<RecipeRunNeeds target={target} />);
   await screen.getByRole("button", { name: "Skip" }).click();
   await vi.waitFor(() => expect(calls.decisions).toEqual([["d3", "skip"]]));
@@ -91,6 +93,7 @@ forEachViewport("recipe drafts can be edited in Needs you", async (at) => {
       draft: "Three rows need review.",
     },
   ];
+  using styles = applyStyles();
   await using screen = await render(<RecipeRunNeeds target={target} />);
   await expect.element(screen.getByText("Three rows need review.")).toBeVisible();
   await screen.getByRole("button", { name: "Edit", exact: true }).click();
