@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import type {
   EnvironmentId,
   PoolControlMode,
@@ -16,7 +16,11 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Button } from "../components/ui/button";
-import { SandboxControlSelect, useSandboxControlDefault } from "./SandboxControlSettings";
+import {
+  SandboxControlSelect,
+  sandboxControlLabel,
+  useSandboxControlDefault,
+} from "./SandboxControlSettings";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects } from "../state/entities";
@@ -215,6 +219,7 @@ export function SandboxControls({
   target,
   enabled,
   taskId,
+  canChooseMode,
   request,
   personalLabel,
   signInsUnavailable = false,
@@ -226,6 +231,7 @@ export function SandboxControls({
   target: RelayTarget;
   enabled: boolean;
   taskId?: string | undefined;
+  canChooseMode: boolean;
   request?: SandboxRequest | undefined;
   personalLabel?: string | undefined;
   signInsUnavailable?: boolean;
@@ -241,13 +247,15 @@ export function SandboxControls({
   const host = pool.hosts.find((entry) => entry.hostId === hostId);
   const controlPolicy = host?.policy?.control;
   const needsTemporaryAccount = host?.needsTemporaryAccount === true;
+  const seatReason = useId();
   const offered = (controlPolicy ?? (personalLabel ? (["inside"] as const) : undefined))?.filter(
-    (mode) => mode === "outside" || (!needsTemporaryAccount && !signInsUnavailable && !checkingSignIns),
+    (mode) =>
+      mode === "outside" || (!needsTemporaryAccount && !signInsUnavailable && !checkingSignIns),
   );
   const [pickedControl, setPickedControl] = useState<PoolControlMode>();
   const [defaultControl] = useSandboxControlDefault(
     target.environmentId,
-    (offered?.length ?? 0) > 1,
+    offered !== undefined && (!canChooseMode || offered.length > 1),
   );
   const selectedControl = pickedControl ?? defaultControl;
   const control =
@@ -275,7 +283,7 @@ export function SandboxControls({
       size,
       image: digest,
       ...(taskId && { taskId }),
-      ...(control && { control }),
+      ...(canChooseMode && control && { control }),
     };
     const r = await (request ? request(action) : enrolmentRpc.sandbox(target, action));
     if (r.ok) {
@@ -324,15 +332,22 @@ export function SandboxControls({
                 ))}
               </SelectPopup>
             </Select>
-            {offered && (
-              <SandboxControlSelect
-                label="Control mode"
-                mode={control}
-                offered={offered}
-                disabled={!offered.length || pending}
-                onChange={setPickedControl}
-              />
-            )}
+            {offered &&
+              (canChooseMode ? (
+                <SandboxControlSelect
+                  label="Control mode"
+                  {...(needsTemporaryAccount && { describedBy: seatReason })}
+                  mode={control}
+                  offered={offered}
+                  disabled={!offered.length || pending}
+                  onChange={setPickedControl}
+                />
+              ) : (
+                <span className="text-sm">
+                  Control mode ·{" "}
+                  {defaultControl ? sandboxControlLabel[defaultControl] : "Unavailable"}
+                </span>
+              ))}
             <Button
               disabled={!enabled || !digest || pending || (offered !== undefined && !control)}
               onClick={() => void launch()}
@@ -354,7 +369,7 @@ export function SandboxControls({
             </p>
           )}
           {needsTemporaryAccount && (
-            <p className="text-sm text-muted-foreground">
+            <p id={seatReason} className="text-sm text-muted-foreground">
               You have no seat on this machine, so the agent runs from your machine.
             </p>
           )}

@@ -19,18 +19,18 @@ const command = createEnvironmentRpcCommand(connectionAtomRuntime, {
   tag: BANNERET_RELAY_WS_METHODS.sandboxControl,
 });
 
-const sandboxControlLabel = {
+export const sandboxControlLabel = {
   inside: "Inside sandbox",
   outside: "From this machine",
 } as const;
 
-export function useSandboxControlPerson(environmentId: EnvironmentId, enabled: boolean) {
+export function useSandboxControlPerson(environmentId: EnvironmentId | null, enabled: boolean) {
   const sessionId = useEnvironmentSessionId(environmentId);
   const key = enabled && sessionId !== null ? JSON.stringify([environmentId, sessionId]) : null;
   const [verified, setVerified] = useState<{ key: string; allowed: boolean }>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server decides which sessions count as the person
   useEffect(() => {
-    if (key === null) return;
+    if (key === null || environmentId === null) return;
     let live = true;
     void askDevices(environmentId, { action: "list" }).then(
       (result) => {
@@ -68,6 +68,7 @@ export function useSandboxControlDefault(environmentId: EnvironmentId, enabled =
 
 export function SandboxControlSelect(props: {
   readonly label: string;
+  readonly describedBy?: string;
   readonly mode: PoolControlMode | undefined;
   readonly offered: readonly PoolControlMode[];
   readonly disabled?: boolean;
@@ -81,7 +82,12 @@ export function SandboxControlSelect(props: {
         if (value === "inside" || value === "outside") props.onChange(value);
       }}
     >
-      <SelectTrigger size="sm" className="w-auto max-w-full" aria-label={props.label}>
+      <SelectTrigger
+        size="sm"
+        className="w-auto max-w-full"
+        aria-label={props.label}
+        aria-describedby={props.describedBy}
+      >
         {props.mode ? sandboxControlLabel[props.mode] : "Unavailable"}
       </SelectTrigger>
       <SelectPopup>
@@ -140,6 +146,10 @@ export function SandboxControlSettings({
             <span className="text-sm">{mode ? sandboxControlLabel[mode] : "Unavailable"}</span>
           )
         }
+      />
+      <SettingsRow
+        title="Providers that support outside control"
+        control={<span className="text-sm">Claude</span>}
       />
       {problem && (
         <p role="alert" className="text-sm text-destructive">

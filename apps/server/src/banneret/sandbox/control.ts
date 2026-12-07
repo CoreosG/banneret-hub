@@ -70,10 +70,9 @@ export const bookingControl = Effect.fn("SandboxControl.booking")(function* (
   choice: typeof SandboxControlMode.Type | undefined,
   person: Effect.Effect<boolean>,
 ) {
-  const current = yield* readDefault();
-  if (choice !== undefined && choice !== current && !(yield* person))
-    return yield* personRequired();
-  return choice ?? current;
+  if (choice === undefined) return yield* readDefault();
+  if (!(yield* person)) return yield* personRequired();
+  return choice;
 });
 
 export const isOutsideSandbox = process.env.BANNERET_SANDBOX_CONTROL === "outside";
