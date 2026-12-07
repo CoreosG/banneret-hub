@@ -1884,8 +1884,8 @@ export const layer = Layer.effect(
     )(function* (input) {
       if (input.threadIds.length === 0) return;
       const moved = yield* sql<{ task_id: ScheduledTaskId }>`
-        UPDATE scheduled_tasks SET project_id = ${input.projectId}, created_by = ${Hooks.storeScheduleAuthor(yield* Hooks.VerifiedInputAuthor)}
-        WHERE thread_id IN ${sql.in(input.threadIds)}
+        UPDATE scheduled_tasks SET project_id = ${input.projectId}
+        WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -2824,11 +2824,11 @@ export const layer = Layer.effect(
     });
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
-    return ScheduledTaskService.of({
+    return Hooks.provenanceScheduleService(sql, notifyChanged, {
       list,
       subscribeList,
       upsert,
-      setEnabled: Hooks.enableScheduleAsCaller(sql)(setEnabled),
+      setEnabled,
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,

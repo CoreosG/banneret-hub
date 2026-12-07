@@ -21,7 +21,11 @@ import { prepareEvent } from "./orchestratorHooks.ts";
 import { personStartedTurn } from "./plugins/threadSettings.ts";
 import { providerPromptAuthority } from "./providerTurn.ts";
 import { eventSinkPrivacy } from "./safety/eventSinkPrivacy.ts";
-import { DispatchSchedule, installScheduleRevisions } from "./scheduleRevision.ts";
+import {
+  authorizeScheduleRevision,
+  DispatchSchedule,
+  installScheduleRevisions,
+} from "./scheduleRevision.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { currentWorkAuthority } from "./workAuthority.ts";
 
@@ -111,15 +115,27 @@ const world = Effect.fn("test.WorkAuthority.world")(function* (scheduled: boolea
       } as never,
       { managesProviders: false },
     );
+  if (scheduled) yield* authorizeScheduleRevision(sql, taskId);
   const opening = send(
     personSession,
-    { type: "message.dispatch", threadId, messageId, commandId: CommandId.make("open") } as never,
-    { type: "run.created", threadId, runId, payload: { id: runId } } as never,
+    {
+      type: "message.dispatch",
+      threadId,
+      messageId,
+      scheduledTaskId: scheduled ? taskId : undefined,
+      commandId: CommandId.make("open"),
+    } as never,
+    {
+      type: "run.created",
+      threadId,
+      runId,
+      payload: { id: runId, userMessageId: messageId },
+    } as never,
   );
   if (scheduled) {
     const [row] = yield* sql<{
       revision: number;
-    }>`SELECT revision FROM banneret_schedule_revisions WHERE task_id = ${taskId}`;
+    }>`SELECT revision FROM banneret_schedule_work_authority WHERE task_id = ${taskId}`;
     yield* opening.pipe(
       Effect.provideService(DispatchSchedule, { id: taskId, revision: row!.revision }),
     );
@@ -203,42 +219,6 @@ it.effect(
       expect(yield* authorized).toBe(true);
       expect(yield* providerCommand).toBe(true);
     }).pipe(Effect.provide(services)),
-);
-
-it.effect.each([
-  {
-    title: "provider switch on queued work",
-    type: "provider.switch",
-    event: { type: "thread.metadata-updated", threadId, payload: {} },
-  },
-  {
-    title: "workspace preparation release",
-    type: "prepared-run.release",
-    event: { type: "run.updated", threadId, runId, payload: { id: runId, status: "starting" } },
-  },
-  {
-    title: "a newly introduced command",
-    type: "test.future-work.command",
-    event: { type: "thread.metadata-updated", threadId, payload: {} },
-  },
-])("requires fresh authority after $title", ({ type, event }) =>
-  Effect.gen(function* () {
-    const { send, authorized } = yield* world(false);
-    const read = currentWorkAuthority(threadId, runId);
-    const command = { type, threadId, commandId: CommandId.make(type) } as never;
-    expect(yield* authorized).toBe(true);
-    const first = yield* read;
-    yield* send(cliSession, command, event as never);
-    expect(yield* authorized).toBe(false);
-    const denied = yield* read;
-    expect(denied).toMatchObject({ actor: "agent", personVerified: false });
-    expect(denied!.revision).toBeGreaterThan(first!.revision);
-    yield* send(personSession, command, event as never);
-    expect(yield* authorized).toBe(true);
-    const confirmed = yield* read;
-    expect(confirmed).toMatchObject({ actor: "user", personVerified: true });
-    expect(confirmed!.revision).toBeGreaterThan(denied!.revision);
-  }).pipe(Effect.provide(services)),
 );
 
 it.effect("a verified edit authorizes a queued provider sign-out", () =>

@@ -20,7 +20,7 @@ import { approvalMachine } from "../plugins/approvals.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { setLevel, toolkitSource } from "../plugins/levels.ts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { hubServes, memoryAccess } from "../memory/access.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { readSavedOwnership, writeSavedOwnership } from "../sources/ownership.ts";
@@ -260,6 +260,8 @@ const threadsLayer = (beforeThreadShell: Effect.Effect<void>) => {
 };
 
 /** Threads whose active turn was started by a message with this origin. */
+const approvalRunId = (id: ThreadId) => RunId.make(`active:${id}`);
+
 const turnStartedBy = (
   createdBy: "user" | "agent",
   creationSource: "web" | "server",
@@ -272,7 +274,7 @@ const turnStartedBy = (
 ) => {
   const shell = (id: ThreadId) => ({
     ...liveThreadShell(id),
-    activeRunId: RunId.make("active"),
+    activeRunId: approvalRunId(id),
     projectId: ProjectId.make(THREAD_PROJECTS.get(id) ?? "scratch"),
     ...(others.linked.has(id) && { linkOrigin: { sessionId: "far", label: "Far laptop" } }),
   });
@@ -285,7 +287,7 @@ const turnStartedBy = (
         ...(others.guestShared.has(id) && {
           thread: { ...idleThreadProjection(shell(id)).thread, guestShare: { id: "share" } },
         }),
-        runs: [{ id: RunId.make("active"), userMessageId: MessageId.make(messageId) }],
+        runs: [{ id: approvalRunId(id), userMessageId: MessageId.make(messageId) }],
       }),
     getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
       Effect.succeed(
@@ -418,7 +420,7 @@ const localLayer = (
   projectShells?: ReadonlyArray<OrchestrationProjectShell>,
 ) =>
   Layer.mergeAll(
-    NodeSqliteClient.layer({ filename: baseDir + "/pause.sqlite" }),
+    Sqlite.layerFromPath(baseDir + "/pause.sqlite"),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: (id) => Effect.succeed(id === "scratch"),
@@ -817,7 +819,8 @@ describe("agent toolkit listing", () => {
       if (options.verifiedTurns) {
         yield* Effect.forEach(
           scopes.values(),
-          ({ thread }) => recordTestPersonAuthority(thread.threadId, RunId.make("active")),
+          ({ thread }) =>
+            recordTestPersonAuthority(thread.threadId, approvalRunId(thread.threadId)),
           { discard: true },
         ).pipe(Effect.provide(local));
       }

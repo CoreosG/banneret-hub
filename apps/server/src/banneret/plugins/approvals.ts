@@ -10,7 +10,7 @@ import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, TaskLeaseError, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
@@ -31,7 +31,6 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
-import { openWorkAuthority } from "../workAuthority.ts";
 import {
   approvalStore,
   type Approval,
@@ -230,7 +229,6 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const machineScope = yield* Effect.scope;
       const env = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
       const threads = yield* ThreadManagementService;
-      yield* openWorkAuthority();
       const activity = yield* PreviewAgentActivity;
       const server = yield* mcp;
       const threadIssues = yield* Effect.serviceOption(ThreadIssueService);
@@ -299,10 +297,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           const ctx = (yield* decode((original ?? row).context)) as CallContext;
           const args = yield* decodeArgs((original ?? row).args);
           const requireAuthority = Effect.gen(function* () {
+            if (!(yield* current(row))) return yield* error("The original turn has ended.");
             if (
               (row.authorized === "auto" || row.authorized === "rule") &&
               (ctx.authorityRevision === undefined ||
-                !(yield* current(row)) ||
                 (yield* personRevision(thread, RunId.make(row.turn))) !== ctx.authorityRevision)
             )
               return yield* error(
@@ -376,13 +374,22 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           if (plugin.company && (taskTool === "tasks_claim" || taskTool === "tasks_release")) {
             // The lease lock orders this claim against a workspace move of the same thread.
             const answer = yield* withThreadLeaseLock(
-              requireAuthority.pipe(
-                Effect.andThen(
-                  callTaskWrite(plugin.relayOrigin, plugin.company, thread, taskTool, args).pipe(
-                    Effect.mapError((failure) => error(failure.detail)),
+              callTaskWrite(
+                plugin.relayOrigin,
+                plugin.company,
+                thread,
+                taskTool,
+                args,
+                requireAuthority.pipe(
+                  Effect.mapError(
+                    (failure) =>
+                      new TaskLeaseError({
+                        reason: "refused",
+                        detail: failure.message,
+                      }),
                   ),
                 ),
-              ),
+              ).pipe(Effect.mapError((failure) => error(failure.detail))),
             );
             const missed = yield* followClaim({
               threadId: thread,

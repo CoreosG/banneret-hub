@@ -8,6 +8,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   TASK_LEASE_WS_METHODS,
   ProjectId,
+  RunId,
+  TaskLeaseError,
   ProviderInstanceId,
   threadIssueKeysEqual,
   ThreadId,
@@ -21,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpServer } from "effect/ai";
 
 import { ServerConfig } from "../../config.ts";
@@ -30,6 +33,9 @@ import { HandlersLayer } from "../../mcp/McpToolAccess.ts";
 import { idleThreadProjection } from "../../mcp/McpToolAccess.testkit.ts";
 import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadIssueService } from "../../orchestration-v2/ThreadIssueService.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
+import { currentWorkAuthority } from "../workAuthority.ts";
+import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -99,6 +105,7 @@ const tracker = Effect.gen(function* () {
     silent: 0,
     failedReads: 0,
     silentReads: 0,
+    beforeRead: undefined as (() => Promise<void>) | undefined,
     beforeClaim: undefined as (() => Promise<void>) | undefined,
     afterClaim: undefined as (() => void) | undefined,
     readOnlyClaim: false,
@@ -183,6 +190,7 @@ const tracker = Effect.gen(function* () {
           state.calls.push({ name, args: rpc.params.arguments, authorization });
           try {
             if (name === "tasks_read") {
+              await state.beforeRead?.();
               if (state.failedReads > 0) {
                 state.failedReads -= 1;
                 throw new Error("Tracker temporarily unavailable");
@@ -1094,6 +1102,66 @@ describe("linking a thread to the task its agent claimed", () => {
     );
     yield* approvals.decide(row.id, "once", "Member A", "");
   });
+
+  it.live("cancels the remote write when a work edit revokes authority during task lookup", () =>
+    run(
+      "provider-revoked-during-lookup",
+      Effect.gen(function* () {
+        const { company, threadId } = yield* setUp("provider-revoked-during-lookup");
+        yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
+        const owner = yield* ProviderLeases.externalTasks(ORIGIN);
+        if (!owner || "off" in owner) return yield* Effect.die("Expected a company task source.");
+        const sql = yield* SqlClient.SqlClient;
+        const runId = RunId.make("active");
+        yield* sql`INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (${threadId}, 'project', 'Work', 'codex', 'full-access', 'default', 'now', 'now', '{}')`;
+        yield* recordTestPersonAuthority(threadId, runId);
+        const initial = yield* currentWorkAuthority(threadId, runId);
+        expect(initial?.personVerified).toBe(true);
+        const guard = Effect.gen(function* () {
+          const authority = yield* currentWorkAuthority(threadId, runId).pipe(Effect.orDie);
+          if (!authority?.personVerified || authority.revision !== initial?.revision)
+            return yield* new TaskLeaseError({
+              reason: "refused",
+              detail: "Work authority changed.",
+            });
+        });
+        let reading!: () => void;
+        let release!: () => void;
+        const read = new Promise<void>((resolve) => {
+          reading = resolve;
+        });
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        company.state.beforeRead = () => {
+          reading();
+          return released;
+        };
+        const attempt = yield* ProviderLeases.callTaskWrite(
+          ORIGIN,
+          owner.source,
+          threadId,
+          "tasks_claim",
+          { taskId: "T1" },
+          guard,
+        ).pipe(Effect.result, Effect.forkChild);
+        yield* Effect.promise(() => read);
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.worktreePath', '/other-worktree')
+          WHERE thread_id = ${threadId}`;
+        release();
+        expect(yield* Fiber.join(attempt)).toMatchObject({
+          _tag: "Failure",
+          failure: { reason: "refused", detail: "Work authority changed." },
+        });
+        expect(company.writes()).toHaveLength(0);
+        yield* requireNoThreadLease(threadId);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
 
   it.live("reports an accepted raw claim as unconfirmed when the read-back times out", () =>
     run(

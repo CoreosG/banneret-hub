@@ -1,9 +1,15 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { ScheduledTaskError, type ScheduledTask, type ScheduledTaskId } from "@t3tools/contracts";
+import {
+  ScheduledTaskError,
+  type ProjectId,
+  type ScheduledTask,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { DispatchSchedule } from "./scheduleRevision.ts";
+import { authorizeScheduleRevision, DispatchSchedule } from "./scheduleRevision.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -36,10 +42,16 @@ export const runSchedule = Effect.fn("BanneretProvenance.runSchedule")(function*
       Effect.gen(function* () {
         const stored = yield* load;
         if (!stored) return { stored, schedule: null };
-        const [row] = yield* sql<{
-          revision: number;
-        }>`SELECT revision FROM banneret_schedule_revisions WHERE task_id = ${stored.id}`;
-        return { stored, schedule: { id: stored.id, revision: row?.revision ?? null } };
+        const [row] = yield* sql<{ revision: number; bound_valid: number }>`
+          SELECT s.revision, (s.authorized_revision = s.revision
+            AND (s.thread_id IS NULL OR s.thread_revision = COALESCE(t.revision, 0))) AS bound_valid
+          FROM banneret_schedule_work_authority s
+          LEFT JOIN banneret_thread_work_epochs t ON t.thread_id = s.thread_id
+          WHERE s.task_id = ${stored.id}`;
+        return {
+          stored: row?.bound_valid === 1 ? stored : { ...stored, createdBy: "agent" as const },
+          schedule: { id: stored.id, revision: row?.revision ?? null },
+        };
       }),
     )
     .pipe(
@@ -62,7 +74,7 @@ export const runSchedule = Effect.fn("BanneretProvenance.runSchedule")(function*
 
 export const enableScheduleAsCaller =
   (sql: SqlClient.SqlClient) =>
-  <I extends { readonly id: string; readonly enabled: boolean }, R>(
+  <I extends { readonly id: ScheduledTaskId; readonly enabled: boolean }, R>(
     operation: (input: I) => Effect.Effect<{ task: ScheduledTask }, ScheduledTaskError, R>,
   ) =>
   (input: I) =>
@@ -78,7 +90,10 @@ export const enableScheduleAsCaller =
             const createdBy = yield* VerifiedInputAuthor;
             yield* sql`UPDATE scheduled_tasks SET created_by = ${storeScheduleAuthor(createdBy)} WHERE task_id = ${input.id}`;
           }
-          return yield* operation(input);
+          const result = yield* operation(input);
+          if (record?.enabled === 0 && result.task.createdBy === "user")
+            yield* authorizeScheduleRevision(sql, result.task.id);
+          return result;
         }),
       )
       .pipe(
@@ -102,3 +117,56 @@ export const storeScheduleAuthor = (author: "user" | "agent" | "system") =>
   author === "user" ? verifiedScheduleAuthor : author;
 export const readScheduleAuthor = (stored: string) =>
   stored === verifiedScheduleAuthor ? "user" : stored === "system" ? "system" : "agent";
+
+export const moveSchedulesAsCaller =
+  (sql: SqlClient.SqlClient, notifyChanged: Effect.Effect<void>) =>
+  <I extends { readonly threadIds: ReadonlyArray<ThreadId>; readonly projectId: ProjectId }, R>(
+    move: (input: I) => Effect.Effect<void, ScheduledTaskError, R>,
+  ) =>
+  (input: I) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (input.threadIds.length === 0) return false;
+          const author = yield* VerifiedInputAuthor;
+          const affected = yield* sql<{ project_id: ProjectId; task_id: ScheduledTaskId }>`
+        UPDATE scheduled_tasks SET created_by = ${storeScheduleAuthor(author)}
+        WHERE thread_id IN ${sql.in(input.threadIds)} RETURNING project_id, task_id`;
+          yield* move(input);
+          if (author === "user")
+            for (const { task_id } of affected) yield* authorizeScheduleRevision(sql, task_id);
+          return affected.some((row) => row.project_id === input.projectId);
+        }),
+      )
+      .pipe(
+        Effect.tap((sameProject) => (sameProject ? notifyChanged : Effect.void)),
+        Effect.asVoid,
+        Effect.mapError((cause) =>
+          isScheduledTaskError(cause)
+            ? cause
+            : new ScheduledTaskError({ message: "Could not move schedule tasks.", cause }),
+        ),
+      );
+
+export const saveScheduleAsCaller =
+  (sql: SqlClient.SqlClient) =>
+  <I extends ReadonlyArray<unknown>, A extends { task: ScheduledTask }, R>(
+    save: (...args: I) => Effect.Effect<A, ScheduledTaskError, R>,
+  ) =>
+  (...args: I) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const result = yield* save(...args);
+          if ((yield* VerifiedInputAuthor) === "user" && result.task.createdBy === "user")
+            yield* authorizeScheduleRevision(sql, result.task.id);
+          return result;
+        }),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          isScheduledTaskError(cause)
+            ? cause
+            : new ScheduledTaskError({ message: "Could not save schedule provenance.", cause }),
+        ),
+      );

@@ -5,7 +5,6 @@ import { withCreationProvenance } from "../orchestration-v2/ThreadManagementServ
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { makeScratchLaunch } from "./scratchCreation.ts";
-import { withQueueActivation } from "./workAuthority.ts";
 
 type DispatchArgs = Parameters<typeof Intake.dispatchCommand>;
 type LaunchInput = Parameters<typeof Intake.launchThread>[0];
@@ -34,10 +33,7 @@ export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
             }),
             sender,
           )
-          .pipe(
-            withQueueActivation(command),
-            Effect.provideService(VerifiedInputAuthor, createdBy),
-          ),
+          .pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
       );
     },
     launchThread: (input: LaunchInput) =>
