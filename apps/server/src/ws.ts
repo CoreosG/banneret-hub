@@ -4058,6 +4058,7 @@ export const layerWsRpc = (
             ),
           ),
       });
+      yield* BanneretRpc.protectRecipeRpc(handlers, currentSession, serverAuth);
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
         handlers;

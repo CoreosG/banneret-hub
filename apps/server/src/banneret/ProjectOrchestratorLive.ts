@@ -1,5 +1,6 @@
 // Banneret Hub: the project orchestrator offer wired to this machine's threads and designations
 // (docs/hub/prd/PRD-ORCH-thread-header.md, R34 to R39).
+import { publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD,
   OrchestratorMcpFailure,
@@ -106,7 +107,7 @@ const makeLiveDeps = Effect.gen(function* () {
       threads.listProjectThreads({ projectId, includeSubagents: false }).pipe(
         Effect.map((listed) =>
           listed
-            .filter((entry) => !except.includes(entry.id))
+            .filter((entry) => publicThread(entry) && !except.includes(entry.id))
             .slice(0, CHAT_LIMIT)
             .map((entry) => ({ id: entry.id, title: entry.title })),
         ),
@@ -115,7 +116,7 @@ const makeLiveDeps = Effect.gen(function* () {
     thread: (threadId: ThreadId) =>
       threads.getThreadShell(threadId).pipe(
         Effect.map((shell) =>
-          shell
+          shell && publicThread(shell)
             ? {
                 working: shell.activeRunId !== null,
                 needsYou: shell.pendingRuntimeRequest !== null,

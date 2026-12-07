@@ -1,3 +1,7 @@
+import * as RecipeSetupScanner from "./chat/recipeSetupScanner.ts";
+import * as RecipeSetupSearch from "./chat/recipeSetupSearch.ts";
+import * as RecipeSetupGuest from "./chat/recipeSetupGuest.ts";
+import * as RecipeSetupHttp from "./chat/recipeSetupHttp.ts";
 import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
@@ -31,6 +35,7 @@ export const threadHandoffLayer = HandoffGuard.threadHandoffLayer;
 export const files = Layer.mergeAll(
   WorkspaceFiles.layerUploadRoute,
   WorkspaceFiles.layerDownloadRoute,
+  RecipeSetupHttp.peerPrivacy,
 );
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
@@ -44,6 +49,10 @@ export const services = Layer.mergeAll(
   SetupSync.layer.pipe(Layer.provide(ProjectStore.layer)),
   ProjectShellViews.layer,
   ScratchShellViews.layer,
+  RecipeSetupHttp.layer,
+  RecipeSetupGuest.layer,
+  RecipeSetupScanner.layer,
+  RecipeSetupSearch.layer,
   ScratchPromotionGuard.layer,
   HandoffGuard.layer,
   DirectoryProjects.layer.pipe(

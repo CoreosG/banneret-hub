@@ -1,4 +1,5 @@
 import { RECIPE_DRAFT_MAX, type BanneretRecipeRun } from "@t3tools/contracts";
+import { LockIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -39,6 +40,10 @@ export function RecipeDraft({
 
   return (
     <fieldset disabled={busy} className="grid min-w-0 gap-1.5">
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <LockIcon aria-hidden className="size-3.5 shrink-0" />
+        Not posted · only you see this draft
+      </p>
       {edit === null ? (
         <p className="whitespace-pre-wrap break-words rounded border p-1.5" data-recipe-draft>
           {run.draft}

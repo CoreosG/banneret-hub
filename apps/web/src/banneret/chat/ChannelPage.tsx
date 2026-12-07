@@ -8,7 +8,7 @@ import { ChannelMembers } from "./ChannelMembers";
 import { RequestControl } from "./JoinRequests";
 import { randomUUID } from "../../lib/utils";
 import "./chat.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import type { ChatConversation, ChatMember, ChatMessage, ChannelAction } from "@t3tools/contracts";
@@ -51,12 +51,15 @@ import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
 import { LaneColumn, LaneSwitch, LaneTab, LaneViewControl, useLaneLayout } from "./LaneColumn";
 import { laneOffered, laneViewOf, subscribedAgents } from "./lane";
+import { RecipeSetupReview } from "./RecipeSetupReview";
+import { RecipeDraftReview } from "./RecipeDraftReview";
 import { RecipeRunLink } from "./RecipeRunLink";
 import { recipes as readRecipes, recipesOffered } from "./recipes";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { systemSentence } from "./systemSentence";
 
 type Person = Pick<Extract<ChatMember, { kind: "person" }>, "id" | "login">;
+const combinedDestinationKey = "banneret:combined-chat-destination";
 const day = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
 const time = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 const author = (m: ChatMessage) =>
@@ -70,8 +73,16 @@ type View = {
   id: string;
   root: string | undefined;
   focus?: string | undefined;
+  recipeSetup?: string | undefined;
+  recipeDraft?: string | undefined;
 };
-export function ChannelPage({ id, root, focus }: Omit<View, "enterprise">) {
+export function ChannelPage({
+  id,
+  root,
+  focus,
+  recipeSetup,
+  recipeDraft,
+}: Omit<View, "enterprise">) {
   const enterprise = useEnterpriseFeed();
   if (!enterprise?.feed.sectionsKnown || !enterprise.feed.sections.includes("chat"))
     return enterprise?.feed.elsewhere?.chat ? (
@@ -81,11 +92,13 @@ export function ChannelPage({ id, root, focus }: Omit<View, "enterprise">) {
     );
   return (
     <ChannelView
-      key={relayKey(enterprise.target) + "/" + id + "/" + (focus ?? "")}
+      key={[relayKey(enterprise.target), id, focus, recipeDraft].join("/")}
       enterprise={enterprise}
       id={id}
       root={enterprise.feed.chatFlags?.includes("threads") ? root : undefined}
       focus={focus}
+      recipeSetup={recipeSetup}
+      recipeDraft={recipeDraft}
     />
   );
 }
@@ -124,7 +137,7 @@ export function DmPrivacy({
     </>
   );
 }
-function ChannelView({ enterprise, id, root, focus }: View) {
+function ChannelView({ enterprise, id, root, focus, recipeSetup, recipeDraft }: View) {
   const { environmentId, relayOrigin } = enterprise.target;
   const load = () => conversations({ environmentId, relayOrigin });
   const flags = enterprise.feed.chatFlags ?? [];
@@ -170,7 +183,9 @@ function ChannelView({ enterprise, id, root, focus }: View) {
   // Wide enough for the lane beside the channel; below that it is one column with a People | Agents switch.
   const wide = useMediaQuery({ min: 1180 });
   const lane = useLaneLayout();
-  const [narrowLane, setNarrowLane] = useState<"people" | "agents">("people");
+  const [narrowLane, setNarrowLane] = useState<"people" | "agents" | null>(
+    recipeSetup ? "agents" : null,
+  );
   const view = channel ? laneViewOf(channel) : "separate";
   const subscribed = subscribedAgents(roster.value ?? []);
   // The person's recipes live on this machine; the relay only knows their handles.
@@ -211,20 +226,32 @@ function ChannelView({ enterprise, id, root, focus }: View) {
         h.owner === enterprise.enrolment.me?.login,
     ),
   ];
-  const laneTimeline = channel && (
-    <Timeline
-      key="agents-lane"
-      enterprise={enterprise}
-      channel={channel}
-      root={undefined}
-      lane="agents"
-      people={mentionable}
-      query=""
-      open={open}
-      tabId={tabId}
-      membershipChanged={membershipChanged}
-      missing={missing}
+  const selectedLane = narrowLane ?? (recipeDraft ? "agents" : "people");
+  const draftReview = recipesOn && channel?.me.member && recipeDraft && (
+    <RecipeDraftReview
+      key={recipeDraft}
+      target={enterprise.target}
+      conversationId={id}
+      deliveryId={recipeDraft}
     />
+  );
+  const laneTimeline = channel && (
+    <>
+      {draftReview}
+      <Timeline
+        key="agents-lane"
+        enterprise={enterprise}
+        channel={channel}
+        root={undefined}
+        lane="agents"
+        people={mentionable}
+        query=""
+        open={open}
+        tabId={tabId}
+        membershipChanged={membershipChanged}
+        missing={missing}
+      />
+    </>
   );
   return (
     <SidebarInset data-chat-shell role="main">
@@ -409,14 +436,27 @@ function ChannelView({ enterprise, id, root, focus }: View) {
               onCancel={() => setConfirmLeave(false)}
               onLeave={() => void leaveChannel(channel)}
             />
+            {recipeSetup && recipesOn && channel.me.member && (
+              <RecipeSetupReview
+                key={recipeSetup}
+                threadId={recipeSetup}
+                target={enterprise.target}
+                workspaceId={enterprise.workspace.id}
+                conversationId={id}
+                conversationName={channel.kind === "channel" ? channel.name : title}
+                close={() => open()}
+                saved={membershipChanged}
+              />
+            )}
+            {view === "combined" && draftReview}
             {laneOn && view === "separate" && !wide && (
               <LaneSwitch
-                lane={narrowLane}
+                lane={selectedLane}
                 change={setNarrowLane}
                 peopleUnread={channel.me.unread}
               />
             )}
-            {laneOn && view === "separate" && !wide && narrowLane === "agents" ? (
+            {laneOn && view === "separate" && !wide && selectedLane === "agents" ? (
               <LaneColumn
                 target={enterprise.target}
                 channel={channel}
@@ -424,12 +464,15 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 me={me?.login}
                 mine={mineToSubscribe}
                 recipes={recipeList.value ?? []}
-                recipesOn={recipesOn}
+                recipesOn={recipesOn && recipeList.value !== undefined && !recipeList.error}
                 workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked={false}
                 width={lane.layout.width}
-                collapse={() => lane.setCollapsed(true)}
+                collapse={() => {
+                  if (recipeDraft) open();
+                  lane.setCollapsed(true);
+                }}
                 resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
               >
                 {laneTimeline}
@@ -454,7 +497,7 @@ function ChannelView({ enterprise, id, root, focus }: View) {
           {laneOn &&
             view === "separate" &&
             wide &&
-            (lane.layout.collapsed ? (
+            (lane.layout.collapsed && !recipeDraft ? (
               <LaneTab open={() => lane.setCollapsed(false)} />
             ) : (
               <LaneColumn
@@ -464,12 +507,15 @@ function ChannelView({ enterprise, id, root, focus }: View) {
                 me={me?.login}
                 mine={mineToSubscribe}
                 recipes={recipeList.value ?? []}
-                recipesOn={recipesOn}
+                recipesOn={recipesOn && recipeList.value !== undefined && !recipeList.error}
                 workspaceId={enterprise.workspace.id}
                 changed={membershipChanged}
                 docked
                 width={lane.layout.width}
-                collapse={() => lane.setCollapsed(true)}
+                collapse={() => {
+                  if (recipeDraft) open();
+                  lane.setCollapsed(true);
+                }}
                 resize={{ preview: lane.previewWidth, keep: lane.keepWidth }}
               >
                 {laneTimeline}
@@ -671,10 +717,17 @@ export function Timeline({
   const [draft, setDraft] = useState("");
   const [editing, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** In the Combined stream a top-level post goes to the people lane unless this says otherwise. */
-  const [postTo, setPostTo] = useState<"people" | "agents">("people");
+  const [postTo, setPostTo] = useState<"people" | "agents">(() => {
+    try {
+      return localStorage.getItem(combinedDestinationKey) === "agents" ? "agents" : "people";
+    } catch {
+      return "people";
+    }
+  });
+  const postDestinationGroup = useId();
+  const postsToAgents = lane === "agents" || (lane === "all" && postTo === "agents");
   const input = useRef<HTMLTextAreaElement>(null);
-  const pendingKey = useRef<{ text: string; key: string } | null>(null);
+  const pendingKey = useRef<{ text: string; key: string; agents: boolean } | null>(null);
   const last = items.at(-1)?.seq;
   const sentRead = useRef(root ? 0 : channel.me.readSeq);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance only this person's private cursor to visible messages
@@ -721,8 +774,10 @@ export function Timeline({
   async function send() {
     const text = draft.trim();
     if (!text || busy) return;
-    const key = pendingKey.current?.text === text ? pendingKey.current.key : randomUUID();
-    if (!editing) pendingKey.current = { text, key };
+    const agents = !root && postsToAgents;
+    const pending = pendingKey.current;
+    const key = pending?.text === text && pending.agents === agents ? pending.key : randomUUID();
+    if (!editing) pendingKey.current = { text, key, agents };
     if (
       await write(
         editing
@@ -734,13 +789,18 @@ export function Timeline({
               text,
               key,
               // A reply has its root's lane, so only a top-level post names one.
-              ...(!root && (lane === "agents" || (lane === "all" && postTo === "agents"))
-                ? { lane: "agents" as const }
-                : {}),
+              ...(agents ? { lane: "agents" as const } : {}),
             },
       )
     ) {
       if (tabId) keep(tabId);
+      if (!editing && !root && lane === "all") {
+        try {
+          localStorage.setItem(combinedDestinationKey, postTo);
+        } catch {
+          // The selected destination still applies while this composer is open.
+        }
+      }
       edit(null);
       changeDraft("");
     }
@@ -1156,7 +1216,7 @@ export function Timeline({
             aria-label={
               root
                 ? "Thread reply"
-                : lane === "agents" || (lane === "all" && postTo === "agents")
+                : postsToAgents
                   ? "Agents lane message"
                   : channel.kind === "dm"
                     ? "Direct message"
@@ -1165,7 +1225,7 @@ export function Timeline({
             placeholder={
               root
                 ? "Reply in thread"
-                : lane === "agents" || (lane === "all" && postTo === "agents")
+                : postsToAgents
                   ? "Ask the subscribed agents"
                   : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
             }
@@ -1196,8 +1256,9 @@ export function Timeline({
                 <label key={to}>
                   <input
                     type="radio"
-                    name="post-to"
+                    name={postDestinationGroup}
                     checked={postTo === to}
+                    disabled={busy}
                     onChange={() => setPostTo(to)}
                   />
                   {to === "people" ? "People" : "Agents lane"}

@@ -8,12 +8,15 @@ import { useEffect, useState } from "react";
 import { useQuietThreadShells } from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { callApprovalsFeed } from "../CallApprovals";
+import { usePendingRecipes } from "../chat/pendingRecipes";
+import { recipesOffered } from "../chat/recipes";
+import type { EnterpriseFeed } from "../useEnterpriseFeed";
 import { relayKey } from "../enrolmentStore";
 import { useOrchestrators } from "../orchestratorStore";
 import { offersSection } from "../relayFeed.logic";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
 import { threadPlace } from "./inWorkspace";
-import { feedRows, heldCallRows, type NeedsRow } from "./needsYou";
+import { feedRows, heldCallRows, recipeDraftRows, type NeedsRow } from "./needsYou";
 import { byNewestChange, useOpenItems } from "./openItems";
 import type { OrchestratorRole } from "./role";
 import { projectOrchestratorRow, pullRequestRows, workRows } from "./workModel";
@@ -29,7 +32,12 @@ function useNow() {
   return now;
 }
 
-export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspaceId: string) {
+export function useWork(
+  thread: ScopedThreadRef,
+  role: OrchestratorRole,
+  workspaceId: string,
+  companyChat: EnterpriseFeed | null,
+) {
   const connected = useConnectedEnvironmentIds();
   const enterprise = useEnterpriseFeed();
   const shells = useQuietThreadShells();
@@ -92,7 +100,11 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
         source: { kind: "thread", environmentId: shell.environmentId, threadId: shell.id },
       };
     });
-  const needs: NeedsRow[] = [...calls, ...asking, ...fromRelay];
+  const recipeTarget =
+    companyChat && recipesOffered(companyChat.feed.chatFlags ?? []) ? companyChat.target : null;
+  const pending = usePendingRecipes(recipeTarget);
+  const drafts = recipeTarget && !pending.error ? recipeDraftRows(pending.value ?? []) : [];
+  const needs: NeedsRow[] = [...calls, ...asking, ...drafts, ...fromRelay];
 
   const live = [...items].sort(byNewestChange);
   const closed = [...closedItems].sort(byNewestChange);
@@ -123,6 +135,7 @@ export function useWork(thread: ScopedThreadRef, role: OrchestratorRole, workspa
           });
   return {
     needs,
+    refreshRecipes: pending.refresh,
     live,
     closed,
     closedLoaded,

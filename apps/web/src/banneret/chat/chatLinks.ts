@@ -36,3 +36,9 @@ export function recipeOriginalAskHref(
   }
   return chatHref(message.conversationId, message.threadRootId, field.value);
 }
+
+export const recipeSetupHref = (conversationId: string, threadId: string) =>
+  chatHref(conversationId) + "?" + new URLSearchParams({ recipeSetup: threadId });
+
+export const recipeDraftHref = (conversationId: string, deliveryId: string) =>
+  chatHref(conversationId) + "?" + new URLSearchParams({ recipeDraft: deliveryId });

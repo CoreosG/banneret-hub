@@ -1,3 +1,4 @@
+export { protectRecipeRpc } from "./chat/recipeSetupWs.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,

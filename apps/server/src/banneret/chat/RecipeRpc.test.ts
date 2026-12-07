@@ -368,6 +368,12 @@ it.effect("deleting a recipe retires its handle; its runs in progress stay", () 
     expect(yield* person[m.runs]({ relayOrigin: origin, pendingOnly: true })).toMatchObject([
       { deliveryId: "d1", draft: "Original draft." },
     ]);
+    const oldWorkspace = yield* recipeRpcHandlers(
+      Effect.succeed(true),
+      access({ projectInWorkspace: () => Effect.succeed(false) }),
+    );
+    expect(yield* oldWorkspace[m.runs]({ relayOrigin: origin, pendingOnly: true })).toEqual([]);
+    expect(yield* oldWorkspace[m.runs]({ relayOrigin: origin, recipeId: saved.id })).toEqual([]);
     yield* person[m.decide]({ ...post, editedText: "Changed draft." });
     expect(calls.at(-1)).toMatchObject({ path: "messages", body: { text: "Changed draft." } });
     expect(yield* person[m.runs]({ relayOrigin: origin, pendingOnly: true })).toEqual([]);

@@ -796,6 +796,7 @@ export const make = Effect.gen(function* () {
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (threadId.startsWith("recipe-setup-")) return;
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;

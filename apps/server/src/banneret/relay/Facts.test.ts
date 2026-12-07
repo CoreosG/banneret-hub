@@ -696,6 +696,7 @@ describe("Facts", () => {
         thread("th-cursor", ENTERPRISE, { providerInstanceId: ProviderInstanceId.make("cursor") }),
         thread("th-kiro", ENTERPRISE, { providerInstanceId: ProviderInstanceId.make("kiro") }),
         thread("th-ok", ENTERPRISE),
+        thread("recipe-setup-00000000-0000-4000-8000-000000000001", ENTERPRISE),
       ],
       projects,
       providers: [

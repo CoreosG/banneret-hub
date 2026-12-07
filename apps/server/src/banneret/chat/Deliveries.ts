@@ -1,3 +1,4 @@
+import { isRecipeSetupThread, publicThread } from "./recipeSetupPrivacy.ts";
 import { loadRecipeRunContext } from "./RecipeRunContext.ts";
 import { resolveRecipeOrchestrator, writeRecipeReport } from "./RecipeReport.ts";
 import { registerAnswerGrant } from "./turnPolicy.ts";
@@ -429,7 +430,7 @@ export const makeDeliveries = Effect.gen(function* () {
       function* (origin: string, handle: string) {
         const snapshot = yield* threads.getShellSnapshot({ location: "active" });
         const thread = snapshot.threads.find(
-          (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
+          (t) => publicThread(t) && handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
         );
         return thread && (yield* workspaceRelay(thread.id)) === origin
           ? { projectId: thread.projectId, modelSelection: thread.modelSelection }
@@ -477,6 +478,7 @@ export const makeDeliveries = Effect.gen(function* () {
   });
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
+    if (isRecipeSetupThread(ref)) return null;
     const id = ThreadId.make(ref);
     const company = yield* resolve(id);
     if (company?.relayOrigin !== relay.origin) return null;
@@ -679,7 +681,9 @@ export const makeDeliveries = Effect.gen(function* () {
       snapshot.threads.find((t) => t.id === thread)?.title ?? "agent";
     // The owner's pick, kept by the card until they approve, then what the relay holds, then the rules.
     const handle = pick ?? ask.to.handle;
-    const picked = handle ? snapshot.threads.find((t) => handleId(t.id) === handle) : undefined;
+    const picked = handle
+      ? snapshot.threads.find((t) => publicThread(t) && handleId(t.id) === handle)
+      : undefined;
     const current = picked
       ? {
           handle: handleId(picked.id),

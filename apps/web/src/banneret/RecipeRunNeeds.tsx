@@ -1,27 +1,18 @@
 // Banneret Hub: kept drafts and runs that ask for the owner's OK in Needs you.
 import type { BanneretRecipeRun } from "@t3tools/contracts";
 import { PlayIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "../components/ui/button";
-import { useChatRead } from "./chat/client";
 import { RecipeDraft } from "./chat/RecipeDraft";
-import { decideKept, recipeRuns } from "./chat/recipes";
+import { usePendingRecipes } from "./chat/pendingRecipes";
+import { decideKept } from "./chat/recipes";
 import type { RelayTarget } from "./enrolmentStore";
 import { Section } from "./ui/Section";
 
-/** A run waits on this machine without any chat event, so the list is read again while it is open. */
-const REFRESH_MS = 10_000;
-
 export function RecipeRunNeeds({ target }: { target: RelayTarget }) {
   const [error, setError] = useState("");
-  const [tick, setTick] = useState(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer kept while mounted: a run waits on this machine with no chat event
-  useEffect(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
-    return () => clearInterval(timer);
-  }, []);
-  const read = useChatRead(() => recipeRuns(target, { pendingOnly: true }), tick);
+  const read = usePendingRecipes(target);
   const pending = read.error ? [] : (read.value ?? []);
   const runs = pending.filter((run) => run.state === "awaiting_ok");
   const drafts = pending.filter((run) => run.state === "kept");
@@ -29,7 +20,7 @@ export function RecipeRunNeeds({ target }: { target: RelayTarget }) {
     try {
       await decideKept(target, run.deliveryId, decision);
       setError("");
-      setTick((n) => n + 1);
+      read.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not do that.");
     }
@@ -45,7 +36,7 @@ export function RecipeRunNeeds({ target }: { target: RelayTarget }) {
                 className="grid min-w-0 gap-1.5 rounded-lg border p-3 text-sm"
               >
                 <strong>{run.recipeName}</strong>
-                <RecipeDraft target={target} run={run} refresh={() => setTick((n) => n + 1)} />
+                <RecipeDraft target={target} run={run} refresh={read.refresh} />
               </li>
             ))}
           </ul>

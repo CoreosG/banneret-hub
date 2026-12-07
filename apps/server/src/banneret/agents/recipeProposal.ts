@@ -6,8 +6,8 @@ import { Tool } from "effect/ai";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { makeRecipeSetups } from "../chat/RecipeSetup.ts";
+import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
 import { BanneretAgentRelays } from "./AgentRelays.ts";
-import { assertOwnCaller } from "./threadHandlers.ts";
 
 export const RecipeProposalTool = Tool.make("banneret_recipe_propose", {
   description:
@@ -23,9 +23,8 @@ export const recipeProposalHandler = Effect.fn("BanneretAgents.recipeProposal")(
   caller: ThreadId,
   proposal: RecipeSetupProposal,
 ) {
-  yield* assertOwnCaller(caller);
   const setups = yield* makeRecipeSetups;
-  const setup = yield* setups.read(caller);
+  const setup = isRecipeSetupThread(caller) ? yield* setups.read(caller) : undefined;
   const threads = yield* ThreadManagementService;
   const thread = setup && (yield* threads.getThreadShell(caller));
   const resolve = yield* BanneretAgentRelays;
@@ -34,6 +33,8 @@ export const recipeProposalHandler = Effect.fn("BanneretAgents.recipeProposal")(
     !thread ||
     thread.archivedAt ||
     thread.deletedAt ||
+    thread.linkOrigin ||
+    thread.delegatedFrom ||
     thread.projectId !== setup.projectId ||
     (yield* resolve.workspaceRelay(caller)) !== setup.relayOrigin ||
     !(yield* setups.propose(caller, proposal))

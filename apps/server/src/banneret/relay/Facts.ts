@@ -3,6 +3,7 @@
 // come only from threads in projects of this relay's Enterprise workspace (P1-18, §7.4); usage only
 // from this machine's own provider logins (P2-11). Every field is built one by one from upstream
 // state: no title, message, path or remote ever reaches a fact.
+import { publicThread } from "../chat/recipeSetupPrivacy.ts";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -266,6 +267,7 @@ export function buildActivity(input: {
   const candidates = input.threads
     .filter(
       (thread) =>
+        publicThread(thread) &&
         input.projects.has(thread.projectId) &&
         ID.test(thread.id) &&
         thread.archivedAt === null &&

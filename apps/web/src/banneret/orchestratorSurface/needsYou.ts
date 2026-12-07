@@ -2,7 +2,7 @@
 // is never answered here: an exact-call approval, a question, a mention and a review each open the place
 // that holds them. `needsSource` is the one seam: it reads the item as the relay and the machine give
 // it today, and is replaced by the Needs you locator when that exists.
-import type { BanneretFeedNeedsItem, CallApproval } from "@t3tools/contracts";
+import type { BanneretFeedNeedsItem, BanneretRecipeRun, CallApproval } from "@t3tools/contracts";
 
 import { chatHref } from "../chat/chatLinks";
 import { deepLinkTarget, needsKindLabel } from "../relayFeed.logic";
@@ -23,6 +23,7 @@ export type NeedsSource =
       /** The read position the item names: in a thread, the message it points at. */
       readonly seq?: number;
     }
+  | { readonly kind: "recipeDraft"; readonly conversationId: string; readonly deliveryId: string }
   | { readonly kind: "unavailable" }
   | { readonly kind: "link"; readonly url: string }
   | { readonly kind: "elsewhere"; readonly machine: string }
@@ -36,6 +37,7 @@ export interface NeedsRow {
   readonly title: string;
   readonly meta: string;
   readonly at: string;
+  readonly quote?: string | undefined;
   readonly source: NeedsSource;
 }
 
@@ -99,5 +101,24 @@ export function heldCallRows(
       meta: `Exact call, held · ${call.threadTitle}`,
       at: new Date(call.created).toISOString(),
       source: { kind: "thread", environmentId, threadId: call.threadId, callId: call.id },
+    }));
+}
+
+export function recipeDraftRows(runs: readonly BanneretRecipeRun[]): NeedsRow[] {
+  return runs
+    .filter((run) => run.state === "kept")
+    .map((run) => ({
+      id: `recipe:${run.deliveryId}`,
+      kind: "recipe_draft",
+      label: "Recipe draft",
+      title: run.recipeName,
+      meta: "Agents lane",
+      quote: run.invocation?.text,
+      at: run.createdAt,
+      source: {
+        kind: "recipeDraft",
+        conversationId: run.conversationId,
+        deliveryId: run.deliveryId,
+      },
     }));
 }
