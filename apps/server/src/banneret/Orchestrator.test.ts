@@ -316,7 +316,7 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
   const relayOrigin = world.relayOrigin;
   const personSession = AuthSessionId.make("desktop");
   const agentSession = AuthSessionId.make("unconfirmed-pairing");
-  const asCaller = (sessionId: AuthSessionId) => {
+  const asCaller = (sessionId: AuthSessionId, config: ServerConfig.ServerConfig["Service"]) => {
     const session = { sessionId, scopes: [AuthOrchestrationOperateScope] };
     const auth = {
       listClientSessions: (current: AuthSessionId) =>
@@ -338,13 +338,16 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
     return LeaseService.sessionHandlers(
       session as never,
       auth as never,
-      isVerifiedPersonSession(session, auth),
+      isVerifiedPersonSession(session, auth).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, config),
+      ),
     )[TASK_LEASE_WS_METHODS.orchestrator];
   };
   return world.run(
     Effect.gen(function* () {
-      const person = asCaller(personSession);
-      const unconfirmed = asCaller(agentSession);
+      const config = yield* ServerConfig.ServerConfig;
+      const person = asCaller(personSession, config);
+      const unconfirmed = asCaller(agentSession, config);
       const set = { action: "set", relayOrigin, threadId: world.parent } as const;
       const clear = { action: "set", relayOrigin, threadId: null } as const;
       const get = { action: "get", relayOrigin } as const;
