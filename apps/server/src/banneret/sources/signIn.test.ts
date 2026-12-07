@@ -23,7 +23,7 @@ import { ServerConfig } from "../../config.ts";
 import { approvalMachine } from "../plugins/approvals.ts";
 import { sourceUrlAllowed, mayCarrySignIn } from "./addresses.ts";
 import { sourceGate } from "./proxyGate.ts";
-import { signInHandlers, signInRows } from "./signInHandlers.ts";
+import { signInHandlers, signInRows, signInSessionHandlers } from "./signInHandlers.ts";
 import {
   environmentId,
   inThread,
@@ -661,6 +661,40 @@ describe("signing in to a company source", () => {
           expect(logs.join("\n")).not.toMatch(/personal-secret|wrong-secret/);
         }),
       ),
+    );
+  });
+
+  it.live("requires a verified person to replace or remove a source credential", () => {
+    const threadId = ThreadId.make("sign-in-person");
+    return inThread(
+      threadId,
+      Effect.gen(function* () {
+        const fixture = yield* company;
+        fixture.state.access.add("first-token");
+        fixture.state.access.add("replacement-token");
+        yield* hub({ threadId, url: fixture.url, auth: "bearer_per_person" });
+        const verified = signInSessionHandlers(Effect.succeed(true))["plugins.signIn"];
+        const unverified = signInSessionHandlers(Effect.succeed(false))["plugins.signIn"];
+        const save = (token: string) => ({
+          kind: "token" as const,
+          ...target,
+          token: Redacted.make(token),
+        });
+        const remove = { kind: "sign_out" as const, ...target };
+
+        yield* verified({ action: save("first-token") });
+        const before = [...fixture.state.seen];
+        for (const action of [save("replacement-token"), remove]) {
+          expect(yield* Effect.flip(unverified({ action }))).toMatchObject({ reason: "refused" });
+        }
+        expect(fixture.state.seen).toEqual(before);
+        expect((yield* onlyRow(threadId)).state).toBe("signed_in");
+
+        yield* verified({ action: save("replacement-token") });
+        expect(fixture.mcp().at(-1)?.authorization).toBe("Bearer replacement-token");
+        yield* verified({ action: remove });
+        expect((yield* onlyRow(threadId)).state).toBe("signed_out");
+      }),
     );
   });
 

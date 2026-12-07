@@ -48,15 +48,23 @@ const card = (name: string) => page.getByRole("region", { name, exact: true });
 
 /** The person's own copies: off beside a signed-in and a network server, still on beside the rest. */
 const OWN_COPIES: readonly SourceSignIn[] = [
-  row({ sourceId: "tracker", state: "signed_in", ownCopy: { settings: "Codex", off: true } }),
+  row({
+    sourceId: "tracker",
+    state: "signed_in",
+    ownCopy: { settings: "Codex", off: true, servers: [{ name: "fixture-a", off: true }] },
+  }),
   row({
     sourceId: "vpn",
     title: "Acme platform engineering gateway for every internal service and long-lived tool",
     auth: "none",
     state: "network",
-    ownCopy: { settings: "Claude", off: true },
+    ownCopy: { settings: "Claude", off: true, servers: [{ name: "fixture-b", off: true }] },
   }),
-  row({ sourceId: "wiki", state: "signed_out", ownCopy: { settings: "Claude", off: false } }),
+  row({
+    sourceId: "wiki",
+    state: "signed_out",
+    ownCopy: { settings: "Claude", off: false, servers: [{ name: "fixture-c", off: false }] },
+  }),
 ];
 
 describe("company sign-ins", () => {

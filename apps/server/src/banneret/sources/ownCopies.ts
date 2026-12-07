@@ -42,9 +42,12 @@ export function suppressedCompanyCopies(
   own: ReadonlyArray<OwnServer>,
 ): ReadonlyArray<FoundCopy> {
   return marked(servers).flatMap(({ key, sourceId, url }) =>
-    own.some(([name, config]) => name === key || reaches(config, url))
-      ? [{ sourceId, off: true }]
-      : [],
+    found(
+      sourceId,
+      own.flatMap(([name, config]) =>
+        name === key || reaches(config, url) ? [{ name, off: true }] : [],
+      ),
+    ),
   );
 }
 
@@ -67,14 +70,17 @@ const reaches = (server: unknown, sourceUrl: string) => {
 };
 
 /** What happened to the person's copies of one source in one launch. */
-export interface FoundCopy {
-  readonly sourceId: string;
-  /** False when a copy is still on, so the person has to remove it. */
-  readonly off: boolean;
-}
+export type FoundCopy = Omit<OwnCopy, "settings"> & { readonly sourceId: string };
 
-const found = (sourceId: string, states: ReadonlyArray<boolean>): ReadonlyArray<FoundCopy> =>
-  states.length ? [{ sourceId, off: states.every(Boolean) }] : [];
+type PersonalServer = OwnCopy["servers"][number];
+
+const found = (sourceId: string, matches: readonly PersonalServer[]): ReadonlyArray<FoundCopy> => {
+  if (!matches.length) return [];
+  const byName = new Map<string, boolean>();
+  for (const { name, off } of matches) byName.set(name, off && (byName.get(name) ?? true));
+  const servers = Array.from(byName, ([name, off]) => ({ name, off }));
+  return [{ sourceId, servers, off: servers.every((server) => server.off) }];
+};
 
 const SERVER_KEY = /^mcp_servers\.([^.]+)$/;
 
@@ -96,7 +102,7 @@ export function switchOffInCodex(
   const next: Record<string, Schema.Json> = { ...config };
   const renamed = new Map<string, string>();
   const copies = marked(config).flatMap(({ key, entry, sourceId, url }) => {
-    const states: boolean[] = [];
+    const personal: PersonalServer[] = [];
     const name = SERVER_KEY.exec(key)?.[1] ?? "";
     // Codex merges tables of one name field by field: their token, tool filter or command would land
     // on the Hub's copy. So the Hub's copy takes a free name and theirs is switched off.
@@ -110,7 +116,7 @@ export function switchOffInCodex(
       next[`mcp_servers.${free}`] = entry;
       if (record(servers[name]).enabled !== false) {
         next[`mcp_servers.${name}.enabled`] = false;
-        states.push(true);
+        personal.push({ name, off: true });
       }
     }
     for (const [other, server] of Object.entries(servers)) {
@@ -119,9 +125,9 @@ export function switchOffInCodex(
       // Codex splits an override key on every dot and at the first "=".
       const addressable = !/[.=]/.test(other);
       if (addressable) next[`mcp_servers.${other}.enabled`] = false;
-      states.push(addressable);
+      personal.push({ name: other, off: addressable });
     }
-    return found(sourceId, states);
+    return found(sourceId, personal);
   });
   return { config: next, copies, renamed };
 }
@@ -154,16 +160,17 @@ export function switchOffInClaude<Settings>(
     // A `*` is a wildcard in a deny pattern and could shut out unrelated servers.
     const urls = url.includes("*") ? [] : [url, toggleSlash(url)];
     if (settings) denied.push(...urls.map((serverUrl) => ({ serverUrl })));
-    const states = own.flatMap(([name, server]) => {
+    const personal = own.flatMap(([name, server]) => {
       // Claude takes a session's server over a configured one of the same name, whole.
-      if (name === key) return [true];
+      if (name === key) return [{ name, off: true }];
       if (hubNames.has(name) || !reaches(server, url)) return [];
-      if (!settings) return [false];
-      if (!CLAUDE_DENY_NAME.test(name)) return [urls.includes(String(record(server).url))];
+      if (!settings) return [{ name, off: false }];
+      if (!CLAUDE_DENY_NAME.test(name))
+        return [{ name, off: urls.includes(String(record(server).url)) }];
       denied.push({ serverName: name });
-      return [true];
+      return [{ name, off: true }];
     });
-    return found(sourceId, states);
+    return found(sourceId, personal);
   });
   const before = settings?.deniedMcpServers;
   return {
@@ -197,7 +204,14 @@ const same = (a: ReadonlyMap<string, OwnCopy>, b: ReadonlyMap<string, OwnCopy>) 
   a.size === b.size &&
   [...a].every(([id, copy]) => {
     const other = b.get(id);
-    return other?.settings === copy.settings && other.off === copy.off;
+    return (
+      other?.settings === copy.settings &&
+      other.servers.length === copy.servers.length &&
+      other.servers.every((server, index) => {
+        const next = copy.servers[index];
+        return next?.name === server.name && next.off === server.off;
+      })
+    );
   });
 
 const replace = (threadId: ThreadId, next: ReadonlyMap<string, OwnCopy>) => {
@@ -215,7 +229,10 @@ export const recordLaunch = (
 ) => {
   if (renamed.size) serverNames.set(threadId, renamed);
   else serverNames.delete(threadId);
-  replace(threadId, new Map(copies.map(({ sourceId, off }) => [sourceId, { settings, off }])));
+  replace(
+    threadId,
+    new Map(copies.map(({ sourceId, ...copy }) => [sourceId, { settings, ...copy }])),
+  );
 };
 
 /** A new agent session is coming, perhaps another provider's: nothing is known until it launches. */

@@ -21,6 +21,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { McpServer } from "effect/ai";
 
 import { ServerConfig } from "../../config.ts";
@@ -33,7 +35,7 @@ import * as Infrastructure from "../../provider/ProviderOrchestrationAdapterInfr
 import { McpSessionRegistry } from "../plugins/session.ts";
 import { environmentId, inThread, makeHub } from "./company.testkit.ts";
 import { claudeGuard } from "./ownCopyGuards.ts";
-import { signInRows } from "./signInHandlers.ts";
+import { signInRows, signInSessionHandlers } from "./signInHandlers.ts";
 
 const COMPANY = "https://mcp.fixture.test/mcp";
 const instance = ProviderInstanceId.make("codex");
@@ -229,7 +231,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
             expect(config["mcp_servers.bridge.enabled"]).toBe(false);
             expect(config["mcp_servers.co-fixture-gw"]).toEqual(chat.hubEntry);
           }
-          expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
+          expect(yield* chat.ownCopy).toEqual({
+            settings: "Codex",
+            off: true,
+            servers: [
+              { name: "fixture-direct", off: true },
+              { name: "bridge", off: true },
+            ],
+          });
         }),
       ),
     );
@@ -251,7 +260,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           ]);
           expect(started!["mcp_servers.co-fixture-gw.enabled"]).toBe(false);
           expect(started!["mcp_servers.co-fixture-gw-hub"]).toEqual(chat.hubEntry);
-          expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
+          expect(yield* chat.ownCopy).toEqual({
+            settings: "Codex",
+            off: true,
+            servers: [{ name: "co-fixture-gw", off: true }],
+          });
         }),
       ),
     );
@@ -262,7 +275,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           const chat = yield* codexChat();
           chat.codex.own({ "fixture-direct": { url: COMPANY } });
           yield* chat.start;
-          expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: true });
+          expect(yield* chat.ownCopy).toEqual({
+            settings: "Codex",
+            off: true,
+            servers: [{ name: "fixture-direct", off: true }],
+          });
 
           // Codex refuses a thread over a setting for a server it no longer has.
           chat.codex.own({});
@@ -322,7 +339,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
           expect(mcpKeys(chat.codex.configs("thread/start")[0]!)).toEqual([
             "mcp_servers.co-fixture-gw",
           ]);
-          expect(yield* chat.ownCopy).toEqual({ settings: "Codex", off: false });
+          expect(yield* chat.ownCopy).toEqual({
+            settings: "Codex",
+            off: false,
+            servers: [{ name: "fixture.direct", off: false }],
+          });
+          for (const verified of [false, true]) {
+            const rows = yield* Stream.runHead(
+              signInSessionHandlers(Effect.succeed(verified))["plugins.signIns"]({ threadId }),
+            );
+            const [row] = Option.getOrThrow(rows);
+            expect(row?.ownCopy).toEqual(verified ? yield* chat.ownCopy : undefined);
+          }
           // Another provider may be next, so nothing is claimed until it launches.
           yield* chat.issueConfig;
           expect(yield* chat.ownCopy).toBeUndefined();
@@ -443,7 +471,15 @@ describe("a Claude launch in a company chat", () => {
               { serverName: "fixture-shared" },
             ],
           });
-          expect(yield* ownCopy).toEqual({ settings: "Claude", off: true });
+          expect(yield* ownCopy).toEqual({
+            settings: "Claude",
+            off: true,
+            servers: [
+              { name: "fixture-user", off: true },
+              { name: "fixture-local", off: true },
+              { name: "fixture-shared", off: true },
+            ],
+          });
           expect(snapshot(settings.root)).toEqual(before);
         }),
       ),
@@ -463,7 +499,15 @@ describe("a Claude launch in a company chat", () => {
         });
 
         expect(options.settings).toBe("/somewhere/settings.json");
-        expect(yield* ownCopy).toEqual({ settings: "Claude", off: false });
+        expect(yield* ownCopy).toEqual({
+          settings: "Claude",
+          off: false,
+          servers: [
+            { name: "fixture-user", off: false },
+            { name: "fixture-local", off: false },
+            { name: "fixture-shared", off: false },
+          ],
+        });
       }),
     ),
   );

@@ -47,7 +47,7 @@ function fixture() {
     suppressedCompanyCopies({ "co-example": company }, [
       ["my-copy", { url: "https://tools.example.test/mcp/" }],
     ]),
-  ).toEqual([{ sourceId: "example", off: true }]);
+  ).toEqual([{ sourceId: "example", off: true, servers: [{ name: "my-copy", off: true }] }]);
   const openOptions: CursorAgentSdk.CursorAgentSdkOpenInput["options"] = {
     local: { settingSources: ["project", "user", "team", "mdm", "plugins"] },
     mcpServers: { "t3-code": toolkit },

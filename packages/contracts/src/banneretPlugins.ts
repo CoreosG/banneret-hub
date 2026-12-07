@@ -51,6 +51,7 @@ export type CallApproval = typeof CallApproval.Type;
 export const OwnCopy = Schema.Struct({
   settings: Schema.Literals(["Claude", "Codex", "Cursor"]),
   off: Schema.Boolean,
+  servers: Schema.Array(Schema.Struct({ name: Schema.String, off: Schema.Boolean })),
 });
 export type OwnCopy = typeof OwnCopy.Type;
 /** The relay's last check of a company source. */
