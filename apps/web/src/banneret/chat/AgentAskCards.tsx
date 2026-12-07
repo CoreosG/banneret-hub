@@ -682,7 +682,9 @@ function WaitingAsksContent({
       }
 
       const waits = new Map(
-        (await askWaits(target).catch(() => [])).map((w) => [w.askId, WAIT_TEXT[w.reason]] as const),
+        (await askWaits(target).catch(() => [])).map(
+          (w) => [w.askId, WAIT_TEXT[w.reason]] as const,
+        ),
       );
       return {
         asks,
@@ -700,24 +702,27 @@ function WaitingAsksContent({
     const result = await chatRpc.run(target, { kind: "askChoose", id: ask.id, handle });
     return (result as { set?: boolean } | null)?.set === true;
   }
+  async function applyChange(action: ChannelAction) {
+    const ask =
+      action.kind === "askDecision" && "allow" in action.decision
+        ? data.value?.asks.find((row) => row.id === action.id)
+        : undefined;
+    if (ask?.to.kind === "routed") {
+      const route = data.value?.routes.get(ask.id);
+      const handle = picks[ask.id] ?? route?.current?.handle;
+      if (!handle) throw new Error("Choose one of your agents to answer first.");
+      // Approving never adds the agent to the channel: that is its own step on the card.
+      if (!(await choose(ask, handle)))
+        throw new Error(
+          "That agent could not be set for this question. Choose another, or decline.",
+        );
+    }
+    await chatRpc.run(target, action);
+  }
   async function change(action: ChannelAction) {
     setBusy(true);
     try {
-      const ask =
-        action.kind === "askDecision" && "allow" in action.decision
-          ? data.value?.asks.find((row) => row.id === action.id)
-          : undefined;
-      if (ask?.to.kind === "routed") {
-        const route = data.value?.routes.get(ask.id);
-        const handle = picks[ask.id] ?? route?.current?.handle;
-        if (!handle) throw new Error("Choose one of your agents to answer first.");
-        // Approving never adds the agent to the channel: that is its own step on the card.
-        if (!(await choose(ask, handle)))
-          throw new Error(
-            "That agent could not be set for this question. Choose another, or decline.",
-          );
-      }
-      await chatRpc.run(target, action);
+      await applyChange(action);
       setError("");
     } catch (e) {
       setError(chatErrorMessage(e));

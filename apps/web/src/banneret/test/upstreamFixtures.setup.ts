@@ -9,3 +9,11 @@ if (testPath?.endsWith("/src/components/desktopUpdate.logic.test.ts")) {
 if (testPath?.endsWith("/src/hooks/useThreadActionMenu.test.ts")) {
   vi.doMock("../sidebarSeams");
 }
+
+if (testPath?.endsWith("/src/hooks/useHandleNewThread.test.ts")) {
+  vi.doMock(import("../scratchOwnership"), async () => {
+    const { deriveLogicalProjectKeyFromSettings } =
+      await import("@t3tools/client-runtime/state/project-grouping");
+    return { deriveDraftProjectKey: deriveLogicalProjectKeyFromSettings };
+  });
+}

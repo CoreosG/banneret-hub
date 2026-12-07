@@ -102,7 +102,7 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
-    if (source.asset && saveThroughTransfer(source.asset)) return;
+    if (source.asset && saveThroughTransfer(source.asset, assertCanReadMedia)) return;
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
   const copyImage = async () => {
