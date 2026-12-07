@@ -1,5 +1,4 @@
 import { claudeMemoryLaunch } from "../../banneret/memory/modeLaunch.ts";
-import { chatToolHistoryInput } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -146,6 +145,7 @@ import {
   type RunId,
   type ResolvedMcpServer,
   type ThreadId,
+  chatToolHistoryInput,
   resolveIdleCompaction,
   isDelegatedAppThread,
 } from "@t3tools/contracts";

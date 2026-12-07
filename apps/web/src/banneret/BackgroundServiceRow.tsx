@@ -34,3 +34,4 @@ export function BackgroundServiceRow() {
 }
 
 export { CrossWorkspaceAccess as PeerGrants } from "./CrossWorkspaceAccess";
+export { AccessDevices } from "./PairedDevices";

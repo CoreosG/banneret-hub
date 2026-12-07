@@ -20,6 +20,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { namedClipboardTarget, useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { PeerGrantsSection } from "./CrossWorkspaceAccess";
 import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus";
 
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
@@ -44,6 +45,23 @@ const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
 /** The Access page's list of devices to confirm, for the environment the page shows. */
 export function PairedDevices({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
   return environmentId === null ? null : <PairedDevicesSection environmentId={environmentId} />;
+}
+
+export function AccessDevices({
+  environmentId,
+  primary,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly primary: EnvironmentId | null;
+}) {
+  return (
+    <>
+      <PairedDevices environmentId={environmentId} />
+      {environmentId !== null && environmentId !== primary ? (
+        <PeerGrantsSection key={environmentId} environmentId={environmentId} />
+      ) : null}
+    </>
+  );
 }
 
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {

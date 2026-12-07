@@ -1,5 +1,4 @@
 import * as Memory from "../../banneret/memory/codex.ts";
-import { chatToolHistoryInput } from "@t3tools/contracts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -41,6 +40,7 @@ import {
 } from "../../provider/codexUsageLimits.ts";
 import {
   type AgentFeedbackMode,
+  chatToolHistoryInput,
   CodexSettings,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
