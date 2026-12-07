@@ -2,30 +2,14 @@ import { OUTSIDE_READ_TOOL, OUTSIDE_SANDBOX_POLICY } from "./OutsideThread.ts";
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
-import {
-  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-  type McpProviderSessionConfig,
-} from "@t3tools/provider-core/server/mcpSession";
 import { claudeMemoryLaunch } from "../memory/modeLaunch.ts";
 
-function outsideMcpSession(session: McpProviderSessionConfig | undefined, outside: boolean) {
-  return outside && session
-    ? {
-        ...session,
-        soloPlugins: {},
-        tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-        browserToolsAvailable: false,
-      }
-    : session;
-}
+export { chatToolHistoryInput } from "@t3tools/contracts";
 
 type ClaudeTurn = Pick<ProviderAdapterV2TurnInput, "threadId" | "runtimePolicy">;
 type MemoryLaunch = Parameters<typeof claudeMemoryLaunch>;
 
 const isOutside = (turn: ClaudeTurn) => turn.runtimePolicy.sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
-
-export const claudeMcp = (turn: ClaudeTurn, session: McpProviderSessionConfig | undefined) =>
-  outsideMcpSession(session, isOutside(turn));
 
 export const claudeLaunch = (turn: ClaudeTurn, adapter: MemoryLaunch[1], input: MemoryLaunch[2]) =>
   claudeMemoryLaunch(turn.threadId, adapter, input).pipe(

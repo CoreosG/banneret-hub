@@ -12,6 +12,8 @@ import * as Path from "effect/Path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { ServerConfig } from "../../config.ts";
 import * as Registry from "../../mcp/McpSessionRegistry.ts";
+import { isOutsideThread } from "../sandbox/OutsideThread.ts";
+import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { threadWorkspace } from "./workspace.ts";
@@ -74,6 +76,13 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
 export type McpSessionRegistry = Registry.McpSessionRegistry;
 export const McpSessionRegistry = Effect.gen(function* () {
   const registry = yield* Registry.McpSessionRegistry;
+  const issue = Effect.fnUntraced(function* (request: Registry.McpCredentialRequest) {
+    if (!isOutsideThread(request.threadId)) return yield* registry.issue(request);
+    const issued = yield* registry.issue({ ...request, browserToolsAvailable: false });
+    return {
+      config: { ...issued.config, soloPlugins: {}, tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS },
+    };
+  });
   const project = yield* Effect.serviceOption(ProjectService);
   const config = yield* Effect.serviceOption(ServerConfig);
   const path = yield* Effect.serviceOption(Path.Path);
@@ -84,14 +93,15 @@ export const McpSessionRegistry = Effect.gen(function* () {
     Option.isNone(path) ||
     Option.isNone(random)
   )
-    return registry;
+    return { ...registry, issue };
   const services = yield* Effect.context<
     import("effect/FileSystem").FileSystem | ProjectionStoreV2
   >();
   return {
     ...registry,
     issue: Effect.fn("SoloPlugins.issue")(function* (request: Registry.McpCredentialRequest) {
-      const issued = yield* registry.issue(request);
+      const issued = yield* issue(request);
+      if (isOutsideThread(request.threadId)) return issued;
       const session = issued.config;
       const { companyWorkspace, plugins } = yield* sessionPlugins(
         request.threadId,

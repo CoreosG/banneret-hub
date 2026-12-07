@@ -690,7 +690,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
 );
 
 it.live.each(refusalCases)(
-  "a move refused because the %s releases the source thread (recovery: %s)",
+  "a move refused because the %s releases the source thread",
   ([reason, recovering]) =>
     Effect.scoped(
       Effect.gen(function* () {

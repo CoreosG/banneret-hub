@@ -2207,7 +2207,7 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(wsIntake.guardOutside(command, intakeContext)),
+                  ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -4058,7 +4058,7 @@ export const layerWsRpc = (
             ),
           ),
       });
-      yield* BanneretRpc.protectRecipeRpc(handlers, currentSession, serverAuth);
+      yield* BanneretRpc.protectThreadRpc(handlers, currentSession, serverAuth);
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
         handlers;

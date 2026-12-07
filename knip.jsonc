@@ -31,7 +31,6 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
-        "banneret/pool/outside_tool.mjs",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "knip-schemas.ts",
@@ -48,7 +47,7 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
-        "banneret/{{*,mobile/*}.mjs,*.d.mts,regression/*.ts}",
+        "banneret/{{*,mobile/*,pool/outside_tool}.mjs,*.d.mts,regression/*.ts}",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
