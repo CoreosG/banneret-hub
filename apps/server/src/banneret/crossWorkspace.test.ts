@@ -58,7 +58,7 @@ import { resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
-import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
+import { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -1026,7 +1026,9 @@ it.effect("refuses an agent's wait when its grant is revoked before the result",
     const revokedDuringWait = yield* Ref.make(false);
     const reach = yield* setup(
       false,
-      grants.revoke(orchestrator).pipe(Effect.andThen(Ref.set(revokedDuringWait, true))),
+      grants
+        .revoke(orchestrator)
+        .pipe(Effect.orDie, Effect.andThen(Ref.set(revokedDuringWait, true))),
     );
     const result = yield* reach(orchestratorCaller);
     expect(result.read).toBe(true);
@@ -1038,26 +1040,32 @@ it.effect("refuses an agent's wait when its grant is revoked before the result",
 it.effect("refuses MCP wait output when access ends during result preparation", () =>
   Effect.gen(function* () {
     const allowed = yield* Ref.make(true);
+    const mocks = yield* Layer.build(
+      Layer.merge(
+        Layer.mock(OrchestratorMcpService)({
+          waitForThread: () =>
+            Ref.set(allowed, false).pipe(
+              Effect.as({
+                threadId: companyThread,
+                runId: null,
+                timedOut: false,
+                status: "idle",
+                output: "result",
+              }),
+            ),
+        }),
+        Layer.mock(ThreadDiscovery)({ canWaitOn: () => Ref.get(allowed) }),
+      ),
+    );
     const service = scopeRelatedThreads(
-      {
-        waitForThread: () =>
-          Ref.set(allowed, false).pipe(
-            Effect.as({
-              threadId: companyThread,
-              runId: null,
-              timedOut: false,
-              status: "idle",
-              output: "result",
-            }),
-          ),
-      } as OrchestratorMcpService["Service"],
-      Option.some({ canWaitOn: () => Ref.get(allowed) } as ThreadDiscovery["Service"]),
+      Context.get(mocks, OrchestratorMcpService),
+      Option.some(Context.get(mocks, ThreadDiscovery)),
     );
     const refusal = yield* service
       .waitForThread(orchestratorCaller, { threadId: companyThread })
       .pipe(Effect.flip);
     expect(refusal.code).toBe("thread_not_found");
-  }),
+  }).pipe(Effect.scoped),
 );
 
 const peerAgent = ThreadId.make("peer-agent");
