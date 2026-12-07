@@ -1,4 +1,3 @@
-import { guardSetupRpc } from "../banneret/chat/recipeSetupPrivacy.ts";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
@@ -390,10 +389,9 @@ export const layer = (
     const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
     const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
     if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
-    const guarded = guardSetupRpc(rpc._tag, payload, effect);
     return onAuthorized === undefined
-      ? guarded
-      : Effect.tap(guarded, () => onAuthorized(rpc._tag, payload));
+      ? effect
+      : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
   });
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */

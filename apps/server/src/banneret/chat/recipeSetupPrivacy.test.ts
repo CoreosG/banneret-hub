@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  PEER_LINK_THREAD_HISTORY_ROUTE,
   OrchestrationV2GetThreadProjectionError,
   ProviderInstanceId,
   ThreadId,
@@ -14,12 +15,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { HttpServerResponse } from "effect/http";
 import { layerMemory } from "../../persistence/Sqlite.ts";
+import { isPrivateSetupPeerRequest } from "./recipeSetupHttp.ts";
+import { installRecipeRpcPrivacy } from "./recipeSetupWs.ts";
 import { makeRecipeSetupImportFilter } from "./recipeSetupImports.ts";
 import { layer, RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
 import {
   onlySetupOwnerShell,
   onlySetupOwnerThread,
-  RecipeSetupOwner,
   setupRpcAccess,
   withSetupHttpPrivacy,
 } from "./recipeSetupPrivacy.ts";
@@ -37,32 +39,36 @@ it.effect.each([false, true])(
   (verified) =>
     Effect.gen(function* () {
       let reads = 0;
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(
-          Layer.merge(
-            group.toLayerHandler(method, () =>
-              Effect.suspend(() => {
-                reads++;
-                return Effect.fail(
-                  new OrchestrationV2GetThreadProjectionError({
-                    threadId,
-                    message: "Owner-only handler",
-                    cause: "test",
-                  }),
-                );
+      const handlers = group.of({
+        [method]: () =>
+          Effect.suspend(() => {
+            reads++;
+            return Effect.fail(
+              new OrchestrationV2GetThreadProjectionError({
+                threadId,
+                message: "Owner-only handler",
+                cause: "test",
               }),
-            ),
-            layer([AuthOrchestrationReadScope]),
-          ),
-        ),
+            );
+          }),
+      });
+      installRecipeRpcPrivacy(handlers, Effect.succeed(verified));
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(group.toLayer(handlers), layer([AuthOrchestrationReadScope]))),
       );
       const error = yield* client[method]({ threadId }).pipe(Effect.flip);
       expect(error._tag).toBe(
         verified ? "OrchestrationV2GetThreadProjectionError" : "EnvironmentAuthorizationError",
       );
       expect(reads).toBe(verified ? 1 : 0);
-    }).pipe(Effect.provideService(RecipeSetupOwner, Effect.succeed(verified))),
+    }),
 );
+
+it("rejects peer reads of private setup chats through duplicate-slash paths", () => {
+  const path = PEER_LINK_THREAD_HISTORY_ROUTE.replaceAll("/", "//");
+  expect(isPrivateSetupPeerRequest(path + "?thread=" + threadId)).toBe(true);
+  expect(isPrivateSetupPeerRequest(path + "?thread=public-chat")).toBe(false);
+});
 
 it.effect("only serves history to the owner and refuses transcript exports for everyone", () =>
   Effect.gen(function* () {
