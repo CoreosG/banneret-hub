@@ -148,8 +148,19 @@ export const signInHandlers = {
     act(action).pipe(Effect.mapError(failure)),
 };
 
-/** Personal provider settings details are available to verified person sessions. */
+/** Only verified person sessions can manage source credentials or read personal server details. */
 export const signInSessionHandlers = (person: Effect.Effect<boolean>) => ({
+  "plugins.signIn": (input: { action: SignInAction }) =>
+    Effect.flatMap(person, (verified) =>
+      verified
+        ? signInHandlers["plugins.signIn"](input)
+        : Effect.fail(
+            new TaskLeaseError({
+              reason: "refused",
+              detail: "Only a verified person can manage company sign-ins.",
+            }),
+          ),
+    ),
   "plugins.signIns": (input: Parameters<(typeof signInHandlers)["plugins.signIns"]>[0]) =>
     signInHandlers["plugins.signIns"](input).pipe(
       Stream.mapEffect((rows) =>
