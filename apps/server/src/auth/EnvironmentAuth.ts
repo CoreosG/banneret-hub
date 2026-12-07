@@ -1870,7 +1870,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
   Layer.provideMerge(PairingGrantStore.layer),
-  Layer.provideMerge(Devices.pairingSessionLayer),
+  Layer.provideMerge(Layer.unwrap(Effect.sync(() => Devices.pairingSessionLayer))),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
 );
