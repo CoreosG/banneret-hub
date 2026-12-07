@@ -548,13 +548,17 @@ relay-v1/examples/facts-request.json].
 
 ### Sensitive dispatch
 
-The Hub classifies each WebSocket method and MCP tool in its own dispatch registry. Unclassified
-writes require fresh approval. Plugin catalogs cannot designate their own calls as safe to run.
-The Hub refuses sensitive WebSocket writes, including worktree layout approvals, from unconfirmed
-sessions. A paired session with orchestration access can answer a pending provider question. The Hub
-checks the stored request type before accepting a reply. Provider approval decisions require a
-confirmed device. Sensitive agent and background writes need a confirmed person's card for the action,
-destination and payload hash.
+The Hub classifies each registered HTTP route, WebSocket method and MCP tool in the dispatch
+registry. Unclassified writes require fresh approval. HTTP dispatch uses the route the router
+selected. Plugin catalogs cannot designate their own calls as safe to run. The Hub refuses
+sensitive HTTP and WebSocket writes, including changes to project roots and host scripts, worktree
+layout approvals, and Live Activities preferences, from unconfirmed sessions. Device proxy access
+requires confirmation except for snapshot GETs. Live ACP session listing also requires confirmation
+because it can start a provider and install its executable. Each HTTP route retains its own access
+checks, including setup chat privacy. A paired session with orchestration access can answer a pending
+provider question. The Hub checks the stored request type before accepting a reply. Provider approval
+decisions require a confirmed device. Sensitive agent and background writes need a confirmed
+person's card for the action, destination and payload hash.
 Auto and Always apply only to calls the registry permits to reuse approval.
 
 Outbound linked writes, including scheduled workflow sends and launches, hold the resolved call
@@ -562,8 +566,9 @@ before it goes over the link. The receiving Hub issues a signed, single-use proo
 approves the same call. The proof expires after 60 seconds and binds the authenticated link, action,
 payload, sender claim and mode limits. The linked organization tool verifies its own signed proof
 from a confirmed peer and requires its source person's approval for writes. A peer calling without
-the required proof is refused. A background operation without a local thread places its card in
-the verified person's Personal Needs you list. A recovered handoff cannot import through a link
+the required proof is refused. Issuing a pairing credential over a link requires the receiving
+Hub's approval proof for that exact pairing request. A background operation without a local thread
+places its card in the verified person's Personal Needs you list. A recovered handoff cannot import through a link
 until the destination and import payload are approved. A changed project repository
 cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
 snapshot. Editing the draft requires another approval.

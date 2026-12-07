@@ -137,6 +137,12 @@ if (testPath?.endsWith("/src/peer/handoff/ThreadHandoff.test.ts")) {
   );
 }
 
+if (testPath?.endsWith("/src/mcp/McpGateway.test.ts")) {
+  vi.doMock(import("../../mcp/McpGatewayHttp.ts"), async (original) =>
+    (await import("../gatewayApproval.testkit.ts")).withFixtureApproval(await original()),
+  );
+}
+
 if (testPath?.endsWith("/src/mcp/toolkits/workflow/handlers.test.ts")) {
   vi.doMock(import("../../mcp/McpHttpServer.ts"), async (original) => {
     const actual = await original();

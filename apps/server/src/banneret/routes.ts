@@ -5,6 +5,9 @@ import * as RecipeSetupHttp from "./chat/recipeSetupHttp.ts";
 import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
+import { httpDispatchLayer } from "./httpDispatch.ts";
+import { pairingTransport } from "./peerPairingDispatch.ts";
+import * as PeerDispatch from "./peerSensitiveDispatch.ts";
 import * as ScratchShellViews from "./scratchShellViews.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Effect from "effect/Effect";
@@ -30,6 +33,8 @@ import { ThreadHandoff as ThreadHandoffService } from "../peer/handoff/ThreadHan
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 
+export const httpRoutes = RecipeSetupHttp.layer.pipe(Layer.provideMerge(httpDispatchLayer));
+
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
 const services = Layer.mergeAll(
@@ -45,7 +50,6 @@ const services = Layer.mergeAll(
   SetupSync.layer.pipe(Layer.provide(ProjectStore.layer)),
   ProjectShellViews.layer,
   ScratchShellViews.layer,
-  RecipeSetupHttp.layer,
   RecipeSetupGuest.layer,
   RecipeSetupScanner.layer,
   RecipeSetupSearch.layer,
@@ -56,6 +60,7 @@ const services = Layer.mergeAll(
     Layer.provide(GitVcsDriver.layer),
   ),
 ).pipe(
+  Layer.provideMerge(httpRoutes),
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),
   // Below both: the feed writes each relay's workflow document, take and release read it.
@@ -72,5 +77,8 @@ export const ThreadHandoff = {
   layer: services.pipe(Layer.provideMerge(HandoffGuard.threadHandoffLayer)),
 };
 export * as LinkThreadHttp from "./peerTranscriptHttp.ts";
-export * as PeerMcpClient from "./peerSensitiveDispatch.ts";
+// The route layer shares the link, its guarded client, and outbound pairing approval.
+export const PeerMcpClient = {
+  layer: PeerDispatch.layer.pipe(Layer.provideMerge(pairingTransport)),
+};
 export * as WorkflowForge from "./workflowSensitiveDispatch.ts";

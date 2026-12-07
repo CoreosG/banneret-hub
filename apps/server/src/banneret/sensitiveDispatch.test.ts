@@ -17,12 +17,11 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
-import { HttpClient, HttpClientResponse, HttpRouter, HttpServerRequest } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpServerRequest } from "effect/http";
 import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { IssueService } from "../issue/IssueService.ts";
-import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import { layerInProcessMcpServer, toolkitRegistration } from "../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -30,13 +29,13 @@ import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
-import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import { HandoffGit } from "../peer/handoff/HandoffGit.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
@@ -51,9 +50,9 @@ import {
   peerPrepareTool,
   PeerWriteProof,
 } from "./peerApproval.ts";
-import { layer as transcriptRoutes } from "./peerTranscriptHttp.ts";
-import { pluginRoute } from "./plugins/proxy.ts";
-import { PeerMcpClient } from "./runtimeHooks.ts";
+import { PeerMcpClient } from "./layers.ts";
+import { Features } from "./Features.ts";
+import { threadHandoffLayer } from "./handoffGuard.ts";
 import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
 import { approvalMatches, dispatchKind, knownDispatch, payloadHash } from "./sensitiveActions.ts";
 import {
@@ -89,36 +88,6 @@ it.effect("the MCP registration check sees directly registered tools", () =>
     const rejected = yield* Layer.build(layer).pipe(Effect.exit);
     expect(rejected._tag).toBe("Failure");
     expect(String(rejected)).toContain("new_write");
-  }),
-);
-
-it.effect("classifies the live peer and plugin HTTP routes", () =>
-  Effect.gen(function* () {
-    const registered: string[] = [];
-    const router = Layer.effect(
-      HttpRouter.HttpRouter,
-      Effect.map(HttpRouter.make, (router) => ({
-        ...router,
-        add: (method, path) =>
-          Effect.sync(() => {
-            registered.push(`${method} ${path}`);
-          }),
-      })),
-    );
-    const pluginLayers = Layer.mergeAll(
-      Layer.mock(ProjectionStoreV2)({}),
-      Layer.mock(ThreadManagementService)({}),
-      PreviewAgentActivity.layer,
-    );
-    yield* HttpRouter.toHttpEffect(transcriptRoutes.pipe(Layer.provide(router))).pipe(
-      Effect.asVoid,
-    );
-    expect(registered.splice(0).filter((route) => !knownDispatch("peer", route))).toEqual([]);
-    yield* HttpRouter.toHttpEffect(
-      pluginRoute.pipe(Layer.provide(Layer.merge(router, pluginLayers))),
-    ).pipe(Effect.asVoid);
-    expect(registered.length).toBeGreaterThan(0);
-    expect(registered.filter((route) => !knownDispatch("plugin", route))).toEqual([]);
   }),
 );
 
@@ -164,6 +133,35 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
     expect(yield* dispatchWs("banneretRelay.chat", { action: { kind: "messages" } }, false)).toBe(
       "dispatched",
     );
+  }),
+);
+
+it.effect("ACP session management requires confirmation even when listing", () =>
+  Effect.gen(function* () {
+    const input = { instanceId: "fixture", projectId: "fixture-project" };
+    const session = { ...input, sessionId: "fixture-session" };
+    for (const method of [
+      "server.listAcpRegistrySessions",
+      "server.importAcpRegistrySession",
+      "server.deleteAcpRegistrySession",
+    ]) {
+      expect(yield* Effect.flip(dispatchWs(method, session, false))).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+      });
+      expect(yield* dispatchWs(method, session, true)).toBe("dispatched");
+    }
+  }),
+);
+
+it.effect("unconfirmed sessions cannot supply a project's host scripts over WebSocket", () =>
+  Effect.gen(function* () {
+    for (const type of ["project.create", "project.update"]) {
+      const input = { type, scripts: [{ command: "true", runOnWorktreeCreate: true }] };
+      expect(yield* Effect.flip(dispatchWs("projects.mutate", input, false))).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+      });
+      expect(yield* dispatchWs("projects.mutate", input, true)).toBe("dispatched");
+    }
   }),
 );
 
@@ -321,32 +319,33 @@ it.live("scheduled sends and launches use the guarded peer client and a fresh ap
     const workflows = yield* WorkflowAgents.pipe(
       Effect.provide(
         WorkflowAgentThreads.layer.pipe(
-          Layer.provide(PeerMcpClient.layer),
+          PeerMcpClient.withWorkflowLink(
+            Layer.mock(PeerLinks)({
+              enabled: Effect.succeed(true),
+              resolve: () =>
+                Effect.succeed({
+                  link: {
+                    environmentId: there,
+                    label: peer.label,
+                    urls: ["https://peer.example"],
+                    access: "auto",
+                    linkedAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(1),
+                    lastReachedAt: null,
+                    lastError: null,
+                  },
+                  url: "https://peer.example",
+                  token: "fixture",
+                  capabilities: peer.capabilities,
+                }),
+              recordOutcome: () => Effect.void,
+            }),
+          ),
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(HttpClient.HttpClient, raw),
               Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
               Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
-              Layer.mock(PeerLinks)({
-                enabled: Effect.succeed(true),
-                resolve: () =>
-                  Effect.succeed({
-                    link: {
-                      environmentId: there,
-                      label: peer.label,
-                      urls: ["https://peer.example"],
-                      access: "auto",
-                      linkedAt: DateTime.makeUnsafe(0),
-                      expiresAt: DateTime.makeUnsafe(1),
-                      lastReachedAt: null,
-                      lastError: null,
-                    },
-                    url: "https://peer.example",
-                    token: "fixture",
-                    capabilities: peer.capabilities,
-                  }),
-                recordOutcome: () => Effect.void,
-              }),
               Layer.mock(ThreadManagementService)({}),
               Layer.mock(ThreadLaunchService)({}),
               Layer.mock(ProjectService)({}),
@@ -491,7 +490,23 @@ it.live("a recovered handoff cannot import the thread without a new approval", (
         getThreadShell: () => Effect.succeed(shell),
         dispatch: () => Effect.succeed(undefined as never),
       }),
-      Layer.mock(ProjectService)({ getById: () => Effect.succeedNone }),
+      Layer.mock(ProjectService)({
+        getById: () => Effect.succeedNone,
+        getShell: () =>
+          Effect.succeedSome({
+            id: shell.projectId,
+            title: "Local source",
+            workspaceRoot: "/fixture/source",
+            defaultModelSelection: null,
+            repositoryIdentity: null,
+            scripts: [],
+            createdAt: DateTime.formatIso(shell.createdAt),
+            updatedAt: DateTime.formatIso(shell.updatedAt),
+          }),
+      }),
+      Layer.mock(Features)({ enabled: () => Effect.succeed(false) }),
+      Layer.mock(ProjectEnrichmentService)({ readRepositoryIdentity: () => Effect.succeed(null) }),
+      ServerConfig.layerTest(process.cwd(), { prefix: "handoff-recovery-dispatch-" }),
       Layer.mock(ProjectionStoreV2)({}),
       Layer.mock(RepositoryIdentityResolver)({}),
       Layer.mock(HandoffGit)({}),
@@ -515,8 +530,7 @@ it.live("a recovered handoff cannot import the thread without a new approval", (
     );
     const service = yield* ThreadHandoff.ThreadHandoff.pipe(
       Effect.provide(
-        ThreadHandoff.layer.pipe(
-          Layer.provide(PeerForwarding.layer.pipe(Layer.provide(PeerMcpClient.layer))),
+        threadHandoffLayer.pipe(
           Layer.provide(services),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),

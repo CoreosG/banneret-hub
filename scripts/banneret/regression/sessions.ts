@@ -20,6 +20,7 @@ import { Socket } from "effect/socket";
 
 import { makeState } from "../../scenarios/t3.ts";
 import { HUB_HOME } from "./hub.ts";
+import { scenarioCredential } from "./scenarioAuth.ts";
 
 const Ticket = Schema.Struct({ ticket: Schema.String });
 const Credential = Schema.Struct({ credential: Schema.String });
@@ -87,10 +88,10 @@ export const pairedClient = Effect.fn("regression.pairedClient")(function* (
   origin: string,
   home = HUB_HOME,
 ) {
-  const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
+  const token = yield* scenarioCredential(home, origin).pipe(Effect.provide(FetchHttpClient.layer));
   const { credential } = yield* HttpClient.execute(
     HttpClientRequest.post(`${origin}/api/auth/pairing-token`).pipe(
-      HttpClientRequest.bearerToken(issued.stdout.trim()),
+      HttpClientRequest.bearerToken(token),
       HttpClientRequest.bodyJsonUnsafe({}),
     ),
   ).pipe(

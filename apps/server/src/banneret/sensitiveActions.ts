@@ -9,9 +9,33 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { mcpRead, mcpSafe, mcpSensitive, wsSafe, wsSensitive } from "./dispatchCatalog.ts";
+import {
+  deviceHubDispatch,
+  httpPerson,
+  httpRead,
+  httpSafe,
+  peerPairingApprovalPath,
+  peerPairingDispatch,
+} from "./httpDispatchCatalog.ts";
 
-export type DispatchSurface = "ws" | "mcp" | "plugin" | "peer" | "workflow" | "local" | "upstream";
-type DispatchKind = "read" | "safe" | "sensitive" | "attested" | "request" | "runtime-question";
+export type DispatchSurface =
+  | "ws"
+  | "http"
+  | "mcp"
+  | "plugin"
+  | "peer"
+  | "workflow"
+  | "local"
+  | "upstream";
+type DispatchKind =
+  | "read"
+  | "safe"
+  | "sensitive"
+  | "media-person"
+  | "attested"
+  | "request"
+  | "proof"
+  | "runtime-question";
 type Classification = DispatchKind | ((args: unknown) => DispatchKind);
 const field = (args: unknown, key: string): unknown =>
   typeof args === "object" && args !== null && Object.hasOwn(args, key)
@@ -81,11 +105,37 @@ const safeMcpActions = (choices: readonly string[]) => {
     safe.has(String(field(args, "action"))) ? "safe" : "sensitive";
 };
 const projectUpdate = (args: unknown): DispatchKind =>
-  ["workspaceRoot", "repository", "repositoryUrl"].some((key) => field(args, key) !== undefined)
+  ["workspaceRoot", "repository", "repositoryUrl", "scripts"].some(
+    (key) => field(args, key) !== undefined,
+  )
     ? "sensitive"
     : "safe";
+const projectMutation = (args: unknown): DispatchKind => {
+  const type = field(args, "type");
+  if (type === "project.create") {
+    const scripts = field(args, "scripts");
+    return Array.isArray(scripts) && scripts.length > 0 ? "sensitive" : "safe";
+  }
+  return type === "project.update" ? projectUpdate(args) : "sensitive";
+};
 
 const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
+  http: new Map([
+    ...from("read", httpRead),
+    ...from("safe", httpSafe),
+    ...from("sensitive", httpPerson),
+    ...from("request", [`POST ${peerPairingApprovalPath}`]),
+    [deviceHubDispatch, "media-person"],
+    ["POST /api/projects/mutate", projectMutation],
+    [
+      "POST /oauth/mcp/decision",
+      (args) =>
+        ["pairing-code", "deny"].includes(String(field(field(args, "decision"), "_tag")))
+          ? "safe"
+          : "sensitive",
+    ],
+    [peerPairingDispatch, "proof"],
+  ]),
   ws: new Map([
     ...from("safe", wsSafe),
     ...from("sensitive", wsSensitive),
@@ -109,15 +159,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
             ? "runtime-question"
             : "sensitive",
     ],
-    [
-      "projects.mutate",
-      (args) =>
-        field(args, "type") === "project.create"
-          ? "safe"
-          : field(args, "type") === "project.update"
-            ? projectUpdate(args)
-            : "sensitive",
-    ],
+    ["projects.mutate", projectMutation],
   ]),
   mcp: new Map([
     ...from("read", mcpRead),
@@ -141,6 +183,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
   ),
   upstream: new Map(),
   peer: new Map([
+    ...from("request", [`POST ${peerPairingApprovalPath}`]),
     // Its receiver verifies a signed operation and the source person's approval itself.
     ...from("attested", ["t3_linked_organization"]),
     ...from("read", [
@@ -155,6 +198,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
       "task_status",
     ]),
     ...from("sensitive", [
+      peerPairingDispatch,
       "task_cancel",
       "t3_thread_interrupt",
       "t3_thread_send",
@@ -193,6 +237,9 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
 export const knownDispatch = (surface: DispatchSurface, name: string) =>
   registry[surface].has(name);
 
+export const dispatchUsesPayload = (surface: DispatchSurface, name: string) =>
+  typeof registry[surface].get(name) === "function";
+
 export const dispatchKind = (surface: DispatchSurface, name: string, args: unknown) => {
   const kind = registry[surface].get(name) ?? "sensitive";
   return typeof kind === "function" ? kind(args) : kind;
@@ -215,6 +262,8 @@ export const sensitiveAction = (input: {
   return (
     input.roleChange === true ||
     kind === "sensitive" ||
+    kind === "media-person" ||
+    kind === "proof" ||
     kind === "attested" ||
     kind === "runtime-question" ||
     (input.remote === true && kind !== "read" && kind !== "request")

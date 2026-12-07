@@ -93,6 +93,10 @@ const preparePeerWrite = Effect.fn("PeerWriteApproval.prepare")(function* ({
     target: { linkSession: client.sessionId, arguments: args, limits: client.narrowedTo },
   });
   if (!approved) return yield* denied();
+  return yield* issuePeerWriteProof(bindingOf(environmentId, client, tool, args));
+});
+
+export const issuePeerWriteProof = Effect.fnUntraced(function* (binding: unknown) {
   const now = yield* Clock.currentTimeMillis;
   for (const [nonce, expiration] of outstanding) {
     if (expiration <= now) outstanding.delete(nonce);
@@ -102,7 +106,7 @@ const preparePeerWrite = Effect.fn("PeerWriteApproval.prepare")(function* ({
   const expiresAt = now + lifetimeMs;
   outstanding.set(nonce, expiresAt);
   return {
-    proof: `${nonce}.${sign(nonce, expiresAt, bindingOf(environmentId, client, tool, args)).toString("base64url")}`,
+    proof: `${nonce}.${sign(nonce, expiresAt, binding).toString("base64url")}`,
   };
 });
 
@@ -118,7 +122,15 @@ export const admitPeerWrite = Effect.fnUntraced(function* (
   args: Readonly<Record<string, unknown>>,
   header: string | undefined,
 ) {
-  if (!header || client.access === "read-only") return yield* refusal();
+  if (client.access === "read-only") return yield* refusal();
+  return yield* consumePeerWriteProof(bindingOf(here, client, tool, args), header);
+});
+
+export const consumePeerWriteProof = Effect.fnUntraced(function* (
+  binding: unknown,
+  header: string | undefined,
+) {
+  if (!header) return yield* refusal();
   const match = proofFormat.exec(header);
   if (!match) return yield* refusal();
   const nonce = match[1]!;
@@ -127,7 +139,7 @@ export const admitPeerWrite = Effect.fnUntraced(function* (
   const expiresAt = outstanding.get(nonce);
   if (expiresAt === undefined || expiresAt <= now) return yield* refusal();
   const actual = Buffer.from(encoded, "base64url");
-  const expected = sign(nonce, expiresAt, bindingOf(here, client, tool, args));
+  const expected = sign(nonce, expiresAt, binding);
   if (actual.length !== expected.length || !NodeCrypto.timingSafeEqual(actual, expected))
     return yield* refusal();
   outstanding.delete(nonce);
