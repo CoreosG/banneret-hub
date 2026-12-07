@@ -223,7 +223,9 @@ async function mountPersonal({
       : [],
   );
   // The sidebar reuses this subscription when the app is remounted.
-  appAtomRegistry.refresh(callApprovalsFeed({ environmentId: ENVIRONMENT_ID, input: {} }));
+  appAtomRegistry.refresh(
+    callApprovalsFeed({ environmentId: ENVIRONMENT_ID, input: { workspaceId: "personal" } }),
+  );
   resources.use(
     answerRpc("server.banneretUsageGuardSet", (input: UsageGuardSetInput) =>
       Effect.sync(() => guardWrites(input)),
@@ -306,11 +308,12 @@ it("opens Orchestrator Work and Memory from the Personal sidebar", async () => {
   await visible(panel("Memory"));
 });
 
-it("opens Work from the Personal Needs you entry", async () => {
+it("opens the standalone list from the Personal Needs you entry", async () => {
   await using _app = await mountPersonal({ heldCall: true });
   await visible(orchestrator);
   await follow(sidebarButton(/^Needs you/));
-  await visible(panel(/^Work/));
+  await visible(page.getByRole("heading", { name: "Needs you", exact: true }));
+  await visible(page.getByRole("link", { name: chat.title, exact: true }));
 });
 
 it("opens the Orchestrator surface from its chat header", async () => {

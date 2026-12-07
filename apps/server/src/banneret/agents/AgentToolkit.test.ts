@@ -2420,6 +2420,16 @@ describe("agent toolkit listing", () => {
           expect((yield* visibleRelayNeeds("personal", cached)).map((row) => row.id)).toEqual([
             "scratch-solo",
           ]);
+          const trackerApproval = {
+            id: "tracker-approval",
+            kind: "thread_approval",
+            title: "Approve the release",
+            createdAt: RAISED,
+            url: "https://github.com/example-org/example-app/issues/1#issuecomment-1",
+          };
+          expect(yield* visibleRelayNeeds("ent-company", [trackerApproval])).toEqual([
+            trackerApproval,
+          ]);
         }),
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
     );

@@ -99,8 +99,8 @@ const needsItem = {
   createdAt: now,
 };
 const otherItem = {
-  id: "question",
-  kind: "thread_question",
+  id: "install-review",
+  kind: "pr_approval",
   title: "Review the install notes",
   createdAt: now,
 };

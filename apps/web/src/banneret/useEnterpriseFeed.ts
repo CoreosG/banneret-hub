@@ -18,6 +18,7 @@ import { useWorkspaceFeatures } from "./featuresStore";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
+import { safeLinkOut } from "./relayFeed.logic";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
@@ -103,7 +104,10 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
     feature === "health" ? health : featureOn(feature);
   const sameWorkspace = (item: BanneretFeedNeedsItem) => {
     const link = item.deepLink;
-    if (!link?.threadId) return item.kind !== "thread_question" && item.kind !== "thread_approval";
+    if (!link?.threadId) {
+      if (item.kind === "thread_approval") return !link && safeLinkOut(item.url) !== null;
+      return item.kind !== "thread_question";
+    }
     return (
       link.environmentId === environmentId &&
       threadPlace(link.environmentId, link.threadId, activeId) === "here"

@@ -68,7 +68,18 @@ export const filterVerifiedRelayNeeds = Effect.fn("BanneretNeeds.filterVerifiedR
     // A relay's link, or a peer's presence, does not attest to a remote thread's current workspace.
     const scoped = items.filter((item) => {
       const threadItem = item.kind === "thread_question" || item.kind === "thread_approval";
-      return localThread(item) !== undefined || (!threadItem && !item.deepLink?.threadId);
+      // Tracker comment approvals belong to the company feed and name no Hub thread.
+      const trackerApproval =
+        item.kind === "thread_approval" &&
+        !item.deepLink &&
+        item.url !== undefined &&
+        URL.canParse(item.url) &&
+        ["http:", "https:"].includes(new URL(item.url).protocol);
+      return (
+        localThread(item) !== undefined ||
+        trackerApproval ||
+        (!threadItem && !item.deepLink?.threadId)
+      );
     });
     const ids = [
       ...new Set(

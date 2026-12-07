@@ -72,7 +72,7 @@ test(
             });
             // An agent's write is held until the person says yes: this person says yes to each one once.
             yield* Effect.forkScoped(
-              person["plugins.approvals"]({}).pipe(
+              person["plugins.approvals"]({ workspaceId: "personal" }).pipe(
                 Stream.runForEach((rows) =>
                   Effect.forEach(
                     rows.filter(

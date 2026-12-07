@@ -106,7 +106,8 @@ export function useWork(
   const recipeTarget =
     companyChat && recipesOffered(companyChat.feed.chatFlags ?? []) ? companyChat.target : null;
   const pendingRecipes = usePendingRecipes(recipeTarget);
-  const drafts = recipeTarget && !pendingRecipes.error ? recipeDraftRows(pendingRecipes.value ?? []) : [];
+  const drafts =
+    recipeTarget && !pendingRecipes.error ? recipeDraftRows(pendingRecipes.value ?? []) : [];
   const needs: NeedsRow[] = [...calls, ...asking, ...drafts, ...fromRelay];
 
   const live = [...items].sort(byNewestChange);
