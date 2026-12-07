@@ -11655,6 +11655,15 @@ describe.skipIf(external)("shared machines", () => {
             (await update(booking.id, { ...running, state: "ending", reason: "cancelled" })).body,
           ).toMatchObject({ state: "ending", reason: "revoked" });
           expect(
+            (
+              await update(booking.id, {
+                ...running,
+                state: "cleanup_failed",
+                reason: "runtime_failed",
+              })
+            ).body,
+          ).toMatchObject({ state: "cleanup_failed", reason: "revoked" });
+          expect(
             (await update(booking.id, { ...running, state: "ended", reason: "cancelled" })).body,
           ).toMatchObject({ state: "ended", reason: "revoked" });
           expect((await next()).body).toMatchObject({ offer: null, directives: [] });
@@ -11736,6 +11745,65 @@ describe.skipIf(external)("shared machines", () => {
           await expectBooking(await book("inside"), true);
           await report(0, false, "off");
           await expectBooking(await book("outside"), false);
+        },
+      );
+    },
+  );
+
+  it.each([undefined, "on"] as const)(
+    "rechecks changed admission before a Pool offer with sandbox control off (%s)",
+    async (allow) => {
+      const facts = poolFacts();
+      const hostId = facts.limits.id;
+      await onOwnFake(
+        {
+          pool: {
+            ...poolExample,
+            enabled: true,
+            sandbox_control: false,
+            hosts: [facts.limits],
+            sandboxes: {
+              ...poolExample.sandboxes,
+              ...(allow && { allow_outside_collaborators: allow }),
+            },
+          },
+        },
+        async () => {
+          const admin = await enrol({ role: "founder" });
+          const role = "pool_collaborator";
+          expect(
+            (
+              await call(admin, "PUT", "/relay/v1/roles/" + role, {
+                name: "Pool collaborator",
+                forOutside: true,
+                permissions: { "hub.pool": true },
+              })
+            ).status,
+          ).toBe(200);
+          const owner = await enrol({ role, admission: "member" });
+          const host = await enrollPoolHost(admin, hostId);
+          expect((await host("/hosts/facts", { ...facts, workspaces: [] })).status).toBe(200);
+          const size = "small";
+          const request = { hostId, size, image: poolExample.sandboxes.images[0]!.digest };
+          const book = () => call(owner, "POST", poolPath + "/sandboxes", request);
+          const booked = await book();
+          expect(booked.status).toBe(200);
+          const { id } = booked.body as PoolSandbox;
+          await client.control("/staff/admission", { login: owner.login, admission: "outside" });
+          const next = await host("/hosts/next", { size });
+          expect(next.status).toBe(200);
+          if (allow === "on") {
+            expect(next.body).toMatchObject({ offer: { id } });
+            expect((await call(owner, "DELETE", poolPath + "/sandboxes/" + id)).status).toBe(200);
+            expect((await book()).status).toBe(200);
+          } else {
+            expect(next.body).toMatchObject({ offer: null });
+            expect((await call(owner, "GET", poolPath + "/sandboxes/" + id)).body).toMatchObject({
+              state: "ended",
+              reason: "not_offered",
+            });
+            expectError(await book(), 403, "not_offered");
+          }
         },
       );
     },

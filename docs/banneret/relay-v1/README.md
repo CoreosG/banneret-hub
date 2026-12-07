@@ -2690,10 +2690,14 @@ a person stops all their bookings. This applies to both control modes, including
 with sandbox control disabled. As part of revocation, move `waiting` and `offered` bookings to
 `ended` with reason `revoked`, invalidate their offers, and release their reservations. Host
 polls cannot offer revoked requests, and a late acknowledgement of an invalidated offer is stale.
+When creating a booking and immediately before issuing an offer, check that its signer is still
+enrolled for the same person with the same key. Resolve the person's current admission for the
+Pool eligibility check at both points.
 For a `starting` or `running` booking, move it to `ending` with reason `revoked` and return a
 `cancel` directive for its current offer in facts and next replies until acknowledgement.
 The host stops the container and uses its normal verified cleanup. Keep the slot occupied
-until cleanup completes and preserve the revocation reason on successful completion.
+until cleanup completes. Keep the revocation reason if cleanup fails and when an administrator
+closes the booking after verified cleanup.
 
 For each size, the host reports `freeSlots` as its local slot capacity minus all locally held slots
 in `starting`, `running`, `ending` or `cleanup_failed`. The relay subtracts only unacknowledged

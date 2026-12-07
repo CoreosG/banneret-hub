@@ -95,7 +95,7 @@ export function withQueueDefaults(config: PoolConfig, defaults: PoolQueuePolicy)
 export function createPool(
   config: PoolConfig | undefined,
   fail: (code: PoolError, message: string, current?: PoolCurrent) => never,
-  isMember: (personId: string) => boolean,
+  bookingAdmission: (owner: string, proof: Proof) => "member" | "outside" | undefined,
   now = () => Date.now(),
 ) {
   const limits = config?.sandboxes;
@@ -233,6 +233,7 @@ export function createPool(
     report: ReturnType<typeof mustHost>,
     owner: string,
     request: PoolSandboxRequest,
+    admission: "member" | "outside",
   ) => {
     const mode = request.control ?? "inside";
     const hasSeat = report.facts.workspaces.some(
@@ -242,7 +243,7 @@ export function createPool(
     if (
       limits?.allow_outside_collaborators !== "on" &&
       (mode === "outside" || !hasSeat) &&
-      !isMember(owner)
+      admission === "outside"
     )
       return false;
     if (!config?.sandbox_control) return request.control === undefined;
@@ -498,8 +499,10 @@ export function createPool(
       };
     },
     enqueue(owner: string, request: PoolSandboxRequest, proof: Proof) {
+      const admission = bookingAdmission(owner, proof);
+      if (admission === undefined) return fail("forbidden", "The booking signer is not enrolled.");
       const report = mustHost(request.hostId);
-      if (!controlOffered(report, owner, request))
+      if (!controlOffered(report, owner, request, admission))
         fail("not_offered", "This host does not offer that sandbox control mode for you.");
       if (slotCount(report.policy.limits.sandbox_slots, request.size) <= 0)
         fail("not_offered", "This host does not offer that sandbox size.");
@@ -557,7 +560,12 @@ export function createPool(
       )
         return { offer: null, directives: directives(host) };
       for (const booking of waiting(host)) {
-        if (!controlOffered(report, booking.owner, booking.request))
+        const admission = bookingAdmission(booking.owner, booking.proof);
+        if (admission === undefined) {
+          stop(booking, "revoked");
+          continue;
+        }
+        if (!controlOffered(report, booking.owner, booking.request, admission))
           booking.view = {
             ...booking.view,
             state: "ended",
@@ -695,7 +703,7 @@ export function createPool(
         ...b.view,
         state: event.state,
         machineId: event.machineId,
-        reason: b.view.reason === "revoked" && event.state === "ended" ? "revoked" : event.reason,
+        reason: b.view.reason === "revoked" ? "revoked" : event.reason,
         endsAt:
           event.state === "running" && lifespan !== null
             ? new Date(now() + lifespan * 1000).toISOString()
