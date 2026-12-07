@@ -548,8 +548,10 @@ export const settleOrchestratorDraft = Effect.fn("RecipeRuns.settleOrchestratorD
     return false;
   }
   // Staged relay drafts require a verified person to make their final decision.
-  if (decision !== "pass" && row.ask !== null && (yield* store.relayDraft(row))) {
-    return false;
+  if (decision !== "pass" && row.ask !== null) {
+    if (yield* store.relayDraft(row)) return false;
+    const ask = yield* readRecipeAsk(relay, row.ask);
+    if (!ask || ask.mode === "draft" || ask.state === "draft") return false;
   }
   if (decision === "edit" || decision === "pass") {
     if (decision === "edit" && !editedText?.trim()) return false;
