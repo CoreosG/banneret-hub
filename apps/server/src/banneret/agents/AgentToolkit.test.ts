@@ -1818,7 +1818,13 @@ describe("agent toolkit listing", () => {
         });
         yield* personal.setSetting("scratch-solo", "banneret_thread_move", "ask");
         const heldMove = yield* move().pipe(Effect.forkScoped);
-        const pendingMove = yield* firstHeld(approvals);
+        const waitMoveCard = Effect.raceFirst(
+          firstHeld(approvals),
+          Fiber.join(heldMove).pipe(
+            Effect.flatMap((result) => Effect.die(new Error(JSON.stringify(result)))),
+          ),
+        );
+        const pendingMove = yield* waitMoveCard;
         expect(pendingMove).toMatchObject({
           name: "banneret_thread_move",
           state: "pending",
@@ -1837,13 +1843,49 @@ describe("agent toolkit listing", () => {
             }),
           )).message,
         ).toContain("confirmed device");
+        const slot = (projectId: string) => ({
+          role: "project",
+          workspaceId: "personal",
+          projectId,
+        });
+        expect(JSON.parse(pendingMove.args).rolesToRemove).toEqual([slot("project-solo")]);
+        const addedRole = "project-after-approval-plan";
+        yield* onTarget(
+          designationLock.withPermits(1)(
+            Effect.gen(function* () {
+              const { personal } = yield* readDesignations;
+              yield* saveDesignations("personal", {
+                main: personal!.main,
+                projects: { ...personal!.projects, [addedRole]: ThreadId.make("thread-solo") },
+              });
+            }),
+          ),
+        );
         yield* confirmCall(pendingMove.id);
+        const updatedMove = yield* waitMoveCard;
+        expect(updatedMove.id).not.toBe(pendingMove.id);
+        expect(updatedMove.allowAlways).toBe(false);
+        expect(JSON.parse(updatedMove.args).rolesToRemove).toEqual([
+          slot("project-solo"),
+          slot(addedRole),
+        ]);
+        expect(own.moves).toBe(0);
+        expect(own.turn.projectId).toBe("project-solo");
+        expect((yield* onTarget(readDesignations)).personal?.projects).toMatchObject({
+          "project-solo": "thread-solo",
+          [addedRole]: "thread-solo",
+        });
+        expect(
+          (yield* approvals.list("scratch-solo")).find((row) => row.id === pendingMove.id),
+        ).toMatchObject({ state: "failed" });
+        yield* confirmCall(updatedMove.id);
         expect((yield* Fiber.join(heldMove)).result?.structuredContent).toEqual({
           threadId: "thread-solo",
         });
         expect(
           (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
         ).toBeUndefined();
+        expect((yield* onTarget(readDesignations)).personal?.projects[addedRole]).toBeUndefined();
         expect(audit).toContain("moved by scratch-solo from T3 Code · Source device");
         expect(audit).toContain("designated by scratch-solo from T3 Code · Source device");
 
@@ -1904,6 +1946,7 @@ describe("agent toolkit listing", () => {
             action: "move",
             threadId: ThreadId.make("thread-solo"),
             projectId: ProjectId.make("project-solo"),
+            rolesToRemove: [],
           },
         }).pipe(Effect.provideContext(secretContext), Effect.provide(NodeCrypto.layer));
         const forward = (arguments_: typeof proof) =>

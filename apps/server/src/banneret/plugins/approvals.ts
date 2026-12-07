@@ -12,6 +12,8 @@ import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
 import {
   EnvironmentId,
+  LinkedMoveRoleRemovals,
+  ThreadMovePlan,
   OrchestratorMcpFailure,
   RunId,
   TaskLeaseError,
@@ -81,10 +83,28 @@ import {
 
 import { registerSensitiveCards, type SensitiveCard } from "../sensitiveCards.ts";
 
-import { destinationKeyParts, LinkedWriteApprovalGuard } from "../linkedRoleApproval.ts";
+import {
+  ApprovedLinkedMoveRoles,
+  destinationKeyParts,
+  linkedMoveRolesChanged,
+  LinkedWriteApprovalGuard,
+} from "../linkedRoleApproval.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
 const isToolResult = Schema.is(McpSchema.CallToolResult);
+const isMovePlan = Schema.is(ThreadMovePlan);
+const isRoleRemovalList = Schema.is(LinkedMoveRoleRemovals);
+const decodeFailureMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ message: Schema.Literal(linkedMoveRolesChanged) })),
+);
+const moveNeedsNewApproval = (result: unknown) =>
+  isToolResult(result) &&
+  result.isError === true &&
+  result.content.some(
+    (part) =>
+      part.type === "text" &&
+      (part.text === linkedMoveRolesChanged || Option.isSome(decodeFailureMessage(part.text))),
+  );
 const offHost = (endpoint: string | undefined) => {
   if (endpoint === undefined) return false;
   const host = URL.parse(endpoint)?.hostname;
@@ -210,13 +230,12 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         }),
       );
     if (isReadAction(tool.name, args)) return handle(args);
-    const call = Effect.gen(function* () {
-      if ((yield* replay) === tool.name)
-        return yield* handle(args).pipe(Effect.provideService(replay, undefined));
+    const hold = Effect.gen(function* () {
       const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
       const remote =
         scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
       let roleChange = false;
+      let approvedArgs = args;
       if (
         move &&
         typeof args === "object" &&
@@ -227,24 +246,17 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         const response = yield* handle({ ...args, action: "plan" });
         if (!isToolResult(response) || response.isError) return response;
         const plan = response.structuredContent;
-        if (
-          remote &&
-          typeof plan === "object" &&
-          plan !== null &&
-          "mode" in plan &&
-          plan.mode !== "move"
-        )
-          return resultError(
-            "reason" in plan && typeof plan.reason === "string"
-              ? plan.reason
-              : "This thread cannot move. Check the move plan.",
-          );
-        roleChange =
-          typeof plan === "object" &&
-          plan !== null &&
-          "endedRoles" in plan &&
-          Array.isArray(plan.endedRoles) &&
-          plan.endedRoles.length > 0;
+        if (remote) {
+          if (!isMovePlan(plan)) return resultError("The destination did not return a move plan.");
+          if (plan.mode !== "move")
+            return resultError(plan.reason ?? "This thread cannot move. Check the move plan.");
+          if (!plan.rolesToRemove)
+            return resultError(
+              "The destination did not identify the roles this move would remove.",
+            );
+          approvedArgs = { ...args, rolesToRemove: plan.rolesToRemove };
+        }
+        roleChange = isMovePlan(plan) && plan.endedRoles.length > 0;
       }
       if (move && !roleChange && !remote) return yield* handle(args);
       if (remote && mainChangeAction(tool.name, args))
@@ -266,11 +278,17 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         scope,
         toolkitSource,
         tool.name,
-        args,
+        approvedArgs,
         classify(tool) === "sensitive",
         undefined,
         roleChange,
       );
+    });
+    const call = Effect.flatMap(replay, (approved) => {
+      if (approved === tool.name)
+        return handle(args).pipe(Effect.provideService(replay, undefined));
+      // Re-plan only for the original caller. Each retry waits for a new card.
+      return move ? hold.pipe(Effect.repeat({ while: moveNeedsNewApproval })) : hold;
     });
     if (!isOrchestratorSet(tool.name, args)) return call;
     return Effect.flatMap(orchestratorCallAccess, (allowed) =>
@@ -416,7 +434,23 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               return yield* error(
                 "A confirmed device of the person must approve this main orchestrator change.",
               );
-            return yield* server.callTool({ name: row.name, arguments: args }).pipe(
+            let toolArgs = args;
+            let approvedMoveRoles: LinkedMoveRoleRemovals | undefined;
+            if (
+              remote !== undefined &&
+              row.name === "banneret_thread_move" &&
+              args.action === "move"
+            ) {
+              const { rolesToRemove, ...moveArgs } = args;
+              if (row.authorized !== "person" || !isRoleRemovalList(rolesToRemove))
+                return yield* error(
+                  "This move needs a new approval with the roles it would remove.",
+                );
+              approvedMoveRoles = rolesToRemove;
+              toolArgs = moveArgs;
+            }
+            return yield* server.callTool({ name: row.name, arguments: toolArgs }).pipe(
+              Effect.provideService(ApprovedLinkedMoveRoles, approvedMoveRoles),
               Effect.provideService(McpSchema.McpServerClient, client),
               Effect.provideService(McpInvocationContext, {
                 ...ctx.caller,

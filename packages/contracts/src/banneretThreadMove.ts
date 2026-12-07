@@ -31,6 +31,16 @@ export const EndedOrchestratorRole = Schema.Union([
 ]);
 export type EndedOrchestratorRole = typeof EndedOrchestratorRole.Type;
 
+/** The project slots a linked move can clear. Linked moves always keep MAIN. */
+export const LinkedMoveRoleRemovals = Schema.Array(
+  Schema.Struct({
+    role: Schema.Literal("project"),
+    workspaceId: Schema.String,
+    projectId: ProjectId,
+  }),
+);
+export type LinkedMoveRoleRemovals = typeof LinkedMoveRoleRemovals.Type;
+
 /**
  * What the move would do, worked out the same way the move itself does it: `move` keeps the thread,
  * `copy` is offered when a move would leave its own folder behind, `refused` carries the reason.
@@ -39,6 +49,7 @@ export const ThreadMovePlan = Schema.Struct({
   mode: Schema.Literals(["move", "copy", "refused"]),
   reason: Schema.optional(Schema.String),
   endedRoles: Schema.Array(EndedOrchestratorRole),
+  rolesToRemove: Schema.optionalKey(LinkedMoveRoleRemovals),
 });
 export type ThreadMovePlan = typeof ThreadMovePlan.Type;
 

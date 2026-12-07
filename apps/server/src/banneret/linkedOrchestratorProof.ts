@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,
+  LinkedMoveRoleRemovals,
   OrchestratorMcpFailure,
   ProjectId,
   RuntimeMode,
@@ -56,9 +57,14 @@ export const linkOrchestratorKeyOf = (redirectUri: string) => {
 };
 
 const move = Schema.Struct({
-  action: Schema.Literals(["plan", "move", "copy"]),
+  action: Schema.Literals(["plan", "copy"]),
   threadId: ThreadId,
   projectId: Schema.NullOr(ProjectId),
+});
+const confirmedMove = Schema.Struct({
+  ...move.fields,
+  action: Schema.Literal("move"),
+  rolesToRemove: LinkedMoveRoleRemovals,
 });
 const designate = Schema.Struct({
   action: Schema.Literals(["set", "clear"]),
@@ -67,7 +73,7 @@ const designate = Schema.Struct({
   workspace: Schema.optionalKey(Schema.NonEmptyString),
   replace: Schema.optionalKey(Schema.Literal("keep")),
 });
-export const LinkedOrganization = Schema.Union([move, designate]);
+export const LinkedOrganization = Schema.Union([move, confirmedMove, designate]);
 export type LinkedOrganization = typeof LinkedOrganization.Type;
 
 const ProofClaims = Schema.Struct({

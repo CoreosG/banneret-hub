@@ -52,7 +52,11 @@ import {
   verifyLinkedOrganization,
   type LinkedOrganization,
 } from "../linkedOrchestratorProof.ts";
-import { LinkedWriteApprovalGuard } from "../linkedRoleApproval.ts";
+import {
+  ApprovedLinkedMoveRoles,
+  linkedMoveRolesChanged,
+  LinkedWriteApprovalGuard,
+} from "../linkedRoleApproval.ts";
 import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
 import { isForeignOrganizationTarget, someoneElses } from "./threadHandlers.ts";
@@ -393,8 +397,10 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
           Effect.mapError((error) =>
             isOrganizationFailure(error)
               ? error
-              : error instanceof Error && error.message === sensitiveApprovalRequired
-                ? refuse(sensitiveApprovalRequired)
+              : error instanceof Error &&
+                  (error.message === sensitiveApprovalRequired ||
+                    error.message === linkedMoveRolesChanged)
+                ? refuse(error.message)
                 : failed,
           ),
           Effect.tap(() =>
@@ -466,7 +472,7 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
       const moveWorkspace = {
         workspaceId,
         company: claims.company,
-        roleChangeApproved: claims.personApproved === true,
+        ...(operation.action === "move" ? { rolesToRemove: operation.rolesToRemove } : {}),
       };
       if (operation.action === "plan") {
         return yield* ThreadMove.plan(input, undefined, undefined, undefined, true).pipe(
@@ -511,21 +517,31 @@ export const linkedOrganizationRegistration = {
   ),
 };
 
-export const linkedMoveRequest = (
+export const linkedMoveRequest = Effect.fn("BanneretLinkedOrganization.moveRequest")(function* (
   environmentId: EnvironmentId,
   input: {
     readonly action: "plan" | "move" | "copy";
     readonly projectId: LinkedOrganization["projectId"];
     readonly threadId?: LinkedOrganization["threadId"] | undefined;
   },
-) =>
-  input.threadId
-    ? linkedOrganizationFrom(
-        environmentId,
-        { action: input.action, threadId: input.threadId, projectId: input.projectId },
-        moveSuccess,
-      )
-    : Effect.fail(targetDenied);
+) {
+  const { action, threadId, projectId } = input;
+  if (!threadId) return yield* targetDenied;
+  if (action !== "move") {
+    return yield* linkedOrganizationFrom(
+      environmentId,
+      { action, threadId, projectId },
+      moveSuccess,
+    );
+  }
+  const rolesToRemove = yield* ApprovedLinkedMoveRoles;
+  if (!rolesToRemove) return yield* refuse(sensitiveApprovalRequired);
+  return yield* linkedOrganizationFrom(
+    environmentId,
+    { action, threadId, projectId, rolesToRemove },
+    moveSuccess,
+  );
+});
 
 export const linkedDesignationRequest = (
   environmentId: EnvironmentId,

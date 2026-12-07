@@ -3,6 +3,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   BanneretThreadMoveError,
+  type LinkedMoveRoleRemovals,
   type OrchestrationV2ThreadShell,
   type ThreadMoveInput,
 } from "@t3tools/contracts";
@@ -42,7 +43,7 @@ const unreadable = () =>
 export const LinkedMoveWorkspace = Context.Reference<
   | {
       readonly workspaceId: string;
-      readonly roleChangeApproved: boolean;
+      readonly rolesToRemove?: LinkedMoveRoleRemovals;
       readonly company: { readonly origin: string; readonly memberId: string } | null;
     }
   | undefined
