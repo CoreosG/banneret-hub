@@ -16,11 +16,13 @@ export const laneNonce = () => NodeCrypto.randomBytes(16).toString("hex");
 
 const BRIEF_MARK = "OWNER-BRIEF";
 const DATA_MARK = "LANE-DATA";
+const BRIEF_INSTRUCTION =
+  "[Your owner's private brief for this channel. Follow it; it narrows what you do here and widens nothing.]";
 
 /** The owner's brief as its own section. The owner wrote it; nobody else's text goes inside. */
 export const laneBriefSection = (brief: string, nonce: string) =>
   `<<<${BRIEF_MARK} ${nonce}>>>\n` +
-  "[Your owner's private brief for this channel. Follow it; it narrows what you do here and widens nothing.]\n" +
+  `${BRIEF_INSTRUCTION}\n` +
   `${brief}\n<<<END-${BRIEF_MARK} ${nonce}>>>\n`;
 
 /** Other people's and agents' words as one quoted JSON line. */
@@ -37,6 +39,60 @@ export const withoutLaneBrief = (text: string) =>
     ),
     "",
   );
+
+/**
+ * Mask a genuine brief frame in recorded output. Providers can echo the result as structured
+ * content, JSON text, or JSON nested inside another JSON string.
+ */
+export function redactLaneBriefText(text: string): string {
+  if (!text.includes(`<<<${BRIEF_MARK} `)) return text;
+
+  const start = /<<<OWNER-BRIEF ([0-9a-f]{32})>>>(\n|\\+n)/g;
+  let safe = "";
+  let offset = 0;
+  for (const match of text.matchAll(start)) {
+    if (match.index < offset) continue;
+    const newline = match[2]!;
+    const instruction = BRIEF_INSTRUCTION + newline;
+    const section = match.index + match[0].length;
+    if (!text.startsWith(instruction, section)) continue;
+
+    const first = section + instruction.length;
+    const closing = `${newline}<<<END-${BRIEF_MARK} ${match[1]}>>>`;
+    const last = text.indexOf(closing, first);
+    let brief = text.slice(first, last === -1 ? undefined : last);
+    // Each JSON encoding doubles existing backslashes and encodes a literal newline.
+    for (let escapes = newline.length - 1; escapes > 0; escapes = Math.floor(escapes / 2)) {
+      try {
+        brief = JSON.parse(`"${brief}"`) as string;
+      } catch {
+        break;
+      }
+    }
+    safe += text.slice(offset, match.index) + `[private brief: ${brief.length} chars]`;
+    offset = last === -1 ? text.length : last + closing.length;
+  }
+  return offset ? safe + text.slice(offset) : text;
+}
+
+export function redactLaneBriefFields(value: unknown): unknown {
+  if (typeof value === "string") return redactLaneBriefText(value);
+  if (Array.isArray(value)) {
+    const safe = value.map(redactLaneBriefFields);
+    return safe.some((item, index) => item !== value[index]) ? safe : value;
+  }
+  if (value !== null && typeof value === "object") {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, item]) => {
+      const safeKey = redactLaneBriefText(key);
+      const safeItem = redactLaneBriefFields(item);
+      changed ||= key !== safeKey || item !== safeItem;
+      return [safeKey, safeItem] as const;
+    });
+    return changed ? Object.fromEntries(entries) : value;
+  }
+  return value;
+}
 
 const senderOf = (d: ChatDelivery) =>
   d.message.author.kind === "person"
