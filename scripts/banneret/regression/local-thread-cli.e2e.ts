@@ -61,6 +61,12 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
       expect.arrayContaining([expect.objectContaining({ threadId })]),
     );
     expect(await list(["--workspace", "personal"])).toEqual([]);
+    const text = async (workspace: ReadonlyArray<string>) =>
+      (await runPromise(cli(["thread", "list", "--project", project, ...workspace]))).stdout;
+    for (const workspace of [[], ["--workspace", company]]) {
+      expect(await text(workspace)).toContain(`  Local CLI Company  ${title}`);
+    }
+    expect(await text(["--workspace", "personal"])).not.toContain(title);
 
     const show = ["thread", "show", threadId, "--json"];
     expect(JSON.parse((await runPromise(cli(show))).stdout).thread.title).toBe(title);

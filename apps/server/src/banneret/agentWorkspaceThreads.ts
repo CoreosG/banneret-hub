@@ -129,8 +129,12 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const visible: T[] = [];
     for (const { thread, workspace, matches } of candidates) {
       if (!allowed.has(workspace)) continue;
-      if (matches) visible.push(thread);
-      else yield* Ref.set(call.outsideWorkspace, true);
+      if (matches) {
+        visible.push(thread);
+        call.listWorkspaceNames?.set(thread.id, workspace?.name ?? "Personal");
+      } else {
+        yield* Ref.set(call.outsideWorkspace, true);
+      }
     }
     return visible;
   });

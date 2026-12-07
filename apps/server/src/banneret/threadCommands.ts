@@ -2,18 +2,25 @@
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { scratchOwnersCommand } from "./scratchOwnersCli.ts";
 import { Command } from "effect/cli";
+import { threadListWithWorkspace, type ThreadListFlags } from "./threadListCli.ts";
 import { threadWorkspaceFlag } from "./localThreadCli.ts";
 
 export { keepCliSessionAlive } from "./cliSession.ts";
-export const configureThreadCli = <I, C, E, R>(command: Command.Command<"thread", I, C, E, R>) =>
-  command.pipe(
-    Command.withSubcommands([
-      // The command already carries the services and errors of its existing children.
-      ...(command.subcommands.flatMap(({ commands }) => commands) as ReadonlyArray<
-        Command.Command<string, unknown, unknown, E, R>
-      >),
-      crossWorkspaceCommand,
-      scratchOwnersCommand,
-    ]),
-    Command.withGlobalFlags([threadWorkspaceFlag]),
-  );
+export const configureThreadCli =
+  <C, E, R>(
+    list: Command.Command<"list", ThreadListFlags, C, E, R>,
+    ...dependencies: Parameters<typeof threadListWithWorkspace>
+  ) =>
+  <I, PC, PE, PR>(command: Command.Command<"thread", I, PC, PE, PR>) =>
+    command.pipe(
+      Command.withSubcommands([
+        list.pipe(Command.withHandler(threadListWithWorkspace(...dependencies))),
+        // The command already carries the services and errors of its existing children.
+        ...(command.subcommands.flatMap(({ commands }) =>
+          commands.filter((child) => child.name !== list.name),
+        ) as ReadonlyArray<Command.Command<string, unknown, unknown, PE, PR>>),
+        crossWorkspaceCommand,
+        scratchOwnersCommand,
+      ]),
+      Command.withGlobalFlags([threadWorkspaceFlag]),
+    );
