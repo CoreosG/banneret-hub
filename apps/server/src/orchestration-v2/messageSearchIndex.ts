@@ -21,7 +21,6 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
 const excludedThreadSql = (alias: string) => `
   ${alias}.deleted_at IS NOT NULL
   OR ${alias}.archived_at IS NOT NULL
-  OR ${alias}.thread_id GLOB 'recipe-setup-*'
   OR (
     json_valid(${alias}.payload_json) IS 1
     AND (

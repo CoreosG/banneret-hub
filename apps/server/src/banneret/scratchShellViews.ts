@@ -1,3 +1,8 @@
+import {
+  onlySetupOwnerSnapshot,
+  publicThread,
+  RecipeSetupOwner,
+} from "./chat/recipeSetupPrivacy.ts";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,6 +35,17 @@ export const layer = Layer.effect(
     ) => (owners ? { ...thread, scratchWorkspaceId: owners[thread.id] ?? null } : thread);
     return ThreadManagementService.of({
       ...threads,
+      listActiveShellIndex: Effect.fn("ScratchShellViews.listActiveShellIndex")(() =>
+        threads
+          .listActiveShellIndex()
+          .pipe(
+            Effect.flatMap((rows) =>
+              Effect.flatMap(RecipeSetupOwner, (owner) =>
+                Effect.map(owner, (verified) => (verified ? rows : rows.filter(publicThread))),
+              ),
+            ),
+          ),
+      ),
       getThreadShell: Effect.fn("ScratchShellViews.getThreadShell")((id) =>
         threads
           .getThreadShell(id)
@@ -45,7 +61,16 @@ export const layer = Layer.effect(
         threads.getShellSnapshot(options).pipe(Effect.flatMap(annotateSnapshot)),
       ),
       readShellSnapshot: Effect.fn("ScratchShellViews.readShellSnapshot")((options) =>
-        threads.readShellSnapshot(options).pipe(Effect.map(Effect.flatMap(annotateSnapshot))),
+        threads
+          .readShellSnapshot(options)
+          .pipe(
+            Effect.map((snapshot) =>
+              snapshot.pipe(
+                Effect.flatMap(onlySetupOwnerSnapshot),
+                Effect.flatMap(annotateSnapshot),
+              ),
+            ),
+          ),
       ),
     });
   }),

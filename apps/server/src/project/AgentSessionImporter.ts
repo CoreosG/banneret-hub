@@ -1,4 +1,3 @@
-import { makeRecipeSetupImportFilter } from "../banneret/chat/recipeSetupImports.ts";
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -145,7 +144,6 @@ function historyTruncatedEvent(input: {
 
 const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-  const omitRecipeSetupImports = yield* makeRecipeSetupImportFilter;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -221,7 +219,7 @@ const make = Effect.gen(function* () {
     let importedCount = 0;
     let skippedCount = 0;
 
-    yield* Stream.runForEach(omitRecipeSetupImports(outcomes), (outcome) =>
+    yield* Stream.runForEach(outcomes, (outcome) =>
       Effect.gen(function* () {
         if (outcome._tag === "Skipped") {
           skippedCount += 1;

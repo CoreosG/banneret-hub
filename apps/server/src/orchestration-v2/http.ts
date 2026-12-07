@@ -1,4 +1,3 @@
-import { onlySetupOwnerSnapshot } from "../banneret/chat/recipeSetupPrivacy.ts";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -192,7 +191,6 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           return yield* answerShellSnapshot(args.query).pipe(
-            Effect.flatMap(onlySetupOwnerSnapshot),
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),

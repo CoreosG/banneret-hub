@@ -3,7 +3,7 @@ import {
   BANNERET_RECIPE_WS_METHODS,
   EnvironmentAuthorizationError,
   ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -98,7 +98,7 @@ export function setupRpcAccess(method: string, payload: unknown): "public" | "ow
   return "deny";
 }
 
-const publicShellSnapshot = <T extends OrchestrationV2ShellSnapshot>(snapshot: T): T => ({
+const publicShellSnapshot = <T extends OrchestrationV2ThreadShellSnapshot>(snapshot: T): T => ({
   ...snapshot,
   threads: snapshot.threads.filter(publicThread),
   archivedThreads: snapshot.archivedThreads.filter(publicThread),
@@ -157,7 +157,7 @@ export function onlySetupOwnerShell<E, R>(
 }
 
 export function onlySetupOwnerSnapshot<
-  T extends OrchestrationV2ShellSnapshot | { readonly resumable: true },
+  T extends OrchestrationV2ThreadShellSnapshot | { readonly resumable: true },
 >(snapshot: T) {
   if ("resumable" in snapshot) return Effect.succeed(snapshot);
   return Effect.gen(function* () {
@@ -166,8 +166,12 @@ export function onlySetupOwnerSnapshot<
   });
 }
 
+// A leading double slash is still a path to the HTTP router, not an authority.
+export const setupRequestUrl = (url: string) =>
+  new URL(url.startsWith("/") ? "http://localhost" + url : url, "http://localhost");
+
 function setupHttpAccess(requestUrl: string): "public" | "owner" | "deny" {
-  const { pathname, searchParams } = new URL(requestUrl, "http://localhost");
+  const { pathname, searchParams } = setupRequestUrl(requestUrl);
   const parts = pathname.split("/").map((part) => {
     try {
       return decodeURIComponent(part);

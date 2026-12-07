@@ -1,4 +1,3 @@
-import { protectSetupHttp } from "../banneret/chat/recipeSetupPrivacy.ts";
 import {
   authScopeRequiredResponse,
   AuthAccessTokenType,
@@ -255,7 +254,6 @@ export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const protectSetup = yield* protectSetupHttp(serverAuth);
     return (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
@@ -273,7 +271,6 @@ export const layerAuthenticatedAuth = Layer.effect(
         );
         const endTime = yield* Clock.currentTimeNanos;
         const handler = httpEffect.pipe(
-          protectSetup(request, session),
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
             ...session,
             scopes: new Set(session.scopes),
