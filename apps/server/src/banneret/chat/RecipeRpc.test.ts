@@ -133,6 +133,13 @@ it.effect("only a person saves, lists, deletes or decides on recipes", () =>
       asAgent[m.save](input),
       asAgent[m.remove]({ relayOrigin: origin, id: "r_1" }),
       asAgent[m.runs]({ relayOrigin: origin }),
+      asAgent[m.runs]({ relayOrigin: origin, pendingOnly: true }),
+      asAgent[m.decide]({
+        relayOrigin: origin,
+        deliveryId: "d1",
+        decision: "post",
+        editedText: "changed",
+      }),
       asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "post" }),
       asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "run" }),
       asAgent[m.decide]({ relayOrigin: origin, deliveryId: "d1", decision: "skip" }),
@@ -255,6 +262,23 @@ it.effect("deleting a recipe retires its handle; its runs in progress stay", () 
     ]);
     expect(yield* person[m.list]({ relayOrigin: origin })).toEqual([]);
     expect(yield* person[m.runs]({ relayOrigin: origin, recipeId: saved.id })).toHaveLength(1);
+    expect(yield* person[m.runs]({ relayOrigin: origin, pendingOnly: true })).toEqual([]);
+    yield* store.move({ origin, delivery: "d1" }, ["running"], "kept", 2, {
+      draft: "Original draft.",
+    });
+    const post = { relayOrigin: origin, deliveryId: "d1", decision: "post" } as const;
+    expect((yield* Effect.flip(person[m.decide]({ ...post, editedText: " " }))).code).toBe(
+      "invalid",
+    );
+    expect(
+      (yield* Effect.flip(person[m.decide]({ ...post, editedText: "ghp_" + "a".repeat(36) }))).code,
+    ).toBe("secret");
+    expect(yield* person[m.runs]({ relayOrigin: origin, pendingOnly: true })).toMatchObject([
+      { deliveryId: "d1", draft: "Original draft." },
+    ]);
+    yield* person[m.decide]({ ...post, editedText: "Changed draft." });
+    expect(calls.at(-1)).toMatchObject({ path: "messages", body: { text: "Changed draft." } });
+    expect(yield* person[m.runs]({ relayOrigin: origin, pendingOnly: true })).toEqual([]);
     // Nothing waits to be decided.
     expect(
       (yield* Effect.flip(

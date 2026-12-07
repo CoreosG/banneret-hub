@@ -4,7 +4,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
+  BANNERET_RELAY_FEED_WS_METHODS,
   CAPABILITIES_PATH,
+  type ChannelAction,
   type ApprovalRequestAction,
   type BanneretFeature,
   type BanneretFeedState,
@@ -183,6 +185,79 @@ const isDown = (event: BanneretFeedState) => event.joined && !event.live;
 
 const eventsRequests = (relay: Forwarder) =>
   relay.requests.filter((request) => request.url === "/relay/v1/events");
+
+it.effect(
+  "only verified people can read or decide drafts on a Hub without local recipe runs",
+  () => {
+    const calls: ChannelAction[] = [];
+    const draft = {
+      id: "draft-elsewhere",
+      state: "draft",
+      answer: { text: "Private recipe draft" },
+    };
+    const answered = { id: "answered", state: "answered", answer: { text: "Shared answer" } };
+    const moves: ChannelAction[] = [
+      { kind: "ownerAsks", state: "draft" },
+      { kind: "officeAsks", state: "draft" },
+      { kind: "askConfirm", id: draft.id, confirm: { post: true } },
+      { kind: "askConfirm", id: draft.id, confirm: { post: true, text: "Edited" } },
+      { kind: "askConfirm", id: draft.id, confirm: { post: false } },
+      { kind: "answer", id: draft.id, answer: { text: "A direct answer" } },
+    ];
+    return Effect.gen(function* () {
+      const m = BANNERET_RELAY_FEED_WS_METHODS.chat;
+      const origin = "https://relay.example.test";
+      const agent = RelayFeed.sessionRpcHandlers(Effect.succeed(false))[m];
+      const person = RelayFeed.sessionRpcHandlers(Effect.succeed(true))[m];
+      for (const action of moves) {
+        expect(yield* agent({ relayOrigin: origin, action })).toMatchObject({
+          ok: false,
+          code: "person_required",
+        });
+      }
+      expect(calls).toEqual([]);
+
+      for (const action of [
+        { kind: "reviewAsks" },
+        { kind: "ownerAsks", state: "waiting_owner" },
+        { kind: "officeAsks", state: "open" },
+      ] as const) {
+        expect(yield* agent({ relayOrigin: origin, action })).toEqual({
+          ok: true,
+          value: { items: [answered], nextCursor: "next" },
+        });
+      }
+
+      expect(yield* person({ relayOrigin: origin, action: moves[0]! })).toMatchObject({
+        ok: true,
+        value: { items: [draft, { answer: draft.answer }, answered] },
+      });
+      for (const action of moves.slice(1, 5)) {
+        expect(yield* person({ relayOrigin: origin, action })).toMatchObject({ ok: true });
+      }
+      expect(
+        yield* person({
+          relayOrigin: origin,
+          action: { kind: "answer", id: draft.id, answer: { text: "Bypass", asHandle: "recipe" } },
+        }),
+      ).toMatchObject({ ok: false, code: "invalid" });
+      expect(calls).toHaveLength(8);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(RelayFeed.BanneretRelayFeed)({
+          chat: (_origin, action) =>
+            Effect.sync(() => {
+              calls.push(action);
+              return {
+                ok: true,
+                value: { items: [draft, { answer: draft.answer }, answered], nextCursor: "next" },
+              };
+            }),
+        }),
+      ),
+    );
+  },
+);
 
 describe("BanneretRelayFeed", () => {
   it.live("retains verified role and pool availability on a tampered refresh", () =>

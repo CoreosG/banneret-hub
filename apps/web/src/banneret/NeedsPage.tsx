@@ -9,6 +9,7 @@ import { JoinRequests } from "./chat/JoinRequests";
 import { LocalCallApprovals } from "./CallApprovals";
 import { LocalWorktreeNeeds } from "./WorktreeNeeds";
 import { RecipeRunNeeds } from "./RecipeRunNeeds";
+import { relayKey } from "./enrolmentStore";
 import { InboxIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -113,7 +114,7 @@ export function NeedsPage() {
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
           {projectStatuses}
-          <RecipeRunNeeds target={target} />
+          <RecipeRunNeeds key={relayKey(target)} target={target} />
         </>
         <QuietLine fact={`${workspace.name} does not offer Needs you.`} />
       </FeedFrame>
@@ -150,7 +151,7 @@ export function NeedsPage() {
         <>
           <LocalWorktreeNeeds />
           {projectStatuses}
-          <RecipeRunNeeds target={target} />
+          <RecipeRunNeeds key={relayKey(target)} target={target} />
         </>
       )}
       <FeedStatus

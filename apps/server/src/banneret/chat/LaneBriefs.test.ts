@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "../relay/Enrolment.ts";
+import { RelayCallError } from "../relay/RelayClient.ts";
 import { channelAction } from "../relay/ChatSync.ts";
 import {
   guardLaneChat,
@@ -119,6 +120,74 @@ it.effect("lets only a person subscribe an agent, and passes every other chat ca
   }),
 );
 
+it.effect(
+  "blocks generic answers to local and remote drafts, and checks the person before any draft lookup",
+  () =>
+    Effect.gen(function* () {
+      const forwarded: string[] = [];
+      const read: string[] = [];
+      const chat = ({ action }: { relayOrigin: string; action: ChannelAction }) => {
+        forwarded.push(action.kind);
+        return Effect.succeed({ ok: true as const, value: null });
+      };
+      const ports = access({
+        controlsAskDraft: (_origin, id) => Effect.succeed(id === "local"),
+        relayAskDraft: (_origin, id) =>
+          Effect.suspend(() => {
+            read.push(id);
+            return id === "unavailable"
+              ? Effect.fail(
+                  new RelayCallError({
+                    status: 0,
+                    code: "network",
+                    message: "Relay unavailable",
+                    retryable: true,
+                  }),
+                )
+              : Effect.succeed(id === "remote");
+          }),
+      });
+      const answer = (id: string) =>
+        ({
+          relayOrigin: origin,
+          action: { kind: "answer", id, answer: { text: "Attempt" } },
+        }) as const;
+      const person = guardLaneChat(Effect.succeed(true), ports, chat);
+      const agent = guardLaneChat(Effect.succeed(false), ports, chat);
+      const confirmations = [
+        { post: true },
+        { post: true, text: "Edited" },
+        { post: false },
+      ] as const;
+      for (const confirm of confirmations) {
+        const remote = {
+          relayOrigin: origin,
+          action: { kind: "askConfirm", id: "remote", confirm },
+        } as const;
+        expect(yield* agent(remote)).toMatchObject({ ok: false, code: "person_required" });
+      }
+      expect(yield* agent(answer("remote"))).toMatchObject({ ok: false, code: "person_required" });
+      expect(read).toEqual([]);
+
+      expect(yield* person(answer("local"))).toMatchObject({ ok: false, code: "recipe_draft" });
+      expect(read).toEqual([]);
+      expect(yield* person(answer("remote"))).toMatchObject({ ok: false, code: "recipe_draft" });
+      expect(
+        yield* person({
+          relayOrigin: origin,
+          action: { kind: "askConfirm", id: "remote", confirm: { post: true } },
+        }),
+      ).toMatchObject({ ok: false, code: "recipe_draft" });
+      expect(yield* person(answer("unavailable"))).toMatchObject({
+        ok: false,
+        code: "ask_check_unavailable",
+      });
+      expect(forwarded).toEqual([]);
+      yield* person(answer("regular"));
+      expect(forwarded).toEqual(["answer"]);
+    }),
+);
+
 it.effect("subscribes only an agent of this machine that works in the channel's workspace", () =>
   Effect.gen(function* () {
     const calls: string[] = [];
@@ -188,9 +257,7 @@ it.effect("keeps a brief only for an agent of this machine, and always lets one 
     yield* person[BANNERET_LANE_WS_METHODS.setBrief](input);
     // Clearing (a rollback, an unsubscribe) never needs the agent to be here.
     yield* person[BANNERET_LANE_WS_METHODS.setBrief]({ ...elsewhere, brief: "" });
-    expect(yield* person[BANNERET_LANE_WS_METHODS.briefs]({ relayOrigin: origin })).toHaveLength(
-      1,
-    );
+    expect(yield* person[BANNERET_LANE_WS_METHODS.briefs]({ relayOrigin: origin })).toHaveLength(1);
   }).pipe(Effect.provide(layer)),
 );
 
