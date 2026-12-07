@@ -1719,13 +1719,22 @@ it.effect(
           "--base-dir",
           home,
         ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-      const readReceipt = Effect.map(TestConsole.logLines, (lines) => {
+      const defaultReceiptPath = Effect.map(TestConsole.logLines, (lines) => {
         const printed = lines.at(-1);
-        const receipt =
-          typeof printed === "string" ? /--cancel (\S+)$/.exec(printed)?.[1] : undefined;
-        if (receipt === undefined) throw new Error("The CLI did not print a withdrawal receipt.");
-        return receipt;
+        const path =
+          typeof printed === "string"
+            ? /Withdrawal receipt saved to (.+)$/.exec(printed)?.[1]
+            : undefined;
+        if (path === undefined) throw new Error("The CLI did not report a receipt file.");
+        return path;
       });
+      const withStdin = (input: string, terminal = false) =>
+        Effect.provide(
+          Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(input)),
+            stdinIsTerminal: Effect.succeed(terminal),
+          }),
+        );
       // A person's answer to every open request, made as the app would: only this changes a grant.
       const answerAll = (decision: "confirm" | "decline") =>
         Effect.gen(function* () {
@@ -1744,16 +1753,44 @@ it.effect(
         });
       const listed0 = (yield* TestConsole.logLines).length;
       yield* run("grant", "withdraw-me");
-      const receipt = yield* readReceipt;
+      const defaultPath = yield* defaultReceiptPath;
+      expect(defaultPath.startsWith(home)).toBe(true);
+      const receipt = yield* fs.readFileString(defaultPath);
       const id = receipt.split(".")[0]!;
       expect(receipt).not.toBe(id);
-      expect(yield* Effect.flip(run("grant", "--cancel", id))).toBeDefined();
-      expect(yield* Effect.flip(run("revoke", "--cancel", receipt))).toBeDefined();
-      yield* run("grant", "--cancel", receipt);
+      expect(yield* Effect.flip(run("grant", "--cancel").pipe(withStdin(id)))).toBeDefined();
+      expect(yield* Effect.flip(run("revoke", "--cancel").pipe(withStdin(receipt)))).toBeDefined();
+      expect(
+        yield* Effect.flip(run("grant", "--cancel").pipe(withStdin(receipt, true))),
+      ).toBeDefined();
+      yield* run("grant", "--cancel").pipe(withStdin(receipt));
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
-      expect(yield* Effect.flip(run("grant", "--cancel", receipt))).toBeDefined();
+      expect(yield* Effect.flip(run("grant", "--cancel").pipe(withStdin(receipt)))).toBeDefined();
+
+      const customPath = `${home}/private receipt`;
+      yield* run("revoke", "withdraw-from-file", "--receipt-file", customPath);
+      const fileReceipt = yield* fs.readFileString(customPath);
+      expect(
+        yield* Effect.flip(run("revoke", "would-overwrite", "--receipt-file", customPath)),
+      ).toBeDefined();
+      expect(yield* fs.readFileString(customPath)).toBe(fileReceipt);
+      if ((yield* HostProcess.Platform) !== "win32")
+        expect((yield* fs.stat(customPath)).mode & 0o777).toBe(0o600);
+      const duplicatePath = `${home}/duplicate receipt`;
+      yield* run("revoke", "withdraw-from-file", "--receipt-file", duplicatePath);
+      expect(yield* fs.exists(duplicatePath)).toBe(false);
+      yield* run("revoke", "--cancel", "--receipt-file", customPath);
+      expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
+
       yield* run("grant", "person-can-withdraw");
-      const personRequest = (yield* readReceipt).split(".")[0]!;
+      const personReceipt = yield* fs.readFileString(yield* defaultReceiptPath);
+      const personRequest = personReceipt.split(".")[0]!;
+      const output = [...(yield* TestConsole.logLines), ...(yield* TestConsole.errorLines)].join(
+        "\n",
+      );
+      for (const secret of [receipt, fileReceipt, personReceipt]) {
+        expect(output.includes(secret.trim())).toBe(false);
+      }
       const config = yield* resolveCliAuthConfig({ baseDir: Option.some(home) }, Option.none(), {
         quietLogs: true,
       }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
@@ -1772,8 +1809,8 @@ it.effect(
         ),
       );
       const cancelAs = (token: string) =>
-        run("grant", "--cancel", personRequest, "--person-token-stdin").pipe(
-          Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(token)) })),
+        run("grant", "--cancel", "--request-id", personRequest, "--person-token-stdin").pipe(
+          withStdin(token),
         );
       expect(yield* Effect.flip(cancelAs(unconfirmed.token))).toBeDefined();
       yield* cancelAs(person.token);

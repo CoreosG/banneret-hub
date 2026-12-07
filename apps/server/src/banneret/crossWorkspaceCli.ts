@@ -1,11 +1,15 @@
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
+import * as NodeCrypto from "node:crypto";
+
 import { AuthAccessWriteScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
@@ -37,8 +41,16 @@ const threadArgument = Argument.String("thread").pipe(
   Argument.withDescription("Thread id."),
   Argument.optional,
 );
-const cancelFlag = Flag.String("cancel").pipe(
-  Flag.withDescription("Withdraw a pending request with its private receipt."),
+const cancelFlag = Flag.Boolean("cancel").pipe(
+  Flag.withDescription("Withdraw a pending request. Read its receipt from a file or stdin."),
+  Flag.withDefault(false),
+);
+const receiptFileFlag = Flag.String("receipt-file").pipe(
+  Flag.withDescription("Save a new withdrawal receipt to this file, or read it with --cancel."),
+  Flag.optional,
+);
+const requestIdFlag = Flag.String("request-id").pipe(
+  Flag.withDescription("Withdraw by request id with --cancel and --person-token-stdin."),
   Flag.optional,
 );
 const personTokenFlag = Flag.Boolean("person-token-stdin").pipe(
@@ -160,12 +172,12 @@ const named = (threadId: ThreadId, link: Pick<LinkSession, "linkId" | "label"> |
     : `${threadId} through link ${link.linkId} (${link.label ?? "no name"})`;
 
 /** The one thing a shell may do for a person: ask. The app asks the person, and the answer is theirs. */
-const waiting = (what: string, action: PersonRequestAction, receipt: string | null) =>
+const waiting = (what: string, receiptPath: string | null) =>
   Console.log(
     `Waiting for confirmation in the app: ${what}. The request expires in 24 hours.` +
-      (receipt === null
+      (receiptPath === null
         ? " This change already has an open request."
-        : `\nTo withdraw your request: banneret thread cross-workspace ${action} --cancel ${receipt}`),
+        : `\nWithdrawal receipt saved to ${receiptPath}`),
   );
 
 const requestFlags = {
@@ -174,26 +186,98 @@ const requestFlags = {
   link: linkFlag,
   thread: threadArgument,
   cancel: cancelFlag,
+  receiptFile: receiptFileFlag,
+  requestId: requestIdFlag,
   personTokenStdin: personTokenFlag,
 };
 
+const MAX_WITHDRAWAL_INPUT = 16_384;
+const readWithdrawalInput = <E, R>(input: Stream.Stream<Uint8Array, E, R>) =>
+  input.pipe(
+    Stream.decodeText(),
+    Stream.scan(
+      () => "",
+      (value, chunk) => value + chunk,
+    ),
+    Stream.takeUntil((value) => value.length > MAX_WITHDRAWAL_INPUT),
+    Stream.runLast,
+    Effect.map((last) => {
+      const value = Option.getOrElse(last, () => "");
+      return value.length > MAX_WITHDRAWAL_INPUT ? "" : value.trim();
+    }),
+  );
+
+const readReceipt = Effect.fn("Banneret.readWithdrawalReceipt")(function* (
+  receiptFile: Option.Option<string>,
+) {
+  if (Option.isSome(receiptFile)) {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* readWithdrawalInput(
+      fs.stream(receiptFile.value, { bytesToRead: MAX_WITHDRAWAL_INPUT + 1 }),
+    ).pipe(
+      Effect.mapError(
+        () => new CrossWorkspaceError({ detail: "Could not read the receipt file." }),
+      ),
+    );
+  }
+  const { stdin, stdinIsTerminal } = yield* Stdio.Stdio;
+  if (yield* stdinIsTerminal)
+    return yield* new CrossWorkspaceError({
+      detail: "Redirect the receipt to stdin or use --receipt-file.",
+    });
+  return yield* readWithdrawalInput(stdin).pipe(
+    Effect.mapError(
+      () => new CrossWorkspaceError({ detail: "Could not read the receipt from stdin." }),
+    ),
+  );
+});
+
+const saveRequestReceipt = Effect.fn("Banneret.saveWithdrawalReceipt")(function* (
+  requests: Effect.Success<typeof personRequests>,
+  action: PersonRequestAction,
+  threadId: ThreadId,
+  linkId: string | undefined,
+  destination: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const fileError = new CrossWorkspaceError({
+    detail:
+      "Could not save the withdrawal receipt. Choose a new writable file with --receipt-file.",
+  });
+  let created = false;
+  let saved = false;
+  return yield* Effect.gen(function* () {
+    const file = yield* fs
+      .open(destination, { flag: "wx", mode: 0o600 })
+      .pipe(Effect.mapError(() => fileError));
+    created = true;
+    const { receipt } = yield* requests.askFromCli(action, threadId, linkId);
+    if (receipt === null) return null;
+    yield* file.writeAll(new TextEncoder().encode(receipt + "\n")).pipe(
+      Effect.tapError(() => requests.withdraw(action, receipt, false).pipe(Effect.ignore)),
+      Effect.mapError(() => fileError),
+    );
+    saved = true;
+    return destination;
+  }).pipe(
+    Effect.scoped,
+    Effect.ensuring(
+      Effect.suspend(() =>
+        created && !saved ? fs.remove(destination).pipe(Effect.ignore) : Effect.void,
+      ),
+    ),
+  );
+});
+
 const verifyPersonToken = Effect.fn("Banneret.verifyRequestWithdrawalSession")(
   function* (_config: ServerConfig.ServerConfig["Service"]) {
-    const { stdin } = yield* Stdio.Stdio;
-    const input = yield* stdin.pipe(
-      Stream.decodeText(),
-      Stream.scan(
-        () => "",
-        (token, chunk) => token + chunk,
-      ),
-      Stream.takeUntil((token) => token.length > 16_384),
-      Stream.runLast,
-    );
-    const token = Option.getOrElse(input, () => "");
-    if (token.length > 16_384) return false;
+    const { stdin, stdinIsTerminal } = yield* Stdio.Stdio;
+    if (yield* stdinIsTerminal) return false;
+    const token = yield* readWithdrawalInput(stdin);
+    if (token === "") return false;
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore;
-    const verified = yield* sessions.verify(token.trim());
+    const verified = yield* sessions.verify(token);
     return (
       verified.proofKeyThumbprint === undefined &&
       verified.scopes.includes(AuthAccessWriteScope) &&
@@ -228,26 +312,38 @@ function requestChange(
     readonly from: Option.Option<string>;
     readonly link: Option.Option<string>;
     readonly thread: Option.Option<string>;
-    readonly cancel: Option.Option<string>;
+    readonly cancel: boolean;
+    readonly receiptFile: Option.Option<string>;
+    readonly requestId: Option.Option<string>;
     readonly personTokenStdin: boolean;
   },
 ) {
   return withGrants(flags, (_grants, links, requests, config) =>
     Effect.gen(function* () {
-      if (Option.isSome(flags.cancel)) {
+      if (flags.cancel) {
         if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
           return yield* new CrossWorkspaceError({
             detail: "Use --cancel without a thread, --from or --link.",
           });
-        const person = flags.personTokenStdin && (yield* verifyPersonToken(config));
-        if (!(yield* requests.withdraw(action, flags.cancel.value.trim(), person)))
+        const byId = Option.isSome(flags.requestId);
+        if (byId !== flags.personTokenStdin || (byId && Option.isSome(flags.receiptFile)))
+          return yield* new CrossWorkspaceError({
+            detail:
+              "Use --request-id with --person-token-stdin, or supply a receipt by file or stdin.",
+          });
+        const handle = yield* Option.match(flags.requestId, {
+          onNone: () => readReceipt(flags.receiptFile),
+          onSome: (id) => Effect.succeed(id.trim()),
+        });
+        const person = byId && (yield* verifyPersonToken(config));
+        if ((byId && !person) || !(yield* requests.withdraw(action, handle, person)))
           return yield* new CrossWorkspaceError({
             detail: "No pending request you can withdraw matches that receipt or id.",
           });
         yield* Console.log("Request withdrawn.");
         return;
       }
-      if (Option.isNone(flags.thread) || flags.personTokenStdin)
+      if (Option.isNone(flags.thread) || flags.personTokenStdin || Option.isSome(flags.requestId))
         return yield* new CrossWorkspaceError({
           detail: "Give a thread id to request a change, or use --cancel to withdraw a request.",
         });
@@ -257,12 +353,24 @@ function requestChange(
         action === "revoke" && Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
-      const request = yield* requests.askFromCli(action, threadId, link?.linkId);
+      const path = yield* Path.Path;
+      const destination = Option.match(flags.receiptFile, {
+        onNone: () =>
+          path.join(config.stateDir, `cross-workspace-receipt-${NodeCrypto.randomUUID()}`),
+        onSome: (filename) => path.resolve(filename),
+      });
+      const receiptPath = yield* saveRequestReceipt(
+        requests,
+        action,
+        threadId,
+        link?.linkId,
+        destination,
+      );
       const what =
         action === "grant"
           ? `grant ${named(threadId, link)} access to every workspace here`
           : `return ${named(threadId, link)} to its own workspace`;
-      yield* waiting(what, action, request.receipt);
+      yield* waiting(what, receiptPath);
     }),
   );
 }
