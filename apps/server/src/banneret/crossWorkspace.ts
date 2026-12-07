@@ -1,10 +1,14 @@
 // Banneret Hub: who may reach threads in every workspace here: a thread a person granted. `thread
-// cross-workspace` only asks (personRequests.ts); the person confirms in the app. Grants are database
-// rows, so no file an agent can place grants anything. A linked thread's grant names the link session a person here
+// cross-workspace` only asks (personRequests.ts); a device signs in the app. The separate
+// grant authority verifies each row before it can widen reach. A linked thread's grant names the link session a person here
 // approved and the thread calling through it (crossWorkspacePeers.ts).
-import { ThreadId } from "@t3tools/contracts";
+import { SignedCrossWorkspaceApproval, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { GrantAuthority, type GrantTarget, type SignedGrant } from "./grantAuthority.ts";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 
@@ -16,60 +20,161 @@ export interface LinkGrant {
   readonly title: string | null;
 }
 
-/** Each change is one statement, so a reported revoke is never undone by a concurrent grant. */
+interface GrantRow {
+  readonly thread_id: string;
+  readonly link_id: string | null;
+  readonly title: string | null;
+  readonly signed: string | null;
+}
+
+const keyOf = (threadId: string, linkId: string | null) => JSON.stringify([linkId, threadId]);
+const signedJson = Schema.fromJsonString(SignedCrossWorkspaceApproval);
+const decodeSigned = Schema.decodeUnknownOption(signedJson);
+const encodeSigned = Schema.encodeEffect(signedJson);
+
 export const crossWorkspaceGrants = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const ready = Effect.andThen(
-    sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_grants (
+  const authority = yield* GrantAuthority;
+  const ready = Effect.gen(function* () {
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_grants (
       thread_id TEXT PRIMARY KEY NOT NULL
-    )`,
-    sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_link_grants (
-      link_id TEXT NOT NULL,
-      thread_id TEXT NOT NULL,
-      title TEXT,
+    )`;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_link_grants (
+      link_id TEXT NOT NULL, thread_id TEXT NOT NULL, title TEXT,
       PRIMARY KEY (link_id, thread_id)
-    )`,
+    )`;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_proofs (
+      target TEXT PRIMARY KEY NOT NULL, signed TEXT NOT NULL
+    )`;
+    yield* sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_revocations (target TEXT PRIMARY KEY NOT NULL)`;
+  });
+  // If the companion is down, remove access locally now and retry the revision update before
+  // verifying or issuing another proof for this target.
+  const fence = (target: GrantTarget) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const key = keyOf(target.threadId, target.linkId);
+        const pending =
+          yield* sql`SELECT 1 FROM banneret_cross_workspace_revocations WHERE target = ${key}`;
+        if (pending.length === 0) return true;
+        if (!(yield* authority.revoke(target))) return false;
+        yield* sql`DELETE FROM banneret_cross_workspace_revocations WHERE target = ${key}`;
+        return true;
+      }),
+    );
+  const check = (row: GrantRow) => {
+    const signed = Option.getOrUndefined(decodeSigned(row.signed));
+    if (
+      signed?.approval.action !== "grant" ||
+      signed.approval.threadId !== row.thread_id ||
+      signed.approval.linkId !== row.link_id
+    )
+      return Effect.succeed(false);
+    return Effect.flatMap(fence(signed.approval), (fenced) =>
+      fenced ? authority.verify(signed) : Effect.succeed(false),
+    );
+  };
+  const rows = sql<GrantRow>`
+    SELECT g.thread_id, NULL AS link_id, NULL AS title, p.signed
+    FROM banneret_cross_workspace_grants g
+    LEFT JOIN banneret_cross_workspace_proofs p ON p.target = json_array(NULL, g.thread_id)
+    UNION ALL
+    SELECT g.thread_id, g.link_id, g.title, p.signed
+    FROM banneret_cross_workspace_link_grants g
+    LEFT JOIN banneret_cross_workspace_proofs p ON p.target = json_array(g.link_id, g.thread_id)
+    ORDER BY link_id, thread_id`;
+  const classify = rows.pipe(
+    Effect.flatMap((found) =>
+      Effect.forEach(found, (row) => Effect.map(check(row), (valid) => ({ row, valid }))),
+    ),
   );
+  const linksOf = (classified: Effect.Success<typeof classify>): LinkGrant[] =>
+    classified.flatMap(({ row, valid }) =>
+      !valid || row.link_id === null
+        ? []
+        : [
+            {
+              linkId: row.link_id,
+              threadId: ThreadId.make(row.thread_id),
+              title: row.title,
+            },
+          ],
+    );
+  const localOf = (classified: Effect.Success<typeof classify>): ThreadId[] =>
+    classified.flatMap(({ row, valid }) =>
+      valid && row.link_id === null ? [ThreadId.make(row.thread_id)] : [],
+    );
+  const unconfirmedOf = (classified: Effect.Success<typeof classify>): GrantTarget[] =>
+    classified.flatMap(({ row, valid }) =>
+      valid
+        ? []
+        : [
+            {
+              threadId: ThreadId.make(row.thread_id),
+              linkId: row.link_id,
+            },
+          ],
+    );
+  const has = (threadId: ThreadId, linkId: string | null) => {
+    const key = keyOf(threadId, linkId);
+    return (
+      linkId === null
+        ? sql<GrantRow>`SELECT g.thread_id, NULL AS link_id, NULL AS title, p.signed
+          FROM banneret_cross_workspace_grants g
+          LEFT JOIN banneret_cross_workspace_proofs p ON p.target = ${key}
+          WHERE g.thread_id = ${threadId}`
+        : sql<GrantRow>`SELECT g.thread_id, g.link_id, g.title, p.signed
+          FROM banneret_cross_workspace_link_grants g
+          LEFT JOIN banneret_cross_workspace_proofs p ON p.target = ${key}
+          WHERE g.thread_id = ${threadId} AND g.link_id = ${linkId}`
+    ).pipe(Effect.flatMap(([row]) => (row === undefined ? Effect.succeed(false) : check(row))));
+  };
   return {
     ready,
-    list: sql<{
-      readonly thread_id: string;
-    }>`SELECT thread_id FROM banneret_cross_workspace_grants ORDER BY thread_id`.pipe(
-      Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
+    inspect: classify.pipe(
+      Effect.map((classified) => ({
+        local: localOf(classified),
+        links: linksOf(classified),
+        unconfirmed: unconfirmedOf(classified),
+      })),
     ),
-    listLinks: sql<{
-      readonly link_id: string;
-      readonly thread_id: string;
-      readonly title: string | null;
-    }>`SELECT link_id, thread_id, title FROM banneret_cross_workspace_link_grants
-       ORDER BY link_id, thread_id`.pipe(
-      Effect.map((rows) =>
-        rows.map((row): LinkGrant => ({
-          linkId: row.link_id,
-          threadId: ThreadId.make(row.thread_id),
-          title: row.title,
-        })),
+    list: classify.pipe(Effect.map(localOf)),
+    listLinks: classify.pipe(Effect.map(linksOf)),
+    has: (threadId: ThreadId) => has(threadId, null),
+    hasLink: (linkId: string, threadId: ThreadId) => has(threadId, linkId),
+    challenge: (target: GrantTarget) =>
+      fence(target).pipe(
+        Effect.flatMap((fenced) => (fenced ? authority.challenge(target) : Effect.undefined)),
       ),
-    ),
-    has: (threadId: ThreadId) =>
-      sql`SELECT 1 FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => rows.length > 0),
+    approve: (signed: SignedGrant) => authority.apply(signed),
+    grant: (threadId: ThreadId, linkId: string | undefined, signed: SignedGrant) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const link = linkId ?? null;
+          yield* sql`INSERT OR REPLACE INTO banneret_cross_workspace_proofs (target, signed)
+          VALUES (${keyOf(threadId, link)}, ${yield* encodeSigned(signed)})`;
+          yield* link === null
+            ? sql`INSERT OR IGNORE INTO banneret_cross_workspace_grants (thread_id) VALUES (${threadId})`
+            : sql`INSERT OR IGNORE INTO banneret_cross_workspace_link_grants (link_id, thread_id)
+                VALUES (${link}, ${threadId})`;
+        }),
       ),
-    hasLink: (linkId: string, threadId: ThreadId) =>
-      sql`SELECT 1 FROM banneret_cross_workspace_link_grants
-          WHERE link_id = ${linkId} AND thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => rows.length > 0),
-      ),
-    grant: (threadId: ThreadId, linkId?: string) =>
-      linkId === undefined
-        ? sql`INSERT OR IGNORE INTO banneret_cross_workspace_grants (thread_id) VALUES (${threadId})`
-        : sql`INSERT OR IGNORE INTO banneret_cross_workspace_link_grants (link_id, thread_id)
-              VALUES (${linkId}, ${threadId})`,
     revoke: (threadId: ThreadId, linkId?: string) =>
-      linkId === undefined
-        ? sql`DELETE FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`
-        : sql`DELETE FROM banneret_cross_workspace_link_grants
-              WHERE link_id = ${linkId} AND thread_id = ${threadId}`,
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM banneret_cross_workspace_proofs WHERE target = ${keyOf(threadId, linkId ?? null)}`;
+          yield* linkId === undefined
+            ? sql`DELETE FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`
+            : sql`DELETE FROM banneret_cross_workspace_link_grants
+                WHERE link_id = ${linkId} AND thread_id = ${threadId}`;
+          // Revocation never needs a signature. The companion also invalidates saved copies of a proof.
+          const key = keyOf(threadId, linkId ?? null);
+          const revoked = yield* authority.revoke({ threadId, linkId: linkId ?? null });
+          yield* revoked
+            ? sql`DELETE FROM banneret_cross_workspace_revocations WHERE target = ${key}`
+            : sql`INSERT OR IGNORE INTO banneret_cross_workspace_revocations VALUES (${key})`;
+        }),
+      ),
     /** Keeps the title a granted thread last called with, so Settings can name it. */
     noteLinkTitle: (linkId: string, threadId: ThreadId, title: string) =>
       sql`UPDATE banneret_cross_workspace_link_grants SET title = ${title}

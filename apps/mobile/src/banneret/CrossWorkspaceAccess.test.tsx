@@ -59,6 +59,7 @@ vi.mock("../features/settings/EnvironmentRoutesSection", () => ({
 vi.mock("../features/settings/OutdatedServerUpdateSection", () => ({
   OutdatedServerUpdateSection: () => null,
 }));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: async () => {} }));
 vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 vi.mock("../state/presentation", () => ({
   environmentPresentations: { presentationAtom: () => Atom.make(null) },
@@ -92,6 +93,10 @@ vi.mock("../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  createEnvironmentRpcSubscriptionAtomFamily: (() => {
+    const initial = Atom.make(AsyncResult.initial());
+    return () => () => initial;
+  })(),
   createEnvironmentRpcCommand: (_runtime: unknown, options: { tag: string }) => ({
     tag: options.tag,
     permissionAtom: () =>

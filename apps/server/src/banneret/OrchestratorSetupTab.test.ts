@@ -18,6 +18,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
@@ -279,7 +280,7 @@ const live = Layer.mergeAll(
   Layer.mock(ServerSettingsService)({}),
   // A thread this machine cannot read has no skills: the tab still answers.
   Layer.mock(ThreadManagementService)({ getThreadRecords: () => Effect.fail("gone" as never) }),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, testAuthority)));
 
 const remote = ThreadId.make("remote-orchestrator");
 const seedLink = Effect.gen(function* () {
@@ -292,7 +293,7 @@ const seedLink = Effect.gen(function* () {
     VALUES ('peer', 'T3 Code · Laptop', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
   const grants = yield* crossWorkspaceGrants;
   yield* grants.ready;
-  yield* grants.grant(remote, "peer");
+  yield* grants.grant(remote, "peer", seededGrant(remote, "peer"));
 });
 
 it.effect(

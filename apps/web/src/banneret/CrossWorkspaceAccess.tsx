@@ -22,6 +22,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { useClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { copyGrantDeviceKey, signWorkspaceApproval } from "./grantSigningKey";
 import { useFirstDeviceStatus } from "./firstDeviceStatus";
 
 const peerGrantCommands = {
@@ -151,7 +152,7 @@ const requestTitle = (request: BanneretPersonRequest) =>
   }`;
 const requestDetail = (request: BanneretPersonRequest) =>
   [
-    "Asked in a terminal on this machine",
+    request.appRevoke ? "Revoked in Settings" : "Asked in a terminal on this machine",
     request.linkId === null ? "a thread here" : (request.linkLabel ?? "Ended link"),
     request.linkId !== null && `link ${request.linkId}`,
     request.threadTitle && request.threadId,
@@ -209,9 +210,22 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     setLoadedSnapshot({ environmentId, confirmedAt, value: await ask(environmentId) });
   };
 
-  const decide = async (request: BanneretPersonRequest, decision: "confirm" | "decline") => {
+  const decide = async (
+    request: BanneretPersonRequest,
+    decision: "confirm" | "decline" | "restore",
+  ) => {
     setDeciding(request.id);
     setProblem(null);
+    const proof = await (decision === "decline"
+      ? Promise.resolve(undefined)
+      : signWorkspaceApproval(request, decision).catch((error: unknown) => {
+          setProblem(error instanceof Error ? error.message : "Could not sign the approval.");
+          return null;
+        }));
+    if (proof === null) {
+      setDeciding(null);
+      return;
+    }
     const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.act, {
       environmentId,
       // What was on screen, so the server answers only a request that is exactly this.
@@ -222,6 +236,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
         action: request.action,
         threadId: request.threadId,
         linkId: request.linkId,
+        ...(proof === undefined ? {} : { proof }),
       },
     });
     setDeciding(null);
@@ -232,12 +247,45 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
 
   return (
     <SettingsSection id="cross-workspace-access" title="Cross-workspace access">
+      {loaded.kind === "ready" && loaded.person && canAct ? (
+        <SettingsRow
+          title="Device approval key"
+          control={
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                void copyGrantDeviceKey().catch(() =>
+                  setProblem("Could not copy the device approval key."),
+                )
+              }
+            >
+              Copy public key
+            </Button>
+          }
+        />
+      ) : null}
+      {loaded.kind === "ready"
+        ? loaded.unconfirmed?.map((row) => (
+            <SettingsRow
+              key={JSON.stringify([row.linkId, row.threadId])}
+              title="Unconfirmed"
+              description={[row.threadId, row.linkId].filter(Boolean).join(" · ")}
+            />
+          ))
+        : null}
       {loaded.kind === "ready" && loaded.requests.length > 0
         ? loaded.requests.map((request) => (
             <div key={request.id} className={ITEM_ROW_CLASSNAME} data-testid="person-request">
               <div className={ITEM_ROW_INNER_CLASSNAME}>
                 <div className="min-w-0 flex-1 space-y-1">
-                  <p className="text-xs font-medium text-warning">Waiting for you</p>
+                  <p className="text-xs font-medium text-warning">
+                    {request.action === "revoke"
+                      ? request.appRevoke
+                        ? "Revoked · confirm or restore"
+                        : "Revoked from the CLI · confirm or restore"
+                      : "Waiting for you"}
+                  </p>
                   <h3 className="truncate text-sm font-medium text-foreground">
                     {requestTitle(request)}
                   </h3>
@@ -256,9 +304,11 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
                       size="xs"
                       variant="outline"
                       disabled={deciding !== null}
-                      onClick={() => void decide(request, "decline")}
+                      onClick={() =>
+                        void decide(request, request.action === "revoke" ? "restore" : "decline")
+                      }
                     >
-                      Decline
+                      {request.action === "revoke" ? "Restore" : "Decline"}
                     </Button>
                   </div>
                 ) : null}

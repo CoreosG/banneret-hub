@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type BanneretPeerGrant,
+  type BanneretPeerGrantList,
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
@@ -60,6 +61,8 @@ type Loaded =
       readonly person: boolean;
       /** Requests from the CLI that a person confirms in the web app. */
       readonly waiting: number;
+      readonly unconfirmed: BanneretPeerGrantList["unconfirmed"];
+      readonly revocations: BanneretPeerGrantList["requests"];
     };
 
 const firstDeviceChanges = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
@@ -131,6 +134,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
               grants: reply.value.grants,
               person: reply.value.person,
               waiting: reply.value.waiting,
+              unconfirmed: reply.value.unconfirmed,
+              revocations: (reply.value.requests ?? []).filter((row) => row.action === "revoke"),
             },
       });
     });
@@ -175,6 +180,30 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           {loaded.waiting} request{loaded.waiting === 1 ? "" : "s"} from a terminal wait for a
           person to confirm in the web app.
         </Text>
+      ) : null}
+      {loaded.kind === "ready" && loaded.person ? (
+        <>
+          {loaded.unconfirmed?.map((row) => (
+            <Text
+              className="px-4 py-2 text-sm text-foreground-muted"
+              key={JSON.stringify([row.linkId, row.threadId])}
+            >
+              Unconfirmed · {row.threadId}
+            </Text>
+          ))}
+          {loaded.revocations.map((row) => (
+            <View className="gap-1 px-4 py-2" key={row.id}>
+              <Text className="text-sm text-foreground">
+                {row.appRevoke
+                  ? "Revoked · confirm or restore"
+                  : "Revoked from the CLI · confirm or restore"}
+              </Text>
+              <Text className="text-sm text-foreground-muted">
+                {row.threadTitle ?? row.threadId} · Open Settings on the web app.
+              </Text>
+            </View>
+          ))}
+        </>
       ) : null}
       {loaded.kind === "loading" ? (
         <Text className="p-4 text-sm text-foreground-muted">Loading grants…</Text>

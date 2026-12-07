@@ -35,6 +35,7 @@ import {
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { makeAgentWorkspaceThreads } from "./agentWorkspaceThreads.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
@@ -73,6 +74,7 @@ const environmentId = EnvironmentId.make("local");
 
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "scratch-ownership-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(testAuthority),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(
     Layer.mock(ManagedProjectFolders)({
@@ -475,7 +477,7 @@ it.effect("lets a full-access peer reach existing No project threads only with a
       { access: "approval-required", granted: true },
     ] as const;
     for (const { access, granted } of cases) {
-      if (granted) yield* grants.grant(sender, "peer");
+      if (granted) yield* grants.grant(sender, "peer", seededGrant(sender, "peer"));
       yield* Effect.gen(function* () {
         expect(yield* threads.listProjectThreads({ includeSubagents: false })).toEqual([]);
         expect(yield* threads.getThreadShell(unresolved.id)).toBeNull();
@@ -571,7 +573,11 @@ it.effect(
       );
       const grants = yield* crossWorkspaceGrants;
       yield* grants.ready;
-      yield* grants.grant(ThreadId.make("granted-orchestrator"));
+      yield* grants.grant(
+        ThreadId.make("granted-orchestrator"),
+        undefined,
+        seededGrant(ThreadId.make("granted-orchestrator"), undefined),
+      );
       const base = {
         environmentId,
         capabilities: new Set(["orchestration"] as const),
