@@ -45,6 +45,46 @@ if (testPath?.endsWith("/src/cloud/servicePreflight.test.ts")) {
 if (testPath?.endsWith("/src/device/sshDeviceScript.test.ts")) {
   vi.doMock("../deviceHome.ts", () => ({ DEVICE_DATA_HOME: ".t3" }));
 }
+if (testPath?.endsWith("/src/ws.test.ts")) {
+  vi.doMock(import("../../ws.ts"), async (original) => {
+    const ws = await original();
+    const { EnvironmentAuth } = await import("../../auth/EnvironmentAuth.ts");
+    const { makeUnsafe } = await import("effect/DateTime");
+    // These desktop fixtures exercise scope checks and downstream work. Give the real person
+    // check the session row that an authenticated desktop would have in the session store.
+    const confirmedFixtures = new Set(["worktree-test", "layout-test", "git-test", "acp-test"]);
+    return {
+      ...ws,
+      layerWsRpc: (...args: Parameters<typeof ws.layerWsRpc>) => {
+        const [session] = args;
+        const handlers = ws.layerWsRpc(...args);
+        if (!confirmedFixtures.has(session.sessionId)) return handlers;
+        const fixture = Layer.effect(
+          EnvironmentAuth,
+          Effect.map(EnvironmentAuth, (auth) => ({
+            ...auth,
+            listClientSessions: (current) =>
+              Effect.succeed([
+                {
+                  sessionId: session.sessionId,
+                  subject: "desktop-bootstrap",
+                  method: session.method,
+                  scopes: session.scopes,
+                  client: { deviceType: "desktop" as const },
+                  issuedAt: makeUnsafe(0),
+                  expiresAt: makeUnsafe("2100-01-01T00:00:00Z"),
+                  lastConnectedAt: null,
+                  connected: true,
+                  current: current === session.sessionId,
+                },
+              ]),
+          })),
+        );
+        return handlers.pipe(Layer.provide(fixture));
+      },
+    };
+  });
+}
 const namedProjectLaunchTests = [
   "/src/mcp/linkOrigin.test.ts",
   "/src/mcp/toolkits/project/handlers.test.ts",
