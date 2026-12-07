@@ -5,11 +5,11 @@ import {
   createEnvironmentQueryAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import { useMessages } from "gt-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Switch } from "../components/ui/switch";
 import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { mcpAutoCopy } from "../i18n/translations/banneret";
+import { mcpAutoCopy, mcpAutoDescription } from "../i18n/translations/banneret";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 
@@ -48,6 +48,7 @@ function McpAutoSwitch({
   const state = useEnvironmentQuery(queryAuto({ environmentId, input: { server } }), messages);
   const save = useAtomCommand(setAuto, { reportFailure: false });
   const [pending, setPending] = useState(false);
+  const descriptionId = useId();
   if (!state.data?.canChange) return null;
   const [label, confirmation] = mcpAutoCopy();
 
@@ -67,11 +68,18 @@ function McpAutoSwitch({
   return (
     <label className="flex items-center gap-2 text-sm">
       <Switch
+        aria-label={label}
+        aria-describedby={descriptionId}
         checked={state.data.allowAuto}
         disabled={pending}
         onCheckedChange={(on) => void change(on)}
       />
-      {pending ? confirmation : label}
+      <span>
+        {pending ? confirmation : label}
+        <span id={descriptionId} className="text-muted-foreground block text-xs">
+          {mcpAutoDescription()}
+        </span>
+      </span>
     </label>
   );
 }

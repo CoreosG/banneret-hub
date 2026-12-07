@@ -30,7 +30,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
-import * as McpGatewayHttp from "../banneret/gatewayApproval.testkit.ts";
+import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { agentTools } from "./resolveAgentTools.ts";

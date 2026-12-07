@@ -230,7 +230,7 @@ const make = Effect.gen(function* () {
         payload: request,
       })
       .pipe(
-        Effect.timeout(PeerLinks.probeTimeout(peer.url)),
+        Effect.timeout("2 minutes"),
         Effect.map((issued): PeerLinkClientPairingResult => ({
           type: "credential",
           environmentId,

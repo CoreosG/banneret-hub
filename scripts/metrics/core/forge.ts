@@ -24,7 +24,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { makeFakeForgeReply } from "../../banneret/regression/fakeForgeReply.ts";
+import { serveFakeForgeEffect } from "../../banneret/regression/fakeForgeReply.ts";
 import { run, ScenarioError } from "../../scenarios/shell.ts";
 
 const OWNER = "bench";
@@ -421,16 +421,13 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
       : HttpServerResponse.empty({ status: 404 });
   });
 
-  const fakeForgeReply = yield* makeFakeForgeReply;
   const app = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = new URL(request.url, "https://127.0.0.1");
     const gitPrefix = `/${OWNER}/${REPO}.git/`;
     let operation: string | undefined;
     let response: HttpServerResponse.HttpServerResponse;
-    const custom = yield* fakeForgeReply(request, url.pathname);
-    if (custom !== undefined) response = HttpServerResponse.jsonUnsafe(custom);
-    else if (url.pathname.startsWith(gitPrefix)) {
+    if (url.pathname.startsWith(gitPrefix)) {
       // Dumb HTTP: a static info/refs makes git fall back to reading the bare repository's files.
       response = yield* serveGit(url.pathname.slice(gitPrefix.length));
     } else if (url.pathname === "/api/graphql") {
@@ -502,7 +499,7 @@ export const serveFakeGitHub = Effect.fn("serverMetrics.serveFakeGitHub")(functi
     }),
   );
   const port = yield* Effect.gen(function* () {
-    yield* HttpServer.serveEffect(Effect.interruptible(app));
+    yield* serveFakeForgeEffect(requests, app);
     const { address } = yield* HttpServer.HttpServer;
     return address._tag === "UnixPathAddress" ? 0 : address.port;
   }).pipe(Effect.provide(context));

@@ -1,10 +1,11 @@
 import { AuthSessionId, ProjectId, TASK_LEASE_WS_METHODS, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { test, WEB } from "./hub.ts";
+import { HUB_HOME, test, WEB } from "./hub.ts";
 import { cliClient, pairedClient, personClient } from "./sessions.ts";
-import { runPromise } from "../../scenarios/t3.ts";
+import { makeState, runPromise } from "../../scenarios/t3.ts";
 
 const PERSON_ONLY = /only (a|the) (confirmed device|person)/i;
 const thread = ThreadId.make("regression-no-such-thread");
@@ -73,5 +74,24 @@ test(
     for (const refused of [answers.cli, answers.paired])
       for (const message of Object.values(refused)) expect(message).toMatch(PERSON_ONLY);
     for (const message of Object.values(answers.person)) expect(message).not.toMatch(PERSON_ONLY);
+
+    const rootChange = await runPromise(
+      Effect.gen(function* () {
+        const issued = yield* makeState(HUB_HOME).cli(["auth", "session", "issue", "--token-only"]);
+        return yield* HttpClient.execute(
+          HttpClientRequest.post(`${origin}/api/projects/mutate`).pipe(
+            HttpClientRequest.bearerToken(issued.stdout.trim()),
+            HttpClientRequest.bodyJsonUnsafe({
+              type: "project.update",
+              projectId: "fixture-project",
+              commandId: "fixture-root-update",
+              workspaceRoot: "/fixture/replacement",
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+    expect(rootChange.status).toBe(403);
+    expect(await runPromise(rootChange.text)).toMatch(PERSON_ONLY);
   },
 );

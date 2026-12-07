@@ -38,6 +38,25 @@ const mcpAutoLabels: Readonly<Record<string, readonly [string, string]>> & {
 
 export const mcpAutoCopy = () => mcpAutoLabels[getI18nSnapshot().locale] ?? mcpAutoLabels.en;
 
+const mcpAutoDescriptions: Readonly<Record<string, string | undefined>> & { readonly en: string } =
+  {
+    de: "Die Werkzeuge dieses Servers können ohne Nachfrage ausgeführt werden und auch in verbundenen Diensten Beiträge veröffentlichen. Bei sensiblen Hub-Aktionen wird weiterhin nachgefragt.",
+    en: "Lets this server's tools run without asking, including posting to anything it connects to. Hub actions marked sensitive still ask.",
+    es: "Permite que las herramientas de este servidor se ejecuten sin preguntar, incluso para publicar en los servicios a los que se conecta. Las acciones sensibles del Hub siguen pidiendo confirmación.",
+    fr: "Les outils de ce serveur s’exécutent sans demander, y compris pour publier sur les services auxquels il se connecte. Les actions sensibles du Hub demandent toujours une confirmation.",
+    ja: "このサーバーのツールを確認なしで実行できるようにします。接続先への投稿も含まれます。Hub で機密扱いの操作には引き続き確認が必要です。",
+    ko: "연결된 서비스에 게시하는 작업을 포함해 이 서버의 도구를 확인 없이 실행합니다. Hub에서 민감한 작업으로 분류된 작업에는 계속 확인이 필요합니다.",
+    pl: "Narzędzia tego serwera mogą działać bez pytania, także publikować w usługach, z którymi się łączy. Wrażliwe działania w Hubie nadal wymagają potwierdzenia.",
+    "pt-BR":
+      "Permite executar as ferramentas deste servidor sem perguntar, inclusive para publicar nos serviços conectados. As ações sensíveis do Hub continuam pedindo confirmação.",
+    ru: "Инструменты этого сервера могут работать без запроса, в том числе публиковать записи в подключённых сервисах. Для чувствительных действий Hub по-прежнему запрашивает подтверждение.",
+    sv: "Serverns verktyg får köras utan att fråga, även för att publicera till anslutna tjänster. Känsliga Hub-åtgärder kräver fortfarande godkännande.",
+    zh: "允许此服务器的工具无需询问即可运行，包括向它连接的服务发布内容。标为敏感的 Hub 操作仍会要求确认。",
+  };
+
+export const mcpAutoDescription = () =>
+  mcpAutoDescriptions[getI18nSnapshot().locale] ?? mcpAutoDescriptions.en;
+
 const heldComposerEnglish = {
   connecting: "Waiting for the environment to connect",
   providers: "Waiting for providers…",

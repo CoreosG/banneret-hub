@@ -136,6 +136,12 @@ export async function startThread(input: {
         "--json",
       ],
       [0, 2],
+    ).pipe(
+      Effect.retry({
+        schedule: Schedule.spaced("250 millis"),
+        times: 40,
+        while: (error) => error.message.includes("is not advertised by provider devReplay"),
+      }),
     ),
   );
   return { threadId: (JSON.parse(started.stdout) as { threadId: string }).threadId };

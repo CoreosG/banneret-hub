@@ -5,6 +5,9 @@ import * as RecipeSetupHttp from "./chat/recipeSetupHttp.ts";
 import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
+import { httpDispatchLayer } from "./httpDispatch.ts";
+import { pairingTransport } from "./peerPairingDispatch.ts";
+import * as PeerDispatch from "./peerSensitiveDispatch.ts";
 import * as ScratchShellViews from "./scratchShellViews.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Effect from "effect/Effect";
@@ -72,5 +75,10 @@ export const ThreadHandoff = {
   layer: services.pipe(Layer.provideMerge(HandoffGuard.threadHandoffLayer)),
 };
 export * as LinkThreadHttp from "./peerTranscriptHttp.ts";
-export * as PeerMcpClient from "./peerSensitiveDispatch.ts";
+// The route layer shares the link, its guarded client, and both ends of pairing approval.
+export const PeerMcpClient = {
+  layer: Layer.merge(PeerDispatch.layer, httpDispatchLayer).pipe(
+    Layer.provideMerge(pairingTransport),
+  ),
+};
 export * as WorkflowForge from "./workflowSensitiveDispatch.ts";

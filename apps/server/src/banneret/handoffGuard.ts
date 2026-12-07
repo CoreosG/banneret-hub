@@ -35,6 +35,7 @@ import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts
 import { ProjectService } from "../project/ProjectService.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
+import { forwardingLayer } from "./linkedPeerRuntime.ts";
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
@@ -260,7 +261,10 @@ export const departureForwarding = Layer.effect(
 );
 
 /** Upstream's handoff, sending through the departure check. */
-export const threadHandoffLayer = upstreamLayer.pipe(Layer.provide(departureForwarding));
+export const threadHandoffLayer = upstreamLayer.pipe(
+  Layer.provide(departureForwarding),
+  Layer.provide(forwardingLayer),
+);
 
 /** Whether a thread works in No project here. */
 const isScratchThread = Effect.fn("Banneret.isScratchThread")(function* (threadId: ThreadId) {
