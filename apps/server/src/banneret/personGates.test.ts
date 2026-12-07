@@ -120,12 +120,12 @@ it.effect("requires a verified person to launch or cancel a company personal san
             reason: null,
           } as const;
         }),
-    } as Enrolment.RelayEnrolment;
+    } satisfies Pick<Enrolment.RelayEnrolment, "signedGet" | "sandbox">;
     const services = Layer.merge(
       Layer.succeed(Features, { ...Features.defaultValue(), enabled: () => Effect.succeed(true) }),
       Layer.succeed(Enrolment.BanneretEnrolment, {
         ...Enrolment.BanneretEnrolment.defaultValue(),
-        relay: () => Effect.succeed(relay),
+        relay: () => Effect.succeed(relay as unknown as Enrolment.RelayEnrolment),
       }),
     );
     const exercise = Effect.gen(function* () {
