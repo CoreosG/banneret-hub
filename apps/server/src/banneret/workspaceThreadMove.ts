@@ -43,6 +43,9 @@ const unreadable = () =>
 export const LinkedMoveWorkspace = Context.Reference<
   | {
       readonly workspaceId: string;
+      readonly whileConfirmed: <A, E, R>(
+        write: Effect.Effect<A, E, R>,
+      ) => Effect.Effect<A, E | BanneretThreadMoveError, R>;
       readonly rolesToRemove?: LinkedMoveRoleRemovals;
       readonly company: { readonly origin: string; readonly memberId: string } | null;
     }

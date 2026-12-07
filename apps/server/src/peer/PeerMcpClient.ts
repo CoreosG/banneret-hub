@@ -1,3 +1,4 @@
+import { PeerToolSendGuard } from "../banneret/linkedRoleApproval.ts";
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -292,10 +293,12 @@ const make = Effect.gen(function* () {
       if (existing === undefined) {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
       }
+      yield* Effect.flatten(PeerToolSendGuard);
       let response = yield* callOnce(sessionId);
       if (response.status === 404) {
         const renewed = yield* openSession(resolved, limitHeader);
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
+        yield* Effect.flatten(PeerToolSendGuard);
         response = yield* callOnce(renewed);
       }
       if (response.status === 401) {

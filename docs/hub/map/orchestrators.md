@@ -544,6 +544,8 @@ before it moves a thread or updates a project designation. It consumes a valid s
 deciding its outcome, including a no-op. Requests expire after 30 seconds.
 A linked move approval names the project roles the move would remove. The destination compares those
 slots with its current roles before moving. If the set changes, the move waits for a new approval.
+The source checks the run revision again after opening the connection and before each send.
+The destination confirms the pairing is still authorized when committing a role change.
 The ownership check refuses the operation if Git fails or times out. A confirmed ordinary folder or
 a repository with no remotes can belong to Personal if no workspace claims it.
 Before a write, it records the attempt with the verified origin thread and paired device. It updates that

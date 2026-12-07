@@ -1,8 +1,10 @@
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   type EnvironmentId,
+  BanneretThreadMoveError,
   OrchestratorDesignations,
   OrchestratorMcpFailure,
+  PersonDeviceError,
   ThreadMovePlan,
   ThreadMoveResult,
 } from "@t3tools/contracts";
@@ -18,6 +20,7 @@ import {
   type DispatchModeRefusal,
 } from "../../orchestration-v2/DispatchModeLimit.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { ServerConfig } from "../../config.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as Invocation from "../../mcp/McpInvocationContext.ts";
@@ -44,6 +47,7 @@ import { freshRepositoryIdentity } from "../workspaceRepositoryIdentity.ts";
 import { LinkedMoveWorkspace } from "../workspaceThreadMove.ts";
 import { recordLinkedOrganization } from "./linkedOrganizationAudit.ts";
 import { confirmedIncomingDevice } from "../personSession.ts";
+import { updatePersonDevices } from "../personDeviceStore.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import {
   consumeLinkedOrganization,
@@ -56,12 +60,14 @@ import {
   ApprovedLinkedMoveRoles,
   linkedMoveRolesChanged,
   LinkedWriteApprovalGuard,
+  PeerToolSendGuard,
 } from "../linkedRoleApproval.ts";
 import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
 import { isForeignOrganizationTarget, someoneElses } from "./threadHandlers.ts";
 
 const isOrganizationFailure = Schema.is(OrchestratorMcpFailure);
+const isPersonDeviceError = Schema.is(PersonDeviceError);
 const refuse = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 const onlyMain = refuse("Only your active main orchestrator can organize a linked environment.");
@@ -242,14 +248,15 @@ const linkedOrganizationFrom = Effect.fn("BanneretLinkedOrganization.forward")(f
   const peer = Option.getOrUndefined(yield* Effect.serviceOption(PeerMcpClient));
   if (!links || !peer || scope.linkedEnvironments === false || !(yield* links.enabled))
     return yield* linkedEnvironmentsOff;
-  yield* beforeWrite;
-  return yield* peer.call({
-    environmentId,
-    tool: linkedOrganizationToolName,
-    arguments: proof,
-    limits,
-    success: result,
-  });
+  return yield* peer
+    .call({
+      environmentId,
+      tool: linkedOrganizationToolName,
+      arguments: proof,
+      limits,
+      success: result,
+    })
+    .pipe(Effect.provideService(PeerToolSendGuard, beforeWrite));
 });
 
 const checkCompanyWrite = Effect.fn("BanneretLinkedOrganization.companyWrite")(function* (
@@ -282,6 +289,24 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   if (!link.publicKey || !link.environmentId)
     return yield* refuse(
       "Pair this link again to let its main orchestrator organize the destination.",
+    );
+  const config = yield* ServerConfig;
+  // Confirmation and the local write are ordered by the same device-store lock.
+  const whileConfirmed = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    updatePersonDevices(() =>
+      Effect.gen(function* () {
+        const current = yield* confirmedIncomingDevice(client.sessionId);
+        if (
+          !current ||
+          current.publicKey !== link.publicKey ||
+          current.environmentId !== link.environmentId
+        )
+          return yield* linkDenied;
+        return { value: yield* write };
+      }),
+    ).pipe(
+      Effect.provideService(ServerConfig, config),
+      Effect.mapError((error) => (isPersonDeviceError(error) ? linkDenied : error)),
     );
   const now = yield* Clock.currentTimeMillis;
   const claims = verifyLinkedOrganization(
@@ -357,6 +382,7 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
     target,
     limits,
     device: link.label,
+    whileConfirmed,
     workspaceId: owner?.id ?? PERSONAL_KEY,
     relayOrigin,
     projectKey: workspace.projectKey,
@@ -372,6 +398,7 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
         target,
         limits,
         device,
+        whileConfirmed,
         workspaceId,
         relayOrigin,
         projectKey,
@@ -399,7 +426,8 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
               ? error
               : error instanceof Error &&
                   (error.message === sensitiveApprovalRequired ||
-                    error.message === linkedMoveRolesChanged)
+                    error.message === linkedMoveRolesChanged ||
+                    error.message === linkDenied.message)
                 ? refuse(error.message)
                 : failed,
           ),
@@ -458,7 +486,9 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
             ? checkCompanyWrite(relayOrigin, workspaceId, claims.company)
             : Effect.void
           ).pipe(
-            Effect.andThen(saveProjectDesignationLocked(workspaceId, projectId, next)),
+            Effect.andThen(
+              whileConfirmed(saveProjectDesignationLocked(workspaceId, projectId, next)),
+            ),
             Effect.andThen(
               relayOrigin && slot
                 ? syncProjectDesignationQuietly(relayOrigin, slot, holder, next, replace)
@@ -470,6 +500,14 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
       }
       const input = { threadId: target.id, projectId: operation.projectId };
       const moveWorkspace = {
+        whileConfirmed: <A, E, R>(write: Effect.Effect<A, E, R>) =>
+          whileConfirmed(write).pipe(
+            Effect.mapError((error) =>
+              isOrganizationFailure(error)
+                ? new BanneretThreadMoveError({ message: error.message })
+                : error,
+            ),
+          ),
         workspaceId,
         company: claims.company,
         ...(operation.action === "move" ? { rolesToRemove: operation.rolesToRemove } : {}),

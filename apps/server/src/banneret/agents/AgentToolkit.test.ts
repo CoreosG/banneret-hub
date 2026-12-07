@@ -7,7 +7,7 @@ import { RepositoryIdentityResolver } from "../../project/RepositoryIdentityReso
 import * as Process from "../../processRunner.ts";
 import { ExitCode } from "effect/process/ChildProcessSpawner";
 import { moveScratchOwner } from "../ScratchOwnership.ts";
-import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
+import { layer as peerMcpClientLayer, PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import { bindPeerLinkEnvironment } from "../peerLinkEnvironment.ts";
 import { signLinkedOrganization } from "../linkedOrchestratorProof.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
@@ -113,7 +113,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpRouter } from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -1368,7 +1368,50 @@ describe("agent toolkit listing", () => {
         );
         const secrets = Layer.succeedContext(secretContext);
         const authorityDb = Layer.succeedContext(yield* Layer.build(Sqlite.layerMemory));
-        const links = yield* Layer.build(layerLinkingEnvironment(source, secrets, authorityDb));
+        const sourceLinks = yield* Layer.build(
+          layerLinkingEnvironment(source, secrets, authorityDb),
+        );
+        const fetchContext = yield* Layer.build(FetchHttpClient.layer);
+        const fetch = Context.get(fetchContext, HttpClient.HttpClient);
+        type LookupGate = { entered: Deferred.Deferred<void>; resume: Deferred.Deferred<void> };
+        let waitingHandshake: LookupGate | undefined;
+        let forceReconnect = false;
+        let toolSends = 0;
+        const observedHttp = HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const method =
+              request.body._tag === "Uint8Array"
+                ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { method?: string })
+                    .method
+                : undefined;
+            if (method === "tools/call") {
+              toolSends++;
+              if (forceReconnect) {
+                forceReconnect = false;
+                return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
+              }
+            }
+            const result = yield* fetch.execute(request);
+            if (method === "notifications/initialized" && waitingHandshake) {
+              const { entered, resume } = waitingHandshake;
+              waitingHandshake = undefined;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(resume);
+            }
+            return result;
+          }),
+        );
+        const transport = yield* Layer.build(
+          peerMcpClientLayer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(PeerLinks, Context.get(sourceLinks, PeerLinks)),
+                Layer.succeed(HttpClient.HttpClient, observedHttp),
+              ),
+            ),
+          ),
+        );
+        const links = Context.merge(sourceLinks, transport);
 
         const previous = ThreadId.make("previous-project-orchestrator");
         const own = ownTurn(yield* PubSub.unbounded<never>(), previous);
@@ -1377,20 +1420,27 @@ describe("agent toolkit listing", () => {
         const personalProject = { ...PROJECTS.get("project-solo")!, workspaceRoot: targetBase };
         const targetProjects = new Map(PROJECTS).set("project-solo", personalProject);
         const targetLocal = localLayer(targetBase, Effect.void, own.layer);
+        let waitingDestination: LookupGate | undefined;
         let revokeCompanyDesignation = false;
         let companyProjectReads = 0;
         const destinationProjects = Layer.mock(ProjectService.ProjectService)({
           getById: (id) => Effect.succeed(Option.fromNullishOr(targetProjects.get(id)) as never),
           getShell: (id) =>
-            Effect.suspend(() => {
+            Effect.gen(function* () {
               const project = Option.fromNullishOr(targetProjects.get(id));
+              if (waitingDestination && id === "project-solo") {
+                const { entered, resume } = waitingDestination;
+                waitingDestination = undefined;
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(resume);
+              }
               if (
                 revokeCompanyDesignation &&
                 id === "project-company" &&
                 ++companyProjectReads === 2
               )
-                return changeFeaturePolicy(undefined).pipe(Effect.as(project));
-              return Effect.succeed(project);
+                yield* changeFeaturePolicy(undefined);
+              return project;
             }),
           listShells: () => Effect.succeed([...targetProjects.values()]),
         });
@@ -1636,6 +1686,37 @@ describe("agent toolkit listing", () => {
           main: ThreadId.make("scratch-solo"),
           projects: {},
         });
+        for (const reconnect of [false, true]) {
+          const entered = yield* Deferred.make<void>();
+          const resume = yield* Deferred.make<void>();
+          waitingHandshake = { entered, resume };
+          forceReconnect = reconnect;
+          const before = toolSends;
+          const sending = yield* move({ action: "plan" }).pipe(Effect.forkScoped);
+          yield* Deferred.await(entered).pipe(Effect.timeout("5 seconds"));
+          yield* Effect.gen(function* () {
+            const authority = yield* openWorkAuthority();
+            const threadId = ThreadId.make("scratch-solo");
+            const runId = approvalRunId(threadId);
+            const edit = yield* stampWorkAuthority(
+              {
+                type: "queued-run.edit",
+                commandId: CommandId.make("unverified-edit"),
+                threadId,
+                runId,
+              } as never,
+              { type: "run.updated", threadId, runId, payload: { id: runId } } as never,
+            );
+            yield* authority.record([edit]);
+          }).pipe(Effect.provide(authorityDb));
+          yield* Deferred.succeed(resume, undefined);
+          refuse(yield* Fiber.join(sending), "turn changed");
+          expect(toolSends - before).toBe(reconnect ? 1 : 0);
+          yield* recordTestPersonAuthority(
+            ThreadId.make("scratch-solo"),
+            approvalRunId(ThreadId.make("scratch-solo")),
+          ).pipe(Effect.provide(authorityDb));
+        }
         refuse(yield* move(), "Confirm this incoming linked device");
 
         const root = yield* b.auth.listClientSessions(incoming!.sessionId);
@@ -1670,6 +1751,23 @@ describe("agent toolkit listing", () => {
         expect(
           yield* onTarget(isVerifiedPersonSession({ sessionId: incoming!.sessionId }, localAuth)),
         ).toBe(false);
+
+        const lookingUpDestination = yield* Deferred.make<void>();
+        const continueDestination = yield* Deferred.make<void>();
+        waitingDestination = { entered: lookingUpDestination, resume: continueDestination };
+        const beforeWithdrawal = yield* approve(designate()).pipe(Effect.forkScoped);
+        yield* Deferred.await(lookingUpDestination).pipe(Effect.timeout("5 seconds"));
+        yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: false }),
+        );
+        yield* Deferred.succeed(continueDestination, undefined);
+        refuse(yield* Fiber.join(beforeWithdrawal), "Confirm this incoming linked device");
+        expect(
+          (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
+        ).toBeUndefined();
+        yield* onTarget(
+          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: true }),
+        );
 
         for (const failedDiscovery of ["timeout", "spawn", "invalid"] as const) {
           discovery = failedDiscovery;

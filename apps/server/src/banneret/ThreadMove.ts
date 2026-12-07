@@ -540,20 +540,23 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
     )
       return yield* refuse(linkedMoveRolesChanged);
   }
-  if (target.scratch && !fromScratch) {
-    yield* moveScratchOwner(thread.id, access?.target?.id ?? linked?.workspaceId ?? "personal");
-  }
-  yield* relocate(thread, target, progress);
-  // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
-  if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
-  yield* dropThreadRoles(thread.id, (workspace, role) => {
-    if (role === "main")
-      return !access?.releasesMain || (access.target?.id ?? "personal") === workspace;
-    if (!linked) return role.project === target.projectId;
-    return !linked.rolesToRemove?.some(
-      (slot) => slot.workspaceId === workspace && slot.projectId === role.project,
-    );
-  }).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
+  const commit = Effect.gen(function* () {
+    if (target.scratch && !fromScratch) {
+      yield* moveScratchOwner(thread.id, access?.target?.id ?? linked?.workspaceId ?? "personal");
+    }
+    yield* relocate(thread, target, progress);
+    // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
+    if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
+    yield* dropThreadRoles(thread.id, (workspace, role) => {
+      if (role === "main")
+        return !access?.releasesMain || (access.target?.id ?? "personal") === workspace;
+      if (!linked) return role.project === target.projectId;
+      return !linked.rolesToRemove?.some(
+        (slot) => slot.workspaceId === workspace && slot.projectId === role.project,
+      );
+    }).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
+  });
+  yield* linked?.rolesToRemove?.length ? linked.whileConfirmed(commit) : commit;
   return { threadId: thread.id };
 });
 
