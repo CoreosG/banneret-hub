@@ -1382,6 +1382,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowCount: rows.length,
     sharedState,
     gapRowsKey,
+    cardsAfter,
   };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1457,7 +1458,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <LegendList<MessagesTimelineRow>
               ref={setTimelineList}
               data={rows}
-              extraData={cardsAfter ? { listExtraData, cardsAfter } : listExtraData}
+              extraData={listExtraData}
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}

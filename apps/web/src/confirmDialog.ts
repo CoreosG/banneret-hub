@@ -78,10 +78,7 @@ export function requestConfirmDialog(
       initialFocus: options?.initialFocus,
       resolve,
     } satisfies PendingConfirmation;
-    trackConfirmationAbort(signal, pending, () => {
-      queuedConfirmations = queuedConfirmations.filter((confirmation) => confirmation !== pending);
-      return activeConfirmation === pending ? respondToConfirmDialog(false) : resolve(false);
-    });
+    trackConfirmationAbort(signal, pending, queuedConfirmations, respondToConfirmDialog);
     if (activeConfirmation || state.status === "closing") {
       queuedConfirmations.push(pending);
       return;

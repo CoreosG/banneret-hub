@@ -92,24 +92,13 @@ const hintBaseDir = Effect.fn("banneret.publicCommand.hintBaseDir")(function* (
   return given === standard && inherited === standard ? Option.none<string>() : flag;
 });
 
-/** The arguments of a hint: the home it has to name, then the caller's. */
-const hintArguments = Effect.fn("banneret.publicCommand.hintArguments")(function* (
-  baseDir: Option.Option<string>,
-  args: ReadonlyArray<string>,
-) {
-  const hinted = yield* hintBaseDir(baseDir);
-  return [
-    ...Option.match(hinted, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
-    ...args,
-  ];
-});
-
-export const hostHint = <E, R>(
-  baseDir: Option.Option<string>,
-  args: ReadonlyArray<string>,
-  resolveCommand: (args: ReadonlyArray<string>) => Effect.Effect<{ command: string }, E, R>,
-) =>
-  hintArguments(baseDir, args).pipe(
-    Effect.flatMap(resolveCommand),
-    Effect.map(({ command }) => command),
-  );
+export const hostHint =
+  <A, E, R>(
+    resolve: (
+      subcommand: string,
+      baseDir: Option.Option<string>,
+      args?: ReadonlyArray<string>,
+    ) => Effect.Effect<A, E, R>,
+  ) =>
+  (subcommand: string, baseDir: Option.Option<string>, args?: ReadonlyArray<string>) =>
+    hintBaseDir(baseDir).pipe(Effect.flatMap((hinted) => resolve(subcommand, hinted, args)));
