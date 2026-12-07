@@ -66,7 +66,8 @@ export const memoryChipRpcHandlers = (person: Effect.Effect<boolean>) => {
   }, Effect.mapError(toFailure));
   const roundup = Effect.fn("BanneretMemory.chip.roundup")(function* (input: MemoryRoundupRequest) {
     const verified = yield* person;
-    if (input.kind === "read") return { ...(yield* readRoundup(input)), person: verified };
+    if (input.kind === "read")
+      return { ...(yield* readRoundup({ ...input, includeItems: verified })), person: verified };
     if (!verified) return yield* refuseChange();
     if (input.kind === "set") yield* setRoundupMode(input.mode);
     else yield* markRoundupShown();

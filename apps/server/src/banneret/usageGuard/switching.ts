@@ -9,13 +9,22 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type { Moved } from "./evaluate.ts";
-import { planSwitch, type PlanProject, type PlanThread } from "./switchPlan.ts";
+import { planSwitch, type PlanProject, type PlanRecipe, type PlanThread } from "./switchPlan.ts";
 
 export interface PortProject extends PlanProject {
   /** The project's own default, null when it inherits the machine's. Undo restores this. */
   readonly own: ModelSelection | null;
 }
 export interface SwitchPorts {
+  readonly recipes?: (workspaceId: string) => Effect.Effect<ReadonlyArray<PlanRecipe>>;
+  readonly switchRecipe?: (input: {
+    workspaceId: string;
+    recipeId: string;
+    projectId: string;
+    before: ModelSelection;
+    after: ModelSelection;
+    key: string;
+  }) => Effect.Effect<boolean>;
   readonly projects: (workspaceId: string) => Effect.Effect<ReadonlyArray<PortProject>>;
   /** The workspace's own chats only: never one that is linked, shared with a guest or delegated. */
   readonly threads: (workspaceId: string) => Effect.Effect<ReadonlyArray<PlanThread>>;
@@ -82,6 +91,7 @@ export const previewFor = Effect.fn("UsageGuard.previewFor")(function* (input: {
     options: input.settings.options,
     projects: yield* ports.projects(input.workspaceId),
     threads: yield* ports.threads(input.workspaceId),
+    ...(ports.recipes ? { recipes: yield* ports.recipes(input.workspaceId) } : {}),
   });
 });
 
@@ -97,7 +107,28 @@ export const plannedMoves = Effect.fn("UsageGuard.plannedMoves")(function* (inpu
   const threads = new Map(
     (yield* input.ports.threads(input.workspaceId)).map((thread) => [thread.id, thread]),
   );
+  const recipes =
+    input.ports.recipes && input.preview.recipes?.length
+      ? new Map(
+          (yield* input.ports.recipes(input.workspaceId)).map((recipe) => [recipe.id, recipe]),
+        )
+      : undefined;
   return {
+    ...(recipes && {
+      recipes: input.preview.recipes!.flatMap(({ recipeId }) => {
+        const recipe = recipes.get(recipeId);
+        return recipe
+          ? [
+              {
+                recipeId,
+                projectId: recipe.projectId,
+                previous: recipe.own,
+                state: "planned" as const,
+              },
+            ]
+          : [];
+      }),
+    }),
     projects: input.preview.projects.flatMap((entry) => {
       const project = projects.get(entry.projectId);
       return project
@@ -162,6 +193,24 @@ export const runMoves = Effect.fn("UsageGuard.runMoves")(function* (input: {
       replaceAt(moved.projects, index, { ...entry, state: ok ? "done" : "failed" }),
     );
     yield* input.checkpoint(moved);
+  }
+  if (ports.switchRecipe) {
+    for (const [index, entry] of (moved.recipes ?? []).entries()) {
+      if (entry.state !== "planned") continue;
+      const ok = yield* ports.switchRecipe({
+        workspaceId: input.workspaceId,
+        recipeId: entry.recipeId,
+        projectId: entry.projectId,
+        before: entry.previous,
+        after: target,
+        key,
+      });
+      moved = {
+        ...moved,
+        recipes: replaceAt(moved.recipes!, index, { ...entry, state: ok ? "done" : "skipped" }),
+      };
+      yield* input.checkpoint(moved);
+    }
   }
   const threads = new Map(
     (yield* ports.threads(input.workspaceId)).map((thread) => [thread.id, thread]),
@@ -239,6 +288,27 @@ export const undoMoves = Effect.fn("UsageGuard.undo")(function* (input: {
           : ("failed" as const);
     moved = withProjects(moved, replaceAt(moved.projects, index, { ...entry, undo }));
     yield* input.checkpoint(moved);
+  }
+  if (ports.switchRecipe) {
+    for (const [index, entry] of (moved.recipes ?? []).entries()) {
+      if (entry.state !== "done" || entry.undo !== undefined) continue;
+      const restored = yield* ports.switchRecipe({
+        workspaceId: input.workspaceId,
+        recipeId: entry.recipeId,
+        projectId: entry.projectId,
+        before: target,
+        after: entry.previous,
+        key,
+      });
+      moved = {
+        ...moved,
+        recipes: replaceAt(moved.recipes!, index, {
+          ...entry,
+          undo: restored ? "restored" : "kept",
+        }),
+      };
+      yield* input.checkpoint(moved);
+    }
   }
   const threads = new Map(
     (yield* ports.threads(input.workspaceId)).map((thread) => [thread.id, thread]),

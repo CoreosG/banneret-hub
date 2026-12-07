@@ -51,6 +51,7 @@ import { Markdown } from "./Markdown";
 import { SystemLine } from "./SystemLine";
 import { LaneColumn, LaneSwitch, LaneTab, LaneViewControl, useLaneLayout } from "./LaneColumn";
 import { laneOffered, laneViewOf, subscribedAgents } from "./lane";
+import { RecipeRunLink } from "./RecipeRunLink";
 import { recipes as readRecipes, recipesOffered } from "./recipes";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { systemSentence } from "./systemSentence";
@@ -937,6 +938,16 @@ export function Timeline({
                           </ul>
                         </section>
                       )}
+                      {!m.deleted && recipesOffered(flags) && m.ask?.answer && (
+                        <RecipeRunLink
+                          target={enterprise.target}
+                          revision={enterprise.feed.chatRevision}
+                          card={{
+                            conversationId: m.conversationId,
+                            match: { kind: "ask", askId: m.ask.id },
+                          }}
+                        />
+                      )}
                       {!m.deleted && flags.includes("agents") && m.card && (
                         <section data-agent-card data-tone={m.card.tone}>
                           <strong>{m.card.title}</strong>
@@ -948,6 +959,26 @@ export function Timeline({
                               </div>
                             ))}
                           </dl>
+                          {recipesOffered(flags) &&
+                            m.card.title === "Recipe run" &&
+                            m.author.kind === "agent" &&
+                            m.author.provider === "recipe" &&
+                            m.author.ownerLogin === enterprise.enrolment.me?.login && (
+                              <RecipeRunLink
+                                target={enterprise.target}
+                                revision={enterprise.feed.chatRevision}
+                                card={{
+                                  conversationId: m.conversationId,
+                                  match: {
+                                    kind: "run",
+                                    handleId: m.author.id,
+                                    label:
+                                      m.card.fields.find((field) => field.label === "Run")?.value ??
+                                      "",
+                                  },
+                                }}
+                              />
+                            )}
                           {m.card.links
                             .filter(
                               (l) =>

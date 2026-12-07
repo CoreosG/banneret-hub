@@ -14,7 +14,7 @@ export const BANNERET_OPEN_ITEM_WS_METHODS = {
 export const OpenItemId = Schema.String.check(Schema.isPattern(/^oi_[0-9a-f]{24}$/));
 export type OpenItemId = typeof OpenItemId.Type;
 
-export const OpenItemKind = Schema.Literals(["answer", "approve", "decide"]);
+export const OpenItemKind = Schema.Literals(["answer", "approve", "decide", "report"]);
 export type OpenItemKind = typeof OpenItemKind.Type;
 
 /** `decided_later` keeps the item open; answered, approved and dismissed close it. */

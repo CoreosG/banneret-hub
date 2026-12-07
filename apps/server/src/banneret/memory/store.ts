@@ -548,6 +548,19 @@ function notes(
           .map((r) => String(r.key)),
       );
     },
+    roundupOrigins() {
+      return db
+        .prepare(`select ${layer} as scope, proposal_origins.threadId
+        from notes left join proposal_origins using(key)
+        where ((${correctionProposal}) or ${visible})
+          and notes.key not in (select key from retargets)
+          and (${trust}) = 'proposed'`)
+        .all(params)
+        .map((row) => ({
+          scope: String(row.scope),
+          ...(row.threadId ? { origin: { threadId: ThreadId.make(String(row.threadId)) } } : {}),
+        }));
+    },
     list(pendingOnly: boolean, main = false, timelineThread?: string) {
       return db
         .prepare(`select notes.key,proposal_origins.threadId,proposal_origins.title,proposal_origins.turn,alternative,case when repo_conflicts.key in (select key from relay_copy_conflicts) then 'relay' end as alternativeSource,imports.batch,captured_proposals.batch as captureBatch,text,kind,

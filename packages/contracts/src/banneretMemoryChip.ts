@@ -154,8 +154,15 @@ export const MemoryRoundupView = Schema.Struct({
 export type MemoryRoundupView = typeof MemoryRoundupView.Type;
 
 export const MemoryRoundupRequest = Schema.Union([
-  /** `opening` says the person has just opened the main chat, which is what an `onOpen` roundup waits for. */
-  Schema.Struct({ kind: Schema.Literal("read"), threadId: ThreadId, opening: Schema.Boolean }),
+  /**
+   * `opening` says the person has just opened the main chat, which is what an `onOpen` roundup waits for.
+   * Without a chat, only the mode is read: Settings has no chat to ask from.
+   */
+  Schema.Struct({
+    kind: Schema.Literal("read"),
+    threadId: Schema.optionalKey(ThreadId),
+    opening: Schema.Boolean,
+  }),
   Schema.Struct({ kind: Schema.Literal("set"), mode: MemoryRoundupMode }),
   /** The roundup was shown: a daily one does not come due again today. */
   Schema.Struct({ kind: Schema.Literal("shown") }),

@@ -22,7 +22,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { storeEnrolmentView, useEnrolmentStore } from "../enrolmentStore";
 import { ChatsPage } from "./ChatsPage";
 import { AgentWakeSetting } from "./AgentSettings";
@@ -1431,6 +1435,31 @@ it("puts the brief back when subscribing fails", async () => {
   expect(rpc.mock.calls.filter(([, action]) => action.kind === "subscribeLane")).toHaveLength(1);
 });
 
+forEachViewport("recipe form keeps its model and context fields in the dialog", async (at) => {
+  await using resources = new AsyncDisposableStack();
+  const { screen } = await openLaneChannel(resources, null);
+  if (at.width < 1180)
+    await screen
+      .getByRole("group", { name: "Lane" })
+      .getByRole("button", { name: "Agents" })
+      .click();
+  await screen.getByRole("button", { name: "Add a recipe" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByRole("combobox", { name: "Model" })).toHaveValue("");
+  await expect.element(dialog.getByRole("checkbox", { name: "This chat" })).toBeChecked();
+  await expect.element(dialog.getByRole("textbox", { name: /Files/ })).toBeInTheDocument();
+  await expect.element(dialog.getByRole("combobox", { name: "Report to" })).toHaveValue("");
+  const warning = dialog.getByText(
+    /Anyone who can wake this recipe can ask it to repeat what it reads from memory, skills, or files.*Post right away.*posts its reply/,
+  );
+  await expect.element(warning).toBeVisible();
+  warning.element().scrollIntoView({ block: "center" });
+  expectInside(warning.element(), dialog.element().getBoundingClientRect(), "the recipe warning");
+  expectInside(dialog.element(), windowRect(), "the recipe dialog");
+  expectNoPageScroll();
+  await at.screenshot();
+});
+
 it("adds a recipe to the lane, shows only its description to others, and lets the owner decide on a kept result", async () => {
   await using resources = new AsyncDisposableStack();
   const { screen, rpc, asLeo, channelId } = await openLaneChannel(resources, {
@@ -1439,6 +1468,24 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
   });
   const description = "Summarizes export failures when asked here.";
   const instructions = "Read the export logs. Never change a file.";
+  vi.mocked(useEnvironmentProviders).mockReturnValue(
+    new Map([
+      [
+        EnvironmentId.make("local"),
+        [
+          {
+            instanceId: "codex-test",
+            enabled: true,
+            installed: true,
+            driver: "codex",
+            displayName: "Codex",
+            models: [{ slug: "gpt-test", name: "GPT test" }],
+          } as never,
+        ],
+      ],
+    ]),
+  );
+
   recipeStore.runs = [
     {
       deliveryId: "d_kept",
@@ -1463,6 +1510,12 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
   await expect.element(dialog.getByRole("button", { name: "Save and subscribe" })).toBeDisabled();
   await dialog.getByRole("textbox", { name: "Recipe name" }).fill("export-bot");
   await dialog.getByRole("textbox", { name: "Instructions" }).fill(instructions);
+  await dialog
+    .getByRole("combobox", { name: "Model" })
+    .selectOptions(JSON.stringify(["codex-test", "gpt-test"]));
+  await dialog.getByRole("checkbox", { name: "Project" }).click();
+  await dialog.getByRole("textbox", { name: /Skills/ }).fill("export-check");
+  await dialog.getByRole("textbox", { name: /Files/ }).fill("docs/run.md");
   await dialog.getByRole("textbox", { name: "Public description" }).fill(description);
   await dialog.getByRole("radio", { name: "Keep for my approval" }).click();
   await dialog.getByRole("checkbox", { name: "It changes code" }).click();
@@ -1480,6 +1533,12 @@ it("adds a recipe to the lane, shows only its description to others, and lets th
     expect.objectContaining({
       name: "export-bot",
       projectId: "project-export",
+      model: { instanceId: "codex-test", model: "gpt-test" },
+      context: {
+        memoryBoxes: ["chat", "project"],
+        skills: ["export-check"],
+        files: ["docs/run.md"],
+      },
       instructions,
       maxConcurrent: 1,
       startWindowMinutes: 15,
@@ -1529,14 +1588,22 @@ it("keeps a recipe's account list and an override for a requester on this machin
   await dialog.getByRole("textbox", { name: "Instructions" }).fill("Read only.");
   await dialog.getByRole("textbox", { name: "Public description" }).fill("Reads, within budget.");
   const list = dialog.getByRole("group", { name: "Accounts", exact: true });
-  await list.getByRole("combobox", { name: "Add an account to Accounts" }).selectOptions("codex:a@example.test");
-  await list.getByRole("combobox", { name: "Add an account to Accounts" }).selectOptions("claude:b@example.test");
+  await list
+    .getByRole("combobox", { name: "Add an account to Accounts" })
+    .selectOptions("codex:a@example.test");
+  await list
+    .getByRole("combobox", { name: "Add an account to Accounts" })
+    .selectOptions("claude:b@example.test");
   await list.getByRole("spinbutton", { name: "Limit for Codex (a)" }).fill("40");
   await list.getByRole("button", { name: "Move Claude (b) up" }).click();
-  await dialog.getByRole("combobox", { name: "Add an override for a requester" }).selectOptions("person:" + leo.id);
+  await dialog
+    .getByRole("combobox", { name: "Add an override for a requester" })
+    .selectOptions("person:" + leo.id);
   const override = dialog.getByRole("region", { name: "Override for leo" });
   await expect.element(override).toBeVisible();
-  await override.getByRole("combobox", { name: "Add an account to Accounts for leo" }).selectOptions("claude:b@example.test");
+  await override
+    .getByRole("combobox", { name: "Add an account to Accounts for leo" })
+    .selectOptions("claude:b@example.test");
   await override.getByRole("spinbutton", { name: "Daily cap for leo" }).fill("2");
   await dialog.getByRole("button", { name: "Save and subscribe" }).click();
   await vi.waitFor(() =>
@@ -1557,7 +1624,10 @@ it("keeps a recipe's account list and an override for a requester on this machin
       },
     ]),
   );
-  expect(rpc).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "subscribeLane" }));
+  expect(rpc).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ kind: "subscribeLane" }),
+  );
 });
 
 it("asks before each run unless a person turns it off, and keeps the hourly cap", async () => {

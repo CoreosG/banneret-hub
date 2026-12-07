@@ -13,7 +13,7 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```sh
    install -d /opt/banneret-pool
    install -m 755 scripts/banneret/pool/banneret /opt/banneret-pool/
-   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network}.py /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
      '{origin:$origin,hubVersion:$version,limits:(.hosts[]|select(.id==$host)),sizes:.sandboxes.sizes,warnings}' \
@@ -127,3 +127,29 @@ After correcting
 a cleanup failure, stop the agent and run `banneret pool cleanup SANDBOX_ID
 OFFER_ID --apply` using the kit executable. Restart the agent. Cleanup verifies
 container removal before releasing the slot.
+
+## Personal Linux runner
+
+The personal runner uses the machine owner's existing OS account, systemd user runtime directory, and
+rootless Podman store inside their home. Preload the approved image by digest into that store. The runner
+requires runsc and the same quota-capable storage as a shared runner.
+
+Install `sandbox_network.py` alongside `sandbox.py`. The personal runner needs Podman's Netavark bridge backend, rootless networking, `ip` and `nft`. Verify that the account has subordinate UID and GID ranges and that Podman can assign a separate range to each booking with `--userns=auto`. Containers using all of the account's subordinate IDs can leave no range for a booking.
+
+Check that the rootless store can enforce the booking's writable-layer quota on its backing filesystem. Rootless support alone does not provide that quota. Check that the user's systemd manager delegates the CPU and memory controllers on cgroup v2. Verify both limits with the same rootless store and runtime used to run bookings.
+
+The host file uses the same `origin`, `limits`, `sizes`, `warnings` and `runner` as a shared host file.
+The runner reads its host ID from the personal host credential and sets `workspaces` and `showNames` off.
+Set the file to be writable by its owner only, and omit `runner.accounts`. The owner controls the machine
+that enforces these ceilings.
+
+After the personal host is registered, run `./banneret pool agent --personal HOST_FILE --apply` from the
+owner's account. Use the same `--personal HOST_FILE` argument on `pool cleanup` for a quarantined booking.
+The existing Pool lifecycle manages starting, running, ending and verified cleanup. It removes the
+booking's container and storage layer and leaves the owner's account and preloaded image available.
+
+Every personal sandbox uses a separate rootless Podman user namespace and bridge. The runner installs and verifies an nftables policy before start. New connections to the host, private networks, tailnet address ranges and other non-default host routes are blocked. The runner removes Podman's host aliases and uses public DNS. To permit a specific routed subnet, add its CIDR to `runner.network_allow`. Use the narrowest range you need. A change to the host routes ends the booking so the next booking starts with a fresh policy.
+
+Personal sign-in mounts use the rootless Podman mount namespace. The runner binds the opened owner directory to an owner-only path under `/run/user/UID`. It reopens the configured source to verify its identity before launch and during operation and recovery. Each bind needs `idmap` so the sandbox can read it without mapping its root to the owner. Stock rootless Podman currently refuses idmapped volume binds. On those installations, leave `runner.sign_ins` empty to book a sandbox, or use a runtime that supports the isolated read-only bind. A refused mount ends startup with no fallback to the owner's UID. The owner signs in on the host.
+
+Real host acceptance 2 and 8 need real host verification. Run a booking as the owner and verify it reaches `running`. Verify cancel, run expiry and idle expiry each remove the container and release its slot. Also verify the firewall blocks LAN and tailnet connections and that the configured exception only opens its listed subnet.

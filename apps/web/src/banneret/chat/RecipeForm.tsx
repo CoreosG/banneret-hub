@@ -13,11 +13,14 @@ import {
   RECIPE_MAX_PER_HOUR,
   RECIPE_START_WINDOW_MINUTES,
   type BanneretRecipe,
+  type RecipeContext,
+  memoryBoxes,
 } from "@t3tools/contracts";
 import { EyeIcon, LockIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useId, useState, type FormEvent } from "react";
 
+import { useEnvironmentProviders } from "../../state/environments";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -28,7 +31,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import type { RelayTarget } from "../enrolmentStore";
+import { relayKey, type RelayTarget } from "../enrolmentStore";
+import { useOrchestrators } from "../orchestratorStore";
 import { AccountList, OverrideList, type RequesterChoice } from "./AutoBudgetEditor";
 import { autoBudgets, saveRecipeBudget } from "./autoBudgets";
 import { chatErrorMessage, chatRpc, handles, useChatRead } from "./client";
@@ -44,6 +48,21 @@ const PRESET_LABEL: Record<(typeof RECIPE_CHECK_PRESETS)[number], string> = {
   cannot_finish: "It cannot finish",
   mentions_customer: "It mentions a customer",
 };
+const BOX_NAMES = {
+  chat: "This chat",
+  project: "Project",
+  workspace: "Workspace",
+  personal: "Personal",
+} as const;
+const EMPTY_CONTEXT: RecipeContext = { memoryBoxes: ["chat"], skills: [], files: [] };
+const contextLines = (value: string) => [
+  ...new Set(
+    value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+  ),
+];
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export function RecipeForm({
@@ -74,6 +93,30 @@ export function RecipeForm({
   const start = current?.recipe ?? recipes.find((r) => r.id === pick);
   const [name, setName] = useState(start?.name ?? "");
   const [projectId, setProjectId] = useState(start?.projectId ?? projects[0]?.id ?? "");
+  const [model, setModel] = useState(start?.model);
+  const [boxes, setBoxes] = useState(start?.context?.memoryBoxes ?? EMPTY_CONTEXT.memoryBoxes);
+  const [skills, setSkills] = useState(start?.context?.skills.join("\n") ?? "");
+  const [files, setFiles] = useState(start?.context?.files.join("\n") ?? "");
+  const [reportTo, setReportTo] = useState(start?.context?.reportTo);
+  const designations = useOrchestrators((state) => state.byRelay[relayKey(target)]);
+  const reportProjects = projects.filter((project) => designations?.projects[project.id]);
+  const providers = (useEnvironmentProviders().get(target.environmentId) ?? []).filter(
+    (provider) => provider.enabled && provider.installed,
+  );
+  const modelKey = (pick: NonNullable<BanneretRecipe["model"]>) =>
+    JSON.stringify([pick.instanceId, pick.model]);
+  const modelOptions = providers.map((provider) => ({
+    provider,
+    models: provider.models.map((entry) => ({
+      name: entry.name,
+      pick: { instanceId: provider.instanceId, model: entry.slug },
+    })),
+  }));
+  const modelAvailable =
+    model === undefined ||
+    modelOptions.some(({ models }) =>
+      models.some(({ pick }) => modelKey(pick) === modelKey(model)),
+    );
   const [instructions, setInstructions] = useState(start?.instructions ?? "");
   const [maxConcurrent, setMaxConcurrent] = useState(start?.maxConcurrent ?? 1);
   const [windowMinutes, setWindowMinutes] = useState(
@@ -91,18 +134,17 @@ export function RecipeForm({
       handles(target),
     ]);
     const names = new Map(agents.map((h) => [h.id, h.login]));
-    return decodeSettings(settings).agentAsks.auto.flatMap(
-      (rule): RequesterChoice[] =>
-        "person" in rule.from
-          ? [{ requester: "person:" + rule.from.person.id, label: rule.from.person.login }]
-          : "agent" in rule.from
-            ? [
-                {
-                  requester: "agent:" + rule.from.agent,
-                  label: names.get(rule.from.agent) ?? rule.from.agent,
-                },
-              ]
-            : [{ requester: "role:" + rule.from.role.id, label: rule.from.role.name }],
+    return decodeSettings(settings).agentAsks.auto.flatMap((rule): RequesterChoice[] =>
+      "person" in rule.from
+        ? [{ requester: "person:" + rule.from.person.id, label: rule.from.person.login }]
+        : "agent" in rule.from
+          ? [
+              {
+                requester: "agent:" + rule.from.agent,
+                label: names.get(rule.from.agent) ?? rule.from.agent,
+              },
+            ]
+          : [{ requester: "role:" + rule.from.role.id, label: rule.from.role.name }],
     );
   }, "form");
   const saved0 = start ? budget.value?.recipes.find((r) => r.recipeId === start.id) : undefined;
@@ -122,6 +164,11 @@ export function RecipeForm({
     const next = recipes.find((r) => r.id === id);
     setName(next?.name ?? "");
     setProjectId(next?.projectId ?? projects[0]?.id ?? "");
+    setModel(next?.model);
+    setBoxes(next?.context?.memoryBoxes ?? EMPTY_CONTEXT.memoryBoxes);
+    setSkills(next?.context?.skills.join("\n") ?? "");
+    setFiles(next?.context?.files.join("\n") ?? "");
+    setReportTo(next?.context?.reportTo);
     setInstructions(next?.instructions ?? "");
     setMaxConcurrent(next?.maxConcurrent ?? 1);
     setWindowMinutes(next?.startWindowMinutes ?? RECIPE_START_WINDOW_MINUTES);
@@ -151,6 +198,13 @@ export function RecipeForm({
         ...(start && { id: start.id }),
         name,
         projectId,
+        ...(model && { model }),
+        context: {
+          memoryBoxes: boxes,
+          skills: contextLines(skills),
+          files: contextLines(files),
+          ...(reportTo && { reportTo }),
+        },
         instructions: instructions.trim(),
         maxConcurrent,
         startWindowMinutes: windowMinutes,
@@ -276,9 +330,43 @@ export function RecipeForm({
                   ))}
                 </select>
                 <span className="text-xs text-muted-foreground">
-                  Runs happen on this machine, in this project, on the project's model and your
-                  usage.
+                  Runs use your account on this machine.
                 </span>
+              </label>
+              <label className="grid gap-1 text-sm">
+                <span className="font-medium">Model</span>
+                <select
+                  value={model ? modelKey(model) : ""}
+                  disabled={busy}
+                  className={"h-8 " + field}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setModel(
+                      modelOptions
+                        .flatMap(({ models }) => models)
+                        .find(({ pick }) => modelKey(pick) === value)?.pick,
+                    );
+                  }}
+                >
+                  <option value="">Project default</option>
+                  {model && !modelAvailable && (
+                    <option value={modelKey(model)} disabled>
+                      {model.model} (unavailable)
+                    </option>
+                  )}
+                  {modelOptions.map(({ provider, models }) => (
+                    <optgroup
+                      key={provider.instanceId}
+                      label={provider.displayName ?? provider.driver}
+                    >
+                      {models.map(({ name, pick }) => (
+                        <option key={modelKey(pick)} value={modelKey(pick)}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
               </label>
               <section className="grid gap-1 rounded-lg border border-dashed p-3">
                 <h3 className="flex items-center gap-1.5 text-sm font-medium">
@@ -301,6 +389,99 @@ export function RecipeForm({
                   {instructions.length} of {RECIPE_INSTRUCTIONS_MAX} characters
                 </span>
               </section>
+              <fieldset disabled={busy} className="grid gap-1 text-sm">
+                <legend className="font-medium">Memory boxes</legend>
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {memoryBoxes.map((box) => (
+                    <label className="flex items-center gap-1.5" key={box}>
+                      <input
+                        type="checkbox"
+                        checked={boxes.includes(box)}
+                        onChange={(event) =>
+                          setBoxes(
+                            event.target.checked
+                              ? [...boxes, box]
+                              : boxes.filter((chosen) => chosen !== box),
+                          )
+                        }
+                      />
+                      {BOX_NAMES[box]}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  Runs use the boxes this workspace allows.
+                </p>
+              </fieldset>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1 text-sm">
+                  <span className="font-medium">Skills</span>
+                  <textarea
+                    rows={2}
+                    className={"py-1 " + field}
+                    value={skills}
+                    disabled={busy}
+                    onChange={(event) => setSkills(event.target.value)}
+                  />
+                  <span className="text-muted-foreground text-xs">One skill name per line.</span>
+                </label>
+                <label className="grid gap-1 text-sm">
+                  <span className="font-medium">Files</span>
+                  <textarea
+                    rows={2}
+                    className={"py-1 " + field}
+                    value={files}
+                    disabled={busy}
+                    onChange={(event) => setFiles(event.target.value)}
+                  />
+                  <span className="text-muted-foreground text-xs">
+                    One project-relative path per line.
+                  </span>
+                </label>
+              </div>
+              <p className="text-muted-foreground text-xs">
+                Anyone who can wake this recipe can ask it to repeat what it reads from memory,
+                skills, or files, and “Post right away” posts its reply.
+              </p>
+              <label className="grid gap-1 text-sm">
+                <span className="font-medium">Report to</span>
+                <select
+                  className={"h-8 " + field}
+                  disabled={busy}
+                  value={
+                    reportTo?.kind === "project"
+                      ? `project:${reportTo.projectId}`
+                      : (reportTo?.kind ?? "")
+                  }
+                  onChange={(event) => {
+                    const choice = event.target.value;
+                    setReportTo(
+                      choice === "main"
+                        ? { kind: "main" }
+                        : choice.startsWith("project:")
+                          ? { kind: "project", projectId: choice.slice(8) }
+                          : undefined,
+                    );
+                  }}
+                >
+                  <option value="">None</option>
+                  {(designations?.main || reportTo?.kind === "main") && (
+                    <option value="main">Main orchestrator</option>
+                  )}
+                  {reportProjects.map((project) => (
+                    <option key={project.id} value={`project:${project.id}`}>
+                      {project.title}
+                    </option>
+                  ))}
+                  {reportTo?.kind === "project" &&
+                    !reportProjects.some((project) => project.id === reportTo.projectId) && (
+                      <option value={`project:${reportTo.projectId}`} disabled>
+                        Project orchestrator unavailable
+                      </option>
+                    )}
+                </select>
+              </label>
+
               <section className="grid gap-1 rounded-lg border p-3">
                 <h3 className="flex items-center gap-1.5 text-sm font-medium">
                   <EyeIcon aria-hidden className="size-3.5" />
@@ -442,30 +623,30 @@ export function RecipeForm({
                 </span>
               </fieldset>
               <fieldset className="grid gap-2 text-sm" disabled={busy} data-recipe-budget>
-              <legend className="font-medium">Accounts for questions a rule accepts</legend>
-              <p className="text-xs text-muted-foreground">
-                When one of your auto-accept rules accepts a question for this recipe, the run uses
-                the first account here that is on, whose usage can be read, that the guard has not
-                stopped and that is under its limit. With none left the question waits for your
-                click. This stays on this machine.
-              </p>
-              <AccountList
-                label="Accounts"
-                accounts={usage?.accounts ?? []}
-                entries={accountEntries}
-                disabled={busy}
-                change={setEntries}
-              />
-              <p className="pt-1 font-medium">Overrides for a requester</p>
-              <OverrideList
-                accounts={usage?.accounts ?? []}
-                requesters={rules.value ?? []}
-                overrides={overrideList}
-                disabled={busy}
-                change={setOverrides}
-              />
-            </fieldset>
-            {error && <p role="alert">{error}</p>}
+                <legend className="font-medium">Accounts for questions a rule accepts</legend>
+                <p className="text-xs text-muted-foreground">
+                  When one of your auto-accept rules accepts a question for this recipe, the run
+                  uses the first account here that is on, whose usage can be read, that the guard
+                  has not stopped and that is under its limit. With none left the question waits for
+                  your click. This stays on this machine.
+                </p>
+                <AccountList
+                  label="Accounts"
+                  accounts={usage?.accounts ?? []}
+                  entries={accountEntries}
+                  disabled={busy}
+                  change={setEntries}
+                />
+                <p className="pt-1 font-medium">Overrides for a requester</p>
+                <OverrideList
+                  accounts={usage?.accounts ?? []}
+                  requesters={rules.value ?? []}
+                  overrides={overrideList}
+                  disabled={busy}
+                  change={setOverrides}
+                />
+              </fieldset>
+              {error && <p role="alert">{error}</p>}
             </div>
           </DialogPanel>
           <DialogFooter>

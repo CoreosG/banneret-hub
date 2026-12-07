@@ -51,6 +51,12 @@ import { listExamples, loadSpec, readExample } from "./spec.ts";
 const external = process.env.BANNERET_RELAY_URL;
 const spec = loadSpec();
 
+const parseTeamFeatures = (value: string) =>
+  value
+    .split(",")
+    .map((feature) => feature.trim())
+    .filter(Boolean) as NonNullable<FakeRelayOptions["teamFeatures"]>;
+
 /** The code host the fake's board lives on, as a review ask names it. */
 const CODE_HOST = { tracker: "github", host: "github.com" };
 
@@ -63,6 +69,11 @@ const {
 
 let fake: FakeRelay | undefined;
 let client: RelayClient;
+
+it("parses external Team features in configured order, ignoring whitespace and empty entries", () => {
+  expect(parseTeamFeatures(" meeting_links , , presence ")).toEqual(["meeting_links", "presence"]);
+  expect(parseTeamFeatures(" , ")).toEqual([]);
+});
 
 beforeAll(async () => {
   if (external) {
@@ -4295,9 +4306,7 @@ describe("team", () => {
     },
   );
   // An external relay was started with its own list: name it in BANNERET_RELAY_TEAM_FEATURES (none by default).
-  const externalTeamFeatures = (process.env.BANNERET_RELAY_TEAM_FEATURES ?? "")
-    .split(",")
-    .filter(Boolean) as NonNullable<FakeRelayOptions["teamFeatures"]>;
+  const externalTeamFeatures = parseTeamFeatures(process.env.BANNERET_RELAY_TEAM_FEATURES ?? "");
   it.each(external ? [[externalTeamFeatures]] : ([[[]], [["presence", "meeting_links"]]] as const))(
     "advertises only the Team features the company turned on: %j",
     async (features) => {
@@ -11427,6 +11436,99 @@ describe.skipIf(external)("shared machines", () => {
         expect(
           (await call(colleague, "GET", prefix + "/sandboxes/" + other.id)).body,
         ).toMatchObject({ state: "ended", reason: "expired" });
+      },
+    );
+  });
+
+  it("admits only offered sandbox modes and keeps the mode in the signed request", async () => {
+    const facts = readExample("pool-facts.json") as PoolHostFacts;
+    const hostId = facts.limits.id;
+    await onOwnFake(
+      {
+        pool: {
+          ...poolExample,
+          enabled: true,
+          sandbox_control: true,
+          missing_sign_ins: true,
+          hosts: [{ ...facts.limits, noSeatBookings: "on" }],
+        },
+      },
+      async () => {
+        const owner = await enrol({ role: "founder" });
+        const prefix = "/relay/v1/pool";
+        const hub = (method: string, route: string, body?: unknown) =>
+          call(owner, method, prefix + route, body);
+        const key = generateMachineKey();
+        const enrolHost = (action: string, body: unknown) =>
+          client.send(key, "POST", prefix + "/hosts/enroll/" + action, { body });
+        const pairing = (
+          await enrolHost("start", { machine: machineFacts(hostId), publicKey: key.publicKey })
+        ).body as { pairingId: string; confirmCode: string };
+        expect(
+          (
+            await hub("POST", "/founder", {
+              action: "confirm",
+              pairingId: pairing.pairingId,
+              code: pairing.confirmCode,
+            })
+          ).status,
+        ).toBe(200);
+        const host = (await enrolHost("poll", { pairingId: pairing.pairingId })).body as {
+          machineId: string;
+          token: string;
+        };
+        const hostCall = (route: string, body: unknown) =>
+          client.send(key, "POST", prefix + route, {
+            token: host.token,
+            device: host.machineId,
+            body,
+          });
+        const report = (control: string[], noSeatBookings: "on" | "off") =>
+          hostCall("/hosts/facts", {
+            ...facts,
+            workspaces: [],
+            control,
+            limits: { ...facts.limits, noSeatBookings },
+          });
+        const request = {
+          hostId,
+          size: "small",
+          image: poolExample.sandboxes.images[0]!.digest,
+          control: "outside",
+        };
+        expect((await report(["inside"], "on")).body).toMatchObject({ control: ["inside"] });
+        expectError(await hub("POST", "/sandboxes", request), 403, "not_offered");
+        expect((await report(["outside"], "off")).body).toMatchObject({
+          control: ["outside"],
+          limits: { noSeatBookings: "off" },
+        });
+        expectError(await hub("POST", "/sandboxes", request), 403, "not_offered");
+        expect((await report(["outside"], "on")).body).toMatchObject({
+          control: ["outside"],
+          limits: { noSeatBookings: "on" },
+        });
+        const receipt = (await hub("POST", "/sandboxes", request)).body as PoolSandbox;
+        expectSchema("PoolSandbox", receipt);
+        expect(receipt).toMatchObject({ control: "outside", state: "waiting" });
+        const offer = ((await hostCall("/hosts/next", { size: "small" })).body as PoolNextResponse)
+          .offer!;
+        expect(offer.id).toBe(receipt.id);
+        expect(JSON.parse(Buffer.from(offer.bodyBase64, "base64").toString())).toEqual(request);
+        expectError(
+          await hostCall("/sandboxes/" + receipt.id + "/state", {
+            offerId: offer.offerId,
+            state: "starting",
+            machineId: null,
+            reason: null,
+            missingSignIns: [],
+          }),
+          400,
+          "malformed",
+        );
+        expect((await hub("GET", "/sandboxes/" + receipt.id)).body).toMatchObject({
+          control: "outside",
+          state: "offered",
+        });
       },
     );
   });

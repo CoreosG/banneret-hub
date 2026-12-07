@@ -91,6 +91,9 @@ export const UsageSwitchPreview = Schema.Struct({
   /** The first usable fallback, or null when none in the list can take the work. */
   target: Schema.NullOr(ModelSelection),
   projects: Schema.Array(Schema.Struct({ projectId: Schema.String, title: Schema.String })),
+  recipes: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ recipeId: Schema.String, title: Schema.String })),
+  ),
   chats: Schema.Array(
     Schema.Struct({
       threadId: Schema.String,
@@ -124,6 +127,7 @@ export const UsageSwitchView = Schema.Struct({
   moved: Schema.optionalKey(
     Schema.Struct({
       projects: Schema.Number,
+      recipes: Schema.optionalKey(Schema.Number),
       chats: Schema.Number,
       pendingChats: Schema.Number,
       /** Moves that did not land, chats left alone because they changed, and restores that failed. */

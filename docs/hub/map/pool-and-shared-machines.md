@@ -129,6 +129,24 @@ microsecond counter. Pool calls have no query string, and a non-canonical target
   in either the effective policy or the host file
   [scripts/banneret/pool/provision.py:57-75]. A hostile relay can lower limits but never raise them.
 
+### Personal Linux runner
+
+The host kit's `pool agent --personal HOST_FILE` and `pool cleanup --personal HOST_FILE` use a local,
+owner-only host credential. The signed offer must name that credential's person. The runner uses its own OS
+account and the same booking states, limits and cleanup as the shared runner.
+
+The personal runner checks that Podman is rootless and its store is inside the owner's home. It gives each
+booking a separate user namespace and bridge, and verifies the bridge policy before it starts the container.
+New connections to the host, private or tailnet ranges, and non-default host routes are blocked. The owner can
+allow named routed ranges with `runner.network_allow`. If the host's routes or the policy change, the runner
+ends the booking. It opens
+configured sign-in directories without following symlinks, binds them in Podman's rootless namespace under
+the user's runtime directory, and mounts them read-only with `idmap` into the container. A runtime that
+refuses this mount fails the start. It checks the ID, image, mount
+destination, read-only flag and source device and inode before launch, on recovery and while running.
+A mismatch ends the booking and starts verified cleanup. Cleanup leaves the owner's existing account and
+approved image in place. The person controls the machine that enforces the limits.
+
 ### Seats
 
 A seat is created by hand by the host administrator. The relay never creates an account

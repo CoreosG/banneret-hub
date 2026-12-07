@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useFileDownload } from "../components/files/useFileDownload";
@@ -8,6 +8,12 @@ import { saveThroughTransfer, workspaceRelativePath } from "./fileDownload";
 import { readOwnTransferSwitch } from "./transferSwitch";
 
 const CWD_FOR_MOCKS = vi.hoisted(() => "/home/me/repo");
+const LINKED_SCRATCH = vi.hoisted(() => ({
+  environmentId: "linked-machine",
+  threadId: "no-project-thread",
+  projectId: "scratch-project",
+  cwd: "/home/remote/.banneret/scratch",
+}));
 const state = vi.hoisted(() => ({
   /** The person's own switch (Personal's choice). */
   transfer: true,
@@ -53,8 +59,18 @@ vi.mock(import("~/state/use-atom-query-runner"), async (original) => ({
 }));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
-  readThreadShell: () => ({ worktreePath: null, projectId: "project-1" }) as never,
-  readProject: () => ({ workspaceRoot: CWD_FOR_MOCKS }) as never,
+  readThreadShell: ({ environmentId, threadId }) =>
+    (threadId === LINKED_SCRATCH.threadId
+      ? environmentId === LINKED_SCRATCH.environmentId
+        ? { worktreePath: null, projectId: LINKED_SCRATCH.projectId }
+        : null
+      : { worktreePath: null, projectId: "project-1" }) as never,
+  readProject: ({ environmentId, projectId }) =>
+    (projectId === LINKED_SCRATCH.projectId
+      ? environmentId === LINKED_SCRATCH.environmentId
+        ? { workspaceRoot: LINKED_SCRATCH.cwd }
+        : null
+      : { workspaceRoot: CWD_FOR_MOCKS }) as never,
 }));
 vi.mock(import("~/components/ui/toast"), async (original) => ({
   ...(await original()),
@@ -193,6 +209,30 @@ describe("the preview's and the media viewer's own Save", () => {
     expect(state.downloadEntry).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: CWD, relativePath: "shot.png" }),
     );
+  });
+
+  it("saves a No project preview from the linked machine that owns the thread", async () => {
+    reset();
+    const environmentId = EnvironmentId.make(LINKED_SCRATCH.environmentId);
+    expect(
+      saveThroughTransfer({
+        environmentId,
+        resource: {
+          _tag: "workspace-file",
+          threadId: ThreadId.make(LINKED_SCRATCH.threadId),
+          path: `${LINKED_SCRATCH.cwd}/notes/plan.md`,
+        },
+      }),
+    ).toBe(true);
+    await vi.waitFor(() =>
+      expect(state.downloadEntry).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        cwd: LINKED_SCRATCH.cwd,
+        relativePath: "notes/plan.md",
+        isDirectory: false,
+      }),
+    );
+    expect(state.createUrl).not.toHaveBeenCalled();
   });
 
   it("saves a large file the preview holds, by its thread and path", async () => {

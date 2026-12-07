@@ -8,9 +8,11 @@ import { BANNERET_RELAY_WS_METHODS, WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
+import { ScenarioError } from "../../scenarios/shell.ts";
 import { makeState, rpcClient, runPromise } from "../../scenarios/t3.ts";
 import { TOOL_AGENT } from "./agents.ts";
 import { HUB_HOME } from "./hub.ts";
+import { fakeRelayModule, type FakeRelay, type FakeRelayOptions } from "./relay-people.ts";
 
 export const SETTINGS_PATH = NodePath.join(HUB_HOME, "userdata/settings.json");
 export const WORKSPACES_PATH = NodePath.join(HUB_HOME, "userdata/banneret/workspaces.json");
@@ -42,23 +44,6 @@ export function useAgent(settings: Json, id: string, args: ReadonlyArray<string>
   };
 }
 
-/** What the suite uses of the fake relay package. */
-export interface FakeRelay {
-  readonly url: string;
-  readonly close: () => Promise<void>;
-}
-type FakeRelayOptions = Readonly<Record<string, unknown>>;
-
-// The scripts package does not depend on the fake, so it is loaded by URL from its own folder,
-// which resolves what it imports.
-const FAKE_RELAY = new URL("../../../packages/banneret-relay-fake/src/index.ts", import.meta.url);
-const startFakeRelay = async (options: FakeRelayOptions): Promise<FakeRelay> =>
-  (
-    (await import(FAKE_RELAY.href)) as {
-      startFakeRelay: (options: FakeRelayOptions) => Promise<FakeRelay>;
-    }
-  ).startFakeRelay(options);
-
 /**
  * Starts a fake company relay and joins this machine to it, the way Settings does. Close the
  * relay when the test ends; the joined workspace stays in the scenario home's records.
@@ -66,46 +51,56 @@ const startFakeRelay = async (options: FakeRelayOptions): Promise<FakeRelay> =>
 export async function joinCompany(
   origin: string,
   options: FakeRelayOptions = {},
+  hubLogin?: string,
 ): Promise<FakeRelay> {
+  const { startFakeRelay } = await fakeRelayModule();
   const relay = await startFakeRelay({ port: 0, retryAfterMs: 50, chat: true, ...options });
   try {
-    await runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const client = yield* rpcClient(HUB_HOME, origin);
-          yield* client[BANNERET_RELAY_WS_METHODS.start]({
-            origin: relay.url,
-            label: "Regression",
-            kind: "server",
-          });
-          yield* client[BANNERET_RELAY_WS_METHODS.status]({}).pipe(
-            Effect.repeat({
-              until: (list) =>
-                list.enrolments.some(
-                  (view) =>
-                    view.relayOrigin === new URL(relay.url).origin && view.state === "configured",
-                ),
-              // The server finishes joining on its own schedule and has no change stream for it.
-              schedule: Schedule.spaced("100 millis"),
-            }),
-            Effect.timeout("30 seconds"),
-          );
-        }),
-      ),
-    );
+    await joinRelay(origin, relay, hubLogin);
+    return relay;
   } catch (error) {
     await relay.close();
     throw error;
   }
-  return relay;
 }
 
-/** The id of this machine's No project folder, which a CLI `thread start` takes as its project. */
-export function noProjectId(origin: string) {
+export function joinRelay(origin: string, relay: FakeRelay, hubLogin?: string, home = HUB_HOME) {
   return runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* rpcClient(HUB_HOME, origin);
+        const client = yield* rpcClient(home, origin);
+        const pending = yield* client[BANNERET_RELAY_WS_METHODS.start]({
+          origin: relay.url,
+          label: "Regression",
+          kind: "server",
+        });
+        if (hubLogin !== undefined) {
+          if (!pending.confirmCode)
+            return yield* new ScenarioError({ message: "Missing relay confirmation code." });
+          relay.approve(pending.confirmCode, { login: hubLogin, role: "founder" });
+        }
+        yield* client[BANNERET_RELAY_WS_METHODS.status]({}).pipe(
+          Effect.repeat({
+            until: (list) =>
+              list.enrolments.some(
+                (view) => view.relayOrigin === relay.url && view.state === "configured",
+              ),
+            // The server finishes joining on its own schedule and has no change stream for it.
+            schedule: Schedule.spaced("100 millis"),
+          }),
+          Effect.timeout("30 seconds"),
+        );
+      }),
+    ),
+  );
+}
+
+/** The id of this machine's No project folder, which a CLI `thread start` takes as its project. */
+export function noProjectId(origin: string, home = HUB_HOME) {
+  return runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(home, origin);
         return (yield* client[WS_METHODS.projectsEnsureScratch]({})).projectId;
       }),
     ),
@@ -158,6 +153,17 @@ export async function threadTitle(threadId: string) {
   return (JSON.parse(shown.stdout) as { thread: { title: string } }).thread.title;
 }
 
+/** An MCP tool answer: its text parts, and whether the tool reported a failure. */
+export interface ToolAnswer {
+  readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+  readonly isError?: boolean;
+  readonly error?: unknown;
+}
+
+/** The text of a tool answer. */
+export const answerText = (answer: ToolAnswer | undefined) =>
+  (answer?.content ?? []).map((part) => part.text ?? "").join("\n");
+
 export interface ListedTool {
   readonly name: string;
   readonly annotations?: { readonly readOnlyHint?: boolean; readonly destructiveHint?: boolean };
@@ -174,6 +180,7 @@ export async function useToolAgent() {
   const listing = NodePath.join(folder, "tools.json");
   await NodeFSP.writeFile(script, TOOL_AGENT);
   await NodeFSP.rm(listing, { force: true });
+  await NodeFSP.rm(`${listing}.calls`, { force: true });
   const restore = await editSettings((settings) =>
     useAgent(settings, TOOL_AGENT_ID, [script, listing], "Tool Agent"),
   );
@@ -182,6 +189,12 @@ export async function useToolAgent() {
     read: async () =>
       JSON.parse(await NodeFSP.readFile(listing, "utf8")) as ReadonlyArray<ListedTool>,
     clear: () => NodeFSP.rm(listing, { force: true }),
+    /** What the Hub answered to each "CALL <tool> <json>" turn so far, oldest first. */
+    calls: async () =>
+      (await NodeFSP.readFile(`${listing}.calls`, "utf8").catch(() => ""))
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as ToolAnswer),
   };
 }
 

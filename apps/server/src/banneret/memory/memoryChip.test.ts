@@ -443,6 +443,10 @@ it.effect("a person's limits and roundup mode are kept, and a ceiling holds the 
     expect(yield* person[MEMORY_ROUNDUP_WS_METHOD]({ kind: "shown" })).toMatchObject({
       mode: "onOpen",
     });
+    // Settings reads the mode with no chat: nothing is due, and nothing waits to be shown.
+    expect(
+      yield* handlersFor(asAgent)[MEMORY_ROUNDUP_WS_METHOD]({ kind: "read", opening: true }),
+    ).toEqual({ person: false, mode: "onOpen", due: false, count: 0, items: [] });
   }).pipe(Effect.provide(layers)),
 );
 

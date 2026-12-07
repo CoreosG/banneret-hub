@@ -31,7 +31,10 @@ const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 type Runs = Effect.Success<ReturnType<typeof makeRecipeRuns>>;
 /** The company a project belongs to now: the relay of the lane that invoked, unless a test moves it. */
 const makeRuns = (home: string | null | undefined = origin) =>
-  makeRecipeRuns(() => Effect.succeed(home), () => Effect.undefined);
+  makeRecipeRuns(
+    () => Effect.succeed(home),
+    () => Effect.undefined,
+  );
 
 const recipe = (overrides: Partial<RecipeRow> = {}): RecipeRow => ({
   origin,
@@ -179,6 +182,50 @@ const invokeWith = (runs: Runs, relay: RelayEnrolment, d: ChatDelivery, log: str
       return { ...d, state: "claimed" } as ChatDelivery;
     }),
   );
+
+it.effect("a run quotes recipe references and reports using its start-time destination", () => {
+  const f = fakes();
+  return run(
+    f,
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const store = yield* makeRecipes;
+      const context = {
+        memoryBoxes: ["chat", "project"],
+        skills: ["export-check"],
+        files: ["docs/run.md"],
+        reportTo: { kind: "main" },
+      } as const;
+      yield* store.put(recipe(), context);
+      const reports: unknown[] = [];
+      const runs = yield* makeRecipeRuns(
+        () => Effect.succeed(origin),
+        () => Effect.undefined,
+        {
+          load: (input) =>
+            Effect.sync(() => {
+              expect(input.context).toEqual(context);
+              return { files: [{ name: "docs/run.md", text: "Private data." }] };
+            }),
+          report: (input) => Effect.sync(() => void reports.push([input.target, input.text])),
+        },
+      );
+      const relay = relayOf([]);
+      expect(yield* invokeWith(runs, relay, delivery())).toBe("consume");
+      expect(f.sent[0]?.text).toMatch(/<<<LANE-DATA [a-f0-9]{32}>>>\n[^\n]*Private data/);
+      expect(f.sent[0]?.createdBy).toBe("agent");
+      yield* store.put(recipe());
+      f.runs.set("run-1", {
+        id: "run-1",
+        status: "completed",
+        output: { value: { result: "Public text", keep: false, report: "Private report" } },
+      });
+      yield* runs.reconcile(relay);
+      yield* runs.reconcile(relay);
+      expect(reports).toEqual([[{ kind: "main" }, "Private report"]]);
+    }),
+  );
+});
 
 it.effect(
   "starts one run for a lane mention: relay's turn, brief and quoted data, writes need approval",
@@ -432,6 +479,16 @@ it.effect("posts the result once, in the reply thread, as the recipe's handle", 
           text: "The export hit a bad row.",
         },
       });
+      const card = calls[0]?.body.card;
+      expect(JSON.stringify(card)).not.toContain("recipe-run-");
+      const lookup = {
+        conversationId: "c1",
+        match: { kind: "run", label: card.fields[0].value, handleId: "h_recipe" },
+      } as const;
+      expect((yield* runs.store.forCard(origin, lookup))?.thread).toMatch(/^recipe-run-/);
+      expect(
+        yield* runs.store.forCard(origin, { ...lookup, conversationId: "other" }),
+      ).toBeUndefined();
       expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
     }),
   );
@@ -786,7 +843,10 @@ it.effect(
         yield* (yield* makeRecipes).put(recipe());
         const { relay } = record();
         for (const home of ["https://other.example.test", null, undefined]) {
-          const runs = yield* makeRecipeRuns(() => Effect.succeed(home), () => Effect.undefined);
+          const runs = yield* makeRecipeRuns(
+            () => Effect.succeed(home),
+            () => Effect.undefined,
+          );
           const log: string[] = [];
           const d = delivery({ id: "d-" + String(home) });
           expect(yield* invokeWith(runs, relay, d, log)).toBe("done");
@@ -800,7 +860,10 @@ it.effect(
         expect(f.created).toEqual([]);
         expect(f.sent).toEqual([]);
         // A read that fails is not a refusal: it waits.
-        const unreadable = yield* makeRecipeRuns(() => Effect.fail("store unavailable"), () => Effect.undefined);
+        const unreadable = yield* makeRecipeRuns(
+          () => Effect.fail("store unavailable"),
+          () => Effect.undefined,
+        );
         expect(yield* invokeWith(unreadable, relay, delivery({ id: "d-unread" }))).toBe("wait");
         expect((yield* unreadable.store.get(origin, "d-unread"))?.state).toBe("queued");
       }),

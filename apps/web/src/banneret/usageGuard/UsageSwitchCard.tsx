@@ -32,6 +32,13 @@ function Preview({ preview }: { preview: UsageSwitchPreview }) {
           ))}
         </ul>
       )}
+      {Boolean(preview.recipes?.length) && (
+        <ul aria-label="Recipes that move" className="list-disc pl-4">
+          {preview.recipes?.map((recipe) => (
+            <li key={recipe.recipeId}>{recipe.title}</li>
+          ))}
+        </ul>
+      )}
       {preview.chats.length > 0 && (
         <ul aria-label="Chats that move" className="list-disc pl-4">
           {preview.chats.map((chat) => (
@@ -130,6 +137,9 @@ export function SwitchCard({
       {record.moved && (
         <p className="text-xs text-muted-foreground">
           Moved {record.moved.projects} {record.moved.projects === 1 ? "project" : "projects"}
+          {record.moved.recipes
+            ? `, ${record.moved.recipes} ${record.moved.recipes === 1 ? "recipe" : "recipes"}`
+            : ""}
           {record.moved.chats > 0 ? `, ${record.moved.chats} chats` : ""}
           {record.moved.pendingChats > 0
             ? `. ${record.moved.pendingChats} switch after their current turn`

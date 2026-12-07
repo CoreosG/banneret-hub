@@ -1,8 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type BanneretFeedState } from "@t3tools/contracts";
 import { MemoryImportSetting } from "./MemoryTransfer";
 import { useFeatureChoices } from "./featuresStore";
 import { act, render } from "../../test/render";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
+import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
+import { useWorkspacesStore } from "./workspacesStore";
 import { MemorySettings } from "./MemorySettings";
 import {
   expectNoOverlap,
@@ -27,6 +31,8 @@ vi.mock("../components/settings/SettingsScopeContext", async (load) => ({
     ],
   }),
 }));
+
+vi.mock("../state/environments", { spy: true });
 
 const respond = vi.hoisted(() => vi.fn());
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
@@ -69,6 +75,91 @@ it("changes only the selected environment and preserves its switch on a failed w
   await remote.click();
   await expect.element(screen.getByText("Could not save memory setting.")).toBeVisible();
   await expect.element(remote).toBeChecked();
+});
+
+it("shows the active company's memory, skills, and search ownership in Settings", async () => {
+  using cleanup = new DisposableStack();
+  const workspaces = useWorkspacesStore.getState();
+  const enrolment = useEnrolmentStore.getState();
+  const feed = useRelayFeedStore.getState();
+  cleanup.defer(() => {
+    useWorkspacesStore.setState(workspaces, true);
+    useEnrolmentStore.setState(enrolment, true);
+    useRelayFeedStore.setState(feed, true);
+    vi.mocked(usePrimaryEnvironmentId).mockRestore();
+  });
+  const environmentId = EnvironmentId.make("local");
+  const workspaceId = "company";
+  const origin = "https://relay.example.test";
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  useWorkspacesStore.setState({
+    byEnvironment: {},
+    activeId: workspaceId,
+    local: [
+      {
+        id: workspaceId,
+        name: "Example Company",
+        kind: "enterprise",
+        projectKeys: [],
+        updatedAt: "2026-12-01T00:00:00Z",
+        relay: { origin, displayName: "Example Company" },
+      },
+    ],
+  });
+  storeEnrolmentView(environmentId, {
+    state: "configured",
+    workspaceId,
+    relayOrigin: origin,
+  });
+
+  const absent = { joined: true, value: null, fetchedAt: null };
+  const today = vi.spyOn(feedRpc, "today").mockResolvedValue(absent);
+  const needs = vi.spyOn(feedRpc, "needs").mockResolvedValue(absent);
+  const subscribe = vi.spyOn(feedRpc, "subscribe").mockImplementation((_, onState) => {
+    onState({
+      joined: true,
+      live: true,
+      since: null,
+      sectionsKnown: true,
+      revision: 1,
+      sections: [],
+      board: null,
+      map: null,
+      feed: null,
+      graveyard: null,
+      team: null,
+      needsCount: null,
+      elsewhere: {
+        memory: { owner: "external", source: "notes", title: "Shared Notes", prefix: "notes" },
+        skills: { owner: "off" },
+        search: {
+          owner: "external",
+          source: "catalogue",
+          title: "Company Catalogue",
+          prefix: "catalogue",
+        },
+      },
+    } satisfies BanneretFeedState);
+    return () => {};
+  });
+  cleanup.defer(() => {
+    today.mockRestore();
+    needs.mockRestore();
+    subscribe.mockRestore();
+  });
+  respond.mockResolvedValue({ _tag: "Success", value: false });
+
+  await using screen = await render(<MemorySettings />);
+  const notices = [
+    "Memory: owned by Shared Notes.",
+    "Skills: turned off at Example Company.",
+    "Search: owned by Company Catalogue.",
+  ];
+  for (const notice of notices) await expect.element(screen.getByText(notice)).toBeVisible();
+
+  await act(() => useWorkspacesStore.setState({ activeId: null }));
+  for (const notice of notices)
+    await expect.element(screen.getByText(notice)).not.toBeInTheDocument();
 });
 
 it("shows the Wake agents settings search target", async () => {

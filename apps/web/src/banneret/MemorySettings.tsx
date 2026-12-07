@@ -2,6 +2,8 @@ import { useActiveFeature } from "./featuresStore";
 import { AgentWakeSetting } from "./chat/AgentSettings";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
 import { MemoryModeSettings } from "./MemoryModeSettings";
+import { MemoryModelsSettings } from "./memoryChip/MemoryModelsSettings";
+import { MemoryRoundupSetting } from "./memoryChip/MemoryRoundup";
 import { MemoryImportSetting } from "./MemoryTransfer";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { CompanySignInSettings } from "./SourceSignIns";
@@ -149,6 +151,8 @@ function MemoryRow({
         />
       )}
       <MemoryModeSettings environmentId={environmentId} enabled={checked} />
+      {checked && <MemoryModelsSettings environmentId={environmentId} label={label} />}
+      {checked && <MemoryRoundupSetting environmentId={environmentId} label={label} />}
       {showMemorySwitch && writable && (
         <div className="px-3 sm:px-4">
           <MemoryImportSetting environmentId={environmentId} />

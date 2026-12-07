@@ -63,6 +63,10 @@ import { act, render } from "../../test/render";
 import { setMemoryPanel } from "./chat/memoryPanel";
 import { relayKey } from "./enrolmentStore";
 import { useOrchestrators } from "./orchestratorStore";
+import { TABS_STORAGE_KEY } from "./tabs/tabs.logic";
+import { __reloadTabsForTests } from "./tabs/tabsStore";
+import { WORKSPACE_TABS_STORAGE_KEY } from "./tabs/workspaceTabs.logic";
+import { __reloadWorkspaceTabsForTests } from "./tabs/workspaceTabsStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectInside, expectUnclipped, forEachViewport, windowRect } from "./test/viewports";
 
@@ -739,9 +743,32 @@ async function openOrchestrator(
   );
   await page.viewport(1440, 900);
   beforeOpen?.();
-  view.use(await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`));
-  return view.move();
+  const path = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
+  view.use(await openRoute(path, router));
+  return Object.assign(view.move(), { router });
 }
+
+it("can close the main orchestrator's tab while its conversation is open", async () => {
+  using _storage = keepBrowserStorage();
+  using stack = new DisposableStack();
+  localStorage.removeItem(TABS_STORAGE_KEY);
+  localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
+  __reloadTabsForTests();
+  __reloadWorkspaceTabsForTests();
+  await using app = await openOrchestrator(stack);
+
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const tab = page.getByRole("tab", { name: "Thread Orchestrator", exact: true });
+  await expect.element(tab).toBeVisible();
+  await userEvent.hover(tab);
+  await page.getByRole("button", { name: "Close Thread Orchestrator", exact: true }).click();
+
+  await expect.element(tab).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toMatch(/^\/(?:draft\/[^/]+)?$/),
+  );
+});
 
 it.each([
   { loading: "providers", notice: "Waiting for providers…", submit: "Return" },
