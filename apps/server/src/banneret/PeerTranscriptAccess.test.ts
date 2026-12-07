@@ -103,9 +103,12 @@ const fixture = Effect.gen(function* () {
       ),
     ),
   ).pipe(
-    Effect.provide(Layer.succeedContext(sql)),
     Effect.provide(
-      Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+      Layer.mergeAll(
+        Layer.succeedContext(sql),
+        threads,
+        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
+      ),
     ),
     Effect.provideService(PeerSenderKeys, { incoming, outgoing: [] }),
   );
