@@ -31,7 +31,6 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
-        // The Pool host runs this program inside the booked container.
         "banneret/pool/outside_tool.mjs",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",

@@ -1,4 +1,3 @@
-import { outsideToolVisible } from "../banneret/sandbox/OutsideMcp.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1855,7 +1854,6 @@ export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
-  McpServer.visibility(outsideToolVisible, { global: true }),
 ).pipe(Layer.provide(layerToolExposure));
 
 /**

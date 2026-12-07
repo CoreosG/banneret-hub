@@ -1,4 +1,5 @@
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
 import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
 import {
   isOutsideThread,
@@ -299,6 +300,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
  * Visible when the calling thread is offered the tool, or, for the join resource, any tool. A check that
  * failed would fail the whole list request, so every failure reads as hidden.
  */
+export const outsideToolVisibility = McpServer.visibility(outsideToolVisible, { global: true });
+
 const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
     const context = yield* Effect.context<

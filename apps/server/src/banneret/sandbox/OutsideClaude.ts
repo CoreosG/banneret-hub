@@ -1,11 +1,11 @@
-import { OUTSIDE_READ_TOOL } from "./OutsideThread.ts";
+import { OUTSIDE_READ_TOOL, OUTSIDE_SANDBOX_POLICY } from "./OutsideThread.ts";
 import type { ClaudeAgentSdkQueryOptions } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionConfig,
 } from "@t3tools/provider-core/server/mcpSession";
 
-export function outsideMcpSession(session: McpProviderSessionConfig | undefined, outside: boolean) {
+function outsideMcpSession(session: McpProviderSessionConfig | undefined, outside: boolean) {
   return outside && session
     ? {
         ...session,
@@ -14,6 +14,14 @@ export function outsideMcpSession(session: McpProviderSessionConfig | undefined,
         browserToolsAvailable: false,
       }
     : session;
+}
+
+export function outsideClaude(sandboxPolicy: unknown) {
+  const outside = sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
+  return {
+    session: (session: McpProviderSessionConfig | undefined) => outsideMcpSession(session, outside),
+    options: (options: ClaudeAgentSdkQueryOptions) => restrictOutsideClaude(options, outside),
+  };
 }
 
 export function restrictOutsideClaude(
