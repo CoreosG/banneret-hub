@@ -57,26 +57,26 @@ function OpenOutsideChat({ target, bookingId }: { target: RelayTarget; bookingId
     setError(false);
     try {
       const project = await scratch.openScratchProject(target.environmentId);
-      if (!project) return;
-      const result = await request(target.environmentId, {
-        kind: "start",
-        relayOrigin: target.relayOrigin,
-        bookingId,
-        projectId: project.id,
-      });
-      if (result?.state !== "connected") {
-        setError(true);
-        return;
+      if (project) {
+        const result = await request(target.environmentId, {
+          kind: "start",
+          relayOrigin: target.relayOrigin,
+          bookingId,
+          projectId: project.id,
+        });
+        if (result?.state === "connected") {
+          await navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId: target.environmentId, threadId: result.threadId },
+          });
+        } else {
+          setError(true);
+        }
       }
-      await navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: target.environmentId, threadId: result.threadId },
-      });
     } catch {
       setError(true);
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   };
   return (
     <div>
@@ -127,9 +127,8 @@ export function OutsideChatHeader({ thread }: { thread: ScopedThreadRef }) {
       if (isStatus(result)) setStatus(result);
     } catch {
       // Keep the disconnected state so the same chat can be retried.
-    } finally {
-      setReconnecting(false);
     }
+    setReconnecting(false);
   };
   if (!status) return null;
   const connected = status.state === "connected";
