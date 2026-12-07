@@ -160,6 +160,9 @@ const RecipeRunCard = Schema.Struct({
 });
 export type RecipeRunCard = typeof RecipeRunCard.Type;
 
+/** A relay card field containing the original message id of an expired recipe ask. */
+export const RECIPE_ORIGINAL_ASK_FIELD = "Original ask";
+
 export const RECIPE_DRAFT_MAX = 4000;
 
 export const BanneretRecipeRunsInput = Schema.Struct({
