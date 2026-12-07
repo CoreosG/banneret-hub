@@ -147,3 +147,15 @@ export const signInHandlers = {
   "plugins.signIn": ({ action }: { action: SignInAction }) =>
     act(action).pipe(Effect.mapError(failure)),
 };
+
+/** Personal provider settings details are available to verified person sessions. */
+export const signInSessionHandlers = (person: Effect.Effect<boolean>) => ({
+  "plugins.signIns": (input: Parameters<(typeof signInHandlers)["plugins.signIns"]>[0]) =>
+    signInHandlers["plugins.signIns"](input).pipe(
+      Stream.mapEffect((rows) =>
+        Effect.map(person, (verified) =>
+          verified ? rows : rows.map(({ ownCopy: _ownCopy, ...row }) => row),
+        ),
+      ),
+    ),
+});

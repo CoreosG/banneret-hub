@@ -18,7 +18,7 @@ import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import { approvalHandlers } from "../plugins/approvalHandlers.ts";
 import { levelHandlers } from "../plugins/levelHandlers.ts";
 import { pluginHandlers } from "../plugins/registry.ts";
-import { signInHandlers } from "../sources/signInHandlers.ts";
+import { signInHandlers, signInSessionHandlers } from "../sources/signInHandlers.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
@@ -2170,6 +2170,7 @@ export const sessionHandlers = (
       },
     ),
     ...personOnly(person),
+    ...signInSessionHandlers(person),
     "memory.workflow": Effect.fn(function* (
       input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0],
     ) {

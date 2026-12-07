@@ -176,7 +176,10 @@ case), when it is a command with that address as an argument, or when it is name
 
 Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts:33-38, 149-169].
 Other agent providers are not checked [docs/banneret/agents.md:147]. A **Company servers** card shows what the
-latest session did. Card states are in memory only [docs/banneret/agents.md:149-158].
+latest session did. On mobile the card shows each copy's provider settings name and whether it is still on.
+A still-on notice explains the loss of company tool access and approvals and tells the person to remove the
+server in their provider settings and start a new chat. The sign-ins feed supplies personal copy details
+only to verified person sessions. Card states are in memory only [docs/banneret/agents.md:149-158].
 
 ### Signing in to a company source
 

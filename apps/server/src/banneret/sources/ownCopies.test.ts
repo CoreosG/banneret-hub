@@ -30,7 +30,9 @@ describe("a Codex copy", () => {
   ])("is found by %s", (_, server) => {
     const plan = codex({ mine: server });
     expect(plan.config["mcp_servers.mine.enabled"]).toBe(false);
-    expect(plan.copies).toEqual([{ sourceId: "acme", off: true }]);
+    expect(plan.copies).toEqual([
+      { sourceId: "acme", off: true, servers: [{ name: "mine", off: true }] },
+    ]);
   });
 
   it.each([
@@ -79,7 +81,16 @@ describe("a Codex copy", () => {
     (name) => {
       const plan = codex({ [name]: { url: COMPANY }, mine: { url: COMPANY } });
       expect(Object.keys(plan.config)).toEqual(["mcp_servers.co-acme", "mcp_servers.mine.enabled"]);
-      expect(plan.copies).toEqual([{ sourceId: "acme", off: false }]);
+      expect(plan.copies).toEqual([
+        {
+          sourceId: "acme",
+          off: false,
+          servers: [
+            { name, off: false },
+            { name: "mine", off: true },
+          ],
+        },
+      ]);
     },
   );
 
@@ -131,7 +142,9 @@ describe("a Claude copy", () => {
     expect(plan.settings).toEqual({
       deniedMcpServers: [{ serverUrl: COMPANY }, { serverUrl: COMPANY + "/" }],
     });
-    expect(plan.copies).toEqual([{ sourceId: "acme", off: true }]);
+    expect(plan.copies).toEqual([
+      { sourceId: "acme", off: true, servers: [{ name: "co-acme", off: true }] },
+    ]);
   });
 
   it("keeps the copy's command and address off the command line", () => {
@@ -153,10 +166,10 @@ describe("a Claude copy", () => {
 
   it("reports a name Claude cannot deny, unless the address already covers it", () => {
     expect(claude([["My Acme", { url: COMPANY }]]).copies).toEqual([
-      { sourceId: "acme", off: true },
+      { sourceId: "acme", off: true, servers: [{ name: "My Acme", off: true }] },
     ]);
     expect(claude([["My Acme", { command: "x", args: [COMPANY] }]]).copies).toEqual([
-      { sourceId: "acme", off: false },
+      { sourceId: "acme", off: false, servers: [{ name: "My Acme", off: false }] },
     ]);
   });
 
