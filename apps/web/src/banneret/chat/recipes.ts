@@ -1,5 +1,6 @@
 // Banneret Hub: recipes for the agent lane, read and saved on this machine through its server. A recipe's
 // project, instructions and output rules never come from the relay. Only a person's session may call these.
+import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   BANNERET_RECIPE_WS_METHODS,
@@ -7,6 +8,8 @@ import {
   type BanneretRecipeRun,
   type BanneretRecipeSaveInput,
   type RecipeRunCard,
+  type RecipeSetupStart,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 
@@ -114,4 +117,42 @@ export async function decideKept(
     input: { relayOrigin, deliveryId, decision, ...(editedText !== undefined && { editedText }) },
   });
   if (reply._tag !== "Success") throw new Error(failure(reply.cause, "Could not do that."));
+}
+
+const startSetupCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:recipe-setup-start",
+  tag: BANNERET_RECIPE_WS_METHODS.startSetup,
+});
+const readSetupCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret:recipe-setup-read",
+  tag: BANNERET_RECIPE_WS_METHODS.readSetup,
+});
+
+export function useRecipeSavePermission(environmentId: RelayTarget["environmentId"]) {
+  return useAtomValue(saveCommand.permissionAtom(environmentId));
+}
+
+export async function startRecipeSetup(
+  { environmentId, relayOrigin }: RelayTarget,
+  input: Omit<typeof RecipeSetupStart.Type, "relayOrigin">,
+) {
+  const reply = await runAtomCommand(appAtomRegistry, startSetupCommand, {
+    environmentId,
+    input: { relayOrigin, ...input },
+  });
+  if (reply._tag !== "Success")
+    throw new Error(failure(reply.cause, "Could not open the setup chat."));
+}
+
+export async function readRecipeSetup(
+  environmentId: RelayTarget["environmentId"],
+  threadId: ThreadId,
+) {
+  const reply = await runAtomCommand(appAtomRegistry, readSetupCommand, {
+    environmentId,
+    input: { threadId },
+  });
+  if (reply._tag !== "Success")
+    throw new Error(failure(reply.cause, "Could not read the setup chat."));
+  return reply.value;
 }

@@ -7,6 +7,7 @@ import {
   BotIcon,
   CircleHelpIcon,
   ExternalLinkIcon,
+  FilePenLineIcon,
   MessageSquareIcon,
   ScanSearchIcon,
   ShieldCheckIcon,
@@ -27,6 +28,7 @@ import { useWork } from "./useWork";
 
 /** The icon of a Needs you row, from the relay's kind. */
 function needsIcon(kind: string) {
+  if (kind === "recipe_draft") return FilePenLineIcon;
   if (/approval|held_call/.test(kind)) return ShieldCheckIcon;
   if (/question|ask/.test(kind)) return CircleHelpIcon;
   if (/mention/.test(kind)) return AtSignIcon;
@@ -47,6 +49,8 @@ function Row(props: {
   readonly title: string;
   readonly meta?: string | undefined;
   readonly label?: string | undefined;
+  readonly quote?: string | undefined;
+  readonly time?: ReactNode;
   readonly end?: ReactNode;
   readonly onClick?: (() => void) | undefined;
   readonly testId?: string;
@@ -66,9 +70,13 @@ function Row(props: {
           </span>
         ) : null}
         <span className="font-medium text-sm leading-4.5">{props.title}</span>
+        {props.quote && (
+          <q className="line-clamp-2 break-words text-xs text-muted-foreground">{props.quote}</q>
+        )}
         {props.meta ? (
           <span className="text-muted-foreground text-xs leading-4">{props.meta}</span>
         ) : null}
+        {props.time}
       </span>
       {props.end ? (
         <span className="mt-0.5 flex shrink-0 items-center gap-1.5">{props.end}</span>
@@ -85,7 +93,13 @@ function Row(props: {
       {body}
     </button>
   ) : (
-    <div data-testid={props.testId} className="flex w-full items-start gap-2.5 px-2 py-1.5">
+    <div
+      data-testid={props.testId}
+      className={cn(
+        "flex w-full items-start gap-2.5 px-2 py-1.5",
+        props.time && "mt-1 rounded-md border border-warning/30 bg-warning/5",
+      )}
+    >
       {body}
     </div>
   );
@@ -133,6 +147,9 @@ export function WorkTab(props: {
             seq: source.threadRootId ? source.seq : undefined,
           });
         else void navigate({ href: source.href });
+        return;
+      case "recipeDraft":
+        props.chat?.open({ id: source.conversationId, draftId: source.deliveryId });
         return;
       case "link":
         window.open(source.url, "_blank", "noopener,noreferrer");
@@ -205,6 +222,14 @@ export function WorkTab(props: {
                 label={row.label}
                 title={row.title}
                 meta={[row.meta, note].filter(Boolean).join(" · ")}
+                quote={row.quote}
+                time={
+                  row.kind === "recipe_draft" ? (
+                    <time dateTime={row.at} className="text-xs text-muted-foreground">
+                      {ago(row.at, work.now)}
+                    </time>
+                  ) : undefined
+                }
                 end={
                   row.source.kind === "elsewhere" ||
                   row.source.kind === "gone" ||

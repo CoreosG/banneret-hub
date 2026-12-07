@@ -62,10 +62,10 @@ function Panel(props: {
   const login = useEnrolmentView(role.environmentId, role.relayOrigin || null)?.me?.login;
   const key = personKey(role.relayOrigin, login);
   const remembered = useRemembered(key);
-  const work = useWork(threadRef, role, scope?.workspaceId ?? "personal");
   const company = role.relayOrigin !== "";
   // Company chat opens inside the Work tab, in place of its sections, with a way back.
   const enterprise = useCompanyChat(role, threadRef);
+  const work = useWork(threadRef, role, scope?.workspaceId ?? "personal", enterprise);
   const chats = useCompanyChats(enterprise);
   const [chat, setChat] = useState<ChatTarget | null>(null);
   const reading = remembered.tab === "work" && chat !== null && enterprise !== null;
@@ -145,7 +145,13 @@ function Panel(props: {
         )}
       >
         {reading ? (
-          <CompanyChatView enterprise={enterprise} target={chat} show={setChat} />
+          <CompanyChatView
+            key={chat.id}
+            enterprise={enterprise}
+            target={chat}
+            show={setChat}
+            draftChanged={work.refreshRecipes}
+          />
         ) : remembered.tab === "work" ? (
           <WorkTab
             work={work}

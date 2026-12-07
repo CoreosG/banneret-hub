@@ -9,7 +9,8 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
-import { chatHref } from "../chat/chatLinks";
+import { RecipeDraftReview } from "../chat/RecipeDraftReview";
+import { chatHref, recipeDraftHref } from "../chat/chatLinks";
 import { ChatIcon, CountPill } from "../chat/chatParts";
 import { chatTab, rowBadge, sortChats } from "../chat/chats.logic";
 import { Timeline } from "../chat/ChannelPage";
@@ -33,6 +34,7 @@ import { useOrchestratorRole, type OrchestratorRole } from "./role";
 
 export interface ChatTarget {
   readonly id: string;
+  readonly draftId?: string | undefined;
   /** A thread inside the conversation. */
   readonly root?: string | undefined;
   /** In a thread, the read position of the message a Needs you item points at. */
@@ -151,6 +153,7 @@ export function CompanyChatView(props: {
   readonly target: ChatTarget;
   /** Shows another conversation or thread, or the list for `null`. */
   readonly show: (target: ChatTarget | null) => void;
+  readonly draftChanged?: (() => void) | undefined;
 }) {
   const { enterprise, target } = props;
   const router = useRouter();
@@ -192,14 +195,25 @@ export function CompanyChatView(props: {
     ),
   ];
   const title = channel ? conversationTitle(channel, me?.login) : "";
-  const openOnPage = () => void router.navigate({ href: chatHref(target.id, target.root) });
+  const openOnPage = () =>
+    void router.navigate({
+      href: target.draftId
+        ? recipeDraftHref(target.id, target.draftId)
+        : chatHref(target.id, target.root),
+    });
   return (
     <div data-testid="company-chat-view" className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          aria-label={target.root ? "Back to the channel" : "Back to the list"}
+          aria-label={
+            target.draftId
+              ? "Back to Work"
+              : target.root
+                ? "Back to the channel"
+                : "Back to the list"
+          }
           onClick={() => props.show(target.root ? { id: target.id } : null)}
         >
           <ArrowLeftIcon />
@@ -208,6 +222,7 @@ export function CompanyChatView(props: {
           {target.root ? "Thread" : ""}
           {target.root && title ? " · " : ""}
           {title || (target.root ? "" : "Conversation")}
+          {target.draftId && " · Agents lane"}
         </span>
         <Button size="compact" variant="ghost-muted" onClick={openOnPage}>
           <ExternalLinkIcon />
@@ -216,6 +231,15 @@ export function CompanyChatView(props: {
       </div>
       {channel && anchored ? (
         <section data-chat-column className="min-h-0 flex-1">
+          {target.draftId && channel.me.member && (
+            <RecipeDraftReview
+              key={target.draftId}
+              target={enterprise.target}
+              conversationId={target.id}
+              deliveryId={target.draftId}
+              changed={props.draftChanged}
+            />
+          )}
           <Timeline
             // Everything the timeline holds, a draft included, belongs to one relay, person and place.
             key={[
@@ -224,11 +248,13 @@ export function CompanyChatView(props: {
               channel.id,
               target.root ?? "",
               anchor.value?.id ?? "",
+              target.draftId ?? "",
             ].join("/")}
             enterprise={enterprise}
             channel={channel}
             root={target.root}
             focus={anchor.value?.id}
+            lane={target.draftId ? "agents" : undefined}
             people={people}
             query=""
             open={(root) => props.show({ id: target.id, root })}

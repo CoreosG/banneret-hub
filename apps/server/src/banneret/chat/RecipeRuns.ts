@@ -322,7 +322,7 @@ export const toRecipeRun = (row: RunRow): BanneretRecipeRun => ({
   recipeName: row.name,
   state: row.state,
   conversationId: row.conversation,
-  ...(row.state === "awaiting_ok" &&
+  ...((row.state === "awaiting_ok" || row.state === "kept") &&
     row.invoker !== null && {
       invocation: { from: row.invoker, text: row.invocation ?? "" },
     }),
