@@ -289,7 +289,7 @@ async function mountPersonal({ mainThread = false, heldCall = false, emptyBudget
   return resources.move();
 }
 
-it.fails("opens Orchestrator Work and Memory from the Personal sidebar [#521]", async () => {
+it("opens Orchestrator Work and Memory from the Personal sidebar", async () => {
   await using _app = await mountPersonal();
   await visible(orchestrator);
   await follow(orchestrator);
@@ -305,14 +305,14 @@ it("opens Work from the Personal Needs you entry", async () => {
   await visible(panel(/^Work/));
 });
 
-it.fails("opens the Orchestrator surface from its chat header [#521]", async () => {
+it("opens the Orchestrator surface from its chat header", async () => {
   await using _app = await mountPersonal({ mainThread: true });
   await visible(orchestrator);
   await follow(button("Open Orchestrator surface"));
   await visible(panel("Work"));
 });
 
-it.fails("opens the Orchestrator Setup tab from the thread menu [#521]", async () => {
+it("opens the Orchestrator Setup tab from the thread menu", async () => {
   await using _app = await mountPersonal({ mainThread: true });
   await visible(orchestrator);
   await follow(
