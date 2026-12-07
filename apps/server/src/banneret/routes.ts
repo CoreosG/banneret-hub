@@ -16,7 +16,7 @@ import * as LeaseService from "./lease/LeaseService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as Features from "./Features.ts";
 import * as Pause from "./Pause.ts";
-import { enableRevocationGuard } from "./personSession.ts";
+import { enableRevocationGuard, pairingCleanupLayer } from "./personSession.ts";
 import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
@@ -42,6 +42,7 @@ export const files = Layer.mergeAll(
 export const services = Layer.mergeAll(
   Orchestrator.lifecycle,
   Layer.effectDiscard(Effect.sync(enableRevocationGuard)),
+  pairingCleanupLayer,
   OrchestratorWatch.layer,
   handoffRecovery,
   Pause.layer,

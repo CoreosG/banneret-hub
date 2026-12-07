@@ -68,6 +68,7 @@ import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { FleetLinkStatus } from "../../banneret/CrossWorkspaceAccess";
 import { connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -2218,7 +2219,7 @@ const FleetScene = memo(function FleetScene({
                       : "text-muted-foreground",
                   )}
                 >
-                  {status}
+                  <FleetLinkStatus node={node} text={status} />
                 </span>
               </span>
             </button>

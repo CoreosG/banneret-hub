@@ -19,6 +19,7 @@ import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
+import * as Links from "../../banneret/CrossWorkspaceAccess";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -260,7 +261,7 @@ function FleetSummary({
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
-  if (summary.loading) return <p className={SECTION}>{gt`Loading…`}</p>;
+  if (summary.loading) return <Links.FleetLinksSkeleton className={SECTION} />;
   return (
     <div className={SECTION}>
       <Heading
@@ -805,7 +806,7 @@ function NodeDetails({
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
-        {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
+        <Links.FleetLinkStatus node={node} text={note} detail />
         <LinkList
           title={
             loaded
@@ -824,7 +825,7 @@ function NodeDetails({
           labelOf={(edge) => labelOf(edge.to)}
           onSelect={onSelect}
         />
-        {linkedFrom}
+        <Links.IncomingLinks environmentId={node.environmentId}>{linkedFrom}</Links.IncomingLinks>
       </div>
     </>
   );

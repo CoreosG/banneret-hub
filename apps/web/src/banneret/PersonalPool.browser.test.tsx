@@ -76,6 +76,7 @@ const device = (canConfirm: boolean) => ({
   firstDeviceAvailable: false,
   firstDeviceCode: null,
   unconfirmed: 0,
+  unused: 0,
   devices: [],
 });
 const example = Schema.decodeUnknownSync(PoolResources)(rawPool);

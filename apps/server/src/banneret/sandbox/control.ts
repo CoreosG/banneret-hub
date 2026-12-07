@@ -2,6 +2,7 @@ import {
   BanneretRelayError,
   SandboxControlMode,
   type SandboxControlSetting,
+  type RunId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -76,6 +77,14 @@ export const bookingControl = Effect.fn("SandboxControl.booking")(function* (
   return choice ?? current;
 });
 
-export const isOutsideSandbox = process.env.BANNERET_SANDBOX_CONTROL === "outside";
+const isOutsideSandbox = process.env.BANNERET_SANDBOX_CONTROL === "outside";
+
+export const guardSandboxTurnStart = <E>(
+  runId: RunId,
+  StartError: new (input: { readonly runId: RunId; readonly cause: string }) => E,
+): Effect.Effect<void, E> =>
+  isOutsideSandbox
+    ? Effect.fail(new StartError({ runId, cause: "Outside sandboxes cannot run an agent." }))
+    : Effect.void;
 
 export const isSandboxRuntime = !!process.env.BANNERET_SANDBOX_IMAGE;

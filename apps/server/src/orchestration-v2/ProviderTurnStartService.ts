@@ -1,4 +1,4 @@
-import { isOutsideSandbox } from "../banneret/sandbox/control.ts";
+import { guardSandboxTurnStart } from "../banneret/sandbox/control.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -694,11 +694,7 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
-      if (isOutsideSandbox)
-        return yield* new ProviderTurnStartError({
-          runId,
-          cause: "Outside sandboxes cannot run an agent.",
-        });
+      yield* guardSandboxTurnStart(runId, ProviderTurnStartError);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(

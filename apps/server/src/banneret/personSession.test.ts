@@ -1,5 +1,6 @@
 import { queuedEditAttribution, VerifiedInputAuthor } from "./messageProvenance.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   BANNERET_RELAY_WS_METHODS,
@@ -13,14 +14,23 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  AuthSessionId,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type AuthClientSession,
   type PersonDeviceRequest,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpServerRequest } from "effect/http";
+import { vi } from "vite-plus/test";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
+import { pairingLifecycleOf } from "./pairingActivity.ts";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
@@ -32,6 +42,7 @@ import {
   guardRevokeOthers,
   isVerifiedPersonSession,
   personDevicesHandler,
+  sweepUnusedPairings,
 } from "./personSession.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { bookingControl } from "./sandbox/control.ts";
@@ -48,7 +59,15 @@ const layer = ServerConfig.layerTest(process.cwd(), { prefix: "banneret-person-t
 
 /** Sessions the server lists: what the server set, plus the device type a client claimed. */
 const row = (sessionId: string, subject: string, deviceType: string, current = false) =>
-  ({ sessionId, current, subject, client: { deviceType } }) as unknown as AuthClientSession;
+  ({
+    sessionId: AuthSessionId.make(sessionId),
+    current,
+    subject,
+    client: { deviceType },
+    issuedAt: DateTime.makeUnsafe(0),
+    lastConnectedAt: null,
+    connected: false,
+  }) as AuthClientSession;
 const listing = (rows: ReadonlyArray<AuthClientSession>) => ({
   listClientSessions: (currentId: string) =>
     Effect.succeed(rows.map((entry) => ({ ...entry, current: entry.sessionId === currentId }))),
@@ -330,6 +349,7 @@ it.effect("a session that does not count gets the number of waiting devices, not
       firstDeviceAvailable: false,
       firstDeviceCode: null,
       unconfirmed: 2,
+      unused: 0,
       devices: [],
     });
     expect(JSON.stringify(seen)).not.toContain("phone");
@@ -337,6 +357,134 @@ it.effect("a session that does not count gets the number of waiting devices, not
     expect(mine.unconfirmed).toBe(2);
     expect(mine.devices.map((device) => device.sessionId)).toEqual(["root", "agent", "phone"]);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("only a confirmed device with write access can remove stale unconfirmed pairings", () =>
+  Effect.gen(function* () {
+    yield* TestClock.adjust("8 days");
+    const now = yield* DateTime.now;
+    let rows = [
+      row("root", "desktop-bootstrap", "desktop"),
+      row("stale", "one-time-token", "mobile"),
+      row("confirmed", "cloud-connect", "desktop"),
+      { ...row("active", "one-time-token", "mobile"), connected: true },
+      { ...row("recent", "one-time-token", "mobile"), lastConnectedAt: now },
+      { ...row("new", "one-time-token", "mobile"), issuedAt: now },
+      row("other", "peer-link:full-access", "desktop"),
+    ];
+    const auth = {
+      listClientSessions: (current: AuthSessionId) => listing(rows).listClientSessions(current),
+    };
+    const removed: AuthSessionId[] = [];
+    const cleanup = {
+      listActive: () => Effect.succeed(rows),
+      revokeInactive: (sessionId: AuthSessionId) =>
+        Effect.sync(() => {
+          removed.push(sessionId);
+          rows = rows.filter((entry) => entry.sessionId !== sessionId);
+          return true;
+        }),
+    };
+    const root = personDevicesHandler(caller("root"), auth, cleanup);
+    yield* root({ action: "confirm", sessionId: AuthSessionId.make("confirmed"), confirmed: true });
+    const action = { action: "remove-unused" } as const;
+    for (const session of [caller("stale"), caller("root", false)]) {
+      expect((yield* Effect.flip(personDevicesHandler(session, auth, cleanup)(action)))._tag).toBe(
+        "PersonDeviceError",
+      );
+    }
+    expect(removed).toEqual([]);
+    expect((yield* root({ action: "list" })).unused).toBe(1);
+    expect((yield* root(action)).unused).toBe(0);
+    expect(removed).toEqual(["stale"]);
+    yield* root(action);
+    expect(removed).toEqual(["stale"]);
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const audit = yield* fs.readFileString(`${stateDir}/banneret/pairing-cleanup-audit.jsonl`);
+    expect(
+      audit
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      {
+        event: "unused-pairing-removed",
+        at: now.epochMilliseconds,
+        fingerprint: expect.stringMatching(/^[a-f0-9]{12}$/),
+        reason: "manual",
+      },
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "the background sweep expires unattended pairings at seven days without a person online",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("6 days");
+      let rows = [row("waiting", "one-time-token", "mobile")];
+      const sessions = {
+        listActive: () => Effect.succeed(rows),
+        revokeInactive: (sessionId: AuthSessionId) =>
+          Effect.sync(() => {
+            rows = rows.filter((entry) => entry.sessionId !== sessionId);
+            return true;
+          }),
+      };
+      yield* sweepUnusedPairings(sessions);
+      yield* TestClock.adjust("23 hours");
+      expect(rows).toHaveLength(1);
+      yield* TestClock.adjust("2 hours");
+      yield* Effect.promise(() => vi.waitFor(() => expect(rows).toEqual([])));
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const audit = yield* fs.readFileString(`${stateDir}/banneret/pairing-cleanup-audit.jsonl`);
+      expect(JSON.parse(audit.trim())).toMatchObject({
+        event: "unused-pairing-removed",
+        reason: "expiry",
+      });
+    }).pipe(Effect.provide(layer), Effect.scoped),
+);
+
+it.effect("the session store preserves a newly active pairing when cleanup reaches its write", () =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionStore;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const cleanup = pairingLifecycleOf(sessions);
+    if (!cleanup) throw new Error("Missing pairing cleanup in the auth runtime");
+    const issue = () =>
+      sessions.issue({
+        subject: "one-time-token",
+        method: "bearer-access-token",
+        ttl: Duration.days(30),
+        client: { deviceType: "mobile" },
+      });
+    const stale = yield* issue();
+    const active = yield* issue();
+    const refreshed = yield* issue();
+    yield* TestClock.adjust("8 days");
+    const at = yield* DateTime.now;
+    const cutoff = DateTime.subtract(at, { days: 7 }).epochMilliseconds;
+    yield* sessions.markConnected(active.sessionId);
+    yield* auth.authenticateHttpRequest(
+      HttpServerRequest.fromWeb(
+        new Request("http://127.0.0.1/", {
+          headers: { authorization: `Bearer ${refreshed.token}` },
+        }),
+      ),
+    );
+    expect(yield* cleanup.revokeInactive(active.sessionId, at.epochMilliseconds)).toBe(false);
+    expect(yield* cleanup.revokeInactive(refreshed.sessionId, cutoff)).toBe(false);
+    expect(yield* cleanup.revokeInactive(stale.sessionId, cutoff)).toBe(true);
+    expect((yield* sessions.listActive()).map(({ sessionId }) => sessionId).sort()).toEqual(
+      [active.sessionId, refreshed.sessionId].sort(),
+    );
+  }).pipe(
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(layer), Layer.provide(NodeCrypto.layer)),
+    ),
+  ),
 );
 
 it.effect("revoking another session is the person's, and never leaves no counting session", () =>

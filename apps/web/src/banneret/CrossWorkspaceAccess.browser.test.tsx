@@ -76,9 +76,10 @@ function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, pe
               person,
               grants: [...grants],
               requests: [...requests],
+              incoming: [],
               waiting: requests.length + hidden,
             }
-          : { person, grants: [], requests: [], waiting: requests.length + hidden },
+          : { person, grants: [], requests: [], incoming: [], waiting: requests.length + hidden },
       };
     if (tag === CROSS_WORKSPACE_WS_METHODS.act) {
       if (input.kind === "revoke") {

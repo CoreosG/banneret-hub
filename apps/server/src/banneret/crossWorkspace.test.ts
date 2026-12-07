@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
@@ -31,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -40,6 +42,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { expect } from "vite-plus/test";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
+import { resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
@@ -916,6 +921,11 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
     yield* seedLink("peer", "T3 Code · Laptop", laptop);
+    yield* seedLink("only-incoming", "Another computer");
+    yield* bindPeerLinkEnvironment("only-incoming", {
+      peerLink: true,
+      redirectUri: "http://127.0.0.1/t3code-peer-link",
+    });
     yield* grants.grant(remoteOrchestrator, "peer");
     yield* grants.grant(orchestrator);
     // A session the CLI issued, which an agent with a shell could hold, never revokes.
@@ -928,8 +938,15 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
       }),
     );
     expect(refused.message).toMatch(/Only a person/);
+    expect((yield* agentSession[CROSS_WORKSPACE_WS_METHODS.list]()).incoming).toEqual([]);
     expect((yield* grants.listLinks).length).toBe(1);
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
+    expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).incoming).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ linkId: "only-incoming", label: "Another computer" }),
+        expect.objectContaining({ linkId: "peer", environmentId: laptop }),
+      ]),
+    );
     expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grants).toEqual([
       {
         linkId: "peer",
@@ -1325,6 +1342,13 @@ it.effect(
           "--base-dir",
           home,
         ]).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      const readReceipt = Effect.map(TestConsole.logLines, (lines) => {
+        const printed = lines.at(-1);
+        const receipt =
+          typeof printed === "string" ? /--cancel (\S+)$/.exec(printed)?.[1] : undefined;
+        if (receipt === undefined) throw new Error("The CLI did not print a withdrawal receipt.");
+        return receipt;
+      });
       // A person's answer to every open request, made as the app would: only this changes a grant.
       const answerAll = (decision: "confirm" | "decline") =>
         Effect.gen(function* () {
@@ -1342,6 +1366,41 @@ it.effect(
           );
         });
       const listed0 = (yield* TestConsole.logLines).length;
+      yield* run("grant", "withdraw-me");
+      const receipt = yield* readReceipt;
+      const id = receipt.split(".")[0]!;
+      expect(receipt).not.toBe(id);
+      expect(yield* Effect.flip(run("grant", "--cancel", id))).toBeDefined();
+      expect(yield* Effect.flip(run("revoke", "--cancel", receipt))).toBeDefined();
+      yield* run("grant", "--cancel", receipt);
+      expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
+      expect(yield* Effect.flip(run("grant", "--cancel", receipt))).toBeDefined();
+      yield* run("grant", "person-can-withdraw");
+      const personRequest = (yield* readReceipt).split(".")[0]!;
+      const config = yield* resolveCliAuthConfig({ baseDir: Option.some(home) }, Option.none(), {
+        quietLogs: true,
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      const [person, unconfirmed] = yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore;
+        const issue = (subject: string) =>
+          sessions.issue({
+            subject,
+            scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+            client: { deviceType: "desktop" },
+          });
+        return [yield* issue("desktop-bootstrap"), yield* issue("one-time-token")] as const;
+      }).pipe(
+        Effect.provide(
+          EnvironmentAuth.layerRuntime.pipe(Layer.provide(ServerConfig.layer(config))),
+        ),
+      );
+      const cancelAs = (token: string) =>
+        run("grant", "--cancel", personRequest, "--person-token-stdin").pipe(
+          Effect.provide(Stdio.layerTest({ stdin: Stream.make(new TextEncoder().encode(token)) })),
+        );
+      expect(yield* Effect.flip(cancelAs(unconfirmed.token))).toBeDefined();
+      yield* cancelAs(person.token);
+      expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
       yield* run("grant", orchestrator);
       yield* run("grant", orchestrator);
       // The command only asks: it says so, and no grant exists.
@@ -1513,7 +1572,9 @@ it.effect(
         "CrossWorkspaceError",
       );
     }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NetService.layer, TestConsole.layer)),
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+      ),
       Effect.scoped,
     ),
 );
@@ -1535,8 +1596,34 @@ const revokeShown = shownOf({ action: "revoke", threadId: orchestrator, linkId: 
 const withRequests = Effect.gen(function* () {
   const requests = yield* personRequests;
   yield* requests.ready;
-  return { requests, grants: yield* crossWorkspaceGrants };
+  const ask = (...args: Parameters<typeof requests.askFromCli>) =>
+    requests.askFromCli(...args).pipe(Effect.map(({ id }) => id));
+  return { requests: { ...requests, ask }, grants: yield* crossWorkspaceGrants };
 });
+
+it.effect("only the creator's receipt or a verified person can withdraw a pending request", () =>
+  Effect.gen(function* () {
+    const { requests, grants } = yield* withRequests;
+    const first = yield* requests.askFromCli("grant", orchestrator);
+    const duplicate = yield* requests.askFromCli("grant", orchestrator);
+    const other = yield* requests.askFromCli("revoke", orchestrator);
+    expect(duplicate).toEqual({ id: first.id, receipt: null });
+    expect(
+      yield* requests.withdraw("grant", `${first.id}.${other.receipt!.split(".")[1]}`, false),
+    ).toBe(false);
+    expect(yield* requests.withdraw("revoke", first.receipt!, false)).toBe(false);
+    expect(yield* requests.withdraw("grant", first.id, false)).toBe(false);
+    expect(yield* requests.withdraw("grant", first.id, true)).toBe(true);
+    expect(yield* requests.withdraw("grant", first.receipt!, false)).toBe(false);
+    expect(yield* requests.decide(first.id, "confirm", grantShown, noCheck)).toEqual({
+      state: "withdrawn",
+      applied: false,
+    });
+    yield* TestClock.adjust("24 hours");
+    expect(yield* requests.withdraw("revoke", other.receipt!, false)).toBe(false);
+    expect(yield* grants.list).toEqual([]);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
 
 it.effect("a CLI's ask records a pending request, changes no grant, and asking twice is one", () =>
   Effect.gen(function* () {
@@ -1769,7 +1856,7 @@ it.effect("shows a session that is not a person no grant, link, environment or t
       Effect.provide(mocks),
     );
     const seen = yield* agent[CROSS_WORKSPACE_WS_METHODS.list]();
-    expect(seen).toEqual({ person: false, grants: [], requests: [], waiting: 1 });
+    expect(seen).toEqual({ person: false, grants: [], requests: [], incoming: [], waiting: 1 });
     expect(JSON.stringify(seen)).not.toMatch(/Laptop|laptop|remote-orchestrator|peer/);
     const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
       Effect.provide(mocks),

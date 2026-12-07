@@ -558,18 +558,20 @@ only asks; the person's confirmation in the app is the boundary.
 
 **Grants for linked threads.** A linked thread's grant names the link session on this machine that a person here
 approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link
-only). `thread cross-workspace grant --from <environmentId> <thread>` finds the one live link that said it comes
-from that environment and stores its link id; when several did, it refuses and asks for `--link <id>`, which names a
-link directly. When no link records that environment, it fails and lists the live links (id, name, environment or
-"not recorded"): a link paired before links recorded their environment is granted only with `--link`, never by
-its name, and its environment is never recorded later. `revoke` takes the
-same flags, and `list` shows each grant's thread, link id, link name and environment, then the live links.
-Settings → Environments → Cross-workspace access (on mobile, the environment's settings screen) lists the grants
-with Revoke, but not the live links; on mobile it also says how many paired devices wait for a confirmation, which is
-done in the web app; the list and revoke calls need access
-read and write, revoke also needs a person's session at a device (a session the CLI issued is refused), and nothing
-in the app or MCP grants. Grants made before grants named links do not carry over; grant again with the commands
-above. A new link session (linking again) needs a new grant.
+only). `thread cross-workspace grant --link <session> <thread>` names that incoming session. `--from`
+filters the incoming list or checks the claim on a named link. The environment a peer claims cannot
+select a link or grant access. A new link session needs a new grant.
+
+The CLI lists grants and labels both link directions. Settings → Environments shows outgoing links
+from the selected environment and the live incoming sessions paired there. A confirmed session can
+read those incoming sessions. Grants attach to one incoming session and one calling thread. Settings
+→ Access lists the grants, their revoke action, and requests waiting for a confirmed device.
+
+The CLI that first creates a request gets a private receipt. It can withdraw the request with
+`thread cross-workspace grant --cancel <receipt>` or the matching `revoke` command. Duplicate asks
+never get that receipt. The person can withdraw any pending request using its id and a verified
+device bearer session. Withdrawal changes no access. It competes with confirmation at the same
+pending transition, so a request that has already been answered or expired cannot be withdrawn.
 
 The approved rule, enforced: a linked peer at any access may read, send to, wait on, interrupt or command a thread
 its own link did not start only when this machine holds a grant for its link and calling thread; otherwise it gets

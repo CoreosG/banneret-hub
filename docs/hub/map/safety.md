@@ -221,6 +221,11 @@ that applies wins:
   last counting device, confirm another device first. Access on the selected remote machine also lists its
   pending cross-workspace requests. An agent running as the Hub's OS user can use a pseudo-terminal or
   write the local confirmation state directly.
+- **Unused pairings.** Settings → Access offers Remove unused from a confirmed device with write
+  access. An hourly server sweep applies the same rule automatically. Only unconfirmed pairings
+  without session activity for at least seven days are removed. A connected session, the current
+  session, and a device in an active first-device challenge are protected. The Hub logs each removal
+  with its time, fingerprint and reason in `banneret/pairing-cleanup-audit.jsonl` in the state directory.
 
 Storage: `banneret-settings.json` beside the workspaces file (personal defaults and per-thread values), written
 atomically; a missing or damaged file means no settings. Plugin tools are listed once an agent has listed them on

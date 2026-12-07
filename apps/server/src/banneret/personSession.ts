@@ -9,9 +9,20 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SessionStore } from "../auth/SessionStore.ts";
 import {
+  isConfirmableDevice,
+  pairingActivity,
+  pairingInactivityCutoff,
+  type PairingCleanup,
+  pairingLifecycleOf,
+} from "./pairingActivity.ts";
+import {
+  auditPairingRemoval,
   FIRST_DEVICE_MAX_ATTEMPTS,
   readPersonDevices,
   readPersonDevicesAt,
@@ -23,16 +34,30 @@ import {
 const ROOT_SUBJECTS = new Set(["desktop-bootstrap", "administrative-bootstrap"]);
 // Paired with a link or approved through T3 Connect: it counts only once a counted device confirms it, so an
 // agent that mints a link or approves its own Connect request cannot become the person.
-const CONFIRMABLE_SUBJECTS = new Set(["one-time-token", "cloud-connect"]);
 const DEV_TOKEN_SUBJECT = "reusable-dev-token";
 /** True when the server runs from source, as dev and test stacks do; a built or packaged server never does. */
 const runsFromSource = import.meta.url.endsWith(".ts");
 
-export const isConfirmableDevice = (row: Pick<AuthClientSession, "subject" | "client">) =>
-  row.client.deviceType !== "bot" && CONFIRMABLE_SUBJECTS.has(row.subject);
+export {
+  isConfirmableDevice,
+  pairingSessionLayer,
+  recordAuthenticatedPairingActivity,
+} from "./pairingActivity.ts";
 
 type SessionAuth = Pick<EnvironmentAuth.EnvironmentAuth["Service"], "listClientSessions">;
 type Caller = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "scopes">;
+
+const isUnused = (
+  row: AuthClientSession,
+  confirmed: ReadonlySet<string>,
+  current: AuthSessionId | undefined,
+  cutoff: number,
+) =>
+  row.sessionId !== current &&
+  !row.connected &&
+  isConfirmableDevice(row) &&
+  !confirmed.has(row.sessionId) &&
+  pairingActivity(row) <= cutoff;
 
 /**
  * Whether a listed session counts as the person's, given the sessions the person confirmed. The dev token is
@@ -47,7 +72,7 @@ export const countsAsPerson = (
   row.client.deviceType !== "bot" &&
   (ROOT_SUBJECTS.has(row.subject) ||
     (row.subject === DEV_TOKEN_SUBJECT && fromSource) ||
-    (CONFIRMABLE_SUBJECTS.has(row.subject) && confirmed.has(row.sessionId)));
+    (isConfirmableDevice(row) && confirmed.has(row.sessionId)));
 
 /**
  * A person's session, judged from facts the server set, never from the device type a client says it is.
@@ -68,7 +93,7 @@ const refuse = (code: PersonDeviceError["code"], message: string) =>
   new PersonDeviceError({ code, message });
 
 const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
-  session: Pick<Caller, "sessionId">,
+  session: Caller,
   auth: SessionAuth,
 ) {
   const rows = yield* auth.listClientSessions(session.sessionId);
@@ -115,9 +140,68 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
     firstDeviceAvailable: state !== null && counting === 0,
     firstDeviceCode,
     unconfirmed: listed.filter((device) => device.confirmable).length,
+    unused:
+      state !== null && canConfirm && session.scopes.includes(AuthAccessWriteScope)
+        ? rows.filter((row) =>
+            isUnused(row, confirmed, session.sessionId, pairingInactivityCutoff(now)),
+          ).length
+        : 0,
     devices: canConfirm ? listed : [],
   } satisfies PersonDeviceStates;
 });
+
+const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
+  auth: PairingCleanup,
+  current?: AuthSessionId,
+) {
+  // Hold the same lock as explicit and first-device confirmation across review and revocation.
+  yield* updatePersonDevices((state) =>
+    Effect.gen(function* () {
+      const rows = yield* auth.listActive();
+      const confirmed = new Set(state.confirmed);
+      if (
+        current !== undefined &&
+        !rows.some((row) => row.sessionId === current && countsAsPerson(row, confirmed))
+      )
+        return yield* refuse("not_person", "Only a confirmed device can remove unused pairings.");
+      const now = yield* Clock.currentTimeMillis;
+      const cutoff = pairingInactivityCutoff(now);
+      for (const row of rows) {
+        if (!isUnused(row, confirmed, current, cutoff)) continue;
+        if (
+          state.first?.kind === "pending" &&
+          state.first.sessionId === row.sessionId &&
+          state.first.expiresAt > now
+        )
+          continue;
+        // The store rechecks activity at the write and leaves any newly active session intact.
+        if (yield* auth.revokeInactive(row.sessionId, cutoff)) {
+          yield* auditPairingRemoval(
+            row.sessionId,
+            now,
+            current === undefined ? "expiry" : "manual",
+          );
+        }
+      }
+      return { value: undefined };
+    }),
+  );
+});
+
+export const sweepUnusedPairings = (sessions: PairingCleanup) =>
+  removeUnused(sessions).pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not remove unused paired devices.", cause)),
+    Effect.repeat(Schedule.spaced("1 hour")),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+export const pairingCleanupLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const lifecycle = pairingLifecycleOf(yield* SessionStore);
+    if (lifecycle === undefined) return yield* Effect.die("Missing Hub pairing lifecycle");
+    yield* sweepUnusedPairings(lifecycle);
+  }),
+);
 
 type ListSessions = (
   currentSessionId: AuthSessionId,
@@ -170,17 +254,24 @@ export const guardRevokeOthers = (
  * An agent's own session never does, so it cannot confirm itself or another it paired. Either answer is the
  * devices as they stand after.
  */
-export const personDevicesHandler = (session: Caller, auth: SessionAuth) =>
+export const personDevicesHandler = (
+  session: Caller,
+  auth: SessionAuth,
+  cleanup?: PairingCleanup,
+) =>
   Effect.fn("BanneretPersonDevices.handle")(function* (input: PersonDeviceRequest) {
     if (input.action === "list") return yield* statesOf(session, auth);
     if (
       !session.scopes.includes(AuthAccessWriteScope) ||
       !(yield* isVerifiedPersonSession(session, auth))
     )
-      return yield* refuse(
-        "not_person",
-        "Only a confirmed device of the person can confirm another.",
-      );
+      return yield* refuse("not_person", "Only a confirmed device can manage paired devices.");
+    if (input.action === "remove-unused") {
+      if (cleanup === undefined)
+        return yield* refuse("unavailable", "Could not remove unused paired devices.");
+      yield* removeUnused(cleanup, session.sessionId);
+      return yield* statesOf(session, auth);
+    }
     yield* updatePersonDevices((state) =>
       Effect.gen(function* () {
         const rows = yield* auth.listClientSessions(session.sessionId);

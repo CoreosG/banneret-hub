@@ -44,3 +44,5 @@ export function PeerGrants() {
     </>
   );
 }
+
+export { AccessDevices } from "./PairedDevices";

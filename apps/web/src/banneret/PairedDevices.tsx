@@ -21,6 +21,7 @@ import { authEnvironment } from "~/state/auth";
 import { useAccessEnvironment } from "../components/settings/useAccessEnvironment";
 import { namedClipboardTarget, useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus";
+import { PeerGrantsSection } from "./CrossWorkspaceAccess";
 
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:person-devices",
@@ -44,6 +45,23 @@ const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
 /** The Access page's list of devices to confirm, for the environment the page shows. */
 export function PairedDevices({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
   return environmentId === null ? null : <PairedDevicesSection environmentId={environmentId} />;
+}
+
+export function AccessDevices({
+  environmentId,
+  primary,
+}: {
+  readonly environmentId: EnvironmentId | null;
+  readonly primary: EnvironmentId | null;
+}) {
+  return (
+    <>
+      <PairedDevices environmentId={environmentId} />
+      {environmentId !== null && environmentId !== primary ? (
+        <PeerGrantsSection key={environmentId} environmentId={environmentId} />
+      ) : null}
+    </>
+  );
 }
 
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
@@ -139,12 +157,39 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     setBusy(null);
   };
 
+  const removeUnused = async () => {
+    setBusy("remove-unused");
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, devices, {
+      environmentId,
+      input: { action: "remove-unused" },
+    });
+    setBusy(null);
+    if (reply._tag === "Success") setStates(reply.value);
+    else setProblem(failure(reply.cause, "Could not remove unused devices."));
+  };
+
   return (
     <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
       <SettingsRow
         title="Confirm a device only if it is yours."
-        description="Until you do, it can't approve or change settings."
-      />
+        description={
+          states.unused > 0
+            ? "Until confirmed, devices can't approve or change settings. Remove unused clears pairings inactive for at least 7 days."
+            : "Until you do, it can't approve or change settings."
+        }
+      >
+        {states.unused > 0 ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void removeUnused()}
+          >
+            {busy === "remove-unused" ? "Removing…" : "Remove unused"}
+          </Button>
+        ) : null}
+      </SettingsRow>
       {waiting.map((device) => (
         <div key={device.sessionId} className={ITEM_ROW_CLASSNAME}>
           <div className={ITEM_ROW_INNER_CLASSNAME}>

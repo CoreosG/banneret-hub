@@ -31,6 +31,8 @@ export const PersonDeviceStates = Schema.Struct({
   firstDeviceCode: Schema.NullOr(Schema.String),
   /** How many paired devices wait for a confirmation. */
   unconfirmed: Schema.Int,
+  /** Unconfirmed, inactive for seven days, and removable by this caller. */
+  unused: Schema.Int,
   /** Names and session ids: only for a session that counts. Any other gets the count alone. */
   devices: Schema.Array(
     Schema.Struct({
@@ -51,6 +53,7 @@ export type PersonDeviceStates = typeof PersonDeviceStates.Type;
 /** `confirmed` false takes a confirmation back. Both answer with the devices as they stand after. */
 export const PersonDeviceRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
+  Schema.Struct({ action: Schema.Literal("remove-unused") }),
   Schema.Struct({
     action: Schema.Literal("confirm"),
     sessionId: AuthSessionId,
