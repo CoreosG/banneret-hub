@@ -571,14 +571,15 @@ authenticated calling thread. Links paired below Full access can only reach thre
 
 Cross-workspace thread access on this machine depends on who is calling:
 
-- **A thread a person granted.** `thread cross-workspace grant <thread>` asks for it; once a person confirms, that
-  one thread can list, read, message and wait on threads in every workspace here, and take every other thread action
-  the workspace check guards, such as interrupt, fork and merge back. `revoke <thread>` asks to take it back and
-  `list` shows the granted threads. The command is not shown in `thread --help`. It is off for every thread until a
-  person confirms a grant. Grants are rows in the server's database, and each grant or revoke is one statement, so a
-  revoke that reports success is never undone by a grant running at the same time. No MCP tool grants or revokes.
-  Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
-  granted and each thread keeps its own workspace.
+- **A thread a person granted.** `thread cross-workspace grant <thread>` asks for access. A confirmed device signs
+  the exact request in Settings → Environments → Cross-workspace access. An operator enrolls the device's public
+  key with the separate grant authority. The browser keeps the private key. Every read verifies the approval
+  against the enrolled key and the authority's current revision. Unsigned or invalid rows show as **Unconfirmed**
+  and confer no access. A signed grant covers list, read, send, wait and the other thread actions guarded by the
+  workspace check. A thread does not pass its grant to children. `list` shows the active grants. No MCP tool grants.
+  `thread cross-workspace revoke <thread>` removes access immediately and shows **Revoked from the CLI · confirm
+  or restore** in Settings. Confirming acknowledges the revocation. Restoring needs a new signed grant.
+  [docs/banneret/grant-authority.md]
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
   from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
@@ -599,23 +600,21 @@ Cross-workspace thread access on this machine depends on who is calling:
   Personal and company workspaces. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
   confirmation of another incoming link with the same environment and signing key. Desktop and browser
   confirmations apply only to matching device proof keys. The Hub rechecks sends under the
-  thread write lock and waits before returning the result. Unassigned scratch and private setup threads stay hidden.
+  thread write lock and waits before returning the result. Routine work uses the confirmed pairing and automatic
+  host signatures where required. It needs no cross-workspace grant, approval card or companion setup.
+  Unassigned scratch and private setup threads stay hidden.
 
-**Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
-the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each
-open request as **Waiting for you** with **Confirm** and **Decline**. A request is `pending` and ends `confirmed`,
-`declined` or `expired` (24 hours after it was made), and then never changes. Confirming applies the grant or revoke in
-the same database transaction that marks the request confirmed, so nothing is half applied, and two confirmations at
-once apply it once. Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how
-many requests wait, not a grant, request, link, environment or thread name. A decision names the action, thread and
-link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
-read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
+**Asking a person.** A grant request stays pending for up to 24 hours. An unsigned revoke immediately
+removes access. The companion records the exact revoke and its target before the Hub reports durable
+success. It refuses older grants even after a rollback of the Hub database. If the companion is
+unavailable, the Hub records the revoke as pending and retries it before accepting a proof for that
+target. A signed acknowledgement needs a matching journal entry. A restore needs a fresh grant signature.
+
+Only a confirmed device can decide a request. Another session only sees how many requests are waiting.
 The view reads the thread title and host from the server or its confirmed Full-access link, and retains the
-last known names for ended links. When a name cannot be recovered, the view names what is unavailable.
-A linked grant needs a verified title and a live link before it can be confirmed. Existing grants can still be revoked. A confirmation is held back, and the request stays pending,
-when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
-**Agent decision.** An agent that can read and write the server's database can still edit the grants table
-directly: this closes the CLI path, not raw access to the database.
+last known names for ended links. A linked grant needs a verified title and a live link. A local grant
+needs a live local thread. An unavailable check leaves the request pending. Asking for the same grant
+while a request is open returns that request.
 
 Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
 message. Hidden threads cannot use up the message results: when the first search's message hits are cut off, it
@@ -662,11 +661,11 @@ a link bearer reaches only work started through the link. A wait checks access a
 [docs/banneret/peer-thread-credentials.md] Settings
 → Access lists the grants, their revoke action, and requests waiting for a confirmed device.
 
-The CLI that first creates a request saves its receipt under the Hub state directory's private `receipts/`
+The CLI that first creates a grant request saves its receipt under the Hub state directory's private `receipts/`
 directory. The creator can withdraw it with `thread cross-workspace grant --cancel --receipt-file <path>`
-or the matching `revoke` command. Either command also reads the receipt from redirected stdin. Duplicate
+or supply the receipt through redirected stdin. Duplicate
 asks do not create a receipt file. Successful withdrawal removes the saved receipt. The person can withdraw
-any pending request using its id and a verified device bearer session. Withdrawal changes no access. It
+a pending grant request using its id and a verified device bearer session. Withdrawal changes no access. It
 competes with confirmation at the same pending transition, so a request that has already been answered or
 expired cannot be withdrawn.
 

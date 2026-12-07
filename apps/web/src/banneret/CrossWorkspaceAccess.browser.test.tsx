@@ -10,6 +10,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { PeerGrantsSection } from "./CrossWorkspaceAccess";
 import "~/index.css";
 
+vi.mock("./grantSigningKey", () => ({
+  copyGrantDeviceKey: async () => {},
+  signWorkspaceApproval: async () => ({ deviceKey: "test-device", signature: "test-signature" }),
+}));
+
 const respond = vi.hoisted(() => vi.fn());
 const mayRevoke = vi.hoisted(() => ({ value: true }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
@@ -129,7 +134,7 @@ it("offers no Revoke without access rights", async () => {
   expect(page.getByRole("button", { name: "Revoke" }).elements()).toHaveLength(0);
 });
 
-it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers it", async () => {
+it("shows grant and revocation cards and sends a signed confirmation or restoration", async () => {
   machine([waitingRequest, revokeRequest]);
   mayRevoke.value = true;
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
@@ -137,6 +142,7 @@ it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers 
   await expect.element(rows.first()).toBeVisible();
   expect(rows.elements()).toHaveLength(2);
   await expect.element(page.getByText("Waiting for you").first()).toBeVisible();
+  await expect.element(page.getByText("Revoked from the CLI · confirm or restore")).toBeVisible();
   await expect.element(page.getByText("Give cross-workspace access: Orchestrator")).toBeVisible();
   await expect
     .element(page.getByText("Take away cross-workspace access: Orchestrator"))
@@ -159,11 +165,12 @@ it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers 
         action: "grant",
         threadId: "local-orchestrator",
         linkId: null,
+        proof: { deviceKey: "test-device", signature: "test-signature" },
       },
     },
   );
   await expect.poll(() => rows.elements().length).toBe(1);
-  await userEvent.click(page.getByRole("button", { name: "Decline" }));
+  await userEvent.click(page.getByRole("button", { name: "Restore" }));
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
@@ -172,10 +179,11 @@ it("shows what the CLI asked as Waiting for you, and Confirm or Decline answers 
       input: {
         kind: "decide",
         id: "r2",
-        decision: "decline",
+        decision: "restore",
         action: "revoke",
         threadId: "local-orchestrator",
         linkId: null,
+        proof: { deviceKey: "test-device", signature: "test-signature" },
       },
     },
   );
@@ -230,6 +238,7 @@ it("shows a remote thread and its host and answers the exact request", async () 
         action: "grant",
         threadId: "remote-orchestrator",
         linkId: "link-9",
+        proof: { deviceKey: "test-device", signature: "test-signature" },
       },
     },
   );

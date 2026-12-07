@@ -78,6 +78,7 @@ import {
   scopedThreads,
   ThreadDiscovery,
 } from "./agentWorkspaceThreads.ts";
+import { seededGrant, testAuthority, testProof } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { personRequests } from "./personRequests.ts";
@@ -111,6 +112,7 @@ const peerThread = ThreadId.make("peer-work");
 
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "cross-workspace-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(testAuthority),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
   Layer.provideMerge(
     Layer.mock(ManagedProjectFolders)({
@@ -187,7 +189,10 @@ const ownWorkspaces = Effect.gen(function* () {
 
 const grantTo = (threadId: ThreadId) =>
   Effect.flatMap(crossWorkspaceGrants, (grants) =>
-    Effect.andThen(grants.ready, grants.grant(threadId)),
+    Effect.andThen(
+      grants.ready,
+      grants.grant(threadId, undefined, seededGrant(threadId, undefined)),
+    ),
   );
 
 /** What a caller reaches of the company thread: listing, reading, sending and waiting. */
@@ -690,13 +695,13 @@ it.effect("reaches other workspaces from an orchestrator thread only while it is
     const reach = yield* setup();
     const grants = yield* crossWorkspaceGrants;
     expect(yield* reach(orchestratorCaller)).toEqual(none);
-    yield* grants.grant(orchestrator);
+    yield* grants.grant(orchestrator, undefined, seededGrant(orchestrator, undefined));
     expect(yield* reach(orchestratorCaller)).toEqual(all);
     // The grant belongs to the thread, not to agents it starts or other callers.
     const child = { ...orchestratorCaller.thread!, threadId: personalThread };
     expect(yield* reach({ ...orchestratorCaller, thread: child })).toEqual(none);
     expect(yield* reach(outsideAgent)).toEqual(none);
-    yield* grants.revoke(orchestrator);
+    yield* grants.revoke({ id: "local-revoke", threadId: orchestrator, linkId: null });
     expect(yield* reach(orchestratorCaller)).toEqual(none);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -720,7 +725,11 @@ it.effect("grants nothing when the grants cannot be read", () =>
 it.effect("keeps linked clients below Full access to their own link's work", () =>
   Effect.gen(function* () {
     const reach = yield* setup();
-    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    yield* (yield* crossWorkspaceGrants).grant(
+      orchestrator,
+      undefined,
+      seededGrant(orchestrator, undefined),
+    );
     const linked = caller({
       client: { sessionId: "peer", label: "Peer", linked: true, access: "approval-required" },
     });
@@ -764,7 +773,11 @@ it.effect("searches only threads the caller can reach", () =>
         Effect.provideService(McpInvocationContext, scope),
       );
     expect(yield* found(orchestratorCaller)).toEqual([personalThread]);
-    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    yield* (yield* crossWorkspaceGrants).grant(
+      orchestrator,
+      undefined,
+      seededGrant(orchestrator, undefined),
+    );
     expect(yield* found(orchestratorCaller)).toEqual([
       companyThread,
       personalThread,
@@ -921,7 +934,11 @@ it.effect("lets a peer link discover only its own link's threads, at any access"
       peerThread,
       companyThread,
     ]);
-    yield* (yield* crossWorkspaceGrants).grant(orchestrator);
+    yield* (yield* crossWorkspaceGrants).grant(
+      orchestrator,
+      undefined,
+      seededGrant(orchestrator, undefined),
+    );
     expect((yield* discovered(orchestratorCaller)).listed).toEqual([
       personalThread,
       companyThread,
@@ -1075,7 +1092,7 @@ it.effect("only uses the sender credential bound to the authenticated link and t
     yield* ownWorkspaces;
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
-    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* grants.grant(remoteOrchestrator, "peer", seededGrant(remoteOrchestrator, "peer"));
     const approved = peerFrom(laptop, "full-access");
     const ordinary = {
       ...approved,
@@ -1097,12 +1114,12 @@ it.effect("refuses an agent's wait when its grant is revoked before the result",
   Effect.gen(function* () {
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
-    yield* grants.grant(orchestrator);
+    yield* grants.grant(orchestrator, undefined, seededGrant(orchestrator));
     const revokedDuringWait = yield* Ref.make(false);
     const reach = yield* setup(
       false,
       grants
-        .revoke(orchestrator)
+        .revoke({ id: "wait-revoke", threadId: orchestrator, linkId: null })
         .pipe(Effect.orDie, Effect.andThen(Ref.set(revokedDuringWait, true))),
     );
     const result = yield* reach(orchestratorCaller);
@@ -1184,7 +1201,11 @@ it.effect("lets an agent in a thread a peer link started discover only what that
     const asLink = { listed: false, read: false, items: [false, true] };
     expect(yield* seen).toEqual(asLink);
     // A grant naming the thread is a local caller's grant; this agent acts for the link.
-    yield* (yield* crossWorkspaceGrants).grant(peerAgent);
+    yield* (yield* crossWorkspaceGrants).grant(
+      peerAgent,
+      undefined,
+      seededGrant(peerAgent, undefined),
+    );
     expect(yield* seen).toEqual(asLink);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -1200,10 +1221,14 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     );
     expect(yield* audited(ops(full, companyThread))).toEqual({ result: notFound, lines: denied });
     // A grant names the link and the thread; a local grant is no link grant.
-    yield* grants.grant(remoteOrchestrator);
-    yield* grants.grant(remoteOrchestrator, "another-link");
+    yield* grants.grant(remoteOrchestrator, undefined, seededGrant(remoteOrchestrator, undefined));
+    yield* grants.grant(
+      remoteOrchestrator,
+      "another-link",
+      seededGrant(remoteOrchestrator, "another-link"),
+    );
     expect((yield* ops(full, companyThread)).send).toBe("ThreadManagementThreadNotFoundError");
-    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* grants.grant(remoteOrchestrator, "peer", seededGrant(remoteOrchestrator, "peer"));
     const granted = yield* audited(ops(full, companyThread));
     expect(granted.result).toEqual(reached);
     expect(granted.lines).toEqual(
@@ -1218,7 +1243,7 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     expect(yield* ops(peer("full-access"), companyThread)).toEqual(notFound);
     // Discovery is unchanged: a grant reaches threads by ID, it does not list them.
     expect(yield* ops(full, peerThread)).toEqual(reached);
-    yield* grants.revoke(remoteOrchestrator, "peer");
+    yield* grants.revoke({ id: "linked-revoke", threadId: remoteOrchestrator, linkId: "peer" });
     expect(yield* ops(full, companyThread)).toEqual(notFound);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -1230,7 +1255,7 @@ it.effect("never lets another link that names the same environment use a link's 
     const grants = yield* crossWorkspaceGrants;
     yield* seedLink("peer", "T3 Code · Laptop", laptop);
     yield* seedLink("impostor", "T3 Code · Other", laptop);
-    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* grants.grant(remoteOrchestrator, "peer", seededGrant(remoteOrchestrator, "peer"));
     expect(yield* ops(peerFrom(laptop, "full-access"), companyThread)).toEqual(reached);
     // Same environment and thread in its header, but a link no person granted.
     expect(yield* ops(peerFrom(laptop, "full-access", "impostor"), companyThread)).toEqual(
@@ -1244,7 +1269,11 @@ it.effect("denies when the grants cannot be read, and says so", () =>
     yield* ownWorkspaces;
     const ops = yield* peerOps;
     const sql = yield* SqlClient.SqlClient;
-    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    yield* (yield* crossWorkspaceGrants).grant(
+      remoteOrchestrator,
+      "peer",
+      seededGrant(remoteOrchestrator, "peer"),
+    );
     yield* sql`DROP TABLE banneret_cross_workspace_link_grants`;
     yield* sql`CREATE TABLE banneret_cross_workspace_link_grants (other TEXT)`;
     const { result, lines } = yield* audited(ops(peerFrom(laptop, "full-access"), companyThread));
@@ -1259,7 +1288,11 @@ it.effect("logs a below-Full link's denials, which no grant widens", () =>
   Effect.gen(function* () {
     yield* ownWorkspaces;
     const ops = yield* peerOps;
-    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    yield* (yield* crossWorkspaceGrants).grant(
+      remoteOrchestrator,
+      "peer",
+      seededGrant(remoteOrchestrator, "peer"),
+    );
     const limited = yield* audited(ops(peerFrom(laptop, "approval-required"), companyThread));
     expect(limited).toEqual({
       result: notFound,
@@ -1421,7 +1454,11 @@ it.effect("ends every change to a thread a linked peer cannot reach before it to
     // The link's own thread, and a granted one, go through.
     expect((yield* run(peerFrom(laptop, "full-access"), peerThread)).every(Boolean)).toBe(true);
     expect(touched).toContain(`stopWorkflow ${peerThread}`);
-    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    yield* (yield* crossWorkspaceGrants).grant(
+      remoteOrchestrator,
+      "peer",
+      seededGrant(remoteOrchestrator, "peer"),
+    );
     expect((yield* run(peerFrom(laptop, "full-access"), companyThread)).every(Boolean)).toBe(true);
     expect(touched).toContain(`stopWorkflow ${companyThread}`);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
@@ -1489,7 +1526,11 @@ it.effect("leaves local callers' reach to the local rules", () =>
     yield* ownWorkspaces;
     yield* grantTo(grantedThread);
     const ops = yield* peerOps;
-    yield* (yield* crossWorkspaceGrants).grant(remoteOrchestrator, "peer");
+    yield* (yield* crossWorkspaceGrants).grant(
+      remoteOrchestrator,
+      "peer",
+      seededGrant(remoteOrchestrator, "peer"),
+    );
     expect(yield* ops(granted, companyThread)).toEqual(reached);
     expect(yield* ops(orchestratorCaller, companyThread)).toEqual(notFound);
     expect(yield* ops(orchestratorCaller, personalThread)).toEqual(reached);
@@ -1506,8 +1547,8 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
       peerLink: true,
       redirectUri: "http://127.0.0.1/t3code-peer-link",
     });
-    yield* grants.grant(remoteOrchestrator, "peer");
-    yield* grants.grant(orchestrator);
+    yield* grants.grant(remoteOrchestrator, "peer", seededGrant(remoteOrchestrator, "peer"));
+    yield* grants.grant(orchestrator, undefined, seededGrant(orchestrator, undefined));
     // A session the CLI issued, which an agent with a shell could hold, never revokes.
     const agentSession = yield* crossWorkspaceRpcHandlers(Effect.succeed(false));
     const refused = yield* Effect.flip(
@@ -1657,7 +1698,7 @@ const discoveryLayer = scopedThreads.pipe(
   Layer.provide(Layer.mock(ThreadSearch)({})),
 );
 const grantOrchestrator = Effect.flatMap(crossWorkspaceGrants, (grants) =>
-  grants.grant(orchestrator),
+  grants.grant(orchestrator, undefined, seededGrant(orchestrator, undefined)),
 );
 const asCaller =
   (scope?: McpInvocationScope) =>
@@ -1950,7 +1991,13 @@ it.effect(
             const requests = yield* personRequests;
             yield* requests.ready;
             for (const open of yield* requests.pending())
-              yield* requests.decide(open.id, decision, shownOf(open), () => Effect.undefined);
+              yield* requests.decide(
+                open.id,
+                decision,
+                shownOf(open),
+                () => Effect.undefined,
+                testProof,
+              );
           }).pipe(
             Effect.provide(NodeSqliteClient.layer({ filename: `${home}/${database}` })),
             Effect.scoped,
@@ -1983,14 +2030,14 @@ it.effect(
 
       const customPath = path.join(home, "private receipt");
       expect(
-        yield* Effect.flip(run("revoke", "withdraw-from-file", "--receipt-file", customPath)),
+        yield* Effect.flip(run("grant", "withdraw-from-file", "--receipt-file", customPath)),
       ).toMatchObject({ detail: "Use --receipt-file only with --cancel." });
       expect(yield* fs.exists(customPath)).toBe(false);
-      yield* run("revoke", "withdraw-from-file");
+      yield* run("grant", "withdraw-from-file");
       const storedPath = yield* defaultReceiptPath;
       const fileReceipt = yield* fs.readFileString(storedPath);
       const beforeDuplicate = yield* fs.readDirectory(directory);
-      yield* run("revoke", "withdraw-from-file");
+      yield* run("grant", "withdraw-from-file");
       expect(yield* fs.readDirectory(directory)).toEqual(beforeDuplicate);
       yield* fs.writeFileString(customPath, fileReceipt, { mode: 0o600 });
       const invalid = { detail: "The receipt file must be a regular file within the size limit." };
@@ -1998,16 +2045,16 @@ it.effect(
         const symlink = path.join(home, "linked receipt");
         yield* fs.symlink(storedPath, symlink);
         expect(
-          yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", symlink)),
+          yield* Effect.flip(run("grant", "--cancel", "--receipt-file", symlink)),
         ).toMatchObject(invalid);
         const fifo = path.join(home, "receipt pipe");
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         expect(yield* spawner.exitCode(ChildProcess.make("mkfifo", [fifo]))).toBe(0);
-        expect(yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", fifo))).toMatchObject(
+        expect(yield* Effect.flip(run("grant", "--cancel", "--receipt-file", fifo))).toMatchObject(
           invalid,
         );
         yield* fs.chmod(directory, 0o755);
-        expect(yield* Effect.flip(run("revoke", "insecure-directory"))).toMatchObject({
+        expect(yield* Effect.flip(run("grant", "insecure-directory"))).toMatchObject({
           detail: "Could not save the withdrawal receipt in the private Hub receipts directory.",
         });
         yield* fs.chmod(directory, 0o700);
@@ -2015,13 +2062,13 @@ it.effect(
       const oversized = path.join(home, "oversized receipt");
       yield* fs.writeFileString(oversized, fileReceipt + " ".repeat(16_384));
       expect(
-        yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", oversized)),
+        yield* Effect.flip(run("grant", "--cancel", "--receipt-file", oversized)),
       ).toMatchObject(invalid);
       expect(
-        yield* Effect.flip(run("grant", "--cancel", "--receipt-file", customPath)),
+        yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", customPath)),
       ).toBeDefined();
       expect(yield* fs.exists(customPath)).toBe(true);
-      yield* run("revoke", "--cancel", "--receipt-file", customPath);
+      yield* run("grant", "--cancel", "--receipt-file", customPath);
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
       expect(yield* fs.exists(customPath)).toBe(false);
       expect(yield* fs.exists(storedPath)).toBe(false);
@@ -2083,7 +2130,9 @@ it.effect(
       });
       const unchanged = (yield* TestConsole.logLines).length;
       yield* run("list");
-      expect((yield* TestConsole.logLines).slice(unchanged)).toEqual([orchestrator]);
+      expect((yield* TestConsole.logLines).slice(unchanged)).toEqual([
+        "No thread reaches other workspaces.",
+      ]);
       yield* answerAll("confirm");
       const before = (yield* TestConsole.logLines).length;
       yield* run("list");
@@ -2222,9 +2271,7 @@ it.effect(
       const marked = (yield* TestConsole.logLines).length;
       yield* run("list");
       const text = (yield* TestConsole.logLines).slice(marked).join("\n");
-      expect(text).toContain(
-        "remote-orchestrator  link workstation  (one of this machine's own outgoing links, not a session here: grants nothing)  Old grant",
-      );
+      expect(text).not.toContain("Old grant");
       expect(text).toContain("Incoming links: sessions a pairing here issued");
       expect(text).toContain("Outgoing links: this machine's links to other environments");
       expect(text).toContain("workstation  Workstation");
@@ -2233,7 +2280,13 @@ it.effect(
       );
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          TestConsole.layer,
+          testAuthority,
+        ),
       ),
       Effect.scoped,
     ),
@@ -2266,7 +2319,8 @@ it.effect("only the creator's receipt or a verified person can withdraw a pendin
     const { requests, grants } = yield* withRequests;
     const first = yield* requests.askFromCli("grant", orchestrator);
     const duplicate = yield* requests.askFromCli("grant", orchestrator);
-    const other = yield* requests.askFromCli("revoke", orchestrator);
+    const other = yield* requests.askFromCli("grant", companyThread);
+    const revoked = yield* requests.askFromCli("revoke", orchestrator);
     expect(duplicate).toEqual({ id: first.id, receipt: null });
     expect(
       yield* requests.withdraw("grant", `${first.id}.${other.receipt!.split(".")[1]}`, false),
@@ -2275,12 +2329,13 @@ it.effect("only the creator's receipt or a verified person can withdraw a pendin
     expect(yield* requests.withdraw("grant", first.id, false)).toBe(false);
     expect(yield* requests.withdraw("grant", first.id, true)).toBe(true);
     expect(yield* requests.withdraw("grant", first.receipt!, false)).toBe(false);
-    expect(yield* requests.decide(first.id, "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(first.id, "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "withdrawn",
       applied: false,
     });
     yield* TestClock.adjust("24 hours");
-    expect(yield* requests.withdraw("revoke", other.receipt!, false)).toBe(false);
+    expect(yield* requests.withdraw("revoke", revoked.id, true)).toBe(false);
+    expect(yield* requests.state(revoked.id)).toBe("pending");
     expect(yield* grants.list).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -2303,29 +2358,36 @@ it.effect("a confirmation applies the request once, a decline applies nothing", 
   Effect.gen(function* () {
     const { requests, grants } = yield* withRequests;
     const grant = yield* requests.ask("grant", orchestrator);
-    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: true,
     });
     expect(yield* grants.list).toEqual([orchestrator]);
     // Deciding again answers with the state it is in, and applies nothing.
-    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: false,
     });
-    expect(yield* requests.decide(grant, "decline", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(grant, "decline", grantShown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: false,
     });
-    const declined = yield* requests.ask("revoke", orchestrator);
-    expect(yield* requests.decide(declined, "decline", revokeShown, noCheck)).toEqual({
-      state: "declined",
+    const revoke = yield* requests.ask("revoke", orchestrator);
+    expect(yield* grants.list).toEqual([]);
+    expect(
+      yield* requests.decide(revoke, "decline", revokeShown, noCheck, testProof),
+    ).toMatchObject({
+      state: "pending",
       applied: false,
+    });
+    expect(yield* requests.decide(revoke, "restore", revokeShown, noCheck, testProof)).toEqual({
+      state: "confirmed",
+      applied: true,
     });
     expect(yield* grants.list).toEqual([orchestrator]);
-    const revoke = yield* requests.ask("revoke", orchestrator);
-    yield* requests.decide(revoke, "confirm", revokeShown, noCheck);
+    const secondRevoke = yield* requests.ask("revoke", orchestrator);
     expect(yield* grants.list).toEqual([]);
+    yield* requests.decide(secondRevoke, "confirm", revokeShown, noCheck, testProof);
     expect(yield* requests.pending()).toEqual([]);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
@@ -2339,7 +2401,7 @@ it.effect("a request expires after 24 hours and then applies nothing", () =>
     yield* TestClock.adjust("1 hour");
     expect(yield* requests.state(id)).toBe("expired");
     expect(yield* requests.pending()).toEqual([]);
-    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "expired",
       applied: false,
     });
@@ -2357,7 +2419,7 @@ it.effect("two confirmations at once apply the request once", () =>
     const id = yield* requests.ask("grant", orchestrator);
     const answers = yield* Effect.forEach(
       [1, 2, 3],
-      () => requests.decide(id, "confirm", grantShown, noCheck),
+      () => requests.decide(id, "confirm", grantShown, noCheck, testProof),
       { concurrency: "unbounded" },
     );
     expect(answers.filter((answer) => answer?.applied).length).toBe(1);
@@ -2375,7 +2437,7 @@ it.effect("a row written as confirmed grants nothing: only a decision applies", 
       VALUES ('forged', 'grant', ${orchestrator}, NULL, 'confirmed', 0, 9999999999999)`;
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.pending()).toEqual([]);
-    expect(yield* requests.decide("forged", "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide("forged", "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: false,
     });
@@ -2399,7 +2461,7 @@ it.effect("a confirmation the server cannot apply stays pending, and can be decl
     });
     expect(yield* grants.list).toEqual([]);
     expect(yield* requests.state(id)).toBe("pending");
-    expect(yield* requests.decide(id, "decline", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(id, "decline", grantShown, noCheck, testProof)).toEqual({
       state: "declined",
       applied: false,
     });
@@ -2422,6 +2484,7 @@ it.effect("only a person answers in the app, and others learn that a request wai
         id,
         decision: "confirm",
         ...grantShown,
+        proof: testProof,
       }),
     );
     expect(refused.message).toMatch(/Only a person/);
@@ -2458,6 +2521,7 @@ it.effect("only a person answers in the app, and others learn that a request wai
         id,
         decision: "confirm",
         ...grantShown,
+        proof: testProof,
       }),
     ).toEqual({ state: "confirmed" });
     expect(yield* grants.list).toEqual([orchestrator]);
@@ -2513,7 +2577,7 @@ it.effect("shows a session that is not a person no grant, link, environment or t
     const { requests, grants } = yield* withRequests;
     const mocks = yield* Layer.build(threadMocks);
     yield* seedLink("peer", "T3 Code · Laptop", laptop);
-    yield* grants.grant(remoteOrchestrator, "peer");
+    yield* grants.grant(remoteOrchestrator, "peer", seededGrant(remoteOrchestrator, "peer"));
     yield* requests.ask("grant", orchestrator);
     const agent = yield* crossWorkspaceRpcHandlers(Effect.succeed(false)).pipe(
       Effect.provide(mocks),
@@ -2545,6 +2609,7 @@ it.effect(
             id,
             decision: "confirm",
             ...grantShown,
+            proof: testProof,
           });
         });
       // No thread service at all: the thread cannot be seen to exist.
@@ -2603,7 +2668,7 @@ it.effect("answers only the request the person was shown", () =>
     ];
     for (const shown of mismatches)
       for (const decision of ["confirm", "decline"] as const)
-        expect(yield* requests.decide(id, decision, shown, noCheck)).toMatchObject({
+        expect(yield* requests.decide(id, decision, shown, noCheck, testProof)).toMatchObject({
           state: "pending",
           applied: false,
           refusal: expect.stringContaining("not the one you were shown"),
@@ -2614,15 +2679,15 @@ it.effect("answers only the request the person was shown", () =>
     const linked = yield* requests.ask("grant", remoteOrchestrator, "peer");
     const shown = shownOf({ action: "grant", threadId: remoteOrchestrator, linkId: "peer" });
     expect(
-      yield* requests.decide(linked, "confirm", { ...shown, linkId: "other" }, noCheck),
+      yield* requests.decide(linked, "confirm", { ...shown, linkId: "other" }, noCheck, testProof),
     ).toMatchObject({
       state: "pending",
     });
-    expect(yield* requests.decide(linked, "confirm", shown, noCheck)).toEqual({
+    expect(yield* requests.decide(linked, "confirm", shown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: true,
     });
-    expect(yield* requests.decide(id, "confirm", grantShown, noCheck)).toEqual({
+    expect(yield* requests.decide(id, "confirm", grantShown, noCheck, testProof)).toEqual({
       state: "confirmed",
       applied: true,
     });
@@ -2636,7 +2701,7 @@ it.effect("reads the expiry at the update itself, after a slow check", () =>
     yield* TestClock.adjust("1439 minutes");
     // Still open when the decision starts, and over by the time the check is done.
     const slow = () => Effect.as(TestClock.adjust("2 minutes"), undefined);
-    expect(yield* requests.decide(id, "confirm", grantShown, slow)).toEqual({
+    expect(yield* requests.decide(id, "confirm", grantShown, slow, testProof)).toEqual({
       state: "expired",
       applied: false,
     });

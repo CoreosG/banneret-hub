@@ -12,6 +12,46 @@ export const CROSS_WORKSPACE_WS_METHODS = {
   act: "server.banneretPeerGrantAct",
 } as const;
 
+const ApprovalChallenge = Schema.Struct({
+  authority: Schema.String,
+  revision: Schema.Int,
+});
+export type ApprovalChallenge = typeof ApprovalChallenge.Type;
+
+const GrantSignature = Schema.Struct({
+  deviceKey: Schema.String,
+  signature: Schema.String,
+});
+export type GrantSignature = typeof GrantSignature.Type;
+
+const CrossWorkspaceApproval = Schema.Struct({
+  ...ApprovalChallenge.fields,
+  id: Schema.String,
+  action: Schema.Literals(["grant", "revoke"]),
+  threadId: ThreadId,
+  linkId: Schema.NullOr(Schema.String),
+  expiresAt: Schema.Int,
+});
+type CrossWorkspaceApproval = typeof CrossWorkspaceApproval.Type;
+
+export const SignedCrossWorkspaceApproval = Schema.Struct({
+  approval: CrossWorkspaceApproval,
+  proof: GrantSignature,
+});
+export type SignedCrossWorkspaceApproval = typeof SignedCrossWorkspaceApproval.Type;
+
+export const crossWorkspaceApprovalMessage = (approval: CrossWorkspaceApproval) =>
+  JSON.stringify([
+    "banneret.cross-workspace.approval.v1",
+    approval.authority,
+    approval.action,
+    approval.threadId,
+    approval.linkId,
+    approval.id,
+    approval.revision,
+    approval.expiresAt,
+  ]);
+
 export const BanneretPeerGrant = Schema.Struct({
   /** The link session here the thread calls through, which a person approved at pairing. */
   linkId: Schema.String,
@@ -42,6 +82,8 @@ export const BanneretPersonRequest = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   createdAt: Schema.String,
   expiresAt: Schema.String,
+  approval: Schema.optionalKey(ApprovalChallenge),
+  appRevoke: Schema.optionalKey(Schema.Boolean),
 });
 export type BanneretPersonRequest = typeof BanneretPersonRequest.Type;
 
@@ -60,6 +102,9 @@ export const BanneretPeerGrantList = Schema.Struct({
   requests: Schema.Array(BanneretPersonRequest),
   incoming: Schema.Array(BanneretIncomingLink),
   waiting: Schema.Int,
+  unconfirmed: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ threadId: ThreadId, linkId: Schema.NullOr(Schema.String) })),
+  ),
 });
 export type BanneretPeerGrantList = typeof BanneretPeerGrantList.Type;
 
@@ -72,11 +117,12 @@ export const BanneretPeerGrantAct = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("decide"),
     id: Schema.String,
-    decision: Schema.Literals(["confirm", "decline"]),
+    decision: Schema.Literals(["confirm", "decline", "restore"]),
     /** What the person was shown. The server answers only a request that is exactly this. */
     action: Schema.Literals(["grant", "revoke"]),
     threadId: ThreadId,
     linkId: Schema.NullOr(Schema.String),
+    proof: Schema.optionalKey(GrantSignature),
   }),
 ]);
 export type BanneretPeerGrantAct = typeof BanneretPeerGrantAct.Type;

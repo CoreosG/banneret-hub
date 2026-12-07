@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   type BanneretPeerGrant,
+  type BanneretPeerGrantList,
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
@@ -63,7 +64,26 @@ type Loaded =
       readonly person: boolean;
       /** Requests from the CLI that a person confirms in the web app. */
       readonly waiting: number;
+      readonly unconfirmed: BanneretPeerGrantList["unconfirmed"];
+      readonly revocations: BanneretPeerGrantList["requests"];
     };
+
+const ask = async (environmentId: EnvironmentId): Promise<Loaded> => {
+  const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.list, {
+    environmentId,
+    input: {},
+  });
+  return AsyncResult.isFailure(reply)
+    ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
+    : {
+        kind: "ready",
+        grants: reply.value.grants,
+        person: reply.value.person,
+        waiting: reply.value.waiting,
+        unconfirmed: reply.value.unconfirmed,
+        revocations: (reply.value.requests ?? []).filter((row) => row.action === "revoke"),
+      };
+};
 
 const firstDeviceChanges = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "First paired device",
@@ -143,21 +163,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   useEffect(() => {
     if (!canRead) return;
     let current = true;
-    const request = { environmentId, input: {} };
-    void runAtomCommand(appAtomRegistry, peerGrantCommands.list, request).then((reply) => {
-      if (!current) return;
-      setLoadedSnapshot({
-        environmentId,
-        confirmationKey,
-        value: AsyncResult.isFailure(reply)
-          ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
-          : {
-              kind: "ready",
-              grants: reply.value.grants,
-              person: reply.value.person,
-              waiting: reply.value.waiting,
-            },
-      });
+    void ask(environmentId).then((value) => {
+      if (current) setLoadedSnapshot({ environmentId, confirmationKey, value });
     });
     return () => {
       current = false;
@@ -174,23 +181,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       input: { kind: "revoke", linkId: grant.linkId, threadId: grant.threadId },
     });
     setRevoking(null);
-    if (AsyncResult.isFailure(reply)) {
-      setProblem(failure(reply, "Could not revoke the grant."));
-      return;
-    }
-    setLoadedSnapshot((previous) =>
-      previous?.environmentId === environmentId &&
-      previous.confirmationKey === confirmationKey &&
-      previous.value.kind === "ready"
-        ? {
-            ...previous,
-            value: {
-              ...previous.value,
-              grants: previous.value.grants.filter((row) => grantKey(row) !== key),
-            },
-          }
-        : previous,
-    );
+    if (AsyncResult.isFailure(reply)) setProblem(failure(reply, "Could not revoke the grant."));
+    setLoadedSnapshot({ environmentId, confirmationKey, value: await ask(environmentId) });
   };
 
   const removeConfirmation = async (
@@ -211,9 +203,33 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     <SettingsSection title="Cross-workspace access">
       {loaded.kind === "ready" && loaded.waiting > 0 ? (
         <Text className="px-4 pt-3 text-sm text-foreground-muted">
-          {loaded.waiting} request{loaded.waiting === 1 ? "" : "s"} from a terminal wait for a
-          person to confirm in the web app.
+          {loaded.waiting} request{loaded.waiting === 1 ? "" : "s"} waiting for a confirmed device
+          in the web app.
         </Text>
+      ) : null}
+      {loaded.kind === "ready" && loaded.person ? (
+        <>
+          {loaded.unconfirmed?.map((row) => (
+            <Text
+              className="px-4 py-2 text-sm text-foreground-muted"
+              key={JSON.stringify([row.linkId, row.threadId])}
+            >
+              Unconfirmed · {row.threadId}
+            </Text>
+          ))}
+          {loaded.revocations.map((row) => (
+            <View className="gap-1 px-4 py-2" key={row.id}>
+              <Text className="text-sm text-foreground">
+                {row.appRevoke
+                  ? "Revoked · confirm or restore"
+                  : "Revoked from the CLI · confirm or restore"}
+              </Text>
+              <Text className="text-sm text-foreground-muted">
+                {row.threadTitle ?? row.threadId} · Open Settings on the web app.
+              </Text>
+            </View>
+          ))}
+        </>
       ) : null}
       {loaded.kind === "loading" ? (
         <Text className="p-4 text-sm text-foreground-muted">Loading grants…</Text>

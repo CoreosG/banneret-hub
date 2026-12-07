@@ -33,6 +33,7 @@ import {
 import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { PeerSenderKeys } from "./peerSenderIdentity.ts";
 import * as LinkThreadHttp from "./peerTranscriptHttp.ts";
 import { installPeerTranscriptViewer } from "./peerTranscriptViewer.ts";
@@ -80,8 +81,8 @@ const fixture = Effect.gen(function* () {
       ),
     getTurnItem: () => Ref.update(served, (count) => count + 1).pipe(Effect.as({ item: null })),
   });
-  const sql = yield* Layer.build(Sqlite.layerMemory);
-  const grants = yield* crossWorkspaceGrants.pipe(Effect.provideContext(sql));
+  const storage = yield* Layer.build(Layer.merge(Sqlite.layerMemory, testAuthority));
+  const grants = yield* crossWorkspaceGrants.pipe(Effect.provideContext(storage));
   yield* grants.ready;
   const peer = yield* servePeer(
     box,
@@ -112,7 +113,7 @@ const fixture = Effect.gen(function* () {
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layer.succeedContext(sql),
+        Layer.succeedContext(storage),
         threads,
         Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
       ),
@@ -183,12 +184,12 @@ it.effect(
       expect(yield* codes(peer.url, token, proof)).toEqual([403, 404, 404]);
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       expect(yield* codes(peer.url, token, proof, ThreadId.make("missing"))).toEqual(denied);
-      yield* grants.grant(sender, sessionId);
+      yield* grants.grant(sender, sessionId, seededGrant(sender, sessionId));
       expect(yield* codes(peer.url, token, claim)).toEqual(denied);
       expect(yield* codes(peer.url, token, { ...proof, "x-api-key": "invalid" })).toEqual(denied);
       expect(yield* Ref.get(served)).toBe(0);
       expect(yield* codes(peer.url, token, proof)).toEqual([200, 200, 200]);
-      yield* grants.revoke(sender, sessionId);
+      yield* grants.revoke({ id: "transcript-revoke", threadId: sender, linkId: sessionId });
       expect(yield* codes(peer.url, token, proof)).toEqual(denied);
       yield* Ref.set(owner, sessionId);
       expect(yield* codes(peer.url, token, {})).toEqual([200, 200, 200]);
@@ -209,7 +210,7 @@ it.effect("authorizes the target on mixed-case and percent-encoded peer paths", 
       expect(yield* codes(peer.url, token, proof, target, routes)).toEqual([404, 404, 404]);
     }
     expect(yield* Ref.get(served)).toBe(0);
-    yield* grants.grant(sender, sessionId);
+    yield* grants.grant(sender, sessionId, seededGrant(sender, sessionId));
     for (const routes of [mixedCase, encoded]) {
       expect(yield* codes(peer.url, token, proof, target, routes)).toEqual([200, 200, 200]);
     }
@@ -228,7 +229,7 @@ it.effect("authorizes the target on mixed-case and percent-encoded peer paths", 
 it.effect("ends an open, idle transcript stream when its sender grant is revoked", () =>
   Effect.gen(function* () {
     const { peer, token, sessionId, grants } = yield* fixture;
-    yield* grants.grant(sender, sessionId);
+    yield* grants.grant(sender, sessionId, seededGrant(sender, sessionId));
     const firstItem = yield* Deferred.make<void>();
     const response = yield* HttpClient.get(
       `${peer.url}${PEER_LINK_THREAD_STREAM_ROUTE}?${new URLSearchParams({ thread: target })}`,
@@ -245,7 +246,7 @@ it.effect("ends an open, idle transcript stream when its sender grant is revoked
     );
     yield* Deferred.await(firstItem);
     expect(reader.pollUnsafe()).toBeUndefined();
-    yield* grants.revoke(sender, sessionId);
+    yield* grants.revoke({ id: "transcript-revoke", threadId: sender, linkId: sessionId });
     yield* TestClock.adjust("30 seconds");
     const items = yield* Fiber.join(reader);
     expect(items).toHaveLength(1);
@@ -259,7 +260,7 @@ it.effect("ends an open, idle transcript stream when its sender grant is revoked
 it.effect("only the verified viewer relays its configured sending identity", () =>
   Effect.gen(function* () {
     const { linking, sessionId, grants } = yield* fixture;
-    yield* grants.grant(sender, sessionId);
+    yield* grants.grant(sender, sessionId, seededGrant(sender, sessionId));
     const relay = Context.get(
       yield* Layer.build(
         PeerThreadRelay.layer.pipe(

@@ -1,5 +1,6 @@
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
-// `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
+// `revoke` records an immediate removal for the person to review in the app (personRequests.ts).
+// `grant` requires a confirmed device signature. No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
 import { AuthAccessWriteScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -343,6 +344,11 @@ function requestChange(
   return withGrants(flags, (_grants, links, requests, config) =>
     Effect.gen(function* () {
       if (flags.cancel) {
+        if (action === "revoke")
+          return yield* new CrossWorkspaceError({
+            detail:
+              "Revocations take effect immediately. Restore access from a confirmed device in Settings.",
+          });
         if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
           return yield* new CrossWorkspaceError({
             detail: "Use --cancel without a thread, --from or --link.",
@@ -383,6 +389,16 @@ function requestChange(
         action === "revoke" && Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
+      if (action === "revoke") {
+        const revoked = yield* requests.askFromCli("revoke", threadId, link?.linkId);
+        if (revoked.journaled !== true)
+          return yield* new CrossWorkspaceError({
+            detail:
+              "Access was removed locally. The grant authority has yet to record the revocation.",
+          });
+        yield* Console.log(`Revoked ${named(threadId, link)}. Confirm or restore it in Settings.`);
+        return;
+      }
       const receiptPath = yield* saveRequestReceipt(
         requests,
         action,
@@ -390,11 +406,7 @@ function requestChange(
         link?.linkId,
         config.stateDir,
       );
-      const what =
-        action === "grant"
-          ? `grant ${named(threadId, link)} access to every workspace here`
-          : `return ${named(threadId, link)} to its own workspace`;
-      yield* waiting(what, receiptPath);
+      yield* waiting(`grant ${named(threadId, link)} access to every workspace here`, receiptPath);
     }),
   );
 }
@@ -407,8 +419,7 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
     withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const from = yield* decodeFrom(flags.from);
-        const local = yield* grants.list;
-        const linked = yield* grants.listLinks;
+        const { local, links: linked } = yield* grants.inspect;
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
         if (local.length + linked.length === 0)
