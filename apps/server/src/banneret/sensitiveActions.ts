@@ -5,16 +5,33 @@ import {
   PEER_LINK_THREAD_STREAM_ROUTE,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
+  RuntimeRequestId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { mcpRead, mcpSafe, mcpSensitive, wsSafe, wsSensitive } from "./dispatchCatalog.ts";
 
 export type DispatchSurface = "ws" | "mcp" | "plugin" | "peer" | "workflow" | "local" | "upstream";
-type DispatchKind = "read" | "safe" | "sensitive" | "attested" | "request";
+type DispatchKind = "read" | "safe" | "sensitive" | "attested" | "request" | "runtime-question";
 type Classification = DispatchKind | ((args: unknown) => DispatchKind);
 const field = (args: unknown, key: string): unknown =>
   typeof args === "object" && args !== null && Object.hasOwn(args, key)
     ? (args as Record<string, unknown>)[key]
     : undefined;
+
+export const runtimeQuestionTarget = (args: unknown) => {
+  const threadId = field(args, "threadId");
+  const requestId = field(args, "requestId");
+  const answers = field(args, "answers");
+  return field(args, "type") === "runtime-request.respond" &&
+    typeof threadId === "string" &&
+    typeof requestId === "string" &&
+    typeof answers === "object" &&
+    answers !== null &&
+    field(args, "decision") === undefined &&
+    field(args, "feedback") === undefined
+    ? { threadId: ThreadId.make(threadId), requestId: RuntimeRequestId.make(requestId) }
+    : undefined;
+};
 
 export const remoteEnvironment = (args: unknown, here: string) => {
   const environment = field(args, "environmentId") ?? field(field(args, "target"), "environmentId");
@@ -85,7 +102,12 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ],
     [
       "orchestration.dispatchCommand",
-      (args) => (threadCommands.has(String(field(args, "type"))) ? "safe" : "sensitive"),
+      (args) =>
+        threadCommands.has(String(field(args, "type")))
+          ? "safe"
+          : runtimeQuestionTarget(args)
+            ? "runtime-question"
+            : "sensitive",
     ],
     [
       "projects.mutate",
@@ -194,6 +216,7 @@ export const sensitiveAction = (input: {
     input.roleChange === true ||
     kind === "sensitive" ||
     kind === "attested" ||
+    kind === "runtime-question" ||
     (input.remote === true && kind !== "read" && kind !== "request")
   );
 };

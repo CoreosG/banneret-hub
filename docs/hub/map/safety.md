@@ -551,7 +551,9 @@ relay-v1/examples/facts-request.json].
 The Hub classifies each WebSocket method and MCP tool in its own dispatch registry. Unclassified
 writes require fresh approval. Plugin catalogs cannot designate their own calls as safe to run.
 The Hub refuses sensitive WebSocket writes, including worktree layout approvals, from unconfirmed
-sessions. Sensitive agent and background writes need a confirmed person's card for the action,
+sessions. A paired session with orchestration access can answer a pending provider question. The Hub
+checks the stored request type before accepting a reply. Provider approval decisions require a
+confirmed device. Sensitive agent and background writes need a confirmed person's card for the action,
 destination and payload hash.
 Auto and Always apply only to calls the registry permits to reuse approval.
 

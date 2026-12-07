@@ -167,6 +167,33 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
   }),
 );
 
+it.effect("an ordinary paired session can answer a question and cannot resolve an approval", () =>
+  Effect.gen(function* () {
+    const method = "orchestration.dispatchCommand";
+    const handlers = { [method]: (_input: unknown) => Effect.succeed("dispatched") };
+    installSensitiveWsDispatch(handlers, Effect.succeed(false), (thread, request) =>
+      Effect.succeed(thread === "thread" && request === "question"),
+    );
+    const answer = {
+      type: "runtime-request.respond",
+      threadId: "thread",
+      requestId: "question",
+      answers: { choice: ["First"] },
+    };
+    expect(yield* handlers[method](answer)).toBe("dispatched");
+    for (const patch of [
+      { requestId: "approval" },
+      { threadId: "other-thread" },
+      { decision: "accept" },
+      { answers: undefined },
+    ]) {
+      expect(yield* Effect.flip(handlers[method]({ ...answer, ...patch }))).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+      });
+    }
+  }),
+);
+
 it.effect("a provider settings write and a source sign-out require a confirmed person", () =>
   Effect.gen(function* () {
     for (const [name, args] of [

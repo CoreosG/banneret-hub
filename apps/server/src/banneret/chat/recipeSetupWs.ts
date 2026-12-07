@@ -21,7 +21,8 @@ import {
   withSetupOwner,
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
-import { sensitiveAction } from "../sensitiveActions.ts";
+import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
+import { dispatchKind, runtimeQuestionTarget, sensitiveAction } from "../sensitiveActions.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -99,7 +100,17 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   const person = yield* makeSetupOwnerCheck(...auth);
   yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
-  installSensitiveWsDispatch(handlers, person);
+  const threads = yield* ThreadManagementService;
+  installSensitiveWsDispatch(handlers, person, (threadId, requestId) =>
+    threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
+      Effect.map(({ runtimeRequests }) =>
+        runtimeRequests.some(
+          (request) => request.id === requestId && request.kind === "user_input",
+        ),
+      ),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
   const table = handlers as Record<string, Handler>;
   const author = person.pipe(Effect.map(inputAuthor));
   for (const method of [
@@ -125,22 +136,33 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   }
 });
 
+type RuntimeQuestion = NonNullable<ReturnType<typeof runtimeQuestionTarget>>;
+
 /** Apply the registry to the complete handler table before the RPC transport registers it. */
-export function installSensitiveWsDispatch(handlers: object, person: Effect.Effect<boolean>) {
+export function installSensitiveWsDispatch(
+  handlers: object,
+  person: Effect.Effect<boolean>,
+  isRuntimeQuestion: (
+    threadId: RuntimeQuestion["threadId"],
+    requestId: RuntimeQuestion["requestId"],
+  ) => Effect.Effect<boolean> = () => Effect.succeed(false),
+) {
   const table = handlers as Record<string, Handler>;
   for (const [name, handle] of Object.entries(table)) {
     table[name] = (input, options) => {
       if (!sensitiveAction({ surface: "ws", name, args: input })) return handle(input, options);
-      const authorize = Effect.flatMap(person, (confirmed) =>
-        confirmed
-          ? Effect.void
-          : Effect.fail(
-              new EnvironmentAuthorizationError({
-                message: "Only a confirmed device can perform this action.",
-                requiredScope: AuthOrchestrationOperateScope,
-              }),
-            ),
-      );
+      const question =
+        dispatchKind("ws", name, input) === "runtime-question"
+          ? runtimeQuestionTarget(input)
+          : undefined;
+      const authorize = Effect.gen(function* () {
+        if (yield* person) return;
+        if (question && (yield* isRuntimeQuestion(question.threadId, question.requestId))) return;
+        return yield* new EnvironmentAuthorizationError({
+          message: "Only a confirmed device can perform this action.",
+          requiredScope: AuthOrchestrationOperateScope,
+        });
+      });
       return Rpc.wrapMap(handle(input, options), (response) =>
         isStream(response)
           ? Stream.unwrap(Effect.as(authorize, response))
