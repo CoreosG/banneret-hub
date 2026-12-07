@@ -15,6 +15,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "../components/settings/itemRows";
 import { formatAccessTimestamp } from "../components/settings/ConnectionsSettings.logic";
+import type { FleetEnvironmentNode } from "../components/settings/environmentsMap.logic";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -62,6 +63,19 @@ export function FleetLinksSkeleton({ className = "" }: { readonly className?: st
       </span>
     </span>
   );
+}
+
+export function FleetLinkStatus({
+  node,
+  text,
+  detail = false,
+}: {
+  readonly node: FleetEnvironmentNode;
+  readonly text: string | null;
+  readonly detail?: boolean;
+}) {
+  if (node.phase === "connected" && node.outgoing === "loading") return <FleetLinksSkeleton />;
+  return detail && text ? <p className="max-w-2xl text-muted-foreground">{text}</p> : text;
 }
 
 export function IncomingLinks({

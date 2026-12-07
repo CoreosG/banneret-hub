@@ -22,7 +22,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
-import { afterPairingActivity, notePairingActivity } from "../banneret/pairingActivity.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
@@ -474,7 +473,6 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
-      inactiveSince?: DateTime.Utc,
     ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
@@ -488,7 +486,6 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
-    readonly recordPairingActivity: (sessionId: AuthSessionId) => Effect.Effect<void>;
   }
 >()("t3/auth/SessionStore") {}
 
@@ -696,7 +693,6 @@ const make = Effect.gen(function* () {
       }
       return next;
     }).pipe(
-      afterPairingActivity(authSessions, sessionId),
       Effect.flatMap(() => loadActiveSession(sessionId)),
       Effect.flatMap((session) =>
         Option.isSome(session) ? emitUpsert(session.value) : emitRemoved(sessionId),
@@ -1189,14 +1185,12 @@ const make = Effect.gen(function* () {
   );
 
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
-    function* (sessionId, inactiveSince) {
-      if (inactiveSince && (yield* Ref.get(connectedSessionsRef)).has(sessionId)) return false;
+    function* (sessionId) {
       const revokedAt = yield* DateTime.now;
       const revoked = yield* authSessions
         .revoke({
           sessionId,
           revokedAt,
-          ...(inactiveSince === undefined ? {} : { inactiveSince }),
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
@@ -1367,7 +1361,6 @@ const make = Effect.gen(function* () {
     revokeByProofKey,
     markConnected,
     markDisconnected,
-    recordPairingActivity: (sessionId) => notePairingActivity(authSessions, sessionId),
   });
 });
 

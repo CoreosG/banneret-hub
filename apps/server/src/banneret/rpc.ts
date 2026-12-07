@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
+import { pairingLifecycleOf } from "./pairingActivity.ts";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as ListeningPorts from "../preview/ListeningPorts.ts";
 import { PauseThreadRelay, pauseRpcHandlers } from "./Pause.ts";
@@ -126,7 +127,7 @@ export const handlers = Effect.fnUntraced(function* (
       personDevicesHandler(
         session,
         serverAuth,
-        sessions,
+        pairingLifecycleOf(sessions),
       )(input).pipe(
         Effect.provideContext(personContext),
         Effect.mapError((cause) =>

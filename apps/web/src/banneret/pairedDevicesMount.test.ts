@@ -15,7 +15,7 @@ it("Settings → Access mounts the devices to confirm for the environment it sho
   expect(end).toBeGreaterThan(start);
   // Inside what the Access page returns, with the environment the page shows.
   expect(source.slice(start, end)).toContain(
-    "<PairedDevices environmentId={accessEnvironmentId} />",
+    "<Banneret.AccessDevices environmentId={accessEnvironmentId} primary={primaryEnvironmentId} />",
   );
   expect(source.slice(end, end + 200)).toContain("primarySettings");
 });

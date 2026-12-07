@@ -45,9 +45,7 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
-import { BackgroundServiceRow, PeerGrants, ownsBackend } from "../../banneret/BackgroundServiceRow";
-import { PairedDevices } from "../../banneret/PairedDevices";
-import { PeerGrantsSection } from "../../banneret/CrossWorkspaceAccess";
+import * as Banneret from "../../banneret/BackgroundServiceRow";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1378,7 +1376,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 }
               />
             ) : null}
-            {canManageLocalBackend && desktopBridge && ownsBackend(primaryServerConfig) ? (
+            {canManageLocalBackend && desktopBridge && Banneret.ownsBackend(primaryServerConfig) ? (
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
@@ -1796,10 +1794,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         </SettingsSection>
       )}
-      <PairedDevices environmentId={accessEnvironmentId} />
-      {accessEnvironmentId !== null && accessEnvironmentId !== primaryEnvironmentId ? (
-        <PeerGrantsSection key={accessEnvironmentId} environmentId={accessEnvironmentId} />
-      ) : null}
+      <Banneret.AccessDevices environmentId={accessEnvironmentId} primary={primaryEnvironmentId} />
     </>
   );
 
@@ -1810,7 +1805,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt`This app`}>
           <LocalEnvironmentSetting />
-          <BackgroundServiceRow />
+          <Banneret.BackgroundServiceRow />
         </SettingsSection>
       ) : null}
       <SettingsSection
@@ -1924,7 +1919,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
-      <PeerGrants />
+      <Banneret.PeerGrants />
     </SettingsPageContainer>
   );
 }

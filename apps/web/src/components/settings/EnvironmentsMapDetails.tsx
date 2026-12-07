@@ -19,7 +19,7 @@ import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
-import { FleetLinksSkeleton, IncomingLinks } from "../../banneret/CrossWorkspaceAccess";
+import * as Links from "../../banneret/CrossWorkspaceAccess";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -261,13 +261,13 @@ function FleetSummary({
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
-  if (summary.loading) return <FleetLinksSkeleton className={SECTION} />;
+  if (summary.loading) return <Links.FleetLinksSkeleton className={SECTION} />;
   return (
     <div className={SECTION}>
       <Heading
         detail={
           summary.loading
-            ? null
+            ? gt`Loading links…`
             : attention > 0
               ? gt({
                   context: "after a count of links: how many of those links have a problem",
@@ -632,7 +632,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
   );
 }
 
-function linksNote(node: FleetEnvironmentNode, gt: GT): ReactNode {
+function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   if (node.phase !== "connected") {
     return gt`Not connected, so its links are not shown.`;
   }
@@ -644,7 +644,7 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): ReactNode {
     case "error":
       return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":
-      return <FleetLinksSkeleton />;
+      return gt`Loading linked environments…`;
     case "loaded":
       return null;
   }
@@ -806,16 +806,16 @@ function NodeDetails({
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
-        {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
+        <Links.FleetLinkStatus node={node} text={note} detail />
         <LinkList
           title={
             loaded
               ? gt`${plural(
                   { count: out.length },
                   {
-                    "=0": "No outgoing links",
-                    one: part`${n} outgoing link`,
-                    other: part`${n} outgoing links`,
+                    "=0": "Links to no one",
+                    one: part`Links to ${n} machine`,
+                    other: part`Links to ${n} machines`,
                   },
                 )}`
               : null
@@ -825,7 +825,7 @@ function NodeDetails({
           labelOf={(edge) => labelOf(edge.to)}
           onSelect={onSelect}
         />
-        <IncomingLinks environmentId={node.environmentId}>{linkedFrom}</IncomingLinks>
+        <Links.IncomingLinks environmentId={node.environmentId}>{linkedFrom}</Links.IncomingLinks>
       </div>
     </>
   );

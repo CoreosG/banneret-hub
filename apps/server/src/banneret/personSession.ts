@@ -8,7 +8,6 @@ import {
   type PersonDeviceStates,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -19,6 +18,8 @@ import {
   isConfirmableDevice,
   pairingActivity,
   pairingInactivityCutoff,
+  type PairingCleanup,
+  pairingLifecycleOf,
 } from "./pairingActivity.ts";
 import {
   auditPairingRemoval,
@@ -37,11 +38,14 @@ const DEV_TOKEN_SUBJECT = "reusable-dev-token";
 /** True when the server runs from source, as dev and test stacks do; a built or packaged server never does. */
 const runsFromSource = import.meta.url.endsWith(".ts");
 
-export { isConfirmableDevice, recordAuthenticatedPairingActivity } from "./pairingActivity.ts";
+export {
+  isConfirmableDevice,
+  pairingSessionLayer,
+  recordAuthenticatedPairingActivity,
+} from "./pairingActivity.ts";
 
 type SessionAuth = Pick<EnvironmentAuth.EnvironmentAuth["Service"], "listClientSessions">;
 type Caller = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "scopes">;
-type CleanupSessions = Pick<SessionStore["Service"], "listActive" | "revoke">;
 
 const isUnused = (
   row: AuthClientSession,
@@ -147,7 +151,7 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
 });
 
 const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
-  auth: CleanupSessions,
+  auth: PairingCleanup,
   current?: AuthSessionId,
 ) {
   // Hold the same lock as explicit and first-device confirmation across review and revocation.
@@ -171,7 +175,7 @@ const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
         )
           continue;
         // The store rechecks activity at the write and leaves any newly active session intact.
-        if (yield* auth.revoke(row.sessionId, DateTime.makeUnsafe(cutoff))) {
+        if (yield* auth.revokeInactive(row.sessionId, cutoff)) {
           yield* auditPairingRemoval(
             row.sessionId,
             now,
@@ -184,14 +188,18 @@ const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
   );
 });
 
+export const sweepUnusedPairings = (sessions: PairingCleanup) =>
+  removeUnused(sessions).pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not remove unused paired devices.", cause)),
+    Effect.repeat(Schedule.spaced("1 hour")),
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
 export const pairingCleanupLayer = Layer.effectDiscard(
   Effect.gen(function* () {
-    const sessions = yield* SessionStore;
-    yield* removeUnused(sessions).pipe(
-      Effect.catch((cause) => Effect.logWarning("Could not remove unused paired devices.", cause)),
-      Effect.repeat(Schedule.spaced("1 hour")),
-      Effect.forkScoped({ startImmediately: true }),
-    );
+    const lifecycle = pairingLifecycleOf(yield* SessionStore);
+    if (lifecycle === undefined) return yield* Effect.die("Missing Hub pairing lifecycle");
+    yield* sweepUnusedPairings(lifecycle);
   }),
 );
 
@@ -249,7 +257,7 @@ export const guardRevokeOthers = (
 export const personDevicesHandler = (
   session: Caller,
   auth: SessionAuth,
-  cleanup?: CleanupSessions,
+  cleanup?: PairingCleanup,
 ) =>
   Effect.fn("BanneretPersonDevices.handle")(function* (input: PersonDeviceRequest) {
     if (input.action === "list") return yield* statesOf(session, auth);

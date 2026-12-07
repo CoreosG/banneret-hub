@@ -129,7 +129,9 @@ forEachViewport(
   async (at) => {
     await using _screen = await summary(loaded, true);
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await expect.element(settings.getByRole("heading", { name: "3 outgoing links" })).toBeVisible();
+    await expect
+      .element(settings.getByRole("heading", { name: "Links to 3 machines" }))
+      .toBeVisible();
     await expect.element(settings.getByRole("heading", { name: "Incoming links" })).toBeVisible();
     await expect.element(settings.getByText("Only linked in")).toBeVisible();
     await expect

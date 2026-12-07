@@ -26,9 +26,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpServerRequest } from "effect/http";
 import { vi } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
+import { pairingLifecycleOf } from "./pairingActivity.ts";
 import * as ServerConfig from "../config.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
@@ -40,7 +42,7 @@ import {
   guardRevokeOthers,
   isVerifiedPersonSession,
   personDevicesHandler,
-  pairingCleanupLayer,
+  sweepUnusedPairings,
 } from "./personSession.ts";
 import { personGatedHandlers } from "./personGates.ts";
 import { bookingControl } from "./sandbox/control.ts";
@@ -376,7 +378,7 @@ it.effect("only a confirmed device with write access can remove stale unconfirme
     const removed: AuthSessionId[] = [];
     const cleanup = {
       listActive: () => Effect.succeed(rows),
-      revoke: (sessionId: AuthSessionId) =>
+      revokeInactive: (sessionId: AuthSessionId) =>
         Effect.sync(() => {
           removed.push(sessionId);
           rows = rows.filter((entry) => entry.sessionId !== sessionId);
@@ -424,15 +426,13 @@ it.effect(
       let rows = [row("waiting", "one-time-token", "mobile")];
       const sessions = {
         listActive: () => Effect.succeed(rows),
-        revoke: (sessionId: AuthSessionId) =>
+        revokeInactive: (sessionId: AuthSessionId) =>
           Effect.sync(() => {
             rows = rows.filter((entry) => entry.sessionId !== sessionId);
             return true;
           }),
-      } as SessionStore["Service"];
-      yield* Layer.build(
-        pairingCleanupLayer.pipe(Layer.provide(Layer.succeed(SessionStore, sessions))),
-      );
+      };
+      yield* sweepUnusedPairings(sessions);
       yield* TestClock.adjust("23 hours");
       expect(rows).toHaveLength(1);
       yield* TestClock.adjust("2 hours");
@@ -450,9 +450,13 @@ it.effect(
 it.effect("the session store preserves a newly active pairing when cleanup reaches its write", () =>
   Effect.gen(function* () {
     const sessions = yield* SessionStore;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const cleanup = pairingLifecycleOf(sessions);
+    if (!cleanup) throw new Error("Missing pairing cleanup in the auth runtime");
     const issue = () =>
       sessions.issue({
         subject: "one-time-token",
+        method: "bearer-access-token",
         ttl: Duration.days(30),
         client: { deviceType: "mobile" },
       });
@@ -461,12 +465,18 @@ it.effect("the session store preserves a newly active pairing when cleanup reach
     const refreshed = yield* issue();
     yield* TestClock.adjust("8 days");
     const at = yield* DateTime.now;
-    const cutoff = DateTime.subtract(at, { days: 7 });
+    const cutoff = DateTime.subtract(at, { days: 7 }).epochMilliseconds;
     yield* sessions.markConnected(active.sessionId);
-    yield* sessions.recordPairingActivity(refreshed.sessionId);
-    expect(yield* sessions.revoke(active.sessionId, at)).toBe(false);
-    expect(yield* sessions.revoke(refreshed.sessionId, cutoff)).toBe(false);
-    expect(yield* sessions.revoke(stale.sessionId, cutoff)).toBe(true);
+    yield* auth.authenticateHttpRequest(
+      HttpServerRequest.fromWeb(
+        new Request("http://127.0.0.1/", {
+          headers: { authorization: `Bearer ${refreshed.token}` },
+        }),
+      ),
+    );
+    expect(yield* cleanup.revokeInactive(active.sessionId, at.epochMilliseconds)).toBe(false);
+    expect(yield* cleanup.revokeInactive(refreshed.sessionId, cutoff)).toBe(false);
+    expect(yield* cleanup.revokeInactive(stale.sessionId, cutoff)).toBe(true);
     expect((yield* sessions.listActive()).map(({ sessionId }) => sessionId).sort()).toEqual(
       [active.sessionId, refreshed.sessionId].sort(),
     );

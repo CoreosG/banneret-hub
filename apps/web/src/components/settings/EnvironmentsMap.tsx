@@ -68,7 +68,7 @@ import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
-import { FleetLinksSkeleton } from "../../banneret/CrossWorkspaceAccess";
+import { FleetLinkStatus } from "../../banneret/CrossWorkspaceAccess";
 import { connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -1193,7 +1193,7 @@ function environmentStatusText(
   if (node.phase !== "connected") return connectionStateText(node, environment, refused, gt);
   switch (node.outgoing) {
     case "loading":
-      return "";
+      return gt`Loading links…`;
     case "error":
       return gt`Links could not be loaded`;
     case "off":
@@ -2219,7 +2219,7 @@ const FleetScene = memo(function FleetScene({
                       : "text-muted-foreground",
                   )}
                 >
-                  {status === "" ? <FleetLinksSkeleton /> : status}
+                  <FleetLinkStatus node={node} text={status} />
                 </span>
               </span>
             </button>
