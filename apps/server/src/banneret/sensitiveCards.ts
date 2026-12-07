@@ -66,7 +66,9 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
   const current = yield* Ref.make(true);
   const id = NodeCrypto.randomUUID();
   const hash = payloadHash(action.target);
-  const pending = yield* raiseSensitiveCard(environmentId, {
+  const open = machines.get(environmentId);
+  if (!open) return false;
+  const pending = yield* open({
     ...action,
     threadId: action.threadId ?? ThreadId.make("approval-background"),
     ...(action.threadId === undefined ? { standalone: true } : {}),

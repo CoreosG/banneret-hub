@@ -24,3 +24,4 @@ export * from "./banneretOrchestratorSetup.ts";
 export * from "./banneretOrchestratorWatch.ts";
 export * from "./banneretProjectOrchestrator.ts";
 export * from "./banneretMemoryChip.ts";
+export * from "./banneretMcpApprovals.ts";

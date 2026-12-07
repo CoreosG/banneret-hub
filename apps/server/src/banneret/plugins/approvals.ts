@@ -211,6 +211,8 @@ const guardedTools = new Set<string>();
 export function holdWrite(registration: Registration): Registration["handle"] {
   const options = withLocalThreadCliCall(withMemoryOption(registration));
   const tool = options.tool;
+  if (tool.name === peerPrepareTool || dispatchKind("peer", tool.name, {}) === "attested")
+    return options.handle;
   guardedTools.add(tool.name);
   if (dispatchKind("mcp", tool.name, {}) === "read") return options.handle;
   const move = tool.name === "banneret_thread_move";
@@ -273,7 +275,13 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         return resultError(
           "Choose a project. Only a person can change the destination's main orchestrator.",
         );
-      const fresh = sensitiveAction({ surface: "mcp", name: tool.name, args: approvedArgs, remote, roleChange });
+      const fresh = sensitiveAction({
+        surface: "mcp",
+        name: tool.name,
+        args: approvedArgs,
+        remote,
+        roleChange,
+      });
       if (move && !fresh) return yield* handle(args);
       if (
         !normallyHeld &&
@@ -318,14 +326,17 @@ export function holdWrite(registration: Registration): Registration["handle"] {
     const call = Effect.gen(function* () {
       if ((yield* replay) === tool.name) {
         const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
-        const remote = scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
-        if (sensitiveAction({ surface: "mcp", name: tool.name, args, remote }) &&
-            !approvalMatches(yield* SensitiveCallApproval, tool.name, args))
+        const remote =
+          scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
+        if (
+          sensitiveAction({ surface: "mcp", name: tool.name, args, remote }) &&
+          !approvalMatches(yield* SensitiveCallApproval, tool.name, args)
+        )
           return yield* error(sensitiveApprovalRequired);
         return yield* handle(args).pipe(Effect.provideService(replay, undefined));
       }
       // Re-plan only for the original caller. Each retry waits for a new card.
-      return yield* (move ? hold.pipe(Effect.repeat({ while: moveNeedsNewApproval })) : hold);
+      return yield* move ? hold.pipe(Effect.repeat({ while: moveNeedsNewApproval })) : hold;
     });
     if (!isOrchestratorSet(tool.name, args)) return call;
     return Effect.flatMap(orchestratorCallAccess, (allowed) =>
@@ -342,7 +353,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
 /** A registration that bypasses the toolkit adapter gets no sensitive dispatch. */
 export const sensitiveMcpDispatch = (server: typeof McpServer) =>
   server.middleware(
-    (effect, { method, target: name, payload }) => {
+    (effect, { method, target: name, payload, headers }) => {
       if (method !== "tools/call" || typeof payload !== "object" || payload === null) return effect;
       if (!knownDispatch("mcp", name)) return Effect.fail(error(sensitiveApprovalRequired));
       const args =
@@ -353,14 +364,17 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
           : {};
       return Effect.gen(function* () {
         const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
-        if (scope?.client?.linked && dispatchKind("peer", name, args) !== "read") {
-          const approved = yield* requestSensitiveDispatch(scope.environmentId, {
-            surface: "peer",
+        if (name === peerPrepareTool) return yield* effect;
+        const peerKind = dispatchKind("peer", name, args);
+        if (scope?.client?.linked && peerKind === "attested") return yield* effect;
+        if (scope?.client?.linked && peerKind !== "read") {
+          yield* admitPeerWrite(
+            scope.environmentId,
+            scope.client,
             name,
-            title: `Incoming link · ${name}`,
-            target: { linkSession: scope.client.sessionId, arguments: args },
-          });
-          if (!approved) return yield* error(sensitiveApprovalRequired);
+            args,
+            headers[peerApprovalHeader],
+          );
           return yield* effect.pipe(
             Effect.provideService(replay, name),
             Effect.provideService(SensitiveCallApproval, {
@@ -562,7 +576,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               ),
               Effect.provideService(
                 SensitiveCallApproval,
-                fresh ? { name: row.name, args, payloadHash: payloadHash(args) } : undefined,
+                fresh
+                  ? { name: row.name, args: toolArgs, payloadHash: payloadHash(toolArgs) }
+                  : undefined,
               ),
             );
           }
@@ -944,3 +960,4 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       yield* Effect.addFinalizer(() => Effect.sync(() => machines.delete(env)));
     }),
   ).pipe(Layer.provide(mcp.layer));
+import { admitPeerWrite, peerApprovalHeader, peerPrepareTool } from "../peerApproval.ts";

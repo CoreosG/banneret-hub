@@ -147,14 +147,14 @@ test("Outside chat, tools and claims are refused with the gate off", WEB, async 
             const control = yield* Effect.flip(
               session[preference]({ kind: "set", control: "outside" }),
             );
-            expect(control).toMatchObject({ code: "not_person" });
+            expect(control.message).toMatch(/only a confirmed device/i);
             const launch = yield* Effect.flip(
               session[sandbox]({
                 relayOrigin: relay.url,
                 action: { kind: "launch", hostId, size: "small", image, control: "outside" },
               }),
             );
-            expect(launch).toMatchObject({ code: "not_person" });
+            expect(launch.message).toMatch(/only a confirmed device/i);
           }
           expect(yield* person[preference]({ kind: "read" })).toBe(state);
           expect(yield* chat({ kind: "available" })).toEqual({ state: "unavailable" });

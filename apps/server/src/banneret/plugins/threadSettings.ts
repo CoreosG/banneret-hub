@@ -77,6 +77,7 @@ const Stored = Schema.Struct({
     }),
   ),
   memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryBoxes)),
+  upstreamMcpAuto: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 type Stored = typeof Stored.Type;
 const File = Schema.fromJsonString(Stored);
@@ -184,6 +185,17 @@ const readState = Effect.gen(function* () {
   ),
 );
 const read = Effect.map(readState, (state) => state.stored);
+
+export const upstreamMcpAuto = (name: string, fingerprint: string) =>
+  Effect.map(read, (stored) => stored.upstreamMcpAuto?.[name] === fingerprint);
+
+export const setUpstreamMcpAuto = (name: string, fingerprint: string | null) =>
+  save((stored) => {
+    const policy = { ...stored.upstreamMcpAuto };
+    if (fingerprint === null) delete policy[name];
+    else policy[name] = fingerprint;
+    return { ...stored, upstreamMcpAuto: policy };
+  });
 
 /** Refuses to write over an unreadable file, which would silently drop every value it held. */
 const save = (edit: (stored: Stored) => Stored) =>

@@ -1,6 +1,8 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { expect, vi } from "vite-plus/test";
 
@@ -78,13 +80,64 @@ if (testPath?.endsWith("/src/storageCleanup.test.ts")) {
         actual.AutomaticRemovalGuard.key,
         { defaultValue: () => actual.UPSTREAM_TEST_GUARD },
       ),
-      cleanBeforeRemoval: (git, clean) => {
-        const run = actual.cleanBeforeRemoval(git, clean);
+      cleanUp: (git, clean) => {
+        const run = actual.cleanUp(git, clean);
         return (cwd, rules, submodules) =>
           run(cwd, rules, submodules).pipe(
             Effect.provideService(actual.AutomaticRemovalGuard, actual.UPSTREAM_TEST_GUARD),
           );
       },
+    };
+  });
+}
+
+if (testPath?.endsWith("/src/peer/handoff/ThreadHandoff.test.ts")) {
+  vi.doMock(import("../../peer/PeerLinks.testkit.ts"), async (original) =>
+    (await import("../handoffPeers.ts")).handoffPeers(await original()),
+  );
+}
+
+if (testPath?.endsWith("/src/mcp/toolkits/workflow/handlers.test.ts")) {
+  vi.doMock(import("../../mcp/McpHttpServer.ts"), async (original) => {
+    const actual = await original();
+    const { registerSensitiveCards } = await import("../sensitiveCards.ts");
+    return {
+      ...actual,
+      layerInProcessMcpServer: Layer.merge(
+        actual.layerInProcessMcpServer,
+        Layer.effectDiscard(
+          registerSensitiveCards(
+            EnvironmentId.make("environment:workflow"),
+            (card) => card.approve,
+          ),
+        ),
+      ),
+    };
+  });
+}
+
+const partialMcpSuites = [
+  "/src/banneret/peerLinkEnvironment.test.ts",
+  "/src/mcp/McpHttpServer.test.ts",
+  "/src/mcp/McpToolAccess.race.test.ts",
+  "/src/mcp/McpToolAccess.test.ts",
+  "/src/peer/PeerLinkRequests.test.ts",
+  "/src/peer/PeerLinks.test.ts",
+  "/src/peer/PeerMcpClient.test.ts",
+];
+if (partialMcpSuites.some((path) => testPath?.endsWith(path))) {
+  // These suites register fixture-only tools against the transport or capability middleware.
+  const optionalToolSearchFixture = testPath?.endsWith("/src/mcp/McpHttpServer.test.ts");
+  vi.doMock(import("../sensitiveActions.ts"), async (original) => {
+    const actual = await original();
+    return {
+      ...actual,
+      dispatchKind: (...[surface, name, args]: Parameters<typeof actual.dispatchKind>) =>
+        surface === "mcp" &&
+        (!actual.knownDispatch(surface, name) ||
+          (optionalToolSearchFixture && name === "schedule_task"))
+          ? "read"
+          : actual.dispatchKind(surface, name, args),
     };
   });
 }

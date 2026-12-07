@@ -40,5 +40,5 @@ export const attemptRefusedHandoff = Effect.fn("Banneret.testHandoffRefusal")(fu
   }
   const projection = yield* source.orchestrator.getThreadProjection(threadId);
   const handoff = projection.thread.handoff;
-  return { projection, message: handoff?.state === "failed" ? handoff.lastError : undefined };
+  return { message: handoff?.state === "failed" ? handoff.lastError : undefined };
 });

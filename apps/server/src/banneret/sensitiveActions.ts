@@ -1,10 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off - Bind approvals to canonical, server-decoded arguments.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
+import {
+  PEER_LINK_THREAD_STREAM_ROUTE,
+  PEER_LINK_THREAD_HISTORY_ROUTE,
+  PEER_LINK_THREAD_ITEM_ROUTE,
+} from "@t3tools/contracts";
 import { mcpRead, mcpSafe, mcpSensitive, wsSafe, wsSensitive } from "./dispatchCatalog.ts";
 
-export type DispatchSurface = "ws" | "mcp" | "plugin" | "peer" | "workflow" | "local";
-type DispatchKind = "read" | "safe" | "sensitive";
+export type DispatchSurface = "ws" | "mcp" | "plugin" | "peer" | "workflow" | "local" | "upstream";
+type DispatchKind = "read" | "safe" | "sensitive" | "attested" | "request";
 type Classification = DispatchKind | ((args: unknown) => DispatchKind);
 const field = (args: unknown, key: string): unknown =>
   typeof args === "object" && args !== null && Object.hasOwn(args, key)
@@ -96,6 +101,8 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("read", mcpRead),
     ...from("safe", mcpSafe),
     ...from("sensitive", mcpSensitive),
+    // This tool only creates a local card. The link needs the person's answer over WS.
+    ...from("request", ["t3_environment_link"]),
     [
       "banneret_orchestrator",
       safeMcpActions(["read", "get", "list", "status", "options", "resolve"]),
@@ -107,9 +114,17 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ["t3_thread_transfer", safeMcpActions(["fork", "merge_back", "options", "status"])],
     ["t3_workflow", safeMcpActions(["list", "get", "status", "about", "definition"])],
   ]),
-  plugin: new Map(),
+  plugin: new Map(
+    from("sensitive", ["* /banneret/plugins/:source", "GET /banneret/sources/oauth/callback"]),
+  ),
+  upstream: new Map(),
   peer: new Map([
+    // Its receiver verifies a signed operation and the source person's approval itself.
+    ...from("attested", ["t3_linked_organization"]),
     ...from("read", [
+      `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
+      `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,
+      `GET ${PEER_LINK_THREAD_ITEM_ROUTE}`,
       "t3_thread_list",
       "t3_thread_show",
       "t3_thread_read",
@@ -176,7 +191,10 @@ export const sensitiveAction = (input: {
     args,
   );
   return (
-    input.roleChange === true || kind === "sensitive" || (input.remote === true && kind !== "read")
+    input.roleChange === true ||
+    kind === "sensitive" ||
+    kind === "attested" ||
+    (input.remote === true && kind !== "read" && kind !== "request")
   );
 };
 

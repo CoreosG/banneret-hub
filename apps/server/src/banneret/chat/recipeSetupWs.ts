@@ -21,7 +21,7 @@ import {
   withSetupOwner,
 } from "./recipeSetupPrivacy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
-import { sensitiveAction, sensitiveApprovalRequired } from "../sensitiveActions.ts";
+import { sensitiveAction } from "../sensitiveActions.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -136,7 +136,7 @@ export function installSensitiveWsDispatch(handlers: object, person: Effect.Effe
           ? Effect.void
           : Effect.fail(
               new EnvironmentAuthorizationError({
-                message: sensitiveApprovalRequired,
+                message: "Only a confirmed device can perform this action.",
                 requiredScope: AuthOrchestrationOperateScope,
               }),
             ),

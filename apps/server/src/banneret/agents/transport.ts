@@ -5,7 +5,9 @@ import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../agentWorkspaceThreads.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
+import { peerApprovalHandlers, peerApprovalToolkit } from "../peerApproval.ts";
 import {
+  classifyMcpRegistrations,
   holdWrite,
   layer,
   outsideToolVisibility,
@@ -27,14 +29,22 @@ export const withAgentTools =
   ) =>
   <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
     transport(
-      Layer.mergeAll(
-        registrations.pipe(
-          Layer.provide(
-            Layer.mergeAll(scopedScheduledTasks, scopedWorkflows, scopedMilestoneHub, importLayer),
+      classifyMcpRegistrations(
+        Layer.mergeAll(
+          registrations.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                scopedScheduledTasks,
+                scopedWorkflows,
+                scopedMilestoneHub,
+                importLayer,
+              ),
+            ),
           ),
+          layer(register).pipe(Layer.provide(ToolFailures.layer)),
+          outsideToolVisibility,
+          sensitiveTools,
+          register(peerApprovalToolkit, peerApprovalHandlers),
         ),
-        layer(register).pipe(Layer.provide(ToolFailures.layer)),
-        outsideToolVisibility,
-        sensitiveTools,
       ),
     ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));

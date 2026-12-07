@@ -18,7 +18,6 @@ export const makeEventNdjsonLogStore = (
 ) =>
   Effect.flatMap(threadIdsReader, (loadThreadIds) =>
     makePrivateEventNdjsonLogStore(path, options, { loadThreadIds }),
-  );
+  ).pipe(Effect.provide(SqlitePersistence.layerConfig));
 
-export const provideThreadIds = Layer.provide(SqlitePersistence.layerConfig);
 export const layerHostPrivacy = Layer.merge(layerPrivacy, PreviewAgentActivity.layer);

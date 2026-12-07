@@ -35,7 +35,7 @@ import {
 const ROOT_SUBJECTS = new Set(["desktop-bootstrap", "administrative-bootstrap"]);
 // Paired with a link or approved through T3 Connect: it counts only once a counted device confirms it, so an
 // agent that mints a link or approves its own Connect request cannot become the person.
-const DEV_TOKEN_SUBJECT = "reusable-dev-token";
+const DEV_TOKEN_SUBJECTS = new Set(["reusable-dev-token", "reusable-dev-token-child"]);
 /** True when the server runs from source, as dev and test stacks do; a built or packaged server never does. */
 const runsFromSource = import.meta.url.endsWith(".ts");
 
@@ -72,7 +72,7 @@ export const countsAsPerson = (
 ) =>
   row.client.deviceType !== "bot" &&
   (ROOT_SUBJECTS.has(row.subject) ||
-    (row.subject === DEV_TOKEN_SUBJECT && fromSource) ||
+    (fromSource && DEV_TOKEN_SUBJECTS.has(row.subject)) ||
     (isConfirmableDevice(row) && confirmed.has(row.sessionId)));
 
 /**
