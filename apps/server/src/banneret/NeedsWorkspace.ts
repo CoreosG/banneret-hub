@@ -22,10 +22,11 @@ export const needsWorkspaceLookup = Effect.fn("BanneretNeeds.workspaceLookup")(f
   const resolve = yield* makeWorkspaceResolver;
   const workspaceOf = yield* resolve(projects, environmentId, threads, {
     includePersonalWhenUnconfigured: true,
+    requireKnownIdentity: true,
   });
   return (thread: ThreadPlace) => {
     const owner = workspaceOf?.(thread);
-    return owner === null ? PERSONAL_KEY : owner;
+    return owner === null ? PERSONAL_KEY : owner?.id;
   };
 });
 

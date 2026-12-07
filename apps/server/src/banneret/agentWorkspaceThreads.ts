@@ -105,9 +105,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (owned.length === 0) return owned;
     const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, {
       requireKnownIdentity: true,
-    }).pipe(
-      Effect.option,
-    );
+    }).pipe(Effect.option);
     if (Option.isNone(resolved)) return [];
     const workspaceOf = resolved.value ?? (() => null);
     const candidates: { thread: T; workspace: BanneretWorkspace | null; matches: boolean }[] = [];
