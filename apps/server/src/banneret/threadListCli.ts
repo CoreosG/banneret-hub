@@ -16,6 +16,7 @@ const ThreadListWithWorkspaces = Schema.Struct({
   ...OrchestratorMcpThreadListResult.fields,
   workspaceNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export function formatThreadListRow(
   thread: Pick<OrchestratorMcpThreadListItem, "threadId" | "status" | "title">,
@@ -52,7 +53,7 @@ export const threadListWithWorkspace =
           }
           cursor = page.nextCursor;
         }
-        if (flags.json) return yield* Console.log(JSON.stringify(threads));
+        if (flags.json) return yield* Console.log(encodeJson(threads));
         for (const row of rows) yield* Console.log(row);
       }),
     ).pipe(reportThreadErrors);

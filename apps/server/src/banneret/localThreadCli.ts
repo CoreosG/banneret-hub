@@ -156,6 +156,7 @@ const threadTools = new Set([
   "t3_thread_launch",
 ]);
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
+const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 const isThreadListResult = Schema.is(OrchestratorMcpThreadListResult);
 
 /** Only these tools see the scope. Other calls using the same bearer keep their usual authority. */
@@ -206,11 +207,11 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           ],
         });
       }
-      if (result._tag === "Failure") return yield* Effect.fail(result.failure);
+      if (result._tag === "Failure") return yield* result.failure;
       const reply = result.success;
       if (
         listWorkspaceNames?.size &&
-        reply instanceof McpSchema.CallToolResult &&
+        isCallToolResult(reply) &&
         !reply.isError &&
         isThreadListResult(reply.structuredContent)
       ) {
