@@ -299,7 +299,8 @@ after a Take, the claim stands and the result carries `handoffFailure: "no_model
   the chosen model and the task’s context. **Just claim it** records the claim. **Continue** on a hand-off
   opens the same choices with the hand-off note.
 - The selected machine remembers the last choice per workspace. With no saved choice, Send is selected when
-  the workspace offers an orchestrator. The options require a verified person. If the claim succeeds but the
+  the workspace offers an orchestrator. Switching machines clears the unsent choice, including the project
+  and model, and reads the destination machine’s saved choice. The options require a verified person. If the claim succeeds but the
   work cannot start, the card explains why and the claim stays in place.
   [apps/web/src/banneret/takeChoice.logic.ts] [apps/server/src/banneret/lease/LeaseService.ts]
 
