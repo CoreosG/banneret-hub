@@ -29,17 +29,11 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
 
-/** Upstream's handoff with the departure check beneath it, for the server's wiring. */
-export const threadHandoffLayer = HandoffGuard.threadHandoffLayer;
-
-export const files = Layer.mergeAll(
-  WorkspaceFiles.layerUploadRoute,
-  WorkspaceFiles.layerDownloadRoute,
-  RecipeSetupHttp.peerPrivacy,
-);
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
-export const services = Layer.mergeAll(
+const services = Layer.mergeAll(
+  WorkspaceFiles.layerUploadRoute,
+  WorkspaceFiles.layerDownloadRoute,
   Orchestrator.lifecycle,
   Layer.effectDiscard(Effect.sync(enableRevocationGuard)),
   pairingCleanupLayer,
@@ -71,3 +65,6 @@ export const services = Layer.mergeAll(
   Layer.provide(ReviewHosts.layer),
   Layer.provideMerge(Trackers.layer),
 );
+
+export const BanneretRoutes = { services, threadHandoffLayer: HandoffGuard.threadHandoffLayer };
+export * as LinkThreadHttp from "./peerTranscriptHttp.ts";

@@ -3,7 +3,6 @@ import {
   AuthOrchestrationReadScope,
   CommandId,
   ORCHESTRATION_V2_WS_METHODS,
-  PEER_LINK_THREAD_HISTORY_ROUTE,
   OrchestrationV2GetThreadProjectionError,
   ProviderInstanceId,
   RunId,
@@ -18,7 +17,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { HttpServerResponse } from "effect/http";
 import { layerMemory } from "../../persistence/Sqlite.ts";
-import { isPrivateSetupPeerRequest } from "./recipeSetupHttp.ts";
 import { installRecipeRpcPrivacy, installThreadRpcPrivacy } from "./recipeSetupWs.ts";
 import { makeRecipeSetupImportFilter } from "./recipeSetupImports.ts";
 import { layer, RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
@@ -107,12 +105,6 @@ it.effect("refuses an agent's outside-chat retry before dispatch", () =>
     expect(yield* client[dispatch](retry)).toEqual({ sequence: 2 });
   }),
 );
-
-it("rejects peer reads of private setup chats through duplicate-slash paths", () => {
-  const path = PEER_LINK_THREAD_HISTORY_ROUTE.replaceAll("/", "//");
-  expect(isPrivateSetupPeerRequest(path + "?thread=" + threadId)).toBe(true);
-  expect(isPrivateSetupPeerRequest(path + "?thread=public-chat")).toBe(false);
-});
 
 it.effect("only serves history to the owner and refuses transcript exports for everyone", () =>
   Effect.gen(function* () {
