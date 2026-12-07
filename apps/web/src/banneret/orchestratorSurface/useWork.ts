@@ -82,19 +82,14 @@ export function useWork(
       (call) => threadPlace(thread.environmentId, call.threadId, here) === "here",
     ),
   );
-  const candidates = shells
-    .filter(
-      (shell) =>
-        shell.environmentId === thread.environmentId &&
-        shell.lineage.parentThreadId === thread.threadId &&
-        threadPlace(shell.environmentId, shell.id, here) === "here" &&
-        (shell.hasPendingApprovals || shell.hasPendingUserInput || shell.pendingSubagentRequest),
-    )
-    .slice(0, 100);
-  const pending = useNeedsWaiting(thread.environmentId, workspaceId, candidates);
+  const children = shells.filter(
+    (shell) =>
+      shell.environmentId === thread.environmentId &&
+      shell.lineage.parentThreadId === thread.threadId,
+  );
+  const pending = useNeedsWaiting(thread.environmentId, workspaceId, thread.threadId, children);
   const asking = pending.flatMap((row): NeedsRow[] => {
-    const shell = candidates.find((candidate) => candidate.id === row.threadId);
-    if (!shell) return [];
+    if (threadPlace(thread.environmentId, row.threadId, here) === "other") return [];
     const approval = row.kind === "approval";
     return [
       {
@@ -103,8 +98,8 @@ export function useWork(
         label: approval ? "Approval" : "Question",
         title: `${row.title} is waiting for you`,
         meta: "Opens at the question",
-        at: shell.updatedAt,
-        source: { kind: "thread", environmentId: shell.environmentId, threadId: shell.id },
+        at: row.updatedAt,
+        source: { kind: "thread", environmentId: thread.environmentId, threadId: row.threadId },
       },
     ];
   });

@@ -101,10 +101,14 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
   const teamChat = featureOn("teamChat");
   const sourceOn: typeof featureOn = (feature) =>
     feature === "health" ? health : featureOn(feature);
-  const sameWorkspace = (item: BanneretFeedNeedsItem) =>
-    item.chatRead !== undefined ||
-    !item.deepLink?.threadId ||
-    threadPlace(item.deepLink.environmentId, item.deepLink.threadId, activeId) !== "other";
+  const sameWorkspace = (item: BanneretFeedNeedsItem) => {
+    const link = item.deepLink;
+    if (!link?.threadId) return item.kind !== "thread_question" && item.kind !== "thread_approval";
+    return (
+      link.environmentId === environmentId &&
+      threadPlace(link.environmentId, link.threadId, activeId) === "here"
+    );
+  };
   const visible = (item: BanneretFeedNeedsItem) =>
     sameWorkspace(item) &&
     (item.kind === APPROVAL_REQUEST_NEEDS_KIND ? approvals : banneretNeedVisible(item, sourceOn));

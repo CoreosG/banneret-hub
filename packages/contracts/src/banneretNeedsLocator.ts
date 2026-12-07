@@ -106,12 +106,13 @@ export const banneretNeedsLocatorRpcs = [
   Rpc.make(NEEDS_LOCATOR_WS_METHODS.waiting, {
     payload: Schema.Struct({
       workspaceId: Id,
-      threadIds: Schema.Array(ThreadId).check(Schema.isMaxLength(100)),
+      parentThreadId: ThreadId,
     }),
     success: Schema.Array(
       Schema.Struct({
         threadId: ThreadId,
         title: Schema.String,
+        updatedAt: Schema.String,
         kind: Schema.Literals(["question", "approval"]),
       }),
     ),

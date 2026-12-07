@@ -12,18 +12,19 @@ const waiting = createEnvironmentRpcCommand(connectionAtomRuntime, {
 export function useNeedsWaiting(
   environmentId: EnvironmentId,
   workspaceId: string,
+  parentThreadId: ThreadId,
   candidates: ReadonlyArray<{ id: ThreadId; updatedAt: string }>,
 ) {
   const key = JSON.stringify([
     environmentId,
     workspaceId,
+    parentThreadId,
     candidates.map(({ id, updatedAt }) => [id, updatedAt]),
   ]);
   const pending = useChatRead(async () => {
-    if (candidates.length === 0) return { key, rows: [] };
     const result = await runAtomCommand(appAtomRegistry, waiting, {
       environmentId,
-      input: { workspaceId, threadIds: candidates.map((shell) => shell.id) },
+      input: { workspaceId, parentThreadId },
     });
     return { key, rows: result._tag === "Success" ? result.value : [] };
   }, key);

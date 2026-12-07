@@ -4,6 +4,7 @@ import appCss from "../index.css?inline";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentId,
+  ThreadId,
   type BanneretEnrolmentView,
   type BanneretFeedState,
   type BanneretFeedNeedsItem,
@@ -26,13 +27,15 @@ import { page, userEvent } from "vite-plus/test/browser";
 import relayDefaultsJson from "../../../../docs/banneret/template-pack/relay-defaults.json?raw";
 import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
-import { useThreadShell } from "../state/entities";
+import { useQuietThreadShell, useThreadShell } from "../state/entities";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { relayKey, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
 import { getClientSettings, __setClientSettingsForTests } from "../hooks/useSettings";
 import { NeedsPage } from "./NeedsPage";
+import { useOrchestrators } from "./orchestratorStore";
+import { closeSetupCard, useSetupCard } from "./orchestratorSetupStore";
 import { feedRpc, refreshToday, useRelayFeedStore } from "./relayFeedStore";
 import { FILTER_MEMORY_KEY } from "./filterMemory";
 import { TodayPage } from "./TodayPage";
@@ -118,8 +121,8 @@ const NEEDS: ReadonlyArray<BanneretFeedNeedsItem> = [
     recommendation: "After 7 days",
     deepLink: { environmentId: "local", threadId: "th_1", machineLabel: "Ada laptop" },
   }),
-  item("n2", "thread_approval", "Run the migration", {
-    deepLink: { environmentId: "env-bo", threadId: "th_9", machineLabel: "Bo desktop" },
+  item("n2", "review_request", "Run the migration", {
+    deepLink: { environmentId: "env-bo", machineLabel: "Bo desktop" },
   }),
   item("n3", "mention", "You were mentioned", {
     url: "https://github.com/example-org/app/issues/1",
@@ -722,20 +725,79 @@ describe("Enterprise Today and Needs you", () => {
     // A refetch is never a visit.
     expect(spies.today.mock.calls.every(([, since]) => since === undefined)).toBe(true);
 
-    // The sidebar row opens the orchestrator surface (or its setup card), not this page, which stays reachable by address.
-    await router.navigate({ href: "/needs" });
+    await sidebar()
+      .getByRole("button", { name: /^Needs you/ })
+      .click();
     const list = page.getByRole("list", { name: "Needs you items" });
     await expect.element(list).toBeVisible();
     const rows = [...list.element().querySelectorAll("li")].map((row) => row.dataset.kind);
-    expect(rows).toEqual(["thread_question", "thread_approval", "mention", "zz_new_kind"]);
+    expect(rows).toEqual(["thread_question", "review_request", "mention", "zz_new_kind"]);
     for (const [name, kind] of [
       ["Mentions", "mention"],
-      ["Reviews", "thread_approval"],
+      ["Reviews", "review_request"],
       ["Questions", "thread_question"],
     ] as const) {
       await page.getByRole("button", { name, exact: true }).click();
       await expect.element(list.getByRole("listitem")).toHaveAttribute("data-kind", kind);
     }
+  });
+
+  it("opens Needs you in the current company when a stale thread belongs to Personal", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const { server, emit } = setup();
+    closeSetupCard();
+    stack.defer(closeSetupCard);
+    const personal = ThreadId.make("personal-thread");
+    const designations = useOrchestrators.getState().byRelay;
+    stack.defer(() => useOrchestrators.setState({ byRelay: designations }));
+    useOrchestrators.setState({ byRelay: { [relayKey(RELAY)]: { main: personal, projects: {} } } });
+    vi.mocked(useQuietThreadShell).mockReturnValue({
+      id: personal,
+      archivedAt: null,
+    } as EnvironmentThreadShell);
+    stack.defer(() => vi.mocked(useQuietThreadShell).mockRestore());
+    vi.mocked(threadPlace).mockImplementation((_environmentId, threadId) =>
+      threadId === personal ? "other" : "here",
+    );
+    stack.defer(() => vi.mocked(threadPlace).mockReturnValue("here"));
+    server.needs = {
+      joined: true,
+      fetchedAt: "2026-11-26T10:00:00.000Z",
+      value: {
+        items: [
+          item("stale", "thread_question", "Personal question", {
+            deepLink: { environmentId: LOCAL, threadId: personal },
+          }),
+          item("current", "mention", "Company question"),
+          item("remote", "thread_question", "Unverified remote question", {
+            deepLink: { environmentId: "other-machine", threadId: "thread-remote" },
+          }),
+        ],
+        nextCursor: null,
+      },
+    };
+    const router = createFeedRouter("/local/th_1");
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    await emit(snapshot(["today", "needs"], 3));
+
+    const entry = sidebar().getByRole("button", { name: "Needs you 1", exact: true });
+    await entry.click();
+    await expect.element(page.getByRole("heading", { name: "Needs you" }).first()).toBeVisible();
+    await expect
+      .element(page.getByRole("list", { name: "Needs you items" }).getByText("Company question"))
+      .toBeVisible();
+    await expect.element(page.getByText("Personal question")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Unverified remote question")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Set up orchestrator" })).toBeVisible();
+    expect(useSetupCard.getState().card).toBeNull();
+    await page.getByRole("button", { name: "Set up orchestrator" }).click();
+    expect(useSetupCard.getState().card).toMatchObject({
+      kind: "setup",
+      scope: { workspaceId: WORKSPACE_ID },
+    });
+    expect(router.state.location.pathname).toBe("/needs");
+    expect(useWorkspacesStore.getState().activeId).toBe(WORKSPACE_ID);
   });
 
   it("explains the two repository approval items", async () => {

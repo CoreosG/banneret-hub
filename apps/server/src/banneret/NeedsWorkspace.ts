@@ -55,41 +55,56 @@ export const pendingNeedsRequest = (thread: OrchestrationV2ThreadShell) => {
   return pending !== null && pending.kind !== "auth_refresh" ? pending : null;
 };
 
-export const filterLocalRelayNeeds = Effect.fn("BanneretNeeds.filterLocalRelayNeeds")(function* (
-  workspaceId: string,
-  environmentId: string,
-  items: ReadonlyArray<BanneretFeedNeedsItem>,
-) {
-  const localThread = (item: BanneretFeedNeedsItem) =>
-    !item.chatRead && item.deepLink?.environmentId === environmentId && item.deepLink.threadId
-      ? ThreadId.make(item.deepLink.threadId)
-      : undefined;
-  const ids = [
-    ...new Set(
-      items.flatMap((item) => {
-        const id = localThread(item);
-        return id === undefined ? [] : [id];
-      }),
-    ),
-  ];
-  if (ids.length === 0) return items;
-  const threads = yield* scopedNeedsThreads(workspaceId, ids).pipe(
-    Effect.orElseSucceed(() => new Map()),
-  );
-  return items.filter((item) => {
-    const id = localThread(item);
-    if (id === undefined) return true;
-    const thread = threads.get(id);
-    if (thread === undefined) return false;
-    const pending = pendingNeedsRequest(thread);
-    if (item.kind === "thread_question") return pending?.kind === "user_input";
-    if (item.kind === "thread_approval") return pending != null && pending.kind !== "user_input";
-    const delegated = thread.delegatedFrom || thread.lineage.relationshipToParent === "subagent";
-    const status = thread.activityRunStatus ?? thread.status;
-    const finished =
-      thread.settledAt !== null ||
-      thread.settledOverride === "settled" ||
-      ["completed", "failed", "cancelled", "interrupted"].includes(status);
-    return !delegated || !finished || pending !== null;
-  });
-});
+export const filterVerifiedRelayNeeds = Effect.fn("BanneretNeeds.filterVerifiedRelayNeeds")(
+  function* (
+    workspaceId: string,
+    environmentId: string,
+    items: ReadonlyArray<BanneretFeedNeedsItem>,
+  ) {
+    const localThread = (item: BanneretFeedNeedsItem) =>
+      item.deepLink?.environmentId === environmentId && item.deepLink.threadId
+        ? ThreadId.make(item.deepLink.threadId)
+        : undefined;
+    // A relay's link, or a peer's presence, does not attest to a remote thread's current workspace.
+    const scoped = items.filter((item) => {
+      const threadItem = item.kind === "thread_question" || item.kind === "thread_approval";
+      return localThread(item) !== undefined || (!threadItem && !item.deepLink?.threadId);
+    });
+    const ids = [
+      ...new Set(
+        scoped.flatMap((item) => {
+          const id = localThread(item);
+          return id === undefined ? [] : [id];
+        }),
+      ),
+    ];
+    if (ids.length === 0) return scoped;
+    const threads = yield* scopedNeedsThreads(workspaceId, ids).pipe(
+      Effect.orElseSucceed(() => new Map()),
+    );
+    return scoped.flatMap((item) => {
+      const id = localThread(item);
+      if (id === undefined) return [item];
+      const thread = threads.get(id);
+      if (thread === undefined) return [];
+      const pending = pendingNeedsRequest(thread);
+      if (item.kind === "thread_question")
+        return pending?.kind === "user_input"
+          ? [{ ...item, title: "An agent is asking you a question" }]
+          : [];
+      if (item.kind === "thread_approval")
+        return pending != null && pending.kind !== "user_input"
+          ? [{ ...item, title: "An agent needs your approval" }]
+          : [];
+      const delegated = thread.delegatedFrom || thread.lineage.relationshipToParent === "subagent";
+      const status = thread.activityRunStatus ?? thread.status;
+      const finished =
+        thread.settledAt !== null ||
+        thread.settledOverride === "settled" ||
+        ["completed", "failed", "cancelled", "interrupted"].includes(status);
+      return !delegated || !finished || pending !== null
+        ? [{ ...item, title: "An item needs your attention" }]
+        : [];
+    });
+  },
+);

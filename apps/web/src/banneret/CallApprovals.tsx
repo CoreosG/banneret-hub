@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
 import { KeyRoundIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
 import { heldCallHash } from "./heldCallHash";
 import { Button } from "../components/ui/button";
@@ -224,7 +224,15 @@ export function useCallApprovalCards(
       ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : { workspaceId } })
       : noApprovals,
   );
-  const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
+  return approvalCards(result?._tag === "Success" ? result.value : [], environmentId, threadId);
+}
+
+function approvalCards(
+  rows: ReadonlyArray<CallApproval>,
+  environmentId: EnvironmentId,
+  threadId?: ThreadId,
+) {
+  return rows.map((call) => ({
     call,
     content: (
       <CallApprovalCard
@@ -251,7 +259,6 @@ export function useCallApprovalCards(
       />
     ),
   }));
-  return cards;
 }
 /** Machines this client may decide held calls on: the same scope `plugins.approvals` requires. */
 function useDecidingMachines() {
@@ -269,32 +276,33 @@ const heldCallsByWorkspace = Atom.family((workspaceId: string) =>
   ),
 );
 
-/** Calls held for a person on every machine this client can decide on, for the sidebar. */
-export function useHeldCallCount() {
-  const workspaceId = useActiveWorkspaceId() ?? "personal";
-  const feed = heldCallsByWorkspace(workspaceId)(environmentIdsKey(useDecidingMachines()));
-  return useAtomValue(feed, (results) =>
-    results.reduce(
-      (count, result) =>
-        count +
-        (result._tag === "Success"
-          ? result.value.filter((call) => call.state === "pending").length
-          : 0),
-      0,
-    ),
-  );
-}
-
-/** Needs you: each held call once, from every machine, until it is decided, cancelled or expires. */
-export function LocalCallApprovals() {
-  return useDecidingMachines().map((environmentId) => (
-    <LocalApprovalList key={environmentId} environmentId={environmentId} />
-  ));
-}
-
-function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
+function useWorkspaceHeldCalls() {
   const workspaceId = useActiveWorkspaceId();
-  return useCallApprovalCards(environmentId).flatMap(({ call, content }) =>
-    threadPlace(environmentId, call.threadId, workspaceId) === "other" ? [] : [content],
-  );
+  const environments = useDecidingMachines();
+  const feed = heldCallsByWorkspace(workspaceId ?? "personal")(environmentIdsKey(environments));
+  const results = useAtomValue(feed);
+  return environments.flatMap((environmentId, index) => {
+    const result = results[index];
+    return result?._tag === "Success"
+      ? result.value.flatMap((call) =>
+          call.state === "pending" &&
+          threadPlace(environmentId, call.threadId, workspaceId) !== "other"
+            ? [{ environmentId, call }]
+            : [],
+        )
+      : [];
+  });
+}
+
+/** The sidebar uses the same scoped calls as the standalone Needs you page. */
+export function useHeldCallCount() {
+  return useWorkspaceHeldCalls().length;
+}
+
+export function LocalCallApprovals() {
+  return useWorkspaceHeldCalls().map(({ environmentId, call }) => (
+    <Fragment key={JSON.stringify([environmentId, call.id])}>
+      {approvalCards([call], environmentId)[0]?.content}
+    </Fragment>
+  ));
 }

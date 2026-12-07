@@ -38,8 +38,17 @@ vi.mock("./useNeedsWaiting", () => ({
   useNeedsWaiting: (
     _environmentId: string,
     _workspaceId: string,
-    candidates: Array<{ id: string }>,
-  ) => candidates.map(({ id }) => ({ threadId: id, title: `Thread ${id}`, kind: "question" })),
+    _parentThreadId: string,
+    children: Array<{ id: string; updatedAt: string; hasPendingUserInput?: boolean }>,
+  ) =>
+    children
+      .filter((shell) => shell.hasPendingUserInput)
+      .map(({ id, updatedAt }) => ({
+        threadId: id,
+        title: `Thread ${id}`,
+        kind: "question",
+        updatedAt,
+      })),
 }));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),

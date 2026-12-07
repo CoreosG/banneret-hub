@@ -1,4 +1,4 @@
-import { filterLocalRelayNeeds } from "../NeedsWorkspace.ts";
+import { filterVerifiedRelayNeeds } from "../NeedsWorkspace.ts";
 import {
   APPROVAL_REQUESTS_FLAG,
   APPROVAL_REQUEST_NEEDS_KIND,
@@ -2380,14 +2380,14 @@ export const layer = Layer.effect(
     const agents = yield* makeDeliveries;
     const drivers = yield* SourceControlDrivers;
     const services =
-      yield* Effect.context<Effect.Services<ReturnType<typeof filterLocalRelayNeeds>>>();
+      yield* Effect.context<Effect.Services<ReturnType<typeof filterVerifiedRelayNeeds>>>();
     return yield* make(
       {},
       agents,
       trackerDrivers(drivers),
       yield* makeHandoffs,
       (workspaceId, environmentId, items) =>
-        filterLocalRelayNeeds(workspaceId, environmentId, items).pipe(
+        filterVerifiedRelayNeeds(workspaceId, environmentId, items).pipe(
           Effect.provideContext(services),
         ),
     );

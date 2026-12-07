@@ -191,9 +191,10 @@ Only opening Today (the page mount for that workspace's relay) counts as an open
 
 ### Needs you
 
-On desktop and web, the sidebar’s **Needs you** entry opens **Work** in the Orchestrator surface when available.
-Each row opens its source, such as a message, an approval or a thread question. Decisions and replies happen
-there. The standalone Needs you page shows its own filters and cards.
+On desktop and web, the sidebar’s **Needs you** entry opens the standalone list in the current workspace.
+When the workspace has no usable main orchestrator, the page offers **Set up orchestrator** as a separate action.
+The Orchestrator surface has its own **Work** tab with Needs you rows that open their source, such as a message,
+an approval or a thread question.
 [Orchestrator surface](orchestrators.md#orchestrator-surface)
 
 **Workspace.** The server scopes local Needs you reads to the active workspace before returning item titles.
@@ -202,10 +203,10 @@ workspace. Delegation does not affect either rule. A completed or settled delega
 pending question or approval. Completion alone creates no Needs you item. A delegated thread cannot file
 orchestrator open items on behalf of its parent.
 
-The sidebar badge uses the visible company feed and the workspace's pending exact-call approvals. The Hub
-rechecks relay links to local threads against their current workspace and drops questions and approvals that
-have cleared. Opening a local Needs you source keeps the current workspace. Any surface that intentionally
-offers a source in another workspace names that workspace and asks before switching.
+The sidebar badge uses the visible company feed and the same pending exact-call approvals from all connected
+machines that the Needs you list shows. The Hub verifies relay thread links against server workspace ownership
+and drops cleared questions and approvals. An unverified remote thread resolves as unavailable without a title
+and its relay row is withheld. Entering Needs you keeps the current workspace.
 
 **Classes.** The relay orders items by class, then oldest first, then the order it recorded them, then id
 [relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract
