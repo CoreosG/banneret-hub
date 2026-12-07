@@ -1,0 +1,107 @@
+name: Banneret full tests
+
+on:
+  schedule:
+    - cron: "23 4,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: banneret-full-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-tests:
+    name: ${{ matrix.name }}
+    if: github.repository == 'CoreosG/banneret-hub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Server (1/4)
+            shard: 1/4
+          - name: Server (2/4)
+            shard: 2/4
+          - name: Server (3/4)
+            shard: 3/4
+          - name: Server (4/4)
+            shard: 4/4
+          - name: Web unit
+            shard: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: ${{ matrix.shard == '1/4' }}
+
+      - name: Resolve Playwright version
+        if: matrix.shard != ''
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        if: matrix.shard != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium for server browser tests
+        if: matrix.shard != ''
+        run: |
+          node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
+
+      - name: Run server tests
+        if: matrix.shard != ''
+        working-directory: apps/server
+        env:
+          SERVER_TEST_SHARD: ${{ matrix.shard }}
+        run: vp test run --shard "$SERVER_TEST_SHARD"
+
+      - name: Run web unit tests
+        if: matrix.shard == ''
+        working-directory: apps/web
+        run: vp test run --project unit --maxWorkers 3
+
+  report-main-failure:
+    name: Report main full-suite failure
+    needs: full-tests
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.full-tests.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const report = require('./.github/scripts/report-main-failure.cjs');
+            await report(github, context, {
+              check: 'full test suite',
+              description: 'The scheduled server or web unit suite failed on main',
+              diagnostics: 'the failing job and test logs',
+            });
