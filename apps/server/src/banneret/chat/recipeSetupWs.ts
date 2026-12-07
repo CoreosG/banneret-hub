@@ -1,11 +1,13 @@
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
   type EnvironmentAuthorizationError,
+  type OrchestrationV2Command,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Rpc from "effect/rpc/Rpc";
+import { guardOutsideDispatch } from "../sandbox/OutsideTurn.ts";
 import {
   guardSetupRpc,
   makeSetupOwnerCheck,
@@ -69,9 +71,25 @@ export function installRecipeRpcPrivacy(handlers: object, owner: Effect.Effect<b
       });
   }
 }
-export const protectRecipeRpc = Effect.fnUntraced(function* (
+export function installThreadRpcPrivacy(handlers: object, person: Effect.Effect<boolean>) {
+  installRecipeRpcPrivacy(handlers, person);
+  const table = handlers as Record<string, Handler>;
+  const dispatch = table[methods.dispatchCommand];
+  if (dispatch) {
+    table[methods.dispatchCommand] = (input, options) =>
+      Rpc.wrapMap(dispatch(input, options), (response) =>
+        Effect.isEffect(response)
+          ? guardOutsideDispatch(input as OrchestrationV2Command, person).pipe(
+              Effect.andThen(response),
+            )
+          : response,
+      );
+  }
+}
+
+export const protectThreadRpc = Effect.fnUntraced(function* (
   handlers: object,
   ...auth: Parameters<typeof makeSetupOwnerCheck>
 ) {
-  installRecipeRpcPrivacy(handlers, yield* makeSetupOwnerCheck(...auth));
+  installThreadRpcPrivacy(handlers, yield* makeSetupOwnerCheck(...auth));
 });

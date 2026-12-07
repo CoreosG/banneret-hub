@@ -21,6 +21,7 @@ from cryptography.exceptions import InvalidSignature
 from outside_control import control_facts
 import personal_pool
 import outside_endpoint
+from outside_proof import ATTENDED_OPERATION, RUN_ID, host_key, live_proof
 from sandbox import Bookings, Podman
 from relay import join, pool_post, post, save, utc
 
@@ -124,7 +125,7 @@ def main():
                 config = json.load(host_file)
                 info = os.fstat(host_file.fileno())
                 runner = config.get("runner") or {}
-                if any(key in runner for key in ("sign_ins", "control", "noSeatBookings", "throwaway", "outside_endpoint")) and (
+                if any(key in runner for key in ("sign_ins", "control", "noSeatBookings", "throwaway", "outside_endpoint", "outside_tools", "outside_tools_proof", "outside_tools_run")) and (
                         info.st_uid != 0 or info.st_mode & 0o022):
                     raise ValueError("Sandbox sign-in and control settings must be writable only by root")
             credentials = directory / "credential.json"
@@ -138,20 +139,38 @@ def main():
         if args.command == "seat":
             return provision(root, directory, args.person, args.login, args.uid, args.port,
                              checked_seat_policy(json.loads(policy.read_text()), config["limits"]))
+        tools_mode = "off" if personal else runner.get("outside_tools", "off")
+        if tools_mode not in ("off", "attended", "on"):
+            raise ValueError("runner.outside_tools must be off, attended, or on")
+        if tools_mode == "on":
+            proof_file, proof_run = runner["outside_tools_proof"], runner["outside_tools_run"]
+            if not RUN_ID.fullmatch(proof_run):
+                raise ValueError("Configure the exact attended outside tool run")
+            public_key = host_key(state).public_key()
+        activity = outside_endpoint.ToolActivity() if tools_mode != "off" else None
         bookings = None
         if config.get("runner") or (directory / "bookings.json").exists():
             if root != Path("/"):
                 raise ValueError("Fixture roots use the injected sandbox runtime")
             boot = (root / "proc/sys/kernel/random/boot_id").read_text().strip()
             bookings = Bookings(directory, config, Podman(), lambda path, body: pool_post(state, path, body),
-                                boot, personal_owner=state["person"] if personal else None)
+                                boot, personal_owner=state["person"] if personal else None, outside_activity=activity)
         if args.command == "cleanup":
             if not bookings:
                 raise ValueError("No quarantined booking")
             return bookings.retry_cleanup(args.sandbox_id, args.offer_id)
         outside = None
         if bookings and not personal and not args.once and runner.get("outside_endpoint") is not None:
-            server = outside_endpoint.endpoint(runner["outside_endpoint"], directory, boot, bookings.runtime.probe_outside)
+            def authorize_outside_tool(operation):
+                if tools_mode == "attended":
+                    return operation == ATTENDED_OPERATION
+                return tools_mode == "on" and live_proof(
+                    proof_file, public_key, config["limits"]["id"], config["origin"], config["hubVersion"], proof_run)
+
+            server = outside_endpoint.endpoint(
+                runner["outside_endpoint"], directory, boot, bookings.runtime.probe_outside,
+                tool=bookings.runtime.outside_tool if activity is not None else None,
+                activity=activity, authorize=authorize_outside_tool)
             outside = outside_endpoint.start(server)
         history = {}
         while True:

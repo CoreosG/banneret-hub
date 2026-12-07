@@ -1,0 +1,147 @@
+#!/usr/bin/python3
+"""Prove a no-seat booking and one authorized tool request on an attended Pool fixture."""
+import argparse
+import base64
+import hashlib
+import http.client
+import json
+import os
+import runpy
+import secrets
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+sys.dont_write_bytecode = True
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from outside_endpoint import request_signing_input, root_file, tool_signing_input
+from outside_proof import ATTENDED_OPERATION, host_key, host_public_key, sign_proof
+
+
+def post(endpoint, path, body, ca_file):
+    origin = urlsplit(endpoint["origin"])
+    if origin.scheme != "https" or origin.username is not None or not origin.hostname or origin.path:
+        raise RuntimeError("The fixture endpoint must use a private HTTPS origin")
+    connection = http.client.HTTPSConnection(origin.hostname, origin.port, timeout=8,
+                                             context=ssl.create_default_context(cafile=ca_file))
+    try:
+        connection.connect()
+        if hashlib.sha256(connection.sock.getpeercert(binary_form=True)).hexdigest() != endpoint["certificateSha256"]:
+            raise RuntimeError("Outside endpoint certificate does not match the host report")
+        connection.request("POST", "/outside/v1/" + path, json.dumps(body),
+                           {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        return response.status, json.loads(response.read(8193))
+    finally:
+        connection.close()
+
+
+def exchange(fixture, booking, endpoint, ca_file, require):
+    key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(fixture.state["key"]))
+    origin, pin = endpoint["origin"], endpoint["certificateSha256"]
+    context = dict(bookingId=booking["id"], sandboxMachineId=booking["machineId"],
+                   requestingMachineId=fixture.state["machineId"])
+
+    def challenge():
+        request = dict(context, requestedAt=str(int(time.time())), requestNonce=secrets.token_hex(32))
+        request["signature"] = base64.b64encode(key.sign(request_signing_input(origin, pin, request))).decode()
+        code, result = post(endpoint, "challenge", request, ca_file)
+        require(code == 200 and all(result[name] == value for name, value in context.items()),
+                "Could not obtain an authenticated challenge for the exact booking")
+        return result
+
+    # A holder of a challenge cannot change the approved operation.
+    target = challenge()
+    operation = ATTENDED_OPERATION
+    signature = base64.b64encode(key.sign(tool_signing_input(origin, pin, target, operation))).decode()
+    request = dict(nonce=target["nonce"], signature=signature, operation=operation + " ")
+    code, _ = post(endpoint, "connect", request, ca_file)
+    require(code == 403, "The outside endpoint accepted a changed operation")
+
+    target = challenge()
+    signature = base64.b64encode(key.sign(tool_signing_input(origin, pin, target, operation))).decode()
+    request = dict(nonce=target["nonce"], signature=signature, operation=operation)
+    code, result = post(endpoint, "connect", request, ca_file)
+    require(code == 200 and result.get("bookingId") == booking["id"]
+            and result.get("sandboxMachineId") == booking["machineId"]
+            and result.get("tool", {}).get("ok") is True
+            and result["tool"]["output"] == "", "The fresh sandbox failed the authorized empty-directory tool call")
+    code, _ = post(endpoint, "connect", request, ca_file)
+    require(code == 403, "The outside endpoint replayed a tool proof")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", action="store_true", required=True, help="acknowledge a dedicated live fixture")
+    for option in ("origin", "host", "sandbox-size", "size", "image", "hub-version", "evidence"):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--ca-file")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args()
+    if not sys.stdin.isatty() or os.getuid() != 0 or os.geteuid() != 0 or os.getenv("CI") or os.getenv("GITHUB_ACTIONS"):
+        parser.error("run as fixture administrator in a terminal on the dedicated host")
+    origin = urlsplit(args.origin)
+    if origin.scheme != "https" or not origin.hostname or origin.username is not None or origin.path or origin.query or origin.fragment:
+        parser.error("provide a dedicated HTTPS fixture relay origin")
+    evidence = Path(args.evidence)
+    if not evidence.is_absolute() or evidence.exists() or not 1 <= args.timeout <= 3600:
+        parser.error("provide a new absolute evidence path and a timeout from 1 to 3600 seconds")
+    setup = Path(__file__).with_name("host-setup")
+    helpers = runpy.run_path(str(Path(__file__).with_name("host-integration")))
+    from host_fixture import FixtureBookings
+    from sandbox import Podman
+    import throwaway as accounts
+
+    require = helpers["require"]
+    subprocess.run([str(setup), "--check", "--size", args.size, "--image", args.image], check=True)
+    config = json.loads(root_file("/etc/banneret-pool.json").read_text())
+    require(config.get("origin") == args.origin and config.get("limits", {}).get("id") == args.host
+            and config.get("hubVersion") == args.hub_version
+            and config.get("runner", {}).get("outside_tools") == "attended",
+            "Use the dedicated fixture host with runner.outside_tools set to attended")
+    fixture = FixtureBookings(args.origin, args.host, args.sandbox_size, args.image.rsplit("@", 1)[1], "outside")
+    state = Path("/var/lib/banneret-pool/bookings.json")
+    credential = json.loads(root_file(str(state.with_name("credential.json")), private=True).read_text())
+    require(credential["host"] == args.host and credential["origin"] == args.origin, "The enrolled host does not match the fixture")
+    signing_key = host_key(credential)
+    runtime = Podman()
+    try:
+        fixture.enrol(args.hub_version)
+        pool = fixture.call("GET", "/relay/v1/pool")
+        host = next(item for item in pool["hosts"] if item["hostId"] == args.host)
+        require(host.get("needsTemporaryAccount") is True, "Confirm the fixture device for a person without a seat or mapping")
+        endpoint = host["policy"]["outsideEndpoint"]
+        job = helpers["running"](args, runtime, state, fixture.create())
+        helpers["verify_throwaway"](accounts, job)
+        booking = fixture.owned(job["id"])
+        require(booking.get("temporaryAccount") is True and booking.get("machineId") == job["machine"],
+                "The relay did not confirm the no-seat enrollment")
+        exchange(fixture, booking, endpoint, args.ca_file, require)
+        helpers["cancel_throwaway"](args, fixture, accounts, state, job)
+    finally:
+        unresolved = fixture.cleanup(lambda booking: helpers["wait_ended"](min(90, args.timeout), fixture, booking))
+        for message in unresolved:
+            print("Manual cleanup required. " + message, file=sys.stderr)
+    require(not unresolved, "Fixture cleanup needs attention")
+    proof = dict(test="outside-no-seat", result="passed", bookingId=booking["id"],
+                 sandboxMachineId=booking["machineId"], host=args.host,
+                 relayOrigin=args.origin, runId=fixture.run_id, hubVersion=args.hub_version, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    fd = os.open(evidence, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as output:
+        json.dump(sign_proof(signing_key, proof), output)
+        output.write("\n")
+    print(f"PASS: fresh no-seat enrollment, authorized tool, replay refusal and cleanup. Proof saved to {evidence}")
+    print(json.dumps(dict(host=args.host, relayOrigin=args.origin, runId=fixture.run_id,
+                          hostPublicKey=host_public_key(signing_key))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, KeyError, ValueError, RuntimeError, StopIteration, subprocess.SubprocessError) as error:
+        print(f"Outside host proof failed: {error}", file=sys.stderr)
+        sys.exit(1)

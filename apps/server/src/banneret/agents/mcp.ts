@@ -1,4 +1,12 @@
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
+import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
+import {
+  isOutsideThread,
+  outsideChatEnabled,
+  OUTSIDE_READ_TOOL,
+  OUTSIDE_WRITE_TOOL,
+} from "../sandbox/OutsideThread.ts";
 import { memorySettingChanges } from "../plugins/threadSettings.ts";
 import { agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
@@ -104,6 +112,8 @@ const toolkitLevels = Layer.unwrap(
           answeringThisAsk ||
           levelAllows(effective, target, tool);
         if (method !== "tools/call") return allowed;
+        if (isOutsideThread(thread.threadId))
+          yield* requireOutsidePersonTurn(threads, thread.threadId);
         if (!allowed)
           return yield* new McpSchema.InvalidParams({
             message: denied(target, toolkitSource, level),
@@ -181,6 +191,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   target: string,
   method: McpServer.MiddlewareOptions["method"],
 ) {
+  if (target === OUTSIDE_READ_TOOL || target === OUTSIDE_WRITE_TOOL)
+    return isOutsideThread(thread.threadId) && (yield* outsideChatEnabled());
   const relays = yield* AgentRelays.BanneretAgentRelays;
   const memoryContext =
     yield* Effect.context<
@@ -288,6 +300,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
  * Visible when the calling thread is offered the tool, or, for the join resource, any tool. A check that
  * failed would fail the whole list request, so every failure reads as hidden.
  */
+export const outsideToolVisibility = McpServer.visibility(outsideToolVisible, { global: true });
+
 const offeredOnly = McpServer.visibility(
   Effect.gen(function* () {
     const context = yield* Effect.context<

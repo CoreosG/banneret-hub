@@ -1,9 +1,12 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
   ORCHESTRATION_V2_WS_METHODS,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   OrchestrationV2GetThreadProjectionError,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -16,7 +19,7 @@ import * as RpcTest from "effect/rpc/RpcTest";
 import { HttpServerResponse } from "effect/http";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 import { isPrivateSetupPeerRequest } from "./recipeSetupHttp.ts";
-import { installRecipeRpcPrivacy } from "./recipeSetupWs.ts";
+import { installRecipeRpcPrivacy, installThreadRpcPrivacy } from "./recipeSetupWs.ts";
 import { makeRecipeSetupImportFilter } from "./recipeSetupImports.ts";
 import { layer, RPC_REQUIRED_SCOPES } from "../../auth/RpcAuthorization.ts";
 import {
@@ -62,6 +65,47 @@ it.effect.each([false, true])(
       );
       expect(reads).toBe(verified ? 1 : 0);
     }),
+);
+
+it.effect("refuses an agent's outside-chat retry before dispatch", () =>
+  Effect.gen(function* () {
+    const dispatch = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
+    const dispatchGroup = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof dispatch> =>
+          tag !== dispatch,
+      ),
+    );
+    let runs = 0;
+    let verified = false;
+    const handlers = dispatchGroup.of({
+      [dispatch]: () => Effect.sync(() => ({ sequence: ++runs })),
+    });
+    installThreadRpcPrivacy(
+      handlers,
+      Effect.sync(() => verified),
+    );
+    const client = yield* RpcTest.makeClient(dispatchGroup).pipe(
+      Effect.provide(
+        Layer.merge(dispatchGroup.toLayer(handlers), layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    const retry = {
+      type: "prepared-run.retry",
+      commandId: CommandId.make("retry"),
+      threadId: ThreadId.make("outside-sandbox-00000000-0000-4000-8000-000000000001"),
+      runId: RunId.make("run"),
+    } as const;
+    expect((yield* Effect.flip(client[dispatch](retry)))._tag).toBe(
+      "EnvironmentAuthorizationError",
+    );
+    expect(runs).toBe(0);
+    expect(yield* client[dispatch]({ ...retry, threadId: ThreadId.make("ordinary") })).toEqual({
+      sequence: 1,
+    });
+    verified = true;
+    expect(yield* client[dispatch](retry)).toEqual({ sequence: 2 });
+  }),
 );
 
 it("rejects peer reads of private setup chats through duplicate-slash paths", () => {

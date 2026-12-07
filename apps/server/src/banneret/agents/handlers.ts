@@ -1,3 +1,11 @@
+import { callOutsideTool } from "../sandbox/OutsideChat.ts";
+import {
+  isOutsideThread,
+  readOutsideBinding,
+  OUTSIDE_READ_TOOL,
+  OUTSIDE_WRITE_TOOL,
+} from "../sandbox/OutsideThread.ts";
+import { ServerConfig as OutsideServerConfig } from "../../config.ts";
 import { trackThreadTake, withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
@@ -80,7 +88,7 @@ import {
 import { follow, hasHandoff } from "./SandboxHandoff.ts";
 import { poolResources, sandboxBooking, BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { SANDBOX_CLAIM_REQUIRED } from "../relay/WorkflowDocument.ts";
-import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
+import { OutsideClaimAuthority, readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { type AgentRelay, BanneretAgentRelays } from "./AgentRelays.ts";
 import { verifyPushedWork } from "../chat/pushedWork.ts";
@@ -197,6 +205,7 @@ const encodeMemory = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const make = Effect.gen(function* () {
   const enrolment = yield* BanneretEnrolment;
+  const outsideConfig = yield* OutsideServerConfig;
   const relays = yield* BanneretAgentRelays;
   const feed = yield* BanneretRelayFeed;
   const projects = yield* Effect.serviceOption(ProjectService);
@@ -1111,6 +1120,24 @@ const make = Effect.gen(function* () {
         );
       }),
     ),
+    [OUTSIDE_READ_TOOL]: McpToolAccess.readsAsCaller(({ operation }) =>
+      callerThreadId.pipe(
+        Effect.flatMap((id) => callOutsideTool(id, operation)),
+        Effect.mapError(poolFailure),
+        Effect.provideService(BanneretEnrolment, enrolment),
+        Effect.provideService(ThreadManagementService, threads),
+        Effect.provideService(OutsideServerConfig, outsideConfig),
+      ),
+    ),
+    [OUTSIDE_WRITE_TOOL]: McpToolAccess.actsAsCaller(({ operation }) =>
+      callerThreadId.pipe(
+        Effect.flatMap((id) => callOutsideTool(id, operation)),
+        Effect.mapError(poolFailure),
+        Effect.provideService(BanneretEnrolment, enrolment),
+        Effect.provideService(ThreadManagementService, threads),
+        Effect.provideService(OutsideServerConfig, outsideConfig),
+      ),
+    ),
     banneret_pool_status: McpToolAccess.readsAsCaller(() =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
@@ -1364,6 +1391,15 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { thread, relay } = yield* requireRelay;
           const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
+          const binding = isOutsideThread(thread.threadId)
+            ? yield* readOutsideBinding(outsideConfig.stateDir, thread.threadId).pipe(
+                Effect.mapError(poolFailure),
+              )
+            : undefined;
+          if (binding && binding.relayOrigin !== relayOrigin) return yield* notInCompany;
+          const booking = binding?.bookingId ?? sandboxId;
+          const authorizeClaim = Effect.provideService(OutsideClaimAuthority, binding);
+
           if (retryProjectStatus) {
             const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
               Effect.provideContext(threadContext),
@@ -1383,17 +1419,17 @@ const make = Effect.gen(function* () {
               },
               thread.threadId,
               false,
-              sandboxId,
-            ).pipe(Effect.provideContext(threadContext));
+              booking,
+            ).pipe(authorizeClaim, Effect.provideContext(threadContext));
           }
-          if (sourceTask && sandboxId !== undefined)
+          if (sourceTask && booking !== undefined)
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
               message: "Sandbox claims are unavailable for this task.",
             });
           if (
             !sourceTask &&
-            !sandboxId &&
+            !booking &&
             (yield* hasHandoff(relay.relayOrigin, relay.me.login, taskId).pipe(
               Effect.provideContext(watchContext),
               Effect.mapError(poolFailure),
@@ -1411,11 +1447,11 @@ const make = Effect.gen(function* () {
           const result = yield* trackThreadTake(
             input,
             thread.threadId,
-            takeTask(input, thread.threadId, false, sandboxId),
+            takeTask(input, thread.threadId, false, booking).pipe(authorizeClaim),
           ).pipe(
             Effect.provideContext(threadContext),
             Effect.mapError((error) =>
-              sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
+              booking !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
                 ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
                 : isTaskLeaseError(error)
                   ? error

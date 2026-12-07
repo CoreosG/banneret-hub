@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import runpy
 import secrets
 import socket
 import ssl
@@ -10,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPSHandler, Request
@@ -17,7 +19,9 @@ from urllib.request import build_opener, HTTPSHandler, Request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from outside_endpoint import BookingProof, _Server, request_signing_input, signing_input
+from outside_endpoint import (BookingProof, Refused, ToolActivity, _Server, request_signing_input,
+                              signing_input, tool_signing_input)
+from outside_proof import ATTENDED_OPERATION, sign_proof, verify_proof
 
 
 class OutsideEndpointTest(unittest.TestCase):
@@ -114,10 +118,90 @@ class OutsideEndpointTest(unittest.TestCase):
         self.assertEqual(send("connect", valid), {"bookingId": "booking", "sandboxMachineId": "sandbox"})
         probe.assert_called_once_with(job)
         refused("connect", valid)
+
+        proof.tool = Mock(return_value={"ok": True, "output": ""})
+        proof.activity = ToolActivity()
+        operation = '{"kind":"list","path":"."}'
+        challenge = send("challenge", initial())
+        signed_tool = dict(nonce=challenge["nonce"], operation=operation,
+                           signature=base64.b64encode(key.sign(
+                               tool_signing_input(proof.origin, digest, challenge, operation))).decode())
+        refused("connect", {**signed_tool, "operation": operation + " "})
+        proof.tool.assert_not_called()
+        challenge = send("challenge", initial())
+        signed_tool.update(nonce=challenge["nonce"], signature=base64.b64encode(key.sign(
+            tool_signing_input(proof.origin, digest, challenge, operation))).decode())
+        self.assertEqual(send("connect", signed_tool)["tool"], {"ok": True, "output": ""})
+        proof.tool.assert_called_once_with(job, operation)
+        refused("connect", signed_tool)
+        self.assertEqual(proof.activity.idle("booking", 100, 4, clock[0]), (clock[0], False))
+
         ended = signed(send("challenge", initial()))
         save_job(phase="ending")
         refused("connect", ended)
 
+        # Run the attended script's actual exchange against the TLS fixture and the real list implementation.
+        clock[0] = int(time.time())
+        save_job(until=None)
+        script = Path(__file__).with_name("outside_tool.mjs")
+        workspace = dir / "empty-workspace"
+
+        def run_list(_, operation):
+            result = subprocess.run(
+                ["node", "--input-type=module", "-e", script.read_text(), "--", str(workspace)],
+                input=operation, text=True, capture_output=True, timeout=5, check=True)
+            return json.loads(result.stdout)
+
+        proof.tool = run_list
+        proof.authorize = lambda operation: operation == ATTENDED_OPERATION
+        fixture = SimpleNamespace(state={
+            "key": base64.b64encode(key.private_bytes(
+                serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())).decode(),
+            "machineId": "requester",
+        })
+        attended = runpy.run_path(str(Path(__file__).with_name("host-outside-proof")))
+
+        def require(condition, message):
+            self.assertTrue(condition, message)
+
+        attended["exchange"](fixture, {"id": "booking", "machineId": "sandbox"},
+                             {"origin": proof.origin, "certificateSha256": digest}, str(cert), require)
+
+        # The listener asks for authorization each time, including on an already issued challenge.
+        marker = dir / "proof-present"
+        marker.touch()
+        proof.authorize = lambda operation: marker.exists() and operation == ATTENDED_OPERATION
+        challenge = send("challenge", initial())
+        marker.unlink()
+        signed_tool = dict(nonce=challenge["nonce"], operation=ATTENDED_OPERATION,
+                           signature=base64.b64encode(key.sign(
+                               tool_signing_input(proof.origin, digest, challenge, ATTENDED_OPERATION))).decode())
+        refused("connect", signed_tool)
+
+    def test_attended_record_requires_the_enrolled_host_key_and_exact_run(self):
+        key = Ed25519PrivateKey.generate()
+        run = "pool-host-" + "a" * 32
+        body = dict(test="outside-no-seat", result="passed", host="dev", relayOrigin="https://relay.example.test",
+                    hubVersion="1.2.3", runId=run, bookingId="booking", sandboxMachineId="sandbox",
+                    at="2026-12-07T00:00:00Z")
+        args = (key.public_key(), "dev", body["relayOrigin"], body["hubVersion"], run)
+        record = sign_proof(key, body)
+        self.assertTrue(verify_proof(record, *args))
+        self.assertFalse(verify_proof(record, Ed25519PrivateKey.generate().public_key(), *args[1:]))
+        self.assertFalse(verify_proof(record, *args[:-1], "pool-host-" + "b" * 32))
+        self.assertFalse(verify_proof({**record, "payload": record["payload"].replace("booking", "other")}, *args))
+
+    def test_active_tool_holds_idle_limit_and_completed_call_restarts_it(self):
+        activity = ToolActivity()
+        activity.begin("booking")
+        with self.assertRaises(Refused):
+            activity.begin("booking")
+        self.assertEqual(activity.idle("booking", 10, 5, 20), (10, False))
+        activity.finish("booking", 22)
+        self.assertEqual(activity.idle("booking", 10, 5, 25), (22, False))
+        self.assertEqual(activity.idle("booking", 10, 5, 27), (22, True))
+        with self.assertRaises(Refused):
+            activity.begin("booking")
 
     def test_partial_body_is_closed_on_idle_and_during_continuous_drips(self):
         with tempfile.TemporaryDirectory() as folder:

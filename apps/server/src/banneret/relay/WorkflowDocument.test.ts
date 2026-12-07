@@ -123,9 +123,15 @@ describe("readWorkflow", () => {
         { sandboxes: { required: "on" } },
         { id: "sb_1", taskId: "t_1", ref },
       );
+      let connectionAttempts = 0;
       const relay = {
         ...fixture,
         status: fixture.status!,
+        connectSandbox: () =>
+          Effect.sync(() => {
+            connectionAttempts++;
+            return { bookingId: "sb_1", sandboxMachineId: "sandbox" };
+          }),
         sandbox: (action: Parameters<typeof fixture.sandbox>[0]) =>
           Effect.map(fixture.sandbox(action), (booking) => ({
             ...booking,
@@ -137,8 +143,9 @@ describe("readWorkflow", () => {
       );
       expect(rejected).toMatchObject({
         reason: "refused",
-        detail: "The outside sandbox tool connection is unavailable.",
+        detail: "Take this outside booking from its bound chat or a confirmed device.",
       });
+      expect(connectionAttempts).toBe(0);
     }),
   );
 

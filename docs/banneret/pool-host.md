@@ -13,7 +13,8 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    ```sh
    install -d /opt/banneret-pool
    install -m 755 scripts/banneret/pool/banneret /opt/banneret-pool/
-   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,personal_pool,outside_control,outside_endpoint,throwaway}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/{facts,provision,relay,sandbox,sandbox_network,personal_pool,outside_control,outside_endpoint,outside_proof,throwaway}.py /opt/banneret-pool/
+   install -m 644 scripts/banneret/pool/outside_tool.mjs /opt/banneret-pool/
    install -m 644 scripts/banneret/pool/banneret-pool.service /etc/systemd/system/
    jq --arg origin https://relay.example.org --arg host dev --arg version 0.1.1300 \
      --arg filesystemUuid "$(uuidgen)" \
@@ -166,6 +167,47 @@ After correcting
 a cleanup failure, stop the agent and run `banneret pool cleanup SANDBOX_ID
 OFFER_ID --apply` using the kit executable. Restart the agent. Cleanup verifies
 container removal before releasing the slot.
+
+## Verify live outside chat on a fixture host
+
+Outside tools default to off on the runner and in the owner's Hub. Use the dedicated
+Linux fixture and pinned image from [Pool host setup (#491)](https://github.com/CoreosG/banneret-hub/pull/491).
+Install the #491 host setup and integration scripts alongside `host-outside-proof`
+and `outside_tool.mjs` from the Hub checkout. Set `runner.outside_tools` to `"attended"`
+on the fixture host. This mode accepts only a signed request to list the sandbox
+workspace root. Leave the Hub's live-chat switch off.
+
+Run the proof as fixture administrator from a terminal. Confirm the temporary device
+for a person who has no seat or mapped account. Pair and enroll the fresh sandbox as the
+same person using the host-integration pairing instructions. Supply `--ca-file` when the
+endpoint's certificate uses a private fixture CA.
+
+```sh
+sudo scripts/banneret/pool/host-outside-proof --run --origin "$POOL_FIXTURE_RELAY" \
+  --host "$POOL_SHARED_HOST" --sandbox-size "$POOL_SANDBOX_SIZE" --size "$POOL_SIZE" \
+  --image "$POOL_IMAGE" --hub-version "$POOL_HUB_VERSION" --evidence "$POOL_OUTSIDE_PROOF"
+```
+
+The script verifies the enrolled container and throwaway account, runs the signed tool over
+the advertised private TLS endpoint, rejects a changed request and a replay, and checks
+cleanup. It signs the record with the pool host's enrolled Ed25519 key after those checks
+pass. It prints a JSON trust record with the host ID, relay origin, attended run ID and
+host public key. Compare the public key with the key enrolled by the selected host before
+installing that JSON on Hub.
+
+Once the proof has been recorded and reviewed, install the signed record and trust JSON
+in root-owned paths on Hub. Give the non-root Hub service read-only access. The files and
+their parent directories must have no symlinks or write access for the Hub account.
+Configure `BANNERET_OUTSIDE_CHAT=on`, the absolute `BANNERET_OUTSIDE_CHAT_PROOF` path to
+the signed record, and `BANNERET_OUTSIDE_CHAT_TRUST` to the trust JSON. The running Hub
+version must match the signed version.
+
+On the selected pool host, set `runner.outside_tools: "on"`,
+`runner.outside_tools_proof` to the root-controlled signed record, and
+`runner.outside_tools_run` to the exact attended run ID. The host re-reads the record for
+each tool call. Remove the proof to close live access without restarting either service.
+Each call obtains and consumes a fresh challenge. No session token is issued. A future token must be bound to the TLS exporter and verified on
+the same TLS connection.
 
 ## Personal Linux runner
 

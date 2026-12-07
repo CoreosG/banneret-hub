@@ -241,6 +241,8 @@ export type TaskLeaseRef = typeof TaskLeaseRef.Type;
 export const TaskLeaseTakeInput = Schema.Struct({
   ...TaskLeaseRef.fields,
   retryProjectStatus: Schema.optional(ProjectStatusChange),
+  /** A verified person can take the task from the requesting machine of a live outside booking. */
+  outsideBookingId: Schema.optionalKey(Schema.NonEmptyString),
   /** The board task ID. A choice that sends the task somewhere needs it. */
   handoffTaskId: Schema.optional(Schema.NonEmptyString),
   choice: Schema.optional(TakeChoice),

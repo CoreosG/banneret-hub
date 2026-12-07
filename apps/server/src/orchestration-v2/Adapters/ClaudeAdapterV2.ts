@@ -1,5 +1,4 @@
-import { claudeMemoryLaunch } from "../../banneret/memory/modeLaunch.ts";
-import { chatToolHistoryInput } from "@t3tools/contracts";
+import { chatToolHistoryInput, claudeLaunch } from "../../banneret/sandbox/OutsideClaude.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -14733,7 +14732,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const memory = yield* claudeMemoryLaunch(turnInput.threadId, adapterOptions, input);
+          const memory = yield* claudeLaunch(turnInput, adapterOptions, input);
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined

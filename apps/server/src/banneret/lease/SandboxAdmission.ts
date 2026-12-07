@@ -1,5 +1,7 @@
+import { outsideChatProof, outsideCheckOperation } from "../sandbox/OutsideProof.ts";
 import { PoolResources, TaskLeaseError, type TaskLeaseRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import { relayHash, type RelayEnrolment } from "../relay/Enrolment.ts";
 import { reshapeTask } from "../relay/Snapshot.ts";
@@ -9,8 +11,18 @@ type PolicyRelay = Pick<
   RelayEnrolment,
   "capabilitiesVersion" | "confirmCapabilitiesVersion" | "signedGet"
 >;
-type ClaimRelay = PolicyRelay & Pick<RelayEnrolment, "sandbox" | "status">;
+type ClaimRelay = PolicyRelay & Pick<RelayEnrolment, "sandbox" | "status" | "connectSandbox">;
 type Proof = { readonly bookingId?: string | undefined; readonly claimAgent?: string | undefined };
+
+export class OutsideClaimAuthority extends Context.Reference<
+  | {
+      readonly relayOrigin: string;
+      readonly bookingId: string;
+      readonly sandboxMachineId?: string;
+      readonly host?: string;
+    }
+  | undefined
+>("t3/banneret/OutsideClaimAuthority", { defaultValue: () => undefined }) {}
 
 const unknownPolicy = () =>
   new TaskLeaseError({
@@ -102,16 +114,41 @@ const admitOnce = Effect.fn("SandboxAdmission.require")(function* (
     booking.taskId !== task.taskId ||
     booking.state !== "running" ||
     !booking.machineId ||
-    booking.machineId !== before.machineId ||
-    booking.machineId !== now.machineId ||
+    before.machineId !== now.machineId ||
     (proof.claimAgent !== undefined && proof.claimAgent !== bookingAgent(id))
   )
     return yield* missingBooking();
-  if (booking.control === "outside")
-    return yield* new TaskLeaseError({
-      reason: "refused",
-      detail: "The outside sandbox tool connection is unavailable.",
-    });
+  if (booking.control === "outside") {
+    const authority = yield* OutsideClaimAuthority;
+    if (
+      authority?.bookingId !== id ||
+      (authority.sandboxMachineId !== undefined &&
+        authority.sandboxMachineId !== booking.machineId) ||
+      authority.relayOrigin !== before.relayOrigin
+    )
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "Take this outside booking from its bound chat or a confirmed device.",
+      });
+    const attended = yield* outsideChatProof();
+    if (
+      !attended ||
+      attended.relayOrigin !== authority.relayOrigin ||
+      (authority.host !== undefined && authority.host !== attended.host) ||
+      !relay.connectSandbox
+    )
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "The outside sandbox tool connection is unavailable.",
+      });
+    const connected = yield* relay
+      .connectSandbox(id, outsideCheckOperation, booking.machineId, attended.host)
+      .pipe(Effect.mapError(missingBooking));
+    if (connected.sandboxMachineId !== booking.machineId || connected.tool?.ok !== true)
+      return yield* missingBooking();
+  } else if (booking.machineId !== now.machineId) {
+    return yield* missingBooking();
+  }
   // A first heartbeat during admission may name the rule read; any other version change refuses.
   const latest = yield* relay.capabilitiesVersion;
   if (latest === undefined ? version !== undefined : `"${latest}"` !== etag)

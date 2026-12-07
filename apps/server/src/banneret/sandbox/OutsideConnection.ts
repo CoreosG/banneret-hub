@@ -17,7 +17,11 @@ const Challenge = Schema.Struct({
   target: hex,
   nonce: hex,
 });
-const Connected = Schema.Struct({ bookingId: id, sandboxMachineId: id });
+const Connected = Schema.Struct({
+  bookingId: id,
+  sandboxMachineId: id,
+  tool: Schema.optionalKey(Schema.Struct({ ok: Schema.Boolean, output: Schema.String })),
+});
 const decodeChallenge = Schema.decodeUnknownEffect(Challenge);
 const decodeConnected = Schema.decodeUnknownEffect(Connected);
 
@@ -64,7 +68,7 @@ const post = Effect.fn("SandboxOutsideConnection.request")(function* (
             response.on("error", reject);
             response.on("data", (chunk: Buffer) => {
               bytes += chunk.byteLength;
-              if (bytes > 2048) {
+              if (bytes > (body.operation === undefined ? 2048 : 80_000)) {
                 response.destroy(new Error("Outside sandbox response exceeded the size limit."));
                 return;
               }
@@ -90,6 +94,7 @@ export const connectOutsideSandbox = Effect.fn("SandboxOutsideConnection.connect
   endpoint: typeof OutsideSandboxEndpoint.Type,
   booking: { bookingId: string; requestingMachineId: string; sandboxMachineId: string },
   key: MachineKey,
+  operation?: string,
 ) {
   const requestedAt = String(Math.floor((yield* Clock.currentTimeMillis) / 1000));
   const requestNonce = NodeCrypto.randomBytes(32).toString("hex");
@@ -116,19 +121,25 @@ export const connectOutsideSandbox = Effect.fn("SandboxOutsideConnection.connect
     challenge.sandboxMachineId !== booking.sandboxMachineId
   )
     return yield* failure();
-  const signature = sign([
-    "banneret-outside/v1/connect",
-    ...binding,
-    challenge.target,
-    challenge.nonce,
-  ]);
-  const connected = yield* post(endpoint, "connect", { nonce: challenge.nonce, signature }).pipe(
-    Effect.flatMap(decodeConnected),
-    Effect.mapError(failure),
+  const proof = ["banneret-outside/v1/connect", ...binding, challenge.target, challenge.nonce];
+  const signature = sign(
+    operation === undefined
+      ? proof
+      : [
+          "banneret-outside/v1/tool",
+          ...proof,
+          NodeCrypto.createHash("sha256").update(operation).digest("hex"),
+        ],
   );
+  const connected = yield* post(endpoint, "connect", {
+    nonce: challenge.nonce,
+    signature,
+    ...(operation === undefined ? {} : { operation }),
+  }).pipe(Effect.flatMap(decodeConnected), Effect.mapError(failure));
   if (
     connected.bookingId !== booking.bookingId ||
-    connected.sandboxMachineId !== booking.sandboxMachineId
+    connected.sandboxMachineId !== booking.sandboxMachineId ||
+    (operation !== undefined && connected.tool === undefined)
   )
     return yield* failure();
   return connected;

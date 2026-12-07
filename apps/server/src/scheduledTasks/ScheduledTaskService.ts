@@ -1,5 +1,4 @@
-import { makePauseStore } from "../banneret/PauseStore.ts";
-import * as Provenance from "../banneret/messageProvenance.ts";
+import * as Hooks from "../banneret/scheduledTaskHooks.ts";
 import {
   CommandId,
   MessageId,
@@ -439,7 +438,7 @@ const decodeRow = Effect.fnUntraced(
       modelSelection,
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
-      createdBy: Provenance.readScheduleAuthor(row.created_by),
+      createdBy: Hooks.readScheduleAuthor(row.created_by),
       creationSource: row.creation_source,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -500,7 +499,7 @@ export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const pause = yield* makePauseStore;
+    const pause = yield* Hooks.makePauseStore;
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
@@ -725,7 +724,7 @@ export const layer = Layer.effect(
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
           ${task.interactionMode},
-          ${Provenance.storeScheduleAuthor(task.createdBy)},
+          ${Hooks.storeScheduleAuthor(task.createdBy)},
           ${task.creationSource},
           ${task.createdAt},
           ${task.updatedAt},
@@ -1741,7 +1740,7 @@ export const layer = Layer.effect(
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
-        createdBy: yield* Provenance.VerifiedInputAuthor,
+        createdBy: yield* Hooks.VerifiedInputAuthor,
         creationSource: input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),

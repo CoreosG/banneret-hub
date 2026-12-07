@@ -1,4 +1,5 @@
-export { protectRecipeRpc } from "./chat/recipeSetupWs.ts";
+export { protectThreadRpc } from "./chat/recipeSetupWs.ts";
+export { partitionWsRpcHandlers } from "./wsRpcGroups.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
 export { wsIntake } from "./webSocketThreadIntake.ts";
 import {

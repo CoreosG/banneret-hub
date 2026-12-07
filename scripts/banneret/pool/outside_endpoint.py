@@ -59,6 +59,47 @@ def signing_input(origin, fingerprint, challenge):
     )).encode("ascii")
 
 
+def tool_signing_input(origin, fingerprint, challenge, operation):
+    digest = hashlib.sha256(operation.encode("utf-8")).hexdigest()
+    return b"banneret-outside/v1/tool\n" + signing_input(origin, fingerprint, challenge) + b"\n" + digest.encode("ascii")
+
+
+class ToolActivity:
+    """A booking is idle, running one tool, or closed to tools."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = set()
+        self.closed = set()
+        self.finished = {}
+
+    def begin(self, booking):
+        with self.lock:
+            if booking in self.closed or booking in self.running:
+                raise Refused()
+            self.running.add(booking)
+
+    def finish(self, booking, now):
+        with self.lock:
+            self.running.discard(booking)
+            if booking not in self.closed:
+                self.finished[booking] = now
+
+    def idle(self, booking, since, limit, now):
+        with self.lock:
+            last = max(since, self.finished.get(booking, since))
+            expired = booking not in self.running and limit is not None and now - last >= limit
+            if expired:
+                self.closed.add(booking)
+                self.finished.pop(booking, None)
+            return last, expired
+
+    def forget(self, booking):
+        with self.lock:
+            self.finished.pop(booking, None)
+            self.closed.discard(booking)
+
+
 def verify_signature(public_key, signature, payload):
     if not isinstance(signature, str) or len(signature) != 88:
         raise Refused()
@@ -70,10 +111,11 @@ def verify_signature(public_key, signature, payload):
 
 
 class BookingProof:
-    def __init__(self, path, boot, origin, fingerprint, probe, now=time.time):
+    def __init__(self, path, boot, origin, fingerprint, probe, now=time.time, *, tool=None, activity=None, authorize=None):
         self.path, self.boot = path, boot
         self.origin, self.fingerprint = origin, fingerprint
         self.probe, self.now = probe, now
+        self.tool, self.activity, self.authorize = tool, activity, authorize
         self.pending = {}
         self.seen_requests = {}
         self.lock = threading.Lock()
@@ -146,11 +188,35 @@ class BookingProof:
         booking_id, source = challenge["bookingId"], challenge["requestingMachineId"]
         job = self.booking(booking_id, source)
         self.check_target(challenge, job)
+        result = {"bookingId": booking_id, "sandboxMachineId": job["machine"]}
+        if "operation" not in request:
+            verify_signature(job["requesting_key"], signature,
+                             signing_input(self.origin, self.fingerprint, challenge))
+            self.probe(job)
+            self.check_target(challenge, self.booking(booking_id, source))
+            return result
+        operation = request["operation"]
+        if self.tool is None or self.activity is None or not isinstance(operation, str):
+            raise Refused()
+        if not 0 < len(operation.encode("utf-8")) <= 8192:
+            raise Refused()
         verify_signature(job["requesting_key"], signature,
-                         signing_input(self.origin, self.fingerprint, challenge))
-        self.probe(job)
-        self.check_target(challenge, self.booking(booking_id, source))
-        return {"bookingId": booking_id, "sandboxMachineId": job["machine"]}
+                         tool_signing_input(self.origin, self.fingerprint, challenge, operation))
+        if self.authorize is not None and not self.authorize(operation):
+            raise Refused()
+        if operation == '{"kind":"check"}':
+            self.probe(job)
+            self.check_target(challenge, self.booking(booking_id, source))
+            result["tool"] = {"ok": True, "output": ""}
+            return result
+        self.activity.begin(booking_id)
+        try:
+            self.probe(job)
+            self.check_target(challenge, self.booking(booking_id, source))
+            result["tool"] = self.tool(job, operation)
+            return result
+        finally:
+            self.activity.finish(booking_id, self.now())
 
     @staticmethod
     def target(job, nonce):
@@ -183,7 +249,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "-1"))
-            if not 0 < length <= 2048 or self.headers.get("Transfer-Encoding"):
+            limit = 32768 if self.path == PREFIX + "connect" and self.server.proof.tool is not None else 2048
+            if not 0 < length <= limit or self.headers.get("Transfer-Encoding"):
                 raise Refused()
             try:
                 raw = self.rfile.read(length)
@@ -271,7 +338,7 @@ def root_file(value, *, private=False):
     return path
 
 
-def endpoint(config, directory, boot, probe):
+def endpoint(config, directory, boot, probe, *, tool=None, activity=None, authorize=None):
     if config is None:
         return None
     address = ipaddress.ip_address(config["bind"])
@@ -293,7 +360,8 @@ def endpoint(config, directory, boot, probe):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
-    proof = BookingProof(directory / "bookings.json", boot, origin, fingerprint, probe)
+    proof = BookingProof(directory / "bookings.json", boot, origin, fingerprint, probe,
+                         tool=tool, activity=activity, authorize=authorize)
     return _Server((str(address), port), tls, proof)
 
 

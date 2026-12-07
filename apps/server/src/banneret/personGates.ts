@@ -11,6 +11,7 @@ import * as Features from "./Features.ts";
 import * as Enrolment from "./relay/Enrolment.ts";
 import { personalPoolHandlers } from "./sandbox/PersonalPool.ts";
 import { controlSetting } from "./sandbox/control.ts";
+import { sandboxChatHandler } from "./sandbox/OutsideChat.ts";
 
 export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   ...Enrolment.seatRequestHandlers(person),
@@ -18,6 +19,7 @@ export const personGatedHandlers = (person: Effect.Effect<boolean>) => ({
   ...personalPoolHandlers(person),
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: controlSetting(person),
   [BANNERET_RELAY_WS_METHODS.sandboxConnect]: Enrolment.sandboxConnectHandler(person),
+  [BANNERET_RELAY_WS_METHODS.sandboxChat]: sandboxChatHandler(person),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof Enrolment.sandboxBooking>[0]) =>
     Enrolment.sandboxBooking(input, person),
   "server.banneretFeaturesSet": (choice: BanneretFeatureChoice) =>

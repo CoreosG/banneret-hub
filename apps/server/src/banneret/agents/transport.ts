@@ -6,7 +6,7 @@ import { scopedThreads } from "../OrchestratorThreadList.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
 import { advertiseMemoryOption } from "../memory/creationOption.ts";
-import { holdWrite, layer, pluginRoute, withSkillResources } from "./mcp.ts";
+import { holdWrite, layer, outsideToolVisibility, pluginRoute, withSkillResources } from "./mcp.ts";
 
 export { advertiseMemoryOption, holdWrite, withSkillResources };
 
@@ -28,5 +28,6 @@ export const withAgentTools =
           ),
         ),
         layer(register).pipe(Layer.provide(ToolFailures.layer)),
+        outsideToolVisibility,
       ),
     ).pipe(Layer.provide(scopedThreads), Layer.merge(pluginRoute));

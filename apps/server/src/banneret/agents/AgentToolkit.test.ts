@@ -5038,6 +5038,8 @@ describe("agent lease tools against the fake relay", () => {
       "banneret_sandbox_request",
       "banneret_sandbox_status",
       "banneret_sandbox_cancel",
+      "banneret_sandbox_read_files",
+      "banneret_sandbox_change_files",
       "banneret_pause",
       "banneret_kb_search",
       "banneret_memory_triage",

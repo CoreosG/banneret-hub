@@ -9,6 +9,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { workspacesFilePath } from "../Workspaces.ts";
 import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
 import { BanneretAgentRelays } from "./AgentRelays.ts";
+import { isOutsideThread, outsideChatEnabled } from "../sandbox/OutsideThread.ts";
 
 const Watch = Schema.Struct({
   relayOrigin: Schema.String,
@@ -41,7 +42,7 @@ const write = Effect.fn("SandboxHandoff.write")(function* (watch: typeof Watch.T
 });
 
 export const follow = (watch: Omit<typeof Watch.Type, "delivered">) =>
-  write({ ...watch, delivered: "waiting" });
+  isOutsideThread(watch.threadId) ? Effect.void : write({ ...watch, delivered: "waiting" });
 
 export const hasHandoff = Effect.fn("SandboxHandoff.hasHandoff")(function* (
   relayOrigin: string,
@@ -67,7 +68,7 @@ export const hasHandoff = Effect.fn("SandboxHandoff.hasHandoff")(function* (
   return false;
 });
 
-const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number) => {
+const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number, outsideLive: boolean) => {
   switch (receipt.state) {
     case "starting":
       return {
@@ -87,7 +88,9 @@ const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number) => {
         key: "running",
         text:
           receipt.control === "outside"
-            ? "This is an outside booking. Your machine runs the agent. Keep it connected. Wait for outside sandbox tools before claiming or editing files."
+            ? outsideLive
+              ? "Open the outside chat from this booking. Take the task there and work with the sandbox tools."
+              : "This is an outside booking. Your machine runs the agent. Keep it connected. Wait for outside sandbox tools before claiming or editing files."
             : "Route the task and hand-off note to the owner's matching sandbox Hub thread. Take there with taskId and sandboxId.",
       };
     case "ending":
@@ -112,13 +115,21 @@ export const refreshHandoffs = Effect.gen(function* () {
   const threads = yield* ThreadManagementService;
   const refresh = Effect.fn("SandboxHandoff.refresh")(function* (file: string) {
     const watch = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeWatch));
+    if (isOutsideThread(watch.threadId)) {
+      yield* fs.remove(file);
+      return;
+    }
     const caller = yield* relays.forThread(watch.threadId);
     if (caller?.relayOrigin !== watch.relayOrigin || caller.me.login !== watch.login) return;
     const relay = yield* enrolment.relay(watch.relayOrigin);
     if (!relay) return;
     const receipt = yield* relay.sandbox({ kind: "read", id: watch.id });
     if (receipt.taskId !== watch.taskId) return;
-    const notice = bookingNotice(receipt, DateTime.toEpochMillis(yield* DateTime.now));
+    const notice = bookingNotice(
+      receipt,
+      DateTime.toEpochMillis(yield* DateTime.now),
+      yield* outsideChatEnabled(),
+    );
     if (!notice || watch.delivered === notice.key) return;
     const key = "sandbox-" + relayHash([watch.relayOrigin, watch.id, notice.key].join("/"));
     yield* threads.sendToThread({

@@ -1,4 +1,5 @@
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
+import { outsideChatEnabled } from "../sandbox/OutsideThread.ts";
 // @effect-diagnostics nodeBuiltinImport:off - creates unique tracker claim and notice IDs.
 import { agentAccess, agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { layeredIndex } from "../memory/layers.ts";
@@ -96,7 +97,7 @@ import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
-import { requireSandboxAdmission } from "./SandboxAdmission.ts";
+import { OutsideClaimAuthority, requireSandboxAdmission } from "./SandboxAdmission.ts";
 
 /** How long a take waits before reading back who claimed first. */
 const alreadyTaken = (machine?: string) =>
@@ -1275,6 +1276,11 @@ const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
   sandboxId?: string,
 ) {
   const owner = yield* ProviderLeases.externalTasks(input.relayOrigin);
+  if (owner && sandboxId !== undefined)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Sandbox claims are unavailable for this task.",
+    });
   if (owner) yield* requireProviderTasks(input.relayOrigin);
   if (owner) return yield* ProviderLeases.take(input, owner, threadId);
   const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
@@ -1419,7 +1425,37 @@ const takeoverPause = Effect.fn("LeaseService.takeoverPause")(function* () {
 const takeRpc = Effect.fn("LeaseService.rpc.take")(function* (
   input: TaskLeaseTakeInput,
   person: boolean,
+  verifiedOutsideBooking?: string,
 ) {
+  if (input.outsideBookingId !== undefined) {
+    if (
+      !verifiedOutsideBooking ||
+      input.takeover ||
+      input.choice ||
+      input.retryProjectStatus ||
+      !(yield* outsideChatEnabled())
+    )
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "This outside booking cannot claim the task.",
+      });
+    const relay = yield* (yield* BanneretEnrolment.BanneretEnrolment).relay(input.relayOrigin);
+    const booking = yield* (
+      relay?.sandbox({ kind: "read", id: verifiedOutsideBooking }).pipe(Effect.option) ??
+      Effect.succeedNone
+    );
+    if (Option.getOrUndefined(booking)?.control !== "outside")
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "This outside booking cannot claim the task.",
+      });
+    return yield* takeTask(input, undefined, person, verifiedOutsideBooking).pipe(
+      Effect.provideService(OutsideClaimAuthority, {
+        relayOrigin: input.relayOrigin,
+        bookingId: verifiedOutsideBooking,
+      }),
+    );
+  }
   if (input.retryProjectStatus) return yield* takeTask(input, undefined, person);
   if (input.takeover) {
     yield* requireTakeover(input.relayOrigin);
@@ -2176,7 +2212,7 @@ export const sessionHandlers = (
           reason: "refused",
           detail: "Only the person at the app can choose where a task goes.",
         });
-      return yield* takeRpc(input, is);
+      return yield* takeRpc(input, is, is ? input.outsideBookingId : undefined);
     }),
     // Only the person has a choice to remember: another kind of session is told so and shown no choices.
     [TASK_LEASE_WS_METHODS.takeChoice]: Effect.fn("LeaseService.session.takeChoice")(
