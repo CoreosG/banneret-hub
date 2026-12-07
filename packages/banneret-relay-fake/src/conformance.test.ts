@@ -13304,6 +13304,23 @@ describe("agent lane and recipes", () => {
   const texts = (reply: Reply) =>
     (reply.body as { items: { text: string }[] }).items.map((m) => m.text);
 
+  it("refuses a paused agent before the membership step grants channel history", async (context) => {
+    const t = await setup();
+    await offered(context, t.owner);
+    const pause = async (paused: boolean) =>
+      call(t.owner, "PUT", chat + "pause/personal", { paused });
+    const listed = await allRows<{ id: string; paused: boolean }>(t.owner, chat + "handles", "ChatHandles");
+    expect(listed.find(({ id }) => id === t.agent)?.paused).toBe(false);
+
+    expect((await pause(true)).status).toBe(200);
+    expectError(await t.addWithoutBody(t.agent), 403, "agent_paused");
+    const members = await allRows<{ id: string }>(t.owner, t.path + "/members", "ChatMembers");
+    expect(members.some(({ id }) => id === t.agent)).toBe(false);
+
+    expect((await pause(false)).status).toBe(200);
+    expect((await t.addWithoutBody(t.agent)).status).toBe(200);
+  });
+
   it("subscribes an agent with a public description and lists it for the channel's members", async (context) => {
     const t = await setup();
     await offered(context, t.owner);

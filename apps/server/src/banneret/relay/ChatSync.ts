@@ -8,6 +8,9 @@ import {
   CHAT_SECRET_NOTICE,
   SECRET_DETECTED,
   ChatSettings,
+  ChatHandles,
+  chatMentionHandles,
+  ownChatHandles,
   chatSearchFits,
   type ChannelAction,
   type ChannelResult,
@@ -32,13 +35,68 @@ const invalidSettings = () =>
     retryable: true,
   });
 
+const decodeHandles = Schema.decodeUnknownEffect(ChatHandles);
+const readHandles = Effect.fn("ChatSync.readHandles")(function* (
+  call: RelayEnrolment["signedChat"],
+  cursor: string | undefined,
+) {
+  const reply = yield* callChannel({ kind: "handles", ...(cursor ? { cursor } : {}) }, call);
+  return yield* decodeHandles(reply.body).pipe(
+    Effect.mapError(
+      () =>
+        new RelayCallError({
+          status: 0,
+          code: "bad_response",
+          message: "The relay returned invalid agent handles.",
+          retryable: true,
+        }),
+    ),
+  );
+});
+
+const checkAgentMembership = Effect.fn("ChatSync.checkAgentMembership")(function* (
+  call: RelayEnrolment["signedChat"],
+  ownerId: string,
+  member: string,
+) {
+  let cursor: string | undefined;
+  const visited = new Set<string>();
+  for (;;) {
+    const page = yield* readHandles(call, cursor);
+    const handle = ownChatHandles(page, ownerId).items.find((item) => item.id === member);
+    if (handle) {
+      return handle.paused
+        ? {
+            ok: false as const,
+            code: "agent_paused",
+            message: "Resume this agent before adding it.",
+          }
+        : undefined;
+    }
+    const next = page.nextCursor;
+    if (!next || visited.has(next)) break;
+    visited.add(next);
+    cursor = next;
+  }
+  return {
+    ok: false as const,
+    code: "forbidden",
+    message: "You can only add your own agents.",
+  };
+});
+
 export function channelAction(
   call: RelayEnrolment["signedChat"],
   action: ChannelAction,
   {
     chatFlags = [],
     pauseSupport = Effect.succeed(false),
-  }: { chatFlags?: readonly string[]; pauseSupport?: Effect.Effect<boolean, RelayCallError> } = {},
+    ownerId = Effect.undefined,
+  }: {
+    chatFlags?: readonly string[];
+    pauseSupport?: Effect.Effect<boolean, RelayCallError>;
+    ownerId?: Effect.Effect<string | undefined>;
+  } = {},
 ): Effect.Effect<ChannelResult> {
   // Never sent: the relay refuses it with the same code.
   if (action.kind === "search" && !chatSearchFits(action.query))
@@ -71,6 +129,26 @@ export function channelAction(
           message: CHAT_PREFERENCES_UNAVAILABLE,
           code: "pause_unsupported",
         };
+    }
+    if (action.kind === "mentionHandles")
+      return {
+        ok: true as const,
+        value: chatMentionHandles(yield* readHandles(call, action.cursor)),
+      };
+    if (action.kind === "ownHandles") {
+      const owner = yield* ownerId;
+      return owner === undefined
+        ? chatUnavailable
+        : {
+            ok: true as const,
+            value: ownChatHandles(yield* readHandles(call, action.cursor), owner),
+          };
+    }
+    if (action.kind === "addMember" && action.member.startsWith("h_")) {
+      const owner = yield* ownerId;
+      if (owner === undefined) return chatUnavailable;
+      const refusal = yield* checkAgentMembership(call, owner, action.member);
+      if (refusal) return refusal;
     }
     const reply = yield* callChannel(action, call);
     if (action.kind === "dmSettings") {

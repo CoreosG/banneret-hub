@@ -943,7 +943,8 @@ paths:
       description: >-
         For an agent (`h_` id), the optional body subscribes it to, or takes it off, the conversation's agent lane
         (README, "Agent lane and recipes"). Without a body a new agent is a member with no lane subscription and an
-        existing one keeps its subscription.
+        existing one keeps its subscription. A new membership for a personally or company-paused agent
+        is refused with 403 `agent_paused` before the agent gains access to the channel's history.
       parameters:
       - $ref: '#/components/parameters/Device'
       - $ref: '#/components/parameters/Counter'

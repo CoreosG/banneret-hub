@@ -6,6 +6,7 @@ import {
   type ChatConversation,
   ChatMembers,
   ChatHandles,
+  ChatMentionHandles,
   CHAT_SECRET_NOTICE,
   CHAT_SECRET_PATTERNS_NOTICE,
   SECRET_PATTERNS_UNAVAILABLE,
@@ -221,25 +222,33 @@ export function useChatRead<T>(
 }
 
 const decodeHandles = Schema.decodeUnknownSync(ChatHandles);
-export async function handles(target: RelayTarget) {
+export async function handles(target: RelayTarget, kind: "handles" | "ownHandles" = "handles") {
   const result = [];
   let cursor: string | null = null;
   do {
-    const page = decodeHandles(
-      await chatRpc.run(target, { kind: "handles", ...(cursor ? { cursor } : {}) }),
-    );
+    const page = decodeHandles(await chatRpc.run(target, { kind, ...(cursor ? { cursor } : {}) }));
     result.push(
       ...page.items.map((h) => ({
         id: h.id,
         login: h.owner.login + "/" + (h.shortName ?? h.claimName),
         owner: h.owner.login,
         machineId: h.machine.id,
+        paused: h.paused,
+        lanes: h.lanes ?? [],
       })),
     );
     cursor = page.nextCursor;
   } while (cursor);
   return result;
 }
+
+const decodeMentionHandles = Schema.decodeUnknownSync(ChatMentionHandles);
+export const mentionHandles = (target: RelayTarget) =>
+  pageItems(async (cursor) =>
+    decodeMentionHandles(
+      await chatRpc.run(target, { kind: "mentionHandles", ...(cursor ? { cursor } : {}) }),
+    ),
+  );
 
 export async function members(target: RelayTarget, id: string) {
   return (await channelMembers(target, id)).filter((member) => member.kind === "person");

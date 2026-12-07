@@ -603,41 +603,37 @@ it.effect("a hand-off's choice is refused for a session that is not the person's
   ),
 );
 
-it.effect(
-  "approving an ask, changing its route and adding its agent are refused for a session that is not the person's",
-  () =>
-    Effect.gen(function* () {
-      const actions = [
-        { kind: "askDecision" as const, id: "a1", decision: { allow: "once" as const } },
-        {
-          kind: "askDecision" as const,
-          id: "a1",
-          decision: { decline: true as const, reason: "no" },
-        },
-        { kind: "askChoose" as const, id: "a1", handle: "h_1" },
-        { kind: "askAddAgent" as const, id: "a1", handle: "h_1" },
-      ];
-      for (const action of actions) {
-        const refused = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
-          BANNERET_RELAY_FEED_WS_METHODS.chat
-        ]({ relayOrigin, action });
-        expect(refused).toMatchObject({ ok: false, code: "person_required" });
-        const reached = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(true))[
-          BANNERET_RELAY_FEED_WS_METHODS.chat
-        ]({ relayOrigin, action });
-        expect(reached).not.toMatchObject({ code: "person_required" });
-      }
-      // Reading the proposed route changes nothing, so it stays open to any session.
-      const read = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+it.effect("approving an ask, changing its route and adding members require a person session", () =>
+  Effect.gen(function* () {
+    const actions = [
+      { kind: "askDecision" as const, id: "a1", decision: { allow: "once" as const } },
+      {
+        kind: "askDecision" as const,
+        id: "a1",
+        decision: { decline: true as const, reason: "no" },
+      },
+      { kind: "askChoose" as const, id: "a1", handle: "h_1" },
+      { kind: "askAddAgent" as const, id: "a1", handle: "h_1" },
+      { kind: "addMember" as const, id: "channel-1", member: "h_1" },
+    ];
+    for (const action of actions) {
+      const refused = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
         BANNERET_RELAY_FEED_WS_METHODS.chat
-      ]({ relayOrigin, action: { kind: "askRoute", id: "a1" } });
-      expect(read).not.toMatchObject({ code: "person_required" });
-    }).pipe(
-      Effect.provideService(
-        RelayFeed.BanneretRelayFeed,
-        RelayFeed.BanneretRelayFeed.defaultValue(),
-      ),
-    ),
+      ]({ relayOrigin, action });
+      expect(refused).toMatchObject({ ok: false, code: "person_required" });
+      const reached = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(true))[
+        BANNERET_RELAY_FEED_WS_METHODS.chat
+      ]({ relayOrigin, action });
+      expect(reached).not.toMatchObject({ code: "person_required" });
+    }
+    // Reading the proposed route changes nothing, so it stays open to any session.
+    const read = yield* RelayFeed.sessionRpcHandlers(Effect.succeed(false))[
+      BANNERET_RELAY_FEED_WS_METHODS.chat
+    ]({ relayOrigin, action: { kind: "askRoute", id: "a1" } });
+    expect(read).not.toMatchObject({ code: "person_required" });
+  }).pipe(
+    Effect.provideService(RelayFeed.BanneretRelayFeed, RelayFeed.BanneretRelayFeed.defaultValue()),
+  ),
 );
 
 it.effect("start here refuses a link to a folder, and a folder another workspace holds", () => {
