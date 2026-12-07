@@ -308,10 +308,11 @@ The `banneret thread cross-workspace` commands ask to add or remove access. A de
 approve the request in **Settings → Access** on the machine that received it. Requests expire after 24 hours.
 `banneret thread cross-workspace list` reads the existing access and lists both link directions. To withdraw
 your own pending request, rerun `grant` or `revoke` with `--cancel --receipt-file <path>`, or redirect the receipt
-file to stdin with `--cancel`. The CLI saves the receipt to a private file and prints its path. To choose a new
-file, pass `--receipt-file <path>` when creating the request. A confirmed device with an unbound bearer session
-can withdraw any pending request with `--cancel --request-id <id> --person-token-stdin`. The CLI itself has no
-device-confirmation authority.
+file to stdin with `--cancel`. The CLI saves the receipt under the Hub state directory's private `receipts/`
+directory and prints its path. `--receipt-file` accepts a regular file and rejects symbolic links. A successful
+withdrawal removes the stored receipt and any receipt file explicitly supplied for that withdrawal. A confirmed
+device with an unbound bearer session can withdraw any pending request with
+`--cancel --request-id <id> --person-token-stdin`. The CLI itself has no device-confirmation authority.
 [apps/server/src/banneret/crossWorkspaceCli.ts]
 
 ### Installing the command

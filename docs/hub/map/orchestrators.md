@@ -574,12 +574,13 @@ from the selected environment and the live incoming sessions paired there. A con
 read those incoming sessions. Grants attach to one incoming session and one calling thread. Settings
 → Access lists the grants, their revoke action, and requests waiting for a confirmed device.
 
-The CLI that first creates a request saves its receipt to a private file. The creator can withdraw
-the request with `thread cross-workspace grant --cancel --receipt-file <path>` or the matching
-`revoke` command. Either command also reads the receipt from redirected stdin. Duplicate asks
-do not create a receipt file. The person can withdraw any pending request using its id and a
-verified device bearer session. Withdrawal changes no access. It competes with confirmation at the same
-pending transition, so a request that has already been answered or expired cannot be withdrawn.
+The CLI that first creates a request saves its receipt under the Hub state directory's private `receipts/`
+directory. The creator can withdraw it with `thread cross-workspace grant --cancel --receipt-file <path>`
+or the matching `revoke` command. Either command also reads the receipt from redirected stdin. Duplicate
+asks do not create a receipt file. Successful withdrawal removes the saved receipt. The person can withdraw
+any pending request using its id and a verified device bearer session. Withdrawal changes no access. It
+competes with confirmation at the same pending transition, so a request that has already been answered or
+expired cannot be withdrawn.
 
 The approved rule, enforced: a linked peer at any access may read, send to, wait on, interrupt or command a thread
 its own link did not start only when this machine holds a grant for its link and calling thread; otherwise it gets

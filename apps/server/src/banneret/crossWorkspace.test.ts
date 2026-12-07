@@ -46,6 +46,8 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import { Tool, Toolkit } from "effect/ai";
 import { Command } from "effect/cli";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { expect } from "vite-plus/test";
@@ -1712,6 +1714,8 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const windows = yield* HostProcess.isWindows;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "cross-workspace-cli-" });
       const run = (...args: string[]) =>
         Command.runWith(crossWorkspaceCommand, { version: "0.0.0" })([
@@ -1754,7 +1758,14 @@ it.effect(
       const listed0 = (yield* TestConsole.logLines).length;
       yield* run("grant", "withdraw-me");
       const defaultPath = yield* defaultReceiptPath;
-      expect(defaultPath.startsWith(home)).toBe(true);
+      const directory = path.join(yield* fs.realPath(home), "userdata", "receipts");
+      expect(path.dirname(defaultPath)).toBe(directory);
+      if (!windows) {
+        const stat = yield* fs.stat(directory);
+        expect(stat.mode & 0o777).toBe(0o700);
+        expect(Option.getOrUndefined(stat.uid)).toBe(yield* HostProcess.UserId);
+        expect((yield* fs.stat(defaultPath)).mode & 0o777).toBe(0o600);
+      }
       const receipt = yield* fs.readFileString(defaultPath);
       const id = receipt.split(".")[0]!;
       expect(receipt).not.toBe(id);
@@ -1767,23 +1778,56 @@ it.effect(
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
       expect(yield* Effect.flip(run("grant", "--cancel").pipe(withStdin(receipt)))).toBeDefined();
 
-      const customPath = `${home}/private receipt`;
-      yield* run("revoke", "withdraw-from-file", "--receipt-file", customPath);
-      const fileReceipt = yield* fs.readFileString(customPath);
+      expect(yield* fs.exists(defaultPath)).toBe(false);
+
+      const customPath = path.join(home, "private receipt");
       expect(
-        yield* Effect.flip(run("revoke", "would-overwrite", "--receipt-file", customPath)),
+        yield* Effect.flip(run("revoke", "withdraw-from-file", "--receipt-file", customPath)),
+      ).toMatchObject({ detail: "Use --receipt-file only with --cancel." });
+      expect(yield* fs.exists(customPath)).toBe(false);
+      yield* run("revoke", "withdraw-from-file");
+      const storedPath = yield* defaultReceiptPath;
+      const fileReceipt = yield* fs.readFileString(storedPath);
+      const beforeDuplicate = yield* fs.readDirectory(directory);
+      yield* run("revoke", "withdraw-from-file");
+      expect(yield* fs.readDirectory(directory)).toEqual(beforeDuplicate);
+      yield* fs.writeFileString(customPath, fileReceipt, { mode: 0o600 });
+      const invalid = { detail: "The receipt file must be a regular file within the size limit." };
+      if (!windows) {
+        const symlink = path.join(home, "linked receipt");
+        yield* fs.symlink(storedPath, symlink);
+        expect(
+          yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", symlink)),
+        ).toMatchObject(invalid);
+        const fifo = path.join(home, "receipt pipe");
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        expect(yield* spawner.exitCode(ChildProcess.make("mkfifo", [fifo]))).toBe(0);
+        expect(yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", fifo))).toMatchObject(
+          invalid,
+        );
+        yield* fs.chmod(directory, 0o755);
+        expect(yield* Effect.flip(run("revoke", "insecure-directory"))).toMatchObject({
+          detail: "Could not save the withdrawal receipt in the private Hub receipts directory.",
+        });
+        yield* fs.chmod(directory, 0o700);
+      }
+      const oversized = path.join(home, "oversized receipt");
+      yield* fs.writeFileString(oversized, fileReceipt + " ".repeat(16_384));
+      expect(
+        yield* Effect.flip(run("revoke", "--cancel", "--receipt-file", oversized)),
+      ).toMatchObject(invalid);
+      expect(
+        yield* Effect.flip(run("grant", "--cancel", "--receipt-file", customPath)),
       ).toBeDefined();
-      expect(yield* fs.readFileString(customPath)).toBe(fileReceipt);
-      if ((yield* HostProcess.Platform) !== "win32")
-        expect((yield* fs.stat(customPath)).mode & 0o777).toBe(0o600);
-      const duplicatePath = `${home}/duplicate receipt`;
-      yield* run("revoke", "withdraw-from-file", "--receipt-file", duplicatePath);
-      expect(yield* fs.exists(duplicatePath)).toBe(false);
+      expect(yield* fs.exists(customPath)).toBe(true);
       yield* run("revoke", "--cancel", "--receipt-file", customPath);
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
+      expect(yield* fs.exists(customPath)).toBe(false);
+      expect(yield* fs.exists(storedPath)).toBe(false);
 
       yield* run("grant", "person-can-withdraw");
-      const personReceipt = yield* fs.readFileString(yield* defaultReceiptPath);
+      const personPath = yield* defaultReceiptPath;
+      const personReceipt = yield* fs.readFileString(personPath);
       const personRequest = personReceipt.split(".")[0]!;
       const output = [...(yield* TestConsole.logLines), ...(yield* TestConsole.errorLines)].join(
         "\n",
@@ -1815,6 +1859,7 @@ it.effect(
       expect(yield* Effect.flip(cancelAs(unconfirmed.token))).toBeDefined();
       yield* cancelAs(person.token);
       expect((yield* TestConsole.logLines).at(-1)).toBe("Request withdrawn.");
+      expect(yield* fs.exists(personPath)).toBe(false);
       yield* run("grant", orchestrator);
       yield* run("grant", orchestrator);
       // The command only asks: it says so, and no grant exists.
