@@ -17,6 +17,8 @@ import {
   type ScratchOwnersRepairInput,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import { PeerSenderKeys } from "./peerSenderIdentity.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -461,6 +463,10 @@ it.effect("lets a full-access peer reach existing No project threads only with a
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
     const sender = ThreadId.make("remote-orchestrator");
+    const credential = Buffer.alloc(32, 4).toString("base64url");
+    const digest = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential)),
+    ).pipe(Effect.map((value) => Buffer.from(value).toString("base64url")));
     const cases = [
       { access: "approval-required", granted: false },
       { access: "full-access", granted: false },
@@ -497,6 +503,16 @@ it.effect("lets a full-access peer reach existing No project threads only with a
           }
         }
       }).pipe(
+        Effect.provideService(PeerSenderKeys, {
+          incoming: [{ sessionId: "peer", threadId: sender, digest }],
+          outgoing: [],
+        }),
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request("https://peer.example/mcp", { headers: { "x-api-key": credential } }),
+          ),
+        ),
         Effect.provideService(McpInvocationContext, {
           environmentId,
           capabilities: new Set(["orchestration"] as const),

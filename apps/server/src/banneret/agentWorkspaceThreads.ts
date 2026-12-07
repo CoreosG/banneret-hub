@@ -541,9 +541,17 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         notFoundInProject(input),
         "wait",
       );
-      if (caller && !(yield* recheckLocalCliThread(caller, input.threadId)))
-        return yield* notFoundInProject(input)();
-      return result;
+      if (caller) {
+        if (!(yield* recheckLocalCliThread(caller, input.threadId)))
+          return yield* notFoundInProject(input)();
+        return result;
+      }
+      return yield* checkedWith(
+        input.threadId,
+        Effect.succeed(result),
+        notFoundInProject(input),
+        "wait",
+      );
     }),
     interruptThread: (input) =>
       checkedWith(
@@ -614,6 +622,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       );
     }),
   };
+  const canWaitOn = (caller: McpInvocationScope, threadId: ThreadId) =>
+    visibleThread(caller, threadId, "wait").pipe(Effect.map((thread) => thread !== null));
+
   return [
     ThreadManagementService.of(management),
     OrchestratorV2.of(orchestrator),
@@ -621,6 +632,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     discoverableItems,
     discoverableUnbound,
     creatorOf,
+    canWaitOn,
   ] as const;
 });
 
@@ -650,6 +662,7 @@ export class ThreadDiscovery extends Context.Service<
       items: ReadonlyArray<UnboundTask>,
     ) => Effect.Effect<ReadonlyArray<boolean>>;
     readonly creatorOf: (caller: McpInvocationScope) => Effect.Effect<TaskCreator>;
+    readonly canWaitOn: (caller: McpInvocationScope, threadId: ThreadId) => Effect.Effect<boolean>;
   }
 >()("t3/banneret/agentWorkspaceThreads/ThreadDiscovery") {}
 
@@ -756,19 +769,26 @@ const scopedThreadSearch = (
 
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
-    const [threads, engine, searchScope, discoverableItems, discoverableUnbound, creatorOf] =
-      yield* makeAgentWorkspaceThreads(
-        yield* ThreadManagementService,
-        yield* OrchestratorV2,
-        yield* ProjectService,
-      );
+    const [
+      threads,
+      engine,
+      searchScope,
+      discoverableItems,
+      discoverableUnbound,
+      creatorOf,
+      canWaitOn,
+    ] = yield* makeAgentWorkspaceThreads(
+      yield* ThreadManagementService,
+      yield* OrchestratorV2,
+      yield* ProjectService,
+    );
     const search = scopedThreadSearch(yield* ThreadSearch, searchScope);
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
       Context.add(
         ThreadDiscovery,
-        ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf }),
+        ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf, canWaitOn }),
       ),
     );
   }),

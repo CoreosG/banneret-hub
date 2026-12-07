@@ -59,7 +59,6 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
-import * as Agents from "../banneret/agents/transport.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -1461,10 +1460,10 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
           ? options
           : {
               ...options,
-              handle: Agents.holdWrite(options),
+              handle: OrchestratorMcpService.holdWrite(options),
               tool: new McpSchema.Tool({
                 ...options.tool,
-                inputSchema: Agents.advertiseMemoryOption(tool.name, advertisedJsonSchema(tool)),
+                inputSchema: OrchestratorMcpService.toolSchema(tool),
               }),
             },
       );
@@ -1635,7 +1634,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     name: "T3 Code",
     version: packageJson.version,
     path: MCP_HTTP_PATH,
-    protocols: Agents.withSkillResources(mcpProtocols),
+    protocols: OrchestratorMcpService.withSkillResources(mcpProtocols),
     allowSessionTermination: true,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
@@ -1917,7 +1916,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
-const agentTransport = Agents.withAgentTools(layerMcpTransport, toolkitRegistration);
+const agentTransport = OrchestratorMcpService.tools(layerMcpTransport, toolkitRegistration);
 export const layer = agentTransport(
   Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),

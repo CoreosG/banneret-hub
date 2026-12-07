@@ -18,6 +18,7 @@ import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
 import { personRequests, type PersonRequest } from "./personRequests.ts";
 
@@ -54,7 +55,7 @@ export const makePeerReach = Effect.gen(function* () {
     targetWorkspace: Effect.Effect<string | null>,
   ) {
     if (target.linkOrigin?.sessionId === link.sessionId) return true;
-    const sender = link.senderThread;
+    const sender = yield* verifiedPeerSender(link);
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
     if (sender === undefined) {
       yield* Effect.logInfo("Denied cross-workspace access", fields);

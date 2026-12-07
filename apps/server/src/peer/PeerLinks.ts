@@ -48,8 +48,7 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
-const peerLinkRedirect = (id: string) =>
-  `${LINK_REDIRECT_URI}?environment=${encodeURIComponent(id)}`;
+const peerLinkRedirectEndpoint = LINK_REDIRECT_URI;
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
@@ -332,7 +331,7 @@ const make = Effect.gen(function* () {
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
     function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const LINK_REDIRECT_URI = peerLinkRedirect((yield* environment.getDescriptor).environmentId);
+      const LINK_REDIRECT_URI = `${peerLinkRedirectEndpoint}?environment=${encodeURIComponent((yield* environment.getDescriptor).environmentId)}`;
       const client = yield* clientFor(origin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.

@@ -58,7 +58,7 @@ import { resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
-import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
+import { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -80,6 +80,8 @@ import {
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { personRequests } from "./personRequests.ts";
+import { PeerSenderKeys } from "./peerSenderIdentity.ts";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { bindLocalThreadCli, LocalThreadCliCall, threadWorkspaceFlag } from "./localThreadCli.ts";
 import { prepareMcpThreadLaunch } from "./mcpProjectLaunch.ts";
@@ -911,15 +913,32 @@ const seedLink = (linkId: string, label: string, environment?: EnvironmentId) =>
     }
   });
 
+const peerCredential = Buffer.alloc(32, 4).toString("base64url");
+const ordinaryCredential = Buffer.alloc(32, 5).toString("base64url");
+const ordinaryPeerThread = ThreadId.make("ordinary-peer-thread");
+const peerDigest = (secret: string) =>
+  Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))).pipe(
+    Effect.map((bytes) => Buffer.from(bytes).toString("base64url")),
+  );
+
 /** Each ID-named operation on `threadId`: "ok", or the error it failed with. */
 const peerOps = Effect.gen(function* () {
+  const credential = yield* peerDigest(peerCredential);
+  const ordinary = yield* peerDigest(ordinaryCredential);
+  const senderKeys = {
+    incoming: [
+      { sessionId: "peer", threadId: remoteOrchestrator, digest: credential },
+      { sessionId: "peer", threadId: ordinaryPeerThread, digest: ordinary },
+    ],
+    outgoing: [],
+  };
   const mocks = yield* Layer.build(threadMocks);
   const [threads, engine] = yield* makeAgentWorkspaceThreads(
     Context.get(mocks, ThreadManagementService),
     Context.get(mocks, OrchestratorV2),
     { listShells: () => Effect.succeed([]) },
   );
-  return (scope: McpInvocationScope, threadId: ThreadId) => {
+  return (scope: McpInvocationScope, threadId: ThreadId, proof = peerCredential) => {
     const target = { threadId, projectId: scratch };
     const outcome = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
       effect.pipe(
@@ -949,7 +968,16 @@ const peerOps = Effect.gen(function* () {
       command: outcome(
         engine.dispatch({ type: "thread.archive", commandId: CommandId.make("archive"), threadId }),
       ),
-    }).pipe(Effect.provideService(McpInvocationContext, scope));
+    }).pipe(
+      Effect.provideService(McpInvocationContext, scope),
+      Effect.provideService(PeerSenderKeys, senderKeys),
+      Effect.provideService(
+        HttpServerRequest.HttpServerRequest,
+        HttpServerRequest.fromWeb(
+          new Request("https://peer.example/mcp", { headers: { "x-api-key": proof } }),
+        ),
+      ),
+    );
   };
 });
 const reached = {
@@ -966,6 +994,79 @@ const notFound = {
   interrupt: "ThreadManagementThreadNotFoundError",
   command: "OrchestratorProjectionError",
 };
+
+it.effect("only uses the sender credential bound to the authenticated link and thread", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const grants = yield* crossWorkspaceGrants;
+    yield* grants.ready;
+    yield* grants.grant(remoteOrchestrator, "peer");
+    const approved = peerFrom(laptop, "full-access");
+    const ordinary = {
+      ...approved,
+      client: {
+        ...approved.client!,
+        senderThread: { ...approved.client!.senderThread!, threadId: ordinaryPeerThread },
+      },
+    };
+    const ops = yield* peerOps;
+    expect(yield* ops(approved, companyThread)).toEqual(reached);
+    expect(yield* ops(ordinary, companyThread, ordinaryCredential)).toEqual(notFound);
+    expect(yield* ops(approved, companyThread, "")).toEqual(notFound);
+    // The ordinary sender is authenticated on the same link. Its key cannot name the granted thread.
+    expect(yield* ops(approved, companyThread, ordinaryCredential)).toEqual(notFound);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses an agent's wait when its grant is revoked before the result", () =>
+  Effect.gen(function* () {
+    const grants = yield* crossWorkspaceGrants;
+    yield* grants.ready;
+    yield* grants.grant(orchestrator);
+    const revokedDuringWait = yield* Ref.make(false);
+    const reach = yield* setup(
+      false,
+      grants
+        .revoke(orchestrator)
+        .pipe(Effect.orDie, Effect.andThen(Ref.set(revokedDuringWait, true))),
+    );
+    const result = yield* reach(orchestratorCaller);
+    expect(result.read).toBe(true);
+    expect(yield* Ref.get(revokedDuringWait)).toBe(true);
+    expect(result.wait).toBe(false);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses MCP wait output when access ends during result preparation", () =>
+  Effect.gen(function* () {
+    const allowed = yield* Ref.make(true);
+    const mocks = yield* Layer.build(
+      Layer.merge(
+        Layer.mock(OrchestratorMcpService)({
+          waitForThread: () =>
+            Ref.set(allowed, false).pipe(
+              Effect.as({
+                threadId: companyThread,
+                runId: null,
+                timedOut: false,
+                status: "idle",
+                output: "result",
+              }),
+            ),
+        }),
+        Layer.mock(ThreadDiscovery)({ canWaitOn: () => Ref.get(allowed) }),
+      ),
+    );
+    const service = scopeRelatedThreads(
+      Context.get(mocks, OrchestratorMcpService),
+      Option.some(Context.get(mocks, ThreadDiscovery)),
+    );
+    const refusal = yield* service
+      .waitForThread(orchestratorCaller, { threadId: companyThread })
+      .pipe(Effect.flip);
+    expect(refusal.code).toBe("thread_not_found");
+  }).pipe(Effect.scoped),
+);
 
 const peerAgent = ThreadId.make("peer-agent");
 it.effect("lets an agent in a thread a peer link started discover only what that link may", () =>
@@ -1030,7 +1131,13 @@ it.effect("reaches another workspace's thread from a Full access link only with 
     yield* grants.grant(remoteOrchestrator, "peer");
     const granted = yield* audited(ops(full, companyThread));
     expect(granted.result).toEqual(reached);
-    expect(granted.lines).toEqual(denied.map((line) => line.replace("Denied", "Granted")));
+    expect(granted.lines).toEqual(
+      denied.flatMap((line) =>
+        Array.from({ length: line.includes(" wait ") ? 2 : 1 }, () =>
+          line.replace("Denied", "Granted"),
+        ),
+      ),
+    );
     expect((yield* grants.listLinks).find((row) => row.linkId === "peer")?.title).toBe("Plan");
     // A call made for no thread of the linking side matches no grant.
     expect(yield* ops(peer("full-access"), companyThread)).toEqual(notFound);
@@ -1207,8 +1314,27 @@ it.effect("ends every change to a thread a linked peer cannot reach before it to
         Effect.isSuccess(change as Effect.Effect<unknown, { readonly _tag: string }>),
       );
     };
+    const senderKeys = {
+      incoming: [
+        {
+          sessionId: "peer",
+          threadId: remoteOrchestrator,
+          digest: yield* peerDigest(peerCredential),
+        },
+      ],
+      outgoing: [],
+    };
     const run = (scope: McpInvocationScope, threadId: ThreadId) =>
-      Effect.all(changes(threadId)).pipe(Effect.provideService(McpInvocationContext, scope));
+      Effect.all(changes(threadId)).pipe(
+        Effect.provideService(McpInvocationContext, scope),
+        Effect.provideService(PeerSenderKeys, senderKeys),
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request("https://peer.example/mcp", { headers: { "x-api-key": peerCredential } }),
+          ),
+        ),
+      );
     // Denied: every change fails, and none reaches the thread service.
     expect(yield* run(peerFrom(laptop, "full-access"), companyThread)).toEqual(
       Array.from({ length: 12 }, () => false),

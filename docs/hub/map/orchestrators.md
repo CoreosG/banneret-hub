@@ -599,7 +599,10 @@ and never receives the sender credential.
 
 The CLI lists grants and labels both link directions. Settings → Environments shows outgoing links
 from the selected environment and the live incoming sessions paired there. A confirmed session can
-read those incoming sessions. Grants attach to one incoming session and one calling thread. Settings
+read those incoming sessions. Grants attach to one incoming session and one calling thread. That
+thread needs a separate credential bound to the incoming session. A link bearer alone reaches
+only work started through the link. A wait checks access again before returning output.
+[docs/banneret/peer-thread-credentials.md] Settings
 → Access lists the grants, their revoke action, and requests waiting for a confirmed device.
 
 The CLI that first creates a request saves its receipt under the Hub state directory's private `receipts/`

@@ -1,10 +1,15 @@
 // Banneret Hub: a thread the caller may see still names others, its parent, its subagents, the
 // threads that sent it messages and the thread its copied items came from. Ids the caller may not
 // discover (agentWorkspaceThreads.ts) are left out.
-import type { OrchestratorMcpThreadBackgroundTask, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadBackgroundTask,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import type { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import type { ThreadDiscovery } from "./agentWorkspaceThreads.ts";
@@ -56,6 +61,21 @@ export const scopeRelatedThreads = (
     });
   return {
     ...service,
+    sendToThread: Effect.fn("Banneret.scopedLinkedSender")(function* (scope, input) {
+      const client = scope.client;
+      if (!client?.linked) return yield* service.sendToThread(scope, input);
+      const senderThread = yield* verifiedPeerSender(client);
+      return yield* service.sendToThread({ ...scope, client: { ...client, senderThread } }, input);
+    }),
+    waitForThread: Effect.fn("Banneret.scopedWaitResult")(function* (scope, input) {
+      const result = yield* service.waitForThread(scope, input);
+      if (!(yield* discovery.value.canWaitOn(scope, input.threadId)))
+        return yield* new OrchestratorMcpFailure({
+          code: "thread_not_found",
+          message: "The thread is no longer available.",
+        });
+      return result;
+    }),
     listThreads: Effect.fn("Banneret.scopedListThreads")(function* (scope, input) {
       const page = yield* service.listThreads(scope, input);
       const hidden = yield* hiddenAmong(scope, page.threads.flatMap(idsOf));
