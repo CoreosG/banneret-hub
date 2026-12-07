@@ -1,3 +1,4 @@
+import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ServerCommand,
@@ -60,7 +61,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   // Reaching every workspace never reaches a thread whose owner was lost: only a person assigns it.
   const unassigned = unassignedScratchIds.pipe(Effect.provideContext(ownership));
   const assigned = <T extends { readonly id: ThreadId }>(targets: ReadonlyArray<T>) =>
-    Effect.map(unassigned, (hidden) => targets.filter((target) => !hidden.has(target.id)));
+    Effect.map(unassigned, (hidden) =>
+      targets.filter((target) => publicThread(target) && !hidden.has(target.id)),
+    );
   const peerReach = yield* makePeerReach;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
@@ -99,7 +102,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const visibleAmong = Effect.fn("Banneret.agentThreadMembership")(function* <
     T extends ThreadShell,
   >(caller: McpInvocationScope, targets: ReadonlyArray<T>) {
-    const live = targets.filter((target) => target.deletedAt === null);
+    const live = targets.filter((target) => target.deletedAt === null && publicThread(target));
     if (live.length === 0) return live;
     if (yield* reachesEveryWorkspace(caller)) return yield* assigned(live);
     const link = linkOf(caller);
@@ -195,7 +198,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller = yield* actingFor(caller);
     if (yield* reachesEveryWorkspace(caller)) {
       const hidden = yield* unassigned;
-      return items.map((ids) => ids.every((id) => !hidden.has(id)));
+      return items.map((ids) => ids.every((id) => !hidden.has(id) && !isRecipeSetupThread(id)));
     }
     const ids = yield* discoverableIds(caller, items.flat());
     return items.map((threads) =>
@@ -341,9 +344,12 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     ({
       getThreadShell: (id) =>
         scope.pipe(
-          Effect.flatMap((caller) =>
-            caller ? visibleThread(caller, id, "read") : service.getThreadShell(id),
-          ),
+          Effect.flatMap((caller) => {
+            if (!caller || (isRecipeSetupThread(id) && caller.thread?.threadId === id)) {
+              return service.getThreadShell(id);
+            }
+            return visibleThread(caller, id, "read");
+          }),
         ),
       getThreadRecords: (id, fields, options) =>
         checked(id, service.getThreadRecords(id, fields, options)).pipe(

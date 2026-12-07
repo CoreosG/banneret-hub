@@ -8,7 +8,7 @@ import { ChannelMembers } from "./ChannelMembers";
 import { RequestControl } from "./JoinRequests";
 import { randomUUID } from "../../lib/utils";
 import "./chat.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import type { ChatConversation, ChatMember, ChatMessage, ChannelAction } from "@t3tools/contracts";
@@ -59,6 +59,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { systemSentence } from "./systemSentence";
 
 type Person = Pick<Extract<ChatMember, { kind: "person" }>, "id" | "login">;
+const combinedDestinationKey = "banneret:combined-chat-destination";
 const day = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" });
 const time = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
 const author = (m: ChatMessage) =>
@@ -716,10 +717,17 @@ export function Timeline({
   const [draft, setDraft] = useState("");
   const [editing, edit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** In the Combined stream a top-level post goes to the people lane unless this says otherwise. */
-  const [postTo, setPostTo] = useState<"people" | "agents" | null>(null);
+  const [postTo, setPostTo] = useState<"people" | "agents">(() => {
+    try {
+      return localStorage.getItem(combinedDestinationKey) === "agents" ? "agents" : "people";
+    } catch {
+      return "people";
+    }
+  });
+  const postDestinationGroup = useId();
+  const postsToAgents = lane === "agents" || (lane === "all" && postTo === "agents");
   const input = useRef<HTMLTextAreaElement>(null);
-  const pendingKey = useRef<{ text: string; key: string } | null>(null);
+  const pendingKey = useRef<{ text: string; key: string; agents: boolean } | null>(null);
   const last = items.at(-1)?.seq;
   const sentRead = useRef(root ? 0 : channel.me.readSeq);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advance only this person's private cursor to visible messages
@@ -766,8 +774,10 @@ export function Timeline({
   async function send() {
     const text = draft.trim();
     if (!text || busy) return;
-    const key = pendingKey.current?.text === text ? pendingKey.current.key : randomUUID();
-    if (!editing) pendingKey.current = { text, key };
+    const agents = !root && postsToAgents;
+    const pending = pendingKey.current;
+    const key = pending?.text === text && pending.agents === agents ? pending.key : randomUUID();
+    if (!editing) pendingKey.current = { text, key, agents };
     if (
       await write(
         editing
@@ -779,13 +789,18 @@ export function Timeline({
               text,
               key,
               // A reply has its root's lane, so only a top-level post names one.
-              ...(!root && (lane === "agents" || (lane === "all" && postTo === "agents"))
-                ? { lane: "agents" as const }
-                : {}),
+              ...(agents ? { lane: "agents" as const } : {}),
             },
       )
     ) {
       if (tabId) keep(tabId);
+      if (!editing && !root && lane === "all") {
+        try {
+          localStorage.setItem(combinedDestinationKey, postTo);
+        } catch {
+          // The selected destination still applies while this composer is open.
+        }
+      }
       edit(null);
       changeDraft("");
     }
@@ -1201,7 +1216,7 @@ export function Timeline({
             aria-label={
               root
                 ? "Thread reply"
-                : lane === "agents" || (lane === "all" && postTo === "agents")
+                : postsToAgents
                   ? "Agents lane message"
                   : channel.kind === "dm"
                     ? "Direct message"
@@ -1210,7 +1225,7 @@ export function Timeline({
             placeholder={
               root
                 ? "Reply in thread"
-                : lane === "agents" || (lane === "all" && postTo === "agents")
+                : postsToAgents
                   ? "Ask the subscribed agents"
                   : "Message " + conversationTitle(channel, enterprise.enrolment.me?.login)
             }
@@ -1241,8 +1256,9 @@ export function Timeline({
                 <label key={to}>
                   <input
                     type="radio"
-                    name="post-to"
+                    name={postDestinationGroup}
                     checked={postTo === to}
+                    disabled={busy}
                     onChange={() => setPostTo(to)}
                   />
                   {to === "people" ? "People" : "Agents lane"}

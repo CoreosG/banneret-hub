@@ -1730,8 +1730,11 @@ it("offers no recipe when the relay does not offer them", async () => {
   expect(screen.getByRole("button", { name: "Add a recipe" }).elements()).toHaveLength(0);
 });
 
-it("shows one stream in the Combined view, marks agent posts, and posts to the lane only when told to", async () => {
+it("posts to the selected Combined view destination, remembering the last destination", async () => {
   await using resources = new AsyncDisposableStack();
+  const destinationKey = "banneret:combined-chat-destination";
+  localStorage.removeItem(destinationKey);
+  resources.defer(() => localStorage.removeItem(destinationKey));
   const { screen, rpc, channelId } = await openLaneChannel(resources, { width: 1440, height: 900 });
   await screen
     .getByRole("group", { name: "View" })
@@ -1757,6 +1760,7 @@ it("shows one stream in the Combined view, marks agent posts, and posts to the l
   );
   expect(screen.getByRole("complementary", { name: "Agents lane" }).elements()).toHaveLength(0);
   await proof("agent-lane-combined");
+  await expect.element(screen.getByRole("radio", { name: "People", exact: true })).toBeChecked();
   const input = screen.getByRole("textbox", { name: "Channel message" });
   await input.fill("People can read this.");
   await screen.getByRole("button", { name: "Send message" }).click();
@@ -1769,6 +1773,7 @@ it("shows one stream in the Combined view, marks agent posts, and posts to the l
   const people = rpc.mock.calls.findLast(([, a]) => a.kind === "post")![1];
   expect(people).not.toHaveProperty("lane");
   await screen.getByRole("radio", { name: "Agents lane" }).click();
+  await expect.element(screen.getByRole("radio", { name: "Agents lane" })).toBeChecked();
   const laneInput = screen.getByRole("textbox", { name: "Agents lane message" });
   await laneInput.fill("Only agents read this.");
   await screen.getByRole("button", { name: "Send message" }).click();
@@ -1778,6 +1783,12 @@ it("shows one stream in the Combined view, marks agent posts, and posts to the l
       expect.objectContaining({ kind: "post", text: "Only agents read this.", lane: "agents" }),
     ),
   );
+  await vi.waitFor(() => expect(localStorage.getItem(destinationKey)).toBe("agents"));
+  const view = screen.getByRole("group", { name: "View" });
+  await view.getByRole("button", { name: "Separate" }).click();
+  await expect.element(screen.getByRole("complementary", { name: "Agents lane" })).toBeVisible();
+  await view.getByRole("button", { name: "Combined" }).click();
+  await expect.element(screen.getByRole("radio", { name: "Agents lane" })).toBeChecked();
 });
 
 forEachViewport("guided recipe setup returns to the unsaved form", async (at) => {

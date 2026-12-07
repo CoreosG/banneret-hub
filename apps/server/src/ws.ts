@@ -240,6 +240,7 @@ import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as BanneretRpc from "./banneret/rpc.ts";
+import * as SetupPrivacy from "./banneret/chat/recipeSetupPrivacy.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
@@ -1717,6 +1718,7 @@ export const layerWsRpc = (
         ),
       );
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const setupOwner = yield* SetupPrivacy.makeSetupOwnerCheck(currentSession, serverAuth);
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -2114,7 +2116,7 @@ export const layerWsRpc = (
           schemaVersion: threads.schemaVersion,
           snapshotSequence,
           projects,
-          threads: threads.archivedThreads,
+          threads: threads.archivedThreads.filter(SetupPrivacy.publicThread),
         } as const;
       }).pipe(
         Effect.flatMap((snapshot) =>
@@ -2524,12 +2526,16 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-          Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+          SetupPrivacy.onlySetupOwnerShell(
+            Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+            setupOwner,
+          ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
               Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.map(SetupPrivacy.onlySetupOwnerThread(input.threadId, setupOwner)),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -4133,6 +4139,7 @@ export const layer = Layer.unwrap(
         const reportProfiles = yield* serverBrowser.profileReporter;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+          const socketSetupOwner = yield* SetupPrivacy.makeSetupOwnerCheck(session, serverAuth);
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
             Effect.provide(
@@ -4157,7 +4164,7 @@ export const layer = Layer.unwrap(
             ),
             Effect.forkScoped,
           );
-          return httpEffect;
+          return httpEffect.pipe(SetupPrivacy.withSetupOwner(socketSetupOwner));
         }).pipe(
           Effect.provide(
             layerWsRpc(

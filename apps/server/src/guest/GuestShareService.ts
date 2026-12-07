@@ -1,3 +1,4 @@
+import { isRecipeSetupThread } from "../banneret/chat/recipeSetupPrivacy.ts";
 import {
   type ChatAttachment,
   ChatAttachmentId,
@@ -323,7 +324,7 @@ const make = Effect.gen(function* () {
     kind: "invite" | "session",
   ) {
     const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
-    if (Option.isNone(claims)) {
+    if (Option.isNone(claims) || isRecipeSetupThread(claims.value.threadId)) {
       return yield* new GuestShareAccessError({ reason: "invalid" });
     }
     const { thread } = yield* orchestrator

@@ -1,3 +1,4 @@
+import { isRecipeSetupThread } from "../banneret/chat/recipeSetupPrivacy.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
@@ -796,6 +797,7 @@ export const make = Effect.gen(function* () {
   });
 
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (isRecipeSetupThread(threadId)) return;
     const retry = publishRetries.get(threadId);
     if (retry?.timer !== undefined) {
       const timer = retry.timer;

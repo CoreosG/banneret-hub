@@ -1,3 +1,4 @@
+import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
 import { memorySettingChanges } from "../plugins/threadSettings.ts";
 import { agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
@@ -72,6 +73,13 @@ const toolkitLevels = Layer.unwrap(
         const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
         const thread = Option.getOrUndefined(scope)?.thread;
         if (!thread) return false;
+        if (isRecipeSetupThread(thread.threadId)) {
+          // The live caller check on this tool still validates the caller's own run.
+          return (
+            target === "banneret_recipe_propose" &&
+            (method !== "tools/call" || (yield* activity.active(thread.threadId)))
+          );
+        }
         const level = yield* levelFor(thread.threadId, toolkitSource).pipe(
           Effect.provideContext(services),
         );
@@ -191,7 +199,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
     );
     return yield* featureEnabled("orchestrators", origin ?? undefined);
   }
-  if (target === "banneret_recipe_propose") return thread.threadId.startsWith("recipe-setup-");
+  if (target === "banneret_recipe_propose" || isRecipeSetupThread(thread.threadId))
+    return target === "banneret_recipe_propose" && isRecipeSetupThread(thread.threadId);
   if (threadToolNames.includes(target)) return true;
   if (target === "banneret_pause")
     return yield* pauseRelayOrigin(thread.threadId, caller.environmentId).pipe(
@@ -394,6 +403,8 @@ const joinResource = Layer.effectDiscard(
         if (!scope.thread)
           return yield* new McpSchema.InvalidParams({ message: "A Hub thread is required." });
         const id = scope.thread.threadId;
+        if (isRecipeSetupThread(id))
+          return "Use banneret_recipe_propose to fill the unsaved recipe form.";
         const offered = yield* relays.offered(id);
         const elsewhere = yield* relays.elsewhere(id);
         const relay = offered.size || elsewhere ? yield* relays.forThread(id) : null;
