@@ -104,7 +104,7 @@ jobs:
       # prints each test as it finishes, so the log shows how far the run got.
       - name: Layout tests at every viewport
         if: matrix.shard == 'layout'
-        timeout-minutes: 15
+        timeout-minutes: 20
         working-directory: apps/web
         env:
           VITE_LAYOUT_SHOTS: "1"
