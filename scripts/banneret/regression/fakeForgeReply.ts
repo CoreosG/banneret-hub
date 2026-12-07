@@ -20,5 +20,5 @@ export const makeFakeForgeReply = Effect.map(
       ? Effect.flatMap(request.json.pipe(Effect.orElseSucceed(() => undefined)), (body) =>
           Effect.promise(() => reply({ method: request.method, path, body })),
         )
-      : Effect.succeed(undefined),
+      : Effect.undefined,
 );
