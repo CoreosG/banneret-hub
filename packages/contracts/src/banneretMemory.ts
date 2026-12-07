@@ -305,7 +305,38 @@ const relayCopyInput = Schema.Union([
 ]);
 export type MemoryRelayCopyInput = typeof relayCopyInput.Type;
 
+const personalNoteIdentity = { key: bounded(256), version: Schema.String };
+const personalNotesRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("read") }),
+  Schema.Struct({
+    kind: Schema.Literal("add"),
+    noteKind: Schema.Literals(["rule", "fact", "preference"]),
+    text: bounded(4096),
+    pathGlobs: Schema.optional(Schema.Array(bounded(256)).check(Schema.isMaxLength(16))),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("edit"),
+    ...personalNoteIdentity,
+    text: bounded(4096),
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["pin", "unpin", "delete"]),
+    ...personalNoteIdentity,
+  }),
+  Schema.Struct({ kind: Schema.Literal("undo"), undoId: bounded(64) }),
+]);
+export type PersonalNotesRequest = typeof personalNotesRequest.Type;
+
 export const MEMORY_RPCS = [
+  Rpc.make("memory.personalNotes", {
+    payload: personalNotesRequest,
+    success: Schema.Struct({
+      person: Schema.Boolean,
+      notes: Schema.Array(reviewNote),
+      deleted: Schema.NullOr(Schema.Struct({ undoId: Schema.String, expiresAt: NonNegativeInt })),
+    }),
+    error,
+  }),
   Rpc.make("memory.workflow", {
     payload: Schema.Struct({
       threadId: ThreadId,
@@ -573,6 +604,7 @@ export const MEMORY_RPCS = [
 ] as const;
 
 export const MEMORY_RPC_SCOPES = {
+  "memory.personalNotes": AuthSettingsWriteScope,
   "memory.repoSetting": AuthSettingsWriteScope,
   "memory.setRepo": AuthSettingsWriteScope,
   "memory.workflow": AuthSettingsWriteScope,
@@ -609,6 +641,7 @@ export const MEMORY_RPC_SCOPES = {
 } as const;
 
 export const MEMORY_RPC_AGGREGATES = {
+  "memory.personalNotes": "leases",
   "memory.repoSetting": "leases",
   "memory.setRepo": "leases",
   "memory.workflow": "leases",

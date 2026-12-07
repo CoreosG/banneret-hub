@@ -79,9 +79,10 @@ it.layer(testLayer)("No project thread titles", (it) => {
       expect(call?.input.cwd.startsWith(w.root)).toBe(false);
       // The title is generated from the conversation, exactly as for a project thread.
       expect(call?.input.message).toBe(FIRST_MESSAGE);
-      expect(call?.input.projectTitle).toBe("No project");
+      expect(call?.input.projectTitle).toBeUndefined();
       const { prompt } = buildThreadTitlePrompt(call!.input);
       expect(prompt).toContain(FIRST_MESSAGE);
+      expect(prompt).not.toContain("No project");
       expect(prompt).not.toContain(FOLDER);
       expect(prompt).not.toContain("eaa5139f");
       // The empty folder is gone once the title is done.
@@ -107,6 +108,24 @@ it.layer(testLayer)("No project thread titles", (it) => {
 });
 
 it.layer(testLayer)("Generated titles", (it) => {
+  it.effect("drops a copied No project prefix before or after the person's label", () =>
+    Effect.gen(function* () {
+      for (const candidate of [
+        "No project: OK Reply",
+        "UITEST X1 No project: OK Reply",
+        "UITEST X1: No project: OK Reply",
+      ]) {
+        const w = yield* world(() => candidate);
+        const { title } = yield* w.generate(w.path.join(w.root, FOLDER));
+        expect(title).toBe("UITEST X1 OK Reply");
+      }
+      const w = yield* world(() => "No project: OK Reply");
+      const project = w.path.join(w.baseDir, "other-project");
+      yield* w.fs.makeDirectory(project);
+      expect((yield* w.generate(project)).title).toBe("UITEST X1 No project: OK Reply");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("lose the run folder a CLI echoed", () =>
     Effect.gen(function* () {
       const w = yield* world((cwd) => `${basename(cwd)} UITEST X1 Reply`);

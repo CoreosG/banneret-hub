@@ -10,6 +10,7 @@ import type {
   UsageSwitchOptions,
   UsageThresholdKind,
 } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangleIcon,
   ArrowUpIcon,
@@ -85,12 +86,10 @@ const report = (result: GuardOutcome) => {
 function ThresholdSelect({
   label,
   value,
-  disabled,
   onChange,
 }: {
   label: string;
   value: number | undefined;
-  disabled: boolean;
   onChange: (value: number | null) => void;
 }) {
   return (
@@ -98,7 +97,6 @@ function ThresholdSelect({
       {label}
       <select
         aria-label={label}
-        disabled={disabled}
         value={value ?? ""}
         onChange={(event) =>
           onChange(event.target.value === "" ? null : Number(event.target.value))
@@ -173,23 +171,23 @@ function AccountCard({
           </span>
         )}
       </header>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        <span>Used in</span>
-        {account.workspaces.map((view) => (
-          <Badge key={view.workspaceId} size="sm" variant="outline">
-            {view.workspaceId === "personal" ? (
-              <UserIcon aria-hidden />
-            ) : (
-              <BuildingIcon aria-hidden />
-            )}
-            {view.name}
-            {view.state !== "off" && view.state !== "normal" ? ` · ${stateWord(view)}` : ""}
-          </Badge>
-        ))}
-      </div>
-      {account.workspaces[0] && (
-        <UsageBar account={account} workspaceId={account.workspaces[0].workspaceId} />
+      {account.workspaces.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <span>Used in</span>
+          {account.workspaces.map((view) => (
+            <Badge key={view.workspaceId} size="sm" variant="outline">
+              {view.workspaceId === "personal" ? (
+                <UserIcon aria-hidden />
+              ) : (
+                <BuildingIcon aria-hidden />
+              )}
+              {view.name}
+              {view.state !== "off" && view.state !== "normal" ? ` · ${stateWord(view)}` : ""}
+            </Badge>
+          ))}
+        </div>
       )}
+      <UsageBar account={account} workspaceId={account.workspaces[0]?.workspaceId} />
       {unreadable && (
         <div
           role="status"
@@ -209,7 +207,6 @@ function AccountCard({
               key={kind}
               label={`${label} · ${shortLabel(account)}`}
               value={account.thresholds[kind as UsageThresholdKind]}
-              disabled={unreadable}
               onChange={(value) =>
                 save({ thresholds: withThreshold(account.thresholds, kind, value) })
               }
@@ -459,7 +456,11 @@ export function UsageGuardSettings({ environmentId }: { environmentId: Environme
         <div className="max-w-2xl space-y-3 px-3 sm:px-4">
           {!canChange && (
             <p className="text-xs text-muted-foreground">
-              Only you can change the usage guard, from the Hub on your own machine.
+              Change the usage guard from a confirmed device. To confirm this device, open{" "}
+              <Link to="/settings/access" className="underline">
+                Settings › Sharing &amp; access
+              </Link>
+              .
             </p>
           )}
           {status.accounts.map((account) => (

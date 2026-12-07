@@ -12,11 +12,11 @@ export function UsageBar({
   workspaceId,
 }: {
   account: UsageGuardAccountView;
-  workspaceId: string;
+  workspaceId?: string | undefined;
 }) {
   const view = account.workspaces.find((entry) => entry.workspaceId === workspaceId);
   const percent = account.reading.kind === "percent" ? account.reading.percent : null;
-  const effective = view?.effective ?? {};
+  const effective = view?.effective ?? account.thresholds;
   // Usage that cannot be read is said in words. A meter with no value would read as zero.
   if (percent === null)
     return (

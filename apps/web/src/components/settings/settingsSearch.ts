@@ -162,6 +162,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/memory",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",

@@ -463,6 +463,7 @@ export {
   type MemoryReviewAction,
   type MemoryContradiction,
   type MemoryReviewNote,
+  type PersonalNotesRequest,
   type MemoryProposalConfirmation,
   type MemoryConfirmProposalsInput,
   type MemoryPreferencesInput,

@@ -24,6 +24,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memoryModeHandlers } from "../memory/mode.ts";
+import { storedNoteKind } from "../memory/personalNotes.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
 import type { MemoryConfirmProposalsInput, memoryReviewInput } from "@t3tools/contracts";
@@ -1911,12 +1912,11 @@ export const rpcHandlers = {
   }) {
     const access = yield* mainAccess(threadId);
     // A rule or a preference is a standing instruction; a fact is context and never one.
-    const stored = kind === "rule" ? "feedback" : kind === "preference" ? "user" : "reference";
     const note = {
       key: newNoteKey("note"),
       scope,
       text: text.trim(),
-      kind: stored,
+      kind: storedNoteKind[kind],
       pathGlobs,
     } as const;
     // The company cannot stop the person writing a Personal note: it lives in their own store.

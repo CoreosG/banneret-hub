@@ -601,13 +601,15 @@ never money. Nothing here adds to a badge, plays a sound or pushes a notice. A c
 verified person, as returned by the corresponding memory RPC. Other sessions read values and the server refuses
 changes from them.
 
-- **The chip** sits beside the Banneret chip in the composer: "Memory: 7.8k tokens/turn (4%)", or "Memory 4%" in a
-  narrow composer, and only tokens when the provider reports no window. It shows "Memory: index only" when the
-  budget could not be measured. It turns amber over the warning limit and re-reads every 30 seconds while the
-  window is visible and when its popover opens. The popover shows the two marked limits, what the state means,
+- **The chip** sits beside the Banneret chip in the composer when this chat uses Hub memory. It shows
+  tokens per turn and the share used against the index-only limit, for example "Memory: 7.8k tokens/turn
+  (4% of 10% limit)", or "Memory 4% / 10%" in a narrow composer. It shows zero when the measured cost is
+  zero, tokens alone when the provider supplies no window, and "Memory: index only" when the budget could
+  not be measured. It turns amber over the warning limit and re-reads every 30 seconds while the window
+  is visible and when its popover opens. The popover shows the two marked limits, what the state means,
   and the tokens for rules, note titles, chat summary and path notes when measured. The shipped 5% and 10%
   limits are read from the server. A verified person can edit both in the popover, subject to the company
-  ceiling. A measured zero hides the chip.
+  ceiling.
 - **Memory models** are a card under Settings › Memory, per machine, shown when memory is on: who answers now, the
   last fallback, the ordered list with each entry's status and reason (answering now, next in line, unavailable,
   skipped), Move up, Move down and Remove, Add model, and the Same provider only switch. The server identifies
@@ -687,8 +689,13 @@ The main orchestrator handles proposal review. The Memory page is for browsing a
   This chat layer. **Group by** switches the cards from layer to source chat: one card per chat a note came from
   ("From chat · <title>"), and one per other source (for example "Added by you"). Search and the layer filter
   apply to either.
-- Settings holds the machine switch, the receiving orchestrator for imports, copies and the weekly review
-  [apps/web/src/banneret/MemorySettings.tsx:115-179], [docs/banneret/knowledge-and-corrections.md:27-29].
+- **Settings › Memory** appears under Agents and in Settings search. Each connected machine has the
+  memory switch and its own notes and models. With memory off, the page explains how to turn it on.
+  A verified person can add, edit, pin and unpin settled Personal notes or delete them with a five-second
+  Undo. `memory.personalNotes` operates on the machine's Personal store without a chat or orchestrator,
+  and requires settings permission, a verified person and machine memory on. It exposes no Project,
+  Workspace, proposal or chat-summary data. The page also holds the receiving orchestrator for imports,
+  copies and weekly review [apps/web/src/banneret/MemorySettings.tsx] [docs/banneret/knowledge-and-corrections.md:27-29].
 - When a company's memory is served by another source, the panel says "Memory is managed by <title>." or "Memory is
   turned off at <workspace>." and that agents there do not get these notes [apps/web/src/banneret/MemoryStrip.tsx:53-64].
 

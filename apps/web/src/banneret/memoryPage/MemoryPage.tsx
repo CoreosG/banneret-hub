@@ -50,17 +50,17 @@ function sourceGroup(note: MemoryReviewNote) {
 
 function NewNoteDialog(props: {
   readonly open: boolean;
-  readonly hasProject: boolean;
+  readonly layers: readonly NewNote["scope"][];
   readonly onClose: () => void;
   readonly save: (note: NewNote) => Promise<void>;
 }) {
-  const [scope, setScope] = useState<NewNote["scope"]>(props.hasProject ? "project" : "workspace");
+  const [scope, setScope] = useState<NewNote["scope"]>(props.layers[0] ?? "personal");
   const [kind, setKind] = useState<NewNote["kind"]>("rule");
   const [text, setText] = useState("");
   const [paths, setPaths] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const layers = LAYERS.filter((layer) => props.hasProject || layer !== "project");
+  const { layers } = props;
   async function submit() {
     setBusy(true);
     setFailed(false);
@@ -263,10 +263,15 @@ interface Deleted {
 }
 
 export function MemoryPage(props: {
-  readonly view: MemoryView;
+  readonly view: Pick<
+    MemoryView,
+    "notes" | "chat" | "error" | "writable" | "apply" | "add" | "remove" | "undo"
+  >;
+  readonly layers?: readonly NewNote["scope"][];
+  readonly title?: string;
   readonly back?: (() => void) | undefined;
 }) {
-  const { view } = props;
+  const { view, layers = LAYERS } = props;
   const [query, setQuery] = useState("");
   const [layer, setLayer] = useState("");
   const [groupBy, setGroupBy] = useState<"layer" | "source">("layer");
@@ -295,7 +300,8 @@ export function MemoryPage(props: {
   const showChat = !!view.chat && (!query || view.chat.toLowerCase().includes(query.toLowerCase()));
   const groups =
     groupBy === "layer"
-      ? LAYERS.filter((option) => !layer || option === layer)
+      ? layers
+          .filter((option) => !layer || option === layer)
           .map((option) => ({
             id: option as string,
             label: groupName(option),
@@ -323,7 +329,7 @@ export function MemoryPage(props: {
             Back
           </Button>
         )}
-        <h2 className="font-semibold">Memory page</h2>
+        <h2 className="font-semibold">{props.title ?? "Memory page"}</h2>
         {view.writable && (
           <Button size="xs" className="ml-auto" onClick={() => setAdding(true)}>
             <PlusIcon aria-hidden className="size-3" />
@@ -340,19 +346,21 @@ export function MemoryPage(props: {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <select
-          aria-label="Layer"
-          className="rounded border px-2 py-1"
-          value={layer}
-          onChange={(event) => setLayer(event.target.value)}
-        >
-          <option value="">All layers ({settled.length})</option>
-          {LAYERS.map((option) => (
-            <option key={option} value={option}>
-              {groupName(option)} ({counts.get(option) ?? 0})
-            </option>
-          ))}
-        </select>
+        {layers.length > 1 && (
+          <select
+            aria-label="Layer"
+            className="rounded border px-2 py-1"
+            value={layer}
+            onChange={(event) => setLayer(event.target.value)}
+          >
+            <option value="">All layers ({settled.length})</option>
+            {layers.map((option) => (
+              <option key={option} value={option}>
+                {groupName(option)} ({counts.get(option) ?? 0})
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       {view.error && <p role="alert">Could not load notes.</p>}
       {error && <p role="alert">Could not delete the note. It may have changed.</p>}
@@ -437,7 +445,12 @@ export function MemoryPage(props: {
           </Button>
         </div>
       )}
-      <NewNoteDialog open={adding} hasProject onClose={() => setAdding(false)} save={view.add} />
+      <NewNoteDialog
+        open={adding}
+        layers={layers}
+        onClose={() => setAdding(false)}
+        save={view.add}
+      />
     </div>
   );
 }

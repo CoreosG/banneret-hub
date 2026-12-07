@@ -7,7 +7,10 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { feedRpc, useRelayFeedStore } from "./relayFeedStore";
 import { useWorkspacesStore } from "./workspacesStore";
-import { MemorySettings } from "./MemorySettings";
+import { page } from "vite-plus/test/browser";
+import { searchSettings, settingsNavGroups } from "../components/settings/settingsSearch";
+import { models, roundup } from "./memoryChip/fixtures.testkit";
+import { MemoryPreferences, MemorySettings } from "./MemorySettings";
 import {
   expectNoOverlap,
   expectNoPageScroll,
@@ -21,13 +24,15 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
   readPrimaryEnvironmentTarget: () => null,
 }));
 
+const scopeFixture = vi.hoisted(() => ({ personalOnly: false }));
+
 vi.mock("../components/settings/SettingsScopeContext", async (load) => ({
   ...(await load<typeof import("../components/settings/SettingsScopeContext")>()),
   useSettingsScope: () => ({
     scope: { kind: "all" },
     connectedEnvironments: [
       { environmentId: "local", label: "Local" },
-      { environmentId: "remote", label: "Remote" },
+      ...(scopeFixture.personalOnly ? [] : [{ environmentId: "remote", label: "Remote" }]),
     ],
   }),
 }));
@@ -43,7 +48,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     createEnvironmentRpcCommand: (
       ...args: Parameters<typeof original.createEnvironmentRpcCommand>
     ) =>
-      args[1].tag.startsWith("memory.")
+      args[1].tag.startsWith("memory.") || args[1].tag.startsWith("server.banneretMemory")
         ? { tag: args[1].tag, permissionAtom: () => Atom.make(true) }
         : original.createEnvironmentRpcCommand(...args),
     runAtomCommand: respond,
@@ -61,7 +66,7 @@ it("changes only the selected environment and preserves its switch on a failed w
         tag === "memory.getMode" ? { mode: "layered", updatedAt: null, unavailable: null } : false,
     };
   });
-  await using screen = await render(<MemorySettings />);
+  await using screen = await render(<MemoryPreferences />);
   const remote = screen.getByRole("switch", { name: "Use Banneret memory on Remote" });
   const local = screen.getByRole("switch", { name: "Use Banneret memory on Local" });
   await expect.element(remote).toBeEnabled();
@@ -208,7 +213,7 @@ it("clears the open memory picker when Orchestrators is switched off", async () 
 });
 
 for (const theme of ["light", "dark"]) {
-  forEachViewport(`Chat memory settings in ${theme} mode`, async (at) => {
+  forEachViewport(`Memory settings in ${theme} mode`, async (at) => {
     using resources = new DisposableStack();
     const root = document.documentElement;
     const before = root.className;
@@ -235,7 +240,7 @@ for (const theme of ["light", "dark"]) {
         <aside className="w-56 shrink-0 border-r p-4">Settings</aside>
         <main className="min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto max-w-3xl p-4">
-            <MemorySettings />
+            <MemoryPreferences />
           </div>
         </main>
       </div>,
@@ -259,10 +264,99 @@ for (const theme of ["light", "dark"]) {
     expectNoOverlap(controls);
     for (const [label, element] of Object.entries(controls)) expectUnclipped(element, label, "x");
     expectNoPageScroll();
-    screen
-      .getByRole("heading", { name: "Memory and skills from Banneret Hub" })
-      .element()
-      .scrollIntoView();
+    screen.getByRole("heading", { name: "Memory", exact: true }).element().scrollIntoView();
     await at.screenshot();
   });
 }
+
+it("lists Memory in Settings navigation and finds the page, notes and models from search", () => {
+  expect(settingsNavGroups(false, false).flatMap(({ paths }) => paths)).toContain(
+    "/settings/memory",
+  );
+  const results = searchSettings("memory");
+  for (const id of ["memory", "memory-models", "banneret-memory"])
+    expect(results).toContainEqual(expect.objectContaining({ id, to: "/settings/memory" }));
+  expect(searchSettings("pin note")[0]?.to).toBe("/settings/memory");
+});
+
+forEachViewport("Personal Settings Memory", async (at) => {
+  using cleanup = new DisposableStack();
+  scopeFixture.personalOnly = true;
+  cleanup.defer(() => {
+    scopeFixture.personalOnly = false;
+  });
+  let enabled = false;
+  let notes: Array<{ key: string; version: string; text: string; trust: string }> = [];
+  let previous: typeof notes = [];
+  respond.mockImplementation(async (_registry, { tag }, { environmentId, input }) => {
+    if (tag === "memory.getSetting")
+      return { _tag: "Success", value: environmentId === "local" && enabled };
+    if (tag === "memory.setSetting") return { _tag: "Success", value: (enabled = input.enabled) };
+    if (tag === "server.banneretMemoryModels") return { _tag: "Success", value: models() };
+    if (tag === "server.banneretMemoryRoundup") return { _tag: "Success", value: roundup() };
+    if (tag === "memory.personalNotes") {
+      let deleted = null;
+      if (input.kind === "add")
+        notes = [{ key: "n1", version: "", text: input.text, trust: "confirmed" }];
+      if (input.kind === "edit") notes = [{ ...notes[0]!, version: "edited", text: input.text }];
+      if (input.kind === "pin") notes = [{ ...notes[0]!, version: "pinned", trust: "pinned" }];
+      if (input.kind === "delete") {
+        previous = notes;
+        notes = [];
+        deleted = { undoId: "undo", expiresAt: Date.now() + 5000 };
+      }
+      if (input.kind === "undo") notes = previous;
+      return {
+        _tag: "Success",
+        value: {
+          person: true,
+          deleted,
+          notes: notes.map((note) => ({
+            ...note,
+            kind: "feedback",
+            scope: "personal",
+            source: "added by you",
+            why: "",
+            flaggedBy: "",
+            reason: "",
+          })),
+        },
+      };
+    }
+    return { _tag: "Failure" };
+  });
+  await using screen = await render(
+    <div className="h-dvh overflow-y-auto scrollbar-gutter-both bg-background text-foreground">
+      <div className="mx-auto max-w-3xl p-4">
+        <MemoryPreferences />
+      </div>
+    </div>,
+  );
+  const machine = screen.getByRole("region", { name: "Local", exact: true });
+  const enable = machine.getByRole("switch", { name: "Use Banneret memory on Local" });
+  await expect.element(machine.getByText(/Memory is off on this machine/)).toBeVisible();
+  await expect.element(machine.getByRole("button", { name: "New note" })).not.toBeInTheDocument();
+  await enable.click();
+  const add = machine.getByRole("button", { name: "New note" });
+  await add.click();
+  await page.getByRole("textbox", { name: "Note", exact: true }).fill("Prefer short recaps.");
+  await page.getByRole("button", { name: "Save note", exact: true }).click();
+  await expect.element(machine.getByText("Prefer short recaps.")).toBeVisible();
+  await machine.getByRole("button", { name: "Edit n1", exact: true }).click();
+  await machine.getByRole("textbox", { name: "Note text" }).fill("Prefer a one-line recap.");
+  await machine.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(machine.getByText("Prefer a one-line recap.")).toBeVisible();
+  await machine.getByRole("button", { name: "Pin n1", exact: true }).click();
+  await expect
+    .element(machine.getByRole("button", { name: "Unpin n1", exact: true }))
+    .toBeVisible();
+  await machine.getByRole("button", { name: "Delete n1", exact: true }).click();
+  await expect.element(machine.getByText("Prefer a one-line recap.")).not.toBeInTheDocument();
+  await machine.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.element(machine.getByText("Prefer a one-line recap.")).toBeVisible();
+  const modelCard = machine.getByRole("heading", { name: "Memory models on Local" });
+  await expect.element(modelCard).toBeVisible();
+  expectUnclipped(add.element(), "New note");
+  expectNoPageScroll();
+  await at.screenshot();
+});

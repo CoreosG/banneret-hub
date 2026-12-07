@@ -1,18 +1,21 @@
-import { KeyRoundIcon, RefreshCwIcon, Settings2Icon } from "lucide-react";
+import { BrainIcon, KeyRoundIcon, RefreshCwIcon, Settings2Icon } from "lucide-react";
 import { groups, details } from "./featureRows";
 
 export const banneretCategoryLabels = {
+  "/settings/memory": "Memory",
   "/settings/accounts": "Accounts",
   "/settings/banneret": "Banneret",
   "/settings/agent-setup-sync": "Agent setup sync",
 } as const;
 export const banneretSettingsIcons = {
+  "/settings/memory": BrainIcon,
   "/settings/accounts": KeyRoundIcon,
   "/settings/banneret": Settings2Icon,
   "/settings/agent-setup-sync": RefreshCwIcon,
 } as const;
 export type BanneretSettingsPath = keyof typeof banneretCategoryLabels;
 export const banneretCategoryScopes = {
+  "/settings/memory": "environment-defaults",
   "/settings/accounts": "environment-defaults",
   "/settings/banneret": null,
   "/settings/agent-setup-sync": "environment-defaults",
@@ -169,21 +172,34 @@ export const banneretSettings = [
     searchTerms: ["hand-off", "handoff", "auto-accept"],
   },
   {
-    id: "memory",
-    title: "Memory and skills from Banneret Hub",
+    id: "banneret-skills",
+    title: "Skills from Banneret Hub",
     to: "/settings/chat",
+    scope: "environment-defaults",
+  },
+  {
+    id: "memory",
+    title: "Memory",
+    to: "/settings/memory",
+    scope: "environment-defaults",
+    searchTerms: ["personal notes", "add note", "edit note", "pin note", "delete note", "undo"],
+  },
+  {
+    id: "memory-models",
+    title: "Memory models",
+    to: "/settings/memory",
     scope: "environment-defaults",
   },
   {
     id: "banneret-memory",
     title: "Use Banneret memory",
-    to: "/settings/chat",
+    to: "/settings/memory",
     scope: "environment-defaults",
   },
   {
     id: "memory-import",
     title: "Import or sync memory",
-    to: "/settings/chat",
+    to: "/settings/memory",
     scope: "environment-defaults",
     targetId: "banneret-memory",
   },

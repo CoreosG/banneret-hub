@@ -1,6 +1,7 @@
 import { useActiveFeature } from "./featuresStore";
 import { AgentWakeSetting } from "./chat/AgentSettings";
 import { useSearchableSetting } from "../components/settings/settingsSearch";
+import { PersonalNotesSettings } from "./memoryPage/PersonalNotesSettings";
 import { MemoryModeSettings } from "./MemoryModeSettings";
 import { MemoryModelsSettings } from "./memoryChip/MemoryModelsSettings";
 import { MemoryRoundupSetting } from "./memoryChip/MemoryRoundup";
@@ -73,6 +74,7 @@ function useMachineSwitch(
   return {
     writable,
     status: error,
+    enabled,
     checked: enabled ?? false,
     disabled: !writable || saving || enabled === undefined,
     onCheckedChange: save,
@@ -119,41 +121,50 @@ function MemoryRow({
   environmentId,
   label,
   first,
-  showMemorySwitch,
 }: {
   environmentId: EnvironmentId;
   label: string;
   first: boolean;
-  showMemorySwitch: boolean;
 }) {
   const setting = useSearchableSetting();
-  const { writable, status, checked, disabled, onCheckedChange } = useMachineSwitch(
+  const { writable, status, enabled, checked, disabled, onCheckedChange } = useMachineSwitch(
     environmentId,
     memoryCommands,
     memoryFailures,
   );
   return (
     <>
-      {showMemorySwitch && (
-        <SettingsRow
-          title={`${setting("banneret-memory").title} on ${label}`}
-          description={`Makes built-in memory available to Hub chats on ${label}.`}
-          id={first ? setting("banneret-memory").id : undefined}
-          status={status}
-          control={
-            <Switch
-              aria-label={`Use Banneret memory on ${label}`}
-              disabled={disabled}
-              checked={checked}
-              onCheckedChange={onCheckedChange}
-            />
-          }
-        />
+      <SettingsRow
+        title={`${setting("banneret-memory").title} on ${label}`}
+        description={
+          enabled === false
+            ? "Memory is off on this machine. Turn it on to manage notes and memory models."
+            : `Makes built-in memory available to Hub chats on ${label}.`
+        }
+        id={first ? setting("banneret-memory").id : undefined}
+        status={status}
+        control={
+          <Switch
+            aria-label={`Use Banneret memory on ${label}`}
+            disabled={disabled}
+            checked={checked}
+            onCheckedChange={onCheckedChange}
+          />
+        }
+      />
+      {checked && <PersonalNotesSettings environmentId={environmentId} />}
+      {checked && (
+        <SettingsSection
+          {...(first ? setting("memory-models") : { title: "Memory models" })}
+          hideTitle
+          variant="plain"
+        >
+          <MemoryModelsSettings environmentId={environmentId} label={label} />
+        </SettingsSection>
       )}
-      <MemoryModeSettings environmentId={environmentId} enabled={checked} />
-      {checked && <MemoryModelsSettings environmentId={environmentId} label={label} />}
       {checked && <MemoryRoundupSetting environmentId={environmentId} label={label} />}
-      {showMemorySwitch && writable && (
+      <MemoryModeSettings environmentId={environmentId} enabled={checked} />
+      {writable && (
         <div className="px-3 sm:px-4">
           <MemoryImportSetting environmentId={environmentId} />
         </div>
@@ -165,7 +176,6 @@ function MemoryRow({
 export function MemorySettings() {
   const setting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
-  const memory = useActiveFeature("memory");
   const skills = useActiveFeature("skills");
   const chat = useActiveFeature("teamChat");
   if ((scope.kind !== "all" && scope.kind !== "environment") || !connectedEnvironments.length)
@@ -173,23 +183,35 @@ export function MemorySettings() {
   return (
     <>
       {chat && <AgentWakeSetting />}
-      <SettingsSection {...setting("memory")}>
-        <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
-        {connectedEnvironments.map(({ environmentId, label }, index) => (
-          <MemoryRow
-            first={index === 0}
-            showMemorySwitch={memory}
-            key={environmentId}
-            environmentId={environmentId}
-            label={label}
-          />
-        ))}
-        {skills &&
-          connectedEnvironments.map(({ environmentId, label }) => (
+      <OwnedElsewhere capabilities={["memory", "skills", "search"]} className="m-3" />
+      {skills && (
+        <SettingsSection {...setting("banneret-skills")}>
+          {connectedEnvironments.map(({ environmentId, label }) => (
             <SkillsRow key={environmentId} environmentId={environmentId} label={label} />
           ))}
-      </SettingsSection>
+        </SettingsSection>
+      )}
       <CompanySignInSettings />
     </>
+  );
+}
+
+export function MemoryPreferences() {
+  const setting = useSearchableSetting();
+  const { connectedEnvironments } = useSettingsScope();
+  return (
+    <SettingsSection {...setting("memory")} variant="plain">
+      {connectedEnvironments.length ? (
+        connectedEnvironments.map(({ environmentId, label }, index) => (
+          <section key={environmentId} aria-label={label} className="space-y-3">
+            <MemoryRow first={index === 0} environmentId={environmentId} label={label} />
+          </section>
+        ))
+      ) : (
+        <p className="px-3 text-sm text-muted-foreground">
+          Connect a machine to manage its memory.
+        </p>
+      )}
+    </SettingsSection>
   );
 }

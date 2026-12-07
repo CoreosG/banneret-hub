@@ -68,17 +68,35 @@ export function stripFolderNames(
 
 const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
+function messageLabel(message: string) {
+  const label = /^\s*([^:\n]{1,40}):/.exec(message)?.[1]?.trim();
+  const labelWords = label ? wordsOf(label) : [];
+  return label && labelWords.length > 0 && label.split(/\s+/).length <= 5 ? label : undefined;
+}
+
 /**
  * A short label before the first colon of the person's message ("UITEST 1346 W1: reply with OK") is
  * how they tell threads apart, so a title that dropped it gets it back at the front.
  */
 export function keepMessageLabel(title: string, message: string): string {
   if (title === NO_TITLE) return title;
-  const label = /^\s*([^:\n]{1,40}):/.exec(message)?.[1]?.trim();
-  const labelWords = label ? wordsOf(label) : [];
-  if (!label || labelWords.length === 0 || label.split(/\s+/).length > 5) return title;
+  const label = messageLabel(message);
+  if (!label) return title;
+  const labelWords = wordsOf(label);
   const head = wordsOf(title).slice(0, labelWords.length);
   return head.join(" ") === labelWords.join(" ") ? title : `${label} ${title}`;
+}
+
+function stripNoProjectLabel(title: string, message: string) {
+  const marker = /^no project:\s*/i;
+  if (/no project:/i.test(message)) return title;
+  const body = title.replace(marker, "");
+  const label = messageLabel(message);
+  if (!label || !body.toLowerCase().startsWith(label.toLowerCase())) return body;
+  const rest = body.slice(label.length);
+  if (!/^[:\s]/.test(rest)) return body;
+  const labelled = rest.replace(/^:?\s*/, "");
+  return marker.test(labelled) ? `${label} ${labelled.replace(marker, "")}`.trim() : body;
 }
 
 /**
@@ -119,19 +137,24 @@ export const scratchTitleCwd = Layer.effect(
       generateThreadTitle: Effect.fn("Banneret.generateThreadTitle")(function* (input) {
         const noProject = yield* isNoProjectFolder(input.cwd);
         const cwd = noProject ? yield* neutralFolder : input.cwd;
-        const result = yield* generation.generateThreadTitle({ ...input, cwd });
+        const result = yield* generation.generateThreadTitle({
+          ...input,
+          cwd,
+          projectTitle: noProject ? undefined : input.projectTitle,
+        });
         const folderNames = [
           path.basename(cwd),
           ...(noProject ? [path.basename(path.dirname(cwd)), path.basename(input.cwd)] : []),
         ];
+        const title = stripFolderNames(result.title, {
+          message: input.message,
+          projectTitle: noProject ? undefined : input.projectTitle,
+          folderNames,
+        });
         return {
           ...result,
           title: keepMessageLabel(
-            stripFolderNames(result.title, {
-              message: input.message,
-              projectTitle: input.projectTitle,
-              folderNames,
-            }),
+            (noProject ? stripNoProjectLabel(title, input.message) : title) || NO_TITLE,
             input.message,
           ),
         };

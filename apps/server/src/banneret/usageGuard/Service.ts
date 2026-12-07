@@ -854,11 +854,20 @@ export const rpcHandlers = (personSession: Effect.Effect<boolean>) => {
     // workspace names, previews, fallback lists or events.
     "server.banneretUsageGuardWatch": () =>
       Stream.unwrap(
-        Effect.flatMap(personSession, (isPerson) =>
-          Effect.map(UsageGuard, (g) =>
-            Stream.map(g.watch, (status) => statusFor(status, isPerson)),
-          ),
-        ),
+        Effect.map(UsageGuard, (g) => {
+          // A paired device can be confirmed while its settings connection is already open.
+          const verificationChanges = Stream.tick("5 seconds").pipe(
+            Stream.mapEffect(() => personSession),
+            Stream.changes,
+            Stream.drop(1),
+            Stream.mapEffect(() => g.status),
+          );
+          return Stream.merge(g.watch, verificationChanges).pipe(
+            Stream.mapEffect((status) =>
+              Effect.map(personSession, (isPerson) => statusFor(status, isPerson)),
+            ),
+          );
+        }),
       ),
     "server.banneretUsageGuardSet": (input: UsageGuardSetInput) =>
       Effect.andThen(

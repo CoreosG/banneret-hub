@@ -123,7 +123,11 @@ It has no effect on provider settings, refusal rules, guards or approvals.
 
 On desktop and web, open **Settings → Banneret → Usage guard**. Each provider account has its own switch and
 usage thresholds that apply in every workspace. A company may set a stricter cap for its workspace. The guard
-uses the percentages reported by the provider and shows when a reading is unavailable.
+uses the percentages reported by the provider. A readable value draws a bar even when the guard is off
+or the session is read-only. When usage is unavailable, the card says so and the guard takes no action.
+A verified person can enable the guard and set Warn, Switch and Stop on their account, including before a
+reading is available. The card links to Sharing & access from an unverified session. Confirmation reaches
+an open Usage guard page on its next five-second verification check.
 
 A warning leaves work running. A stop holds new work that would use the affected account or model. Set an
 ordered list of fallback accounts and models for each workspace. A switch previews the projects and recipes

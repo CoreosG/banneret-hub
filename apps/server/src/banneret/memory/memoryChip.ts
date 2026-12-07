@@ -12,6 +12,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
+import { hubServes } from "./access.ts";
 import {
   limitsInForce,
   MemoryBudgetCeiling,
@@ -49,9 +51,16 @@ export const memoryChipRpcHandlers = (person: Effect.Effect<boolean>) => {
       });
     }
     const now = yield* limits;
+    const canMeasure =
+      input.kind === "read" &&
+      (yield* hubServes(
+        input.threadId,
+        yield* (yield* ServerEnvironment).getEnvironmentId,
+        "memory",
+      ));
     return {
       person: verified,
-      budget: input.kind === "read" ? yield* measureBudget(input.threadId) : null,
+      budget: input.kind === "read" && canMeasure ? yield* measureBudget(input.threadId) : null,
       ...now,
     };
   }, Effect.mapError(toFailure));
