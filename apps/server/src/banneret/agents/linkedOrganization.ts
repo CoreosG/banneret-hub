@@ -57,7 +57,7 @@ import {
   type LinkedOrganization,
 } from "../linkedOrchestratorProof.ts";
 import {
-  ApprovedLinkedMoveRoles,
+  ApprovedLinkedMovePlan,
   linkedMoveRolesChanged,
   LinkedWriteApprovalGuard,
   PeerToolSendGuard,
@@ -510,7 +510,7 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
           ),
         workspaceId,
         company: claims.company,
-        ...(operation.action === "move" ? { rolesToRemove: operation.rolesToRemove } : {}),
+        ...(operation.action === "move" ? { rolePlan: operation.rolePlan } : {}),
       };
       if (operation.action === "plan") {
         return yield* ThreadMove.plan(input, undefined, undefined, undefined, true).pipe(
@@ -572,11 +572,11 @@ export const linkedMoveRequest = Effect.fn("BanneretLinkedOrganization.moveReque
       moveSuccess,
     );
   }
-  const rolesToRemove = yield* ApprovedLinkedMoveRoles;
-  if (!rolesToRemove) return yield* refuse(sensitiveApprovalRequired);
+  const rolePlan = yield* ApprovedLinkedMovePlan;
+  if (!rolePlan) return yield* refuse(sensitiveApprovalRequired);
   return yield* linkedOrganizationFrom(
     environmentId,
-    { action, threadId, projectId, rolesToRemove },
+    { action, threadId, projectId, rolePlan },
     moveSuccess,
   );
 });

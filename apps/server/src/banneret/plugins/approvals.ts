@@ -12,7 +12,7 @@ import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
 import {
   EnvironmentId,
-  LinkedMoveRoleRemovals,
+  LinkedMoveRolePlan,
   ThreadMovePlan,
   OrchestratorMcpFailure,
   RunId,
@@ -84,7 +84,7 @@ import {
 import { registerSensitiveCards, type SensitiveCard } from "../sensitiveCards.ts";
 
 import {
-  ApprovedLinkedMoveRoles,
+  ApprovedLinkedMovePlan,
   destinationKeyParts,
   linkedMoveRolesChanged,
   LinkedWriteApprovalGuard,
@@ -93,7 +93,7 @@ import {
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
 const isToolResult = Schema.is(McpSchema.CallToolResult);
 const isMovePlan = Schema.is(ThreadMovePlan);
-const isRoleRemovalList = Schema.is(LinkedMoveRoleRemovals);
+const isLinkedMoveRolePlan = Schema.is(LinkedMoveRolePlan);
 const decodeFailureMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ message: Schema.Literal(linkedMoveRolesChanged) })),
 );
@@ -250,11 +250,9 @@ export function holdWrite(registration: Registration): Registration["handle"] {
           if (!isMovePlan(plan)) return resultError("The destination did not return a move plan.");
           if (plan.mode !== "move")
             return resultError(plan.reason ?? "This thread cannot move. Check the move plan.");
-          if (!plan.rolesToRemove)
-            return resultError(
-              "The destination did not identify the roles this move would remove.",
-            );
-          approvedArgs = { ...args, rolesToRemove: plan.rolesToRemove };
+          if (!plan.rolePlan)
+            return resultError("The destination did not identify the thread's orchestrator roles.");
+          approvedArgs = { ...args, rolePlan: plan.rolePlan };
         }
         roleChange = isMovePlan(plan) && plan.endedRoles.length > 0;
       }
@@ -435,22 +433,22 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 "A confirmed device of the person must approve this main orchestrator change.",
               );
             let toolArgs = args;
-            let approvedMoveRoles: LinkedMoveRoleRemovals | undefined;
+            let approvedMovePlan: LinkedMoveRolePlan | undefined;
             if (
               remote !== undefined &&
               row.name === "banneret_thread_move" &&
               args.action === "move"
             ) {
-              const { rolesToRemove, ...moveArgs } = args;
-              if (row.authorized !== "person" || !isRoleRemovalList(rolesToRemove))
+              const { rolePlan, ...moveArgs } = args;
+              if (row.authorized !== "person" || !isLinkedMoveRolePlan(rolePlan))
                 return yield* error(
-                  "This move needs a new approval with the roles it would remove.",
+                  "This move needs a new approval with the thread's current roles.",
                 );
-              approvedMoveRoles = rolesToRemove;
+              approvedMovePlan = rolePlan;
               toolArgs = moveArgs;
             }
             return yield* server.callTool({ name: row.name, arguments: toolArgs }).pipe(
-              Effect.provideService(ApprovedLinkedMoveRoles, approvedMoveRoles),
+              Effect.provideService(ApprovedLinkedMovePlan, approvedMovePlan),
               Effect.provideService(McpSchema.McpServerClient, client),
               Effect.provideService(McpInvocationContext, {
                 ...ctx.caller,

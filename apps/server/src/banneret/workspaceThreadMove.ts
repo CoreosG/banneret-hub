@@ -3,7 +3,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   BanneretThreadMoveError,
-  type LinkedMoveRoleRemovals,
+  type LinkedMoveRolePlan,
   type OrchestrationV2ThreadShell,
   type ThreadMoveInput,
 } from "@t3tools/contracts";
@@ -46,7 +46,7 @@ export const LinkedMoveWorkspace = Context.Reference<
       readonly whileConfirmed: <A, E, R>(
         write: Effect.Effect<A, E, R>,
       ) => Effect.Effect<A, E | BanneretThreadMoveError, R>;
-      readonly rolesToRemove?: LinkedMoveRoleRemovals;
+      readonly rolePlan?: LinkedMoveRolePlan;
       readonly company: { readonly origin: string; readonly memberId: string } | null;
     }
   | undefined

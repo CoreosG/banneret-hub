@@ -14,7 +14,7 @@ import {
   ProjectId,
   ThreadId,
   type EndedOrchestratorRole,
-  type LinkedMoveRoleRemovals,
+  type LinkedMoveRolePlan,
   type OrchestrationV2ThreadShell,
   type ThreadMoveInput,
   type ThreadMovePlan,
@@ -109,32 +109,44 @@ const linkedTargetProjectId = Effect.fnUntraced(function* (projectId: ProjectId 
   );
 });
 
-const linkedRoleRemovals = Effect.fnUntraced(function* (
-  threadId: ThreadId,
-  target: ProjectId | null,
-) {
+type LinkedMoveRoles = LinkedMoveRolePlan["rolesBeforeMove"];
+
+const linkedRolePlan = Effect.fnUntraced(function* (threadId: ThreadId, target: ProjectId | null) {
   const designations = yield* readDesignations.pipe(
     Effect.mapError(failed("Could not read the thread's roles.")),
   );
-  return Object.entries(designations).flatMap(([workspaceId, { projects }]) =>
-    Object.entries(projects).flatMap(([projectId, holder]) =>
-      holder === threadId && projectId !== target
-        ? [{ role: "project" as const, workspaceId, projectId: ProjectId.make(projectId) }]
-        : [],
-    ),
-  ) satisfies LinkedMoveRoleRemovals;
+  const rolesBeforeMove = Object.entries(designations).flatMap(
+    ([workspaceId, { main, projects }]): LinkedMoveRoles => [
+      ...(main === threadId ? [{ role: "main" as const, workspaceId }] : []),
+      ...Object.entries(projects).flatMap(([projectId, holder]) =>
+        holder === threadId
+          ? [{ role: "project" as const, workspaceId, projectId: ProjectId.make(projectId) }]
+          : [],
+      ),
+    ],
+  );
+  return {
+    rolesBeforeMove,
+    rolesToRemove: rolesBeforeMove
+      .filter((slot) => slot.role === "project")
+      .filter((slot) => slot.projectId !== target),
+  } satisfies LinkedMoveRolePlan;
 });
 
-const roleSlot = ({ role, workspaceId, projectId }: LinkedMoveRoleRemovals[number]) =>
-  JSON.stringify([role, workspaceId, projectId]);
+const roleSlot = (slot: LinkedMoveRoles[number]) =>
+  JSON.stringify([slot.role, slot.workspaceId, slot.role === "project" ? slot.projectId : null]);
 
-const sameRoleRemovals = (approved: LinkedMoveRoleRemovals, current: LinkedMoveRoleRemovals) => {
+const sameRoles = (approved: LinkedMoveRoles, current: LinkedMoveRoles) => {
   const expected = approved.map(roleSlot).sort();
   const actual = current.map(roleSlot).sort();
   return (
     expected.length === actual.length && expected.every((slot, index) => slot === actual[index])
   );
 };
+
+const sameRolePlan = (approved: LinkedMoveRolePlan, current: LinkedMoveRolePlan) =>
+  sameRoles(approved.rolesBeforeMove, current.rolesBeforeMove) &&
+  sameRoles(approved.rolesToRemove, current.rolesToRemove);
 
 /** The roles this thread holds that the move would end, named for people. */
 const endedRolesOf = Effect.fn("BanneretThreadMove.endedRoles")(function* (
@@ -318,7 +330,7 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
   });
   const roles = {
     endedRoles,
-    ...(linked ? { rolesToRemove: yield* linkedRoleRemovals(thread.id, projectId) } : {}),
+    ...(linked ? { rolePlan: yield* linkedRolePlan(thread.id, projectId) } : {}),
   };
   // In the target already: a move that stopped before its tasks or roles moved is still to finish.
   if (progress === "project")
@@ -497,11 +509,11 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   if (input.destinationWorkspace) return yield* moveWorkspaceLocked(input, session);
   const linked = yield* LinkedMoveWorkspace;
   const result = yield* plan(input, session, workspaceId);
-  if (linked && linked.rolesToRemove === undefined) return yield* refuse(sensitiveApprovalRequired);
+  if (linked && linked.rolePlan === undefined) return yield* refuse(sensitiveApprovalRequired);
   if (
-    linked?.rolesToRemove !== undefined &&
-    result.rolesToRemove !== undefined &&
-    !sameRoleRemovals(linked.rolesToRemove, result.rolesToRemove)
+    linked?.rolePlan !== undefined &&
+    result.rolePlan !== undefined &&
+    !sameRolePlan(linked.rolePlan, result.rolePlan)
   )
     return yield* refuse(linkedMoveRolesChanged);
   if (result.mode === "copy")
@@ -532,14 +544,12 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       return yield* refuse("The thread changed while this move was planned.");
     yield* authorizeWorkspaceTransfer(current, input, session, workspaceId);
     if (
-      !linked.rolesToRemove ||
-      !sameRoleRemovals(
-        linked.rolesToRemove,
-        yield* linkedRoleRemovals(current.id, target.projectId),
-      )
+      !linked.rolePlan ||
+      !sameRolePlan(linked.rolePlan, yield* linkedRolePlan(current.id, target.projectId))
     )
       return yield* refuse(linkedMoveRolesChanged);
   }
+  const approvedRemovals = linked?.rolePlan?.rolesToRemove;
   const commit = Effect.gen(function* () {
     if (target.scratch && !fromScratch) {
       yield* moveScratchOwner(thread.id, access?.target?.id ?? linked?.workspaceId ?? "personal");
@@ -551,12 +561,12 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
       if (role === "main")
         return !access?.releasesMain || (access.target?.id ?? "personal") === workspace;
       if (!linked) return role.project === target.projectId;
-      return !linked.rolesToRemove?.some(
+      return !approvedRemovals?.some(
         (slot) => slot.workspaceId === workspace && slot.projectId === role.project,
       );
     }).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
   });
-  yield* linked?.rolesToRemove?.length ? linked.whileConfirmed(commit) : commit;
+  yield* linked && approvedRemovals?.length ? linked.whileConfirmed(commit) : commit;
   return { threadId: thread.id };
 });
 

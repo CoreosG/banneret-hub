@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,
-  LinkedMoveRoleRemovals,
+  LinkedMoveRolePlan,
   OrchestratorMcpFailure,
   ProjectId,
   RuntimeMode,
@@ -64,7 +64,7 @@ const move = Schema.Struct({
 const confirmedMove = Schema.Struct({
   ...move.fields,
   action: Schema.Literal("move"),
-  rolesToRemove: LinkedMoveRoleRemovals,
+  rolePlan: LinkedMoveRolePlan,
 });
 const designate = Schema.Struct({
   action: Schema.Literals(["set", "clear"]),

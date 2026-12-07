@@ -1946,7 +1946,10 @@ describe("agent toolkit listing", () => {
           workspaceId: "personal",
           projectId,
         });
-        expect(JSON.parse(pendingMove.args).rolesToRemove).toEqual([slot("project-solo")]);
+        expect(JSON.parse(pendingMove.args).rolePlan).toEqual({
+          rolesBeforeMove: [slot("project-solo")],
+          rolesToRemove: [slot("project-solo")],
+        });
         const addedRole = "project-after-approval-plan";
         yield* onTarget(
           designationLock.withPermits(1)(
@@ -1963,10 +1966,11 @@ describe("agent toolkit listing", () => {
         const updatedMove = yield* waitMoveCard;
         expect(updatedMove.id).not.toBe(pendingMove.id);
         expect(updatedMove.allowAlways).toBe(false);
-        expect(JSON.parse(updatedMove.args).rolesToRemove).toEqual([
-          slot("project-solo"),
-          slot(addedRole),
-        ]);
+        const removedRoles = [slot("project-solo"), slot(addedRole)];
+        expect(JSON.parse(updatedMove.args).rolePlan).toEqual({
+          rolesBeforeMove: removedRoles,
+          rolesToRemove: removedRoles,
+        });
         expect(own.moves).toBe(0);
         expect(own.turn.projectId).toBe("project-solo");
         expect((yield* onTarget(readDesignations)).personal?.projects).toMatchObject({
@@ -1976,7 +1980,36 @@ describe("agent toolkit listing", () => {
         expect(
           (yield* approvals.list("scratch-solo")).find((row) => row.id === pendingMove.id),
         ).toMatchObject({ state: "failed" });
+        const main = { role: "main", workspaceId: "personal" };
+        const targetThread = ThreadId.make("thread-solo");
+        const chooseMain = (holder: ThreadId) =>
+          onTarget(
+            designationLock.withPermits(1)(
+              Effect.gen(function* () {
+                const { personal } = yield* readDesignations;
+                yield* saveDesignations("personal", { main: holder, projects: personal!.projects });
+              }),
+            ),
+          );
+        yield* chooseMain(targetThread);
         yield* confirmCall(updatedMove.id);
+        const promotedMove = yield* waitMoveCard;
+        expect(promotedMove.id).not.toBe(updatedMove.id);
+        expect(promotedMove.allowAlways).toBe(false);
+        expect(JSON.parse(promotedMove.args).rolePlan).toEqual({
+          rolesBeforeMove: [main, ...removedRoles],
+          rolesToRemove: removedRoles,
+        });
+        expect(own.moves).toBe(0);
+        expect(own.turn.projectId).toBe("project-solo");
+        expect((yield* onTarget(readDesignations)).personal).toMatchObject({
+          main: targetThread,
+          projects: { "project-solo": targetThread, [addedRole]: targetThread },
+        });
+        expect(
+          (yield* approvals.list("scratch-solo")).find((row) => row.id === updatedMove.id),
+        ).toMatchObject({ state: "failed" });
+        yield* confirmCall(promotedMove.id);
         expect((yield* Fiber.join(heldMove)).result?.structuredContent).toEqual({
           threadId: "thread-solo",
         });
@@ -1984,6 +2017,8 @@ describe("agent toolkit listing", () => {
           (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
         ).toBeUndefined();
         expect((yield* onTarget(readDesignations)).personal?.projects[addedRole]).toBeUndefined();
+        expect((yield* onTarget(readDesignations)).personal?.main).toBe(targetThread);
+        yield* chooseMain(ThreadId.make("scratch-main"));
         expect(audit).toContain("moved by scratch-solo from T3 Code · Source device");
         expect(audit).toContain("designated by scratch-solo from T3 Code · Source device");
 
@@ -2044,7 +2079,7 @@ describe("agent toolkit listing", () => {
             action: "move",
             threadId: ThreadId.make("thread-solo"),
             projectId: ProjectId.make("project-solo"),
-            rolesToRemove: [],
+            rolePlan: { rolesBeforeMove: [], rolesToRemove: [] },
           },
         }).pipe(Effect.provideContext(secretContext), Effect.provide(NodeCrypto.layer));
         const forward = (arguments_: typeof proof) =>

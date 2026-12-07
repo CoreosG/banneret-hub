@@ -542,8 +542,9 @@ setting, company workspaces refuse the operation. A company main can act only fo
 on the destination. The destination refreshes repository ownership and checks the company opt-in again
 before it moves a thread or updates a project designation. It consumes a valid signed request before
 deciding its outcome, including a no-op. Requests expire after 30 seconds.
-A linked move approval names the project roles the move would remove. The destination compares those
-slots with its current roles before moving. If the set changes, the move waits for a new approval.
+A linked move approval includes every orchestrator role the thread held when the move was planned,
+including MAIN, and identifies the project roles the move would remove. The destination compares both
+sets before moving. If either set changes, the move waits for a new approval. Linked moves keep MAIN.
 The source checks the run revision again after opening the connection and before each send.
 The destination confirms the pairing is still authorized when committing a role change.
 The ownership check refuses the operation if Git fails or times out. A confirmed ordinary folder or
