@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthSessionId,
   CLIENT_GUARDED_RPC_SCOPES,
   CROSS_WORKSPACE_WS_METHODS,
   CommandId,
@@ -29,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Runtime from "effect/Runtime";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -65,6 +67,7 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { personRequests } from "./personRequests.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
+import { bindLocalThreadCli, LocalThreadCliCall, threadWorkspaceFlag } from "./localThreadCli.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
@@ -106,7 +109,7 @@ const caller = (over: Partial<McpInvocationScope>): McpInvocationScope => ({
   client: undefined,
   ...over,
 });
-/** A signed-in CLI: a client with no thread. It is no person, so it reaches only its own workspace. */
+/** A signed-in CLI: a client with no thread and no person authority. */
 const cli = caller({
   client: { sessionId: "cli", label: "t3 thread cli", access: "full-access" },
 });
@@ -201,7 +204,7 @@ const setup = Effect.gen(function* () {
 const none = { company: false, read: false, send: false, wait: false };
 const all = { company: true, read: true, send: true, wait: true };
 
-it.effect("never lets a CLI session reach every workspace: it is no person", () =>
+it.effect("only reaches its own workspace when a client has no local CLI thread scope", () =>
   Effect.gen(function* () {
     const reach = yield* setup;
     // The old marker path grants nothing, whoever creates it.
@@ -221,6 +224,37 @@ it.effect("never lets a CLI session reach every workspace: it is no person", () 
     expect(yield* reach(granted)).toEqual(none);
     yield* grantTo(grantedThread);
     expect(yield* reach(granted)).toEqual(all);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("only the local CLI thread tools use their session's workspace selection", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup;
+    yield* seedLink("cli", "Thread CLI");
+    const id = AuthSessionId.make("cli");
+    const outsideWorkspace = yield* Ref.make(false);
+    const call = { target: companyThread, outsideWorkspace };
+    const companyReach = reach(cli).pipe(Effect.provideService(LocalThreadCliCall, call));
+    const bind = (selected: Option.Option<string>) =>
+      bindLocalThreadCli(id).pipe(Effect.provideService(threadWorkspaceFlag, selected));
+
+    yield* Effect.gen(function* () {
+      yield* bind(Option.none());
+      expect(yield* companyReach).toEqual(all);
+      expect(yield* reach(cli)).toEqual(none);
+      expect(
+        yield* reach(outsideAgent).pipe(Effect.provideService(LocalThreadCliCall, call)),
+      ).toEqual(none);
+    }).pipe(Effect.scoped);
+    expect(yield* companyReach).toEqual(none);
+
+    yield* Effect.gen(function* () {
+      yield* bind(Option.some(company.id));
+      expect(yield* companyReach).toEqual(all);
+    }).pipe(Effect.scoped);
+    yield* bind(Option.some("personal"));
+    expect(yield* companyReach).toEqual(none);
+    expect(yield* Ref.get(outsideWorkspace)).toBe(true);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

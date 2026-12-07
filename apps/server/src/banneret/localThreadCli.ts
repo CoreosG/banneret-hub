@@ -1,0 +1,131 @@
+import { type AuthSessionId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import { SqlClient } from "effect/sql/SqlClient";
+import { Flag, GlobalFlag } from "effect/cli";
+import { McpSchema, type McpServer } from "effect/ai";
+import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+
+export const threadWorkspaceFlag = GlobalFlag.Setting("banneret-thread-workspace")({
+  flag: Flag.String("workspace").pipe(
+    Flag.withSchema(TrimmedNonEmptyString),
+    Flag.withDescription("Limit local thread reads and sends to a workspace id or personal."),
+    Flag.optional,
+  ),
+});
+
+const registry = Effect.gen(function* () {
+  const sql = yield* SqlClient;
+  return {
+    ready: sql`CREATE TABLE IF NOT EXISTS banneret_local_thread_cli (
+      session_id TEXT PRIMARY KEY NOT NULL,
+      workspace TEXT
+    )`,
+    add: Effect.fn("Banneret.localThreadCli.add")(function* (
+      sessionId: AuthSessionId,
+      workspace: string | null,
+    ) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`DELETE FROM banneret_local_thread_cli WHERE NOT EXISTS (
+          SELECT 1 FROM auth_sessions AS s
+          WHERE s.session_id = banneret_local_thread_cli.session_id
+            AND s.revoked_at IS NULL AND s.expires_at > ${now}
+        )`;
+      yield* sql`INSERT INTO banneret_local_thread_cli (session_id, workspace)
+          VALUES (${sessionId}, ${workspace})`;
+    }, sql.withTransaction),
+    remove: (sessionId: AuthSessionId) =>
+      sql`DELETE FROM banneret_local_thread_cli WHERE session_id = ${sessionId}`,
+    lookup: (sessionId: string) =>
+      sql<{ readonly workspace: string | null }>`
+        SELECT workspace FROM banneret_local_thread_cli WHERE session_id = ${sessionId}`.pipe(
+        Effect.map((rows) => rows[0]?.workspace),
+      ),
+  };
+});
+
+/** The local command binds its workspace after issuing its own bearer session. No MCP input can bind one. */
+export const bindLocalThreadCli = Effect.fn("Banneret.bindLocalThreadCli")(function* (
+  sessionId: AuthSessionId,
+) {
+  const requested = yield* Effect.serviceOption(threadWorkspaceFlag);
+  const sql = yield* Effect.serviceOption(SqlClient);
+  if (Option.isNone(requested) || Option.isNone(sql)) return;
+  const store = yield* registry.pipe(Effect.provideService(SqlClient, sql.value));
+  yield* store.ready;
+  yield* Effect.acquireRelease(store.add(sessionId, Option.getOrNull(requested.value)), () =>
+    store.remove(sessionId).pipe(Effect.ignore({ log: true })),
+  );
+});
+
+export const makeLocalThreadCliScope = Effect.gen(function* () {
+  const store = yield* registry;
+  yield* store.ready.pipe(Effect.ignore({ log: true }));
+  return (caller: McpInvocationScope) =>
+    caller.thread === undefined && caller.client?.access === "full-access" && !caller.client.linked
+      ? store.lookup(caller.client.sessionId).pipe(Effect.orElseSucceed(() => undefined))
+      : Effect.undefined;
+});
+
+export const LocalThreadCliCall = Context.Reference<
+  | {
+      readonly target: string | undefined;
+      readonly outsideWorkspace: Ref.Ref<boolean>;
+    }
+  | undefined
+>("banneret/LocalThreadCliCall", { defaultValue: () => undefined });
+
+const threadTools = new Set([
+  "t3_thread_list",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_wait",
+  "t3_thread_launch",
+]);
+type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
+
+/** Only these tools see the scope. Other calls using the same bearer keep their usual authority. */
+export function withLocalThreadCliCall(registration: Registration): Registration {
+  if (!threadTools.has(registration.tool.name)) return registration;
+  return {
+    ...registration,
+    handle: Effect.fn("Banneret.localThreadCli.call")(function* (
+      args: Parameters<Registration["handle"]>[0],
+    ) {
+      const target =
+        typeof args === "object" &&
+        args !== null &&
+        "threadId" in args &&
+        typeof args.threadId === "string"
+          ? args.threadId
+          : undefined;
+      const outsideWorkspace = yield* Ref.make(false);
+      const result = yield* registration
+        .handle(args)
+        .pipe(
+          Effect.provideService(LocalThreadCliCall, { target, outsideWorkspace }),
+          Effect.result,
+        );
+      if (
+        (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) &&
+        (yield* Ref.get(outsideWorkspace))
+      ) {
+        return new McpSchema.CallToolResult({
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "That thread is in another workspace. Omit --workspace or select its workspace.",
+            },
+          ],
+        });
+      }
+      return yield* result._tag === "Failure"
+        ? Effect.fail(result.failure)
+        : Effect.succeed(result.success);
+    }),
+  };
+}

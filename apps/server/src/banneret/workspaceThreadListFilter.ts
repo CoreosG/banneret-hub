@@ -15,7 +15,7 @@ type ThreadProject = { readonly id: ThreadId; readonly projectId: ProjectId };
  * Resolves each thread's workspace: its id, null for Personal, undefined when unknown. Undefined
  * as a whole when no workspace is set up.
  */
-const makeWorkspaceResolver = Effect.gen(function* () {
+export const makeWorkspaceResolver = Effect.gen(function* () {
   const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
   const folders = yield* ManagedProjectFolders;
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));

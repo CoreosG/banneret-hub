@@ -1,7 +1,4 @@
-// Person gates, against the real server: an approval, a memory confirmation and a cross-workspace grant are the
-// person's. A CLI-issued session and a paired device nobody confirmed are refused on each; the person's own
-// session is not (it reaches the handler, which then finds nothing to act on).
-import { ThreadId } from "@t3tools/contracts";
+import { AuthSessionId, TASK_LEASE_WS_METHODS, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
@@ -13,7 +10,7 @@ const PERSON_ONLY = /only (a|the) (confirmed device|person)/i;
 const thread = ThreadId.make("regression-no-such-thread");
 
 test(
-  "A CLI session and an unconfirmed pairing are refused on approve, confirm and grant",
+  "A CLI session and an unconfirmed pairing cannot approve, confirm, grant or change MAIN",
   WEB,
   async ({ app }) => {
     const origin = app.baseUrl ?? "";
@@ -48,6 +45,16 @@ test(
                   linkId: null,
                 }),
               ),
+              device: answer(
+                client["server.banneretPersonDevices"]({
+                  action: "confirm",
+                  sessionId: AuthSessionId.make("no-such-device"),
+                  confirmed: true,
+                }),
+              ),
+              main: answer(
+                client[TASK_LEASE_WS_METHODS.orchestrator]({ action: "set", threadId: thread }),
+              ),
             });
           return {
             person: yield* run(sessions.person),
@@ -59,7 +66,6 @@ test(
     );
     for (const refused of [answers.cli, answers.paired])
       for (const message of Object.values(refused)) expect(message).toMatch(PERSON_ONLY);
-    // The person gets past the gate: whatever they hear is about the missing item, not about who they are.
     for (const message of Object.values(answers.person)) expect(message).not.toMatch(PERSON_ONLY);
   },
 );
