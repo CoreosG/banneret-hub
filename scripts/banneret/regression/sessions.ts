@@ -74,14 +74,20 @@ export const personClient = Effect.fn("regression.personClient")(function* (
 });
 
 /** A session the CLI issued: a bot, so never the person. */
-export const cliClient = Effect.fn("regression.cliClient")(function* (origin: string) {
-  const issued = yield* makeState(HUB_HOME).cli(["auth", "session", "issue", "--token-only"]);
+export const cliClient = Effect.fn("regression.cliClient")(function* (
+  origin: string,
+  home = HUB_HOME,
+) {
+  const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
   return yield* connect(origin, HttpClientRequest.bearerToken(issued.stdout.trim()));
 });
 
 /** A device that paired with a one-time link and that no confirmed device has confirmed. */
-export const pairedClient = Effect.fn("regression.pairedClient")(function* (origin: string) {
-  const issued = yield* makeState(HUB_HOME).cli(["auth", "session", "issue", "--token-only"]);
+export const pairedClient = Effect.fn("regression.pairedClient")(function* (
+  origin: string,
+  home = HUB_HOME,
+) {
+  const issued = yield* makeState(home).cli(["auth", "session", "issue", "--token-only"]);
   const { credential } = yield* HttpClient.execute(
     HttpClientRequest.post(`${origin}/api/auth/pairing-token`).pipe(
       HttpClientRequest.bearerToken(issued.stdout.trim()),
