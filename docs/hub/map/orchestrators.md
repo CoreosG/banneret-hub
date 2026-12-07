@@ -516,9 +516,10 @@ Cross-workspace thread access on this machine depends on who is calling:
   Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
   granted and each thread keeps its own workspace.
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
-  workspaces. Pass `--workspace <id|personal>` to narrow the command. Listing still filters by the selected project,
-  and show and send resolve a thread ID without needing to switch workspaces. An explicit workspace mismatch on a
-  local thread says it is in another workspace. The CLI binds this access to its short-lived session, renewed each
+  workspaces. Enterprise access requires a current member response from the enrolled relay. Threads owned by a
+  linked peer or shared with a guest are excluded. Pass `--workspace <id|personal>` to narrow the command.
+  Listing still filters by the selected project. Show and send resolve a thread ID without switching workspaces.
+  An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts].

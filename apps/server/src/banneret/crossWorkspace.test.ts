@@ -4,9 +4,11 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthSessionId,
+  type BanneretEnrolmentView,
   CLIENT_GUARDED_RPC_SCOPES,
   CROSS_WORKSPACE_WS_METHODS,
   CommandId,
+  CAPABILITIES_PATH,
   EnvironmentId,
   type MilestoneEvent,
   MilestoneId,
@@ -70,6 +72,8 @@ import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { bindLocalThreadCli, LocalThreadCliCall, threadWorkspaceFlag } from "./localThreadCli.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
+import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
+import { RelayCallError } from "./relay/RelayClient.ts";
 import { scopeRelatedThreads } from "./scopedRelatedThreads.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "./scopedTasksAndWorkflows.ts";
 import { recordScratchOwner } from "./ScratchOwnership.ts";
@@ -169,12 +173,19 @@ const grantTo = (threadId: ThreadId) =>
   );
 
 /** What a caller reaches of the company thread: listing, reading, sending and waiting. */
-const setup = Effect.gen(function* () {
+const setup = Effect.fn("test.crossWorkspaceReach")(function* (guestShared = false) {
   yield* ownWorkspaces;
   const mocks = yield* Layer.build(threadMocks);
+  const engine = Context.get(mocks, OrchestratorV2);
   const [threads] = yield* makeAgentWorkspaceThreads(
     Context.get(mocks, ThreadManagementService),
-    Context.get(mocks, OrchestratorV2),
+    {
+      ...engine,
+      getThreadRecords: (id) =>
+        Effect.succeed({
+          thread: { guestShare: guestShared && id === companyThread ? { messages: [] } : null },
+        } as never),
+    },
     { listShells: () => Effect.succeed([]) },
   );
   const target = { threadId: companyThread, projectId: scratch };
@@ -206,7 +217,7 @@ const all = { company: true, read: true, send: true, wait: true };
 
 it.effect("only reaches its own workspace when a client has no local CLI thread scope", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     // The old marker path grants nothing, whoever creates it.
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -229,11 +240,11 @@ it.effect("only reaches its own workspace when a client has no local CLI thread 
 
 it.effect("only the local CLI thread tools use their session's workspace selection", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     yield* seedLink("cli", "Thread CLI");
     const id = AuthSessionId.make("cli");
     const outsideWorkspace = yield* Ref.make(false);
-    const call = { target: companyThread, outsideWorkspace };
+    const call = { target: companyThread, outsideWorkspace, memberships: new Map() };
     const companyReach = reach(cli).pipe(Effect.provideService(LocalThreadCliCall, call));
     const bind = (selected: Option.Option<string>) =>
       bindLocalThreadCli(id).pipe(Effect.provideService(threadWorkspaceFlag, selected));
@@ -258,9 +269,121 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
+it.effect(
+  "only reaches Enterprise chats with current membership and a valid machine enrolment",
+  () =>
+    Effect.gen(function* () {
+      const reach = yield* setup();
+      const origin = "https://company.example";
+      yield* put({
+        workspaces: [
+          {
+            ...company,
+            kind: "enterprise",
+            updatedAt: "2026-02-01T00:00:00Z",
+            relay: { origin, displayName: company.name },
+          },
+        ],
+      });
+      yield* seedLink("cli", "Thread CLI");
+      yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+        Effect.provideService(threadWorkspaceFlag, Option.none()),
+      );
+      const me = {
+        id: "owner",
+        login: "owner",
+        role: { id: "founder", name: "Founder" },
+        admission: "member",
+        permissions: [],
+      } as const;
+      const status: BanneretEnrolmentView = {
+        state: "configured",
+        health: "healthy",
+        workspaceId: company.id,
+        relayOrigin: origin,
+        machineId: "machine",
+        me,
+      };
+      const enrolment = yield* BanneretEnrolment;
+      const run = Effect.fn("test.cliEnrolment")(function* (
+        view: BanneretEnrolmentView,
+        signedGet: RelayEnrolment["signedGet"],
+      ) {
+        const outsideWorkspace = yield* Ref.make(false);
+        return yield* reach(cli).pipe(
+          Effect.provideService(LocalThreadCliCall, {
+            target: companyThread,
+            outsideWorkspace,
+            memberships: new Map(),
+          }),
+          Effect.provideService(BanneretEnrolment, {
+            ...enrolment,
+            relay: (url) =>
+              Effect.succeed(
+                url === origin
+                  ? ({ status: Effect.succeed(view), signedGet } as RelayEnrolment)
+                  : undefined,
+              ),
+          }),
+        );
+      });
+      const answer =
+        (admission: "member" | "outside"): RelayEnrolment["signedGet"] =>
+        (target) => {
+          expect(target).toBe(CAPABILITIES_PATH);
+          return Effect.succeed({
+            status: 200,
+            etag: undefined,
+            bytes: new Uint8Array(),
+            body: {
+              me: { ...me, admission },
+            },
+          });
+        };
+      expect(yield* run(status, answer("member"))).toEqual(all);
+      // The enrolment still shows the last accepted member state when the new reply says outside.
+      expect(yield* run(status, answer("outside"))).toEqual(none);
+      expect(yield* run({ ...status, state: "revoked" }, answer("member"))).toEqual(none);
+      // A revocation the Hub just learned about, including a pinned relay that holds its saved state.
+      expect(
+        yield* run(status, () =>
+          Effect.fail(
+            new RelayCallError({
+              code: "token_revoked",
+              status: 401,
+              message: "Revoked",
+              retryable: false,
+            }),
+          ),
+        ),
+      ).toEqual(none);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("hides guest-shared threads from local CLI listing, reads and sends", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup(true);
+    yield* seedLink("cli", "Thread CLI");
+    yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+      Effect.provideService(threadWorkspaceFlag, Option.none()),
+    );
+    const outsideWorkspace = yield* Ref.make(false);
+    expect(
+      yield* reach(cli).pipe(
+        Effect.provideService(LocalThreadCliCall, {
+          target: companyThread,
+          outsideWorkspace,
+          memberships: new Map(),
+        }),
+      ),
+    ).toEqual(none);
+    expect(yield* Ref.get(outsideWorkspace)).toBe(false);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
 it.effect("reaches other workspaces from an orchestrator thread only while it is granted", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     const grants = yield* crossWorkspaceGrants;
     expect(yield* reach(orchestratorCaller)).toEqual(none);
     yield* grants.grant(orchestrator);
@@ -276,7 +399,7 @@ it.effect("reaches other workspaces from an orchestrator thread only while it is
 
 it.effect("grants nothing when the grants cannot be read", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     const sql = yield* SqlClient.SqlClient;
     yield* sql`DROP TABLE banneret_cross_workspace_grants`;
     yield* sql`CREATE TABLE banneret_cross_workspace_grants (other TEXT)`;
@@ -292,7 +415,7 @@ it.effect("grants nothing when the grants cannot be read", () =>
 
 it.effect("keeps linked clients below Full access to their own link's work", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     yield* (yield* crossWorkspaceGrants).grant(orchestrator);
     const linked = caller({
       client: { sessionId: "peer", label: "Peer", linked: true, access: "approval-required" },
@@ -464,7 +587,7 @@ it.effect("finds visible message hits that hidden threads crowd out of the first
 
 it.effect("lets a peer link discover only its own link's threads, at any access", () =>
   Effect.gen(function* () {
-    const reach = yield* setup;
+    const reach = yield* setup();
     yield* grantTo(grantedThread);
     const context = yield* scopedServices;
     const threads = Context.get(context, ThreadManagementService);
@@ -1668,7 +1791,7 @@ it.effect("a row written as confirmed grants nothing: only a decision applies", 
     });
     expect(yield* grants.list).toEqual([]);
     // A thread's reach does not follow the row either.
-    const reach = yield* setup;
+    const reach = yield* setup();
     expect(yield* reach(orchestratorCaller)).toEqual(none);
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

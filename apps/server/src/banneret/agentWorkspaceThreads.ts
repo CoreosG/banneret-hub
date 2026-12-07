@@ -27,7 +27,11 @@ import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1Th
 import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
-import { LocalThreadCliCall, makeLocalThreadCliScope } from "./localThreadCli.ts";
+import {
+  LocalThreadCliCall,
+  localCliWorkspaceAllowed,
+  makeLocalThreadCliScope,
+} from "./localThreadCli.ts";
 import { unassignedScratchIds } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import {
@@ -85,6 +89,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     targets: ReadonlyArray<T>,
   ) {
     const call = yield* LocalThreadCliCall;
+    if (call === undefined) return [];
     const owned = yield* assigned(
       targets.filter((thread) => thread.deletedAt === null && !isLinkedThread(thread)),
     );
@@ -98,8 +103,14 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     for (const thread of owned) {
       const workspace = workspaceOf(thread);
       if (workspace === undefined) continue;
-      if (selected === null || (workspace ?? "personal") === selected) visible.push(thread);
-      else if (call?.target === thread.id) yield* Ref.set(call.outsideWorkspace, true);
+      const matches = selected === null || (workspace?.id ?? "personal") === selected;
+      if (!matches && call.target !== thread.id) continue;
+      if (!(yield* localCliWorkspaceAllowed(workspace, call.memberships))) continue;
+      // The shell only counts pending guest messages. Read the share itself, even when it is empty.
+      const records = yield* engine.getThreadRecords(thread.id, []).pipe(Effect.option);
+      if (Option.isNone(records) || records.value.thread.guestShare != null) continue;
+      if (matches) visible.push(thread);
+      else yield* Ref.set(call.outsideWorkspace, true);
     }
     return visible;
   });

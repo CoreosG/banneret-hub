@@ -1,13 +1,21 @@
-import { type AuthSessionId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  type AuthSessionId,
+  type BanneretWorkspace,
+  CAPABILITIES_PATH,
+  RelayMe,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { Flag, GlobalFlag } from "effect/cli";
 import { McpSchema, type McpServer } from "effect/ai";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { BanneretEnrolment } from "./relay/Enrolment.ts";
 
 export const threadWorkspaceFlag = GlobalFlag.Setting("banneret-thread-workspace")({
   flag: Flag.String("workspace").pipe(
@@ -74,9 +82,48 @@ export const LocalThreadCliCall = Context.Reference<
   | {
       readonly target: string | undefined;
       readonly outsideWorkspace: Ref.Ref<boolean>;
+      readonly memberships: Map<string, string | undefined>;
     }
   | undefined
 >("banneret/LocalThreadCliCall", { defaultValue: () => undefined });
+
+const memberCapabilities = Schema.is(Schema.Struct({ me: RelayMe }));
+
+const currentMemberWorkspace = Effect.fn("Banneret.localCliMemberWorkspace")(function* (
+  origin: string,
+) {
+  const relay = yield* (yield* BanneretEnrolment).relay(origin);
+  if (relay === undefined) return undefined;
+  const before = yield* relay.status;
+  if (before.state !== "configured" || before.machineId === undefined) return undefined;
+  const reply = yield* relay.signedGet(CAPABILITIES_PATH).pipe(Effect.option);
+  if (
+    Option.isNone(reply) ||
+    !memberCapabilities(reply.value.body) ||
+    reply.value.body.me.admission !== "member"
+  )
+    return undefined;
+  const after = yield* relay.status;
+  return after.state === "configured" &&
+    after.health === "healthy" &&
+    after.machineId === before.machineId &&
+    after.me?.admission === "member" &&
+    after.me.id === reply.value.body.me.id
+    ? after.workspaceId
+    : undefined;
+});
+
+/** Recheck with the joined relay, once per tool call. A saved workspace is only a project claim. */
+export const localCliWorkspaceAllowed = Effect.fn("Banneret.localCliWorkspaceAllowed")(function* (
+  workspace: BanneretWorkspace | null,
+  memberships: Map<string, string | undefined>,
+) {
+  if (workspace?.kind !== "enterprise") return true;
+  const origin = workspace.relay?.origin;
+  if (origin === undefined) return false;
+  if (!memberships.has(origin)) memberships.set(origin, yield* currentMemberWorkspace(origin));
+  return memberships.get(origin) === workspace.id;
+});
 
 const threadTools = new Set([
   "t3_thread_list",
@@ -103,12 +150,14 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           ? args.threadId
           : undefined;
       const outsideWorkspace = yield* Ref.make(false);
-      const result = yield* registration
-        .handle(args)
-        .pipe(
-          Effect.provideService(LocalThreadCliCall, { target, outsideWorkspace }),
-          Effect.result,
-        );
+      const result = yield* registration.handle(args).pipe(
+        Effect.provideService(LocalThreadCliCall, {
+          target,
+          outsideWorkspace,
+          memberships: new Map(),
+        }),
+        Effect.result,
+      );
       if (
         (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) &&
         (yield* Ref.get(outsideWorkspace))

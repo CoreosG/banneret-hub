@@ -12,7 +12,7 @@ import { readForMemory } from "./Workspaces.ts";
 type ThreadProject = { readonly id: ThreadId; readonly projectId: ProjectId };
 
 /**
- * Resolves each thread's workspace: its id, null for Personal, undefined when unknown. Undefined
+ * Resolves each thread's workspace: its record, null for Personal, undefined when unknown. Undefined
  * as a whole when no workspace is set up.
  */
 export const makeWorkspaceResolver = Effect.gen(function* () {
@@ -64,7 +64,7 @@ export const makeWorkspaceResolver = Effect.gen(function* () {
         Option.getOrElse(scratchOwners, () => ({})),
         environmentId,
       );
-      return owner === null ? undefined : (owner?.id ?? null);
+      return owner === null ? undefined : (owner ?? null);
     };
     return workspaceOf;
   });
@@ -81,8 +81,8 @@ export const makeThreadWorkspace = Effect.map(
     ) =>
       resolve(projects, environmentId, [thread]).pipe(
         Effect.map((workspaceOf) => {
-          const id = workspaceOf?.(thread);
-          return id === undefined ? null : (id ?? "personal");
+          const workspace = workspaceOf?.(thread);
+          return workspace === undefined ? null : (workspace?.id ?? "personal");
         }),
       ),
 );
@@ -103,9 +103,13 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
       caller ? [...threads, caller] : threads,
     );
     if (workspaceOf === undefined) return threads;
-    const callerWorkspace = caller ? workspaceOf(caller) : null;
+    const workspaceId = (thread: ThreadProject) => {
+      const workspace = workspaceOf(thread);
+      return workspace === null ? null : workspace?.id;
+    };
+    const callerWorkspace = caller ? workspaceId(caller) : null;
     return callerWorkspace === undefined
       ? []
-      : threads.filter((thread) => workspaceOf(thread) === callerWorkspace);
+      : threads.filter((thread) => workspaceId(thread) === callerWorkspace);
   });
 });

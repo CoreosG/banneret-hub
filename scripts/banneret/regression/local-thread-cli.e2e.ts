@@ -1,21 +1,47 @@
 import { expect } from "e2e";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
+import { ScenarioError } from "../../scenarios/shell.ts";
 import { environmentId, makeState, runPromise } from "../../scenarios/t3.ts";
 import { HUB_HOME, test, WEB } from "./hub.ts";
-import { addWorkspace, startThread } from "./support.ts";
+import { personClient } from "./sessions.ts";
+import { joinCompany, startThread } from "./support.ts";
 
-test("the local CLI can find and message a company thread", WEB, async ({ app, t3 }) => {
+test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
   const project = await t3.project("Local CLI company project");
-  const environment = await runPromise(environmentId(app.baseUrl ?? ""));
-  const company = "ent-0123456789abdcfe";
-  const restore = await addWorkspace({
-    id: company,
-    name: "Local CLI Company",
-    kind: "enterprise",
-    projectKeys: [`path:${environment}:${project}`],
-    updatedAt: "2026-12-01T00:00:00.000Z",
-  });
+  const origin = app.baseUrl ?? "";
+  const login = "cli-owner";
+  const relay = await joinCompany(
+    origin,
+    {
+      autoApprove: false,
+      displayName: "Local CLI Company",
+    },
+    login,
+  );
   try {
+    const company = await runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const person = yield* personClient(origin);
+          const workspace = (yield* person["banneretWorkspaces.list"]({})).workspaces.find(
+            (entry) => entry.relay?.origin === relay.url,
+          );
+          if (!workspace) return yield* new ScenarioError({ message: "Missing joined workspace." });
+          yield* person["banneretWorkspaces.put"]({
+            workspaces: [
+              {
+                ...workspace,
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+                projectKeys: [`path:${yield* environmentId(origin)}:${project}`],
+              },
+            ],
+          });
+          return workspace.id;
+        }),
+      ),
+    );
     const { cli } = makeState(HUB_HOME);
     const title = "CLI-started company thread";
     const { threadId } = await startThread({
@@ -49,7 +75,13 @@ test("the local CLI can find and message a company thread", WEB, async ({ app, t
     expect(shown.messages).toEqual(
       expect.arrayContaining([expect.objectContaining({ role: "user", text: message })]),
     );
+    relay.removeStaff(login);
+    expect(await list([])).toEqual([]);
+    for (const command of [show, send]) {
+      const refused = await runPromise(cli(command, [1]));
+      expect(refused.stderr).toMatch(/not found|no longer available/i);
+    }
   } finally {
-    await restore();
+    await relay.close();
   }
 });
