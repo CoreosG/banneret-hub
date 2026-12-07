@@ -81,6 +81,25 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
       const refused = await runPromise(cli(command, [1]));
       expect(refused.stderr).toMatch(/not found|no longer available/i);
     }
+    const refusedLaunch = await runPromise(
+      cli(
+        [
+          "thread",
+          "start",
+          project,
+          "No launch after removal",
+          "--provider",
+          "devReplay",
+          "--model",
+          "multi-turn",
+          "--title",
+          "Revoked launch",
+          "--json",
+        ],
+        [1],
+      ),
+    );
+    expect(refusedLaunch.stderr).toContain("The project is no longer available");
   } finally {
     await relay.close();
   }

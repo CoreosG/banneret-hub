@@ -73,15 +73,39 @@ export const makeLocalThreadCliScope = Effect.gen(function* () {
   const store = yield* registry;
   yield* store.ready.pipe(Effect.ignore({ log: true }));
   return (caller: McpInvocationScope) =>
-    caller.thread === undefined && caller.client?.access === "full-access" && !caller.client.linked
-      ? store.lookup(caller.client.sessionId).pipe(Effect.orElseSucceed(() => undefined))
+    mayBeLocalThreadCli(caller)
+      ? store
+          .lookup(caller.client.sessionId)
+          .pipe(Effect.orElseSucceed((): typeof localCliLookupFailed => localCliLookupFailed))
       : Effect.undefined;
+});
+
+const mayBeLocalThreadCli = (
+  caller: Pick<McpInvocationScope, "thread" | "client">,
+): caller is typeof caller & { client: NonNullable<McpInvocationScope["client"]> } =>
+  caller.thread === undefined && caller.client?.access === "full-access" && !caller.client.linked;
+
+export const localCliLookupFailed = Symbol("Hub CLI workspace lookup failed");
+export type LocalCliWorkspaceSelection = string | null | typeof localCliLookupFailed;
+
+/** Launch runs outside the scoped thread service, so check the same registry before it can create. */
+export const readLocalCliLaunchScope = Effect.fn("Banneret.readLocalCliLaunchScope")(function* (
+  caller: Pick<McpInvocationScope, "thread" | "client">,
+) {
+  if ((yield* LocalThreadCliCall) === undefined || !mayBeLocalThreadCli(caller)) return undefined;
+  const sql = yield* Effect.serviceOption(SqlClient);
+  if (Option.isNone(sql)) return localCliLookupFailed;
+  const store = yield* registry.pipe(Effect.provideService(SqlClient, sql.value));
+  return yield* store
+    .lookup(caller.client.sessionId)
+    .pipe(Effect.orElseSucceed((): typeof localCliLookupFailed => localCliLookupFailed));
 });
 
 export const LocalThreadCliCall = Context.Reference<
   | {
       readonly target: string | undefined;
       readonly outsideWorkspace: Ref.Ref<boolean>;
+      readonly lookupFailed: Ref.Ref<boolean>;
       readonly memberships: Map<string, string | undefined>;
     }
   | undefined
@@ -150,14 +174,22 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           ? args.threadId
           : undefined;
       const outsideWorkspace = yield* Ref.make(false);
+      const lookupFailed = yield* Ref.make(false);
       const result = yield* registration.handle(args).pipe(
         Effect.provideService(LocalThreadCliCall, {
           target,
           outsideWorkspace,
+          lookupFailed,
           memberships: new Map(),
         }),
         Effect.result,
       );
+      if (yield* Ref.get(lookupFailed)) {
+        return new McpSchema.CallToolResult({
+          isError: true,
+          content: [{ type: "text", text: "Local CLI workspace access is unavailable." }],
+        });
+      }
       if (
         (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) &&
         (yield* Ref.get(outsideWorkspace))

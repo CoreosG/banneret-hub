@@ -1,5 +1,4 @@
-import { queuedEditAttribution, VerifiedInputAuthor } from "../banneret/messageProvenance.ts";
-import { reminderDelivery } from "../banneret/memory/promptHook.ts";
+import * as BanneretInput from "../banneret/messageProvenance.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -8199,7 +8198,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.notification !== undefined &&
-      (yield* reminderDelivery) !== command.messageId &&
+      (yield* BanneretInput.reminderDelivery) !== command.messageId &&
       (command.createdBy !== "agent" ||
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
         (dispatchMode.type !== "queue_after_active" &&
@@ -12518,7 +12517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
-      const createdBy = yield* VerifiedInputAuthor;
+      const createdBy = yield* BanneretInput.VerifiedInputAuthor;
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
@@ -13457,7 +13456,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
-    const updatedAttribution = yield* queuedEditAttribution;
+    const updatedAttribution = yield* BanneretInput.queuedEditAttribution;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -17619,6 +17618,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.thread_id": commandThreadId(command),
     });
 
+    yield* BanneretInput.authorizeLocalCliDispatch(command).pipe(mapDispatchError(command));
     const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
       Effect.mapError(
         (cause) =>

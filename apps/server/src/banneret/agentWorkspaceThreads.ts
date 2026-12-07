@@ -27,10 +27,13 @@ import { LegacyV1ThreadImportError } from "../orchestration-v2/legacy/LegacyV1Th
 import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSearch.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
+import { LocalCliSendDispatch } from "./localCliDispatch.ts";
 import {
   LocalThreadCliCall,
+  localCliLookupFailed,
   localCliWorkspaceAllowed,
   makeLocalThreadCliScope,
+  type LocalCliWorkspaceSelection,
 } from "./localThreadCli.ts";
 import { unassignedScratchIds } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
@@ -79,17 +82,24 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const peerReach = yield* makePeerReach;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
-  const localCliWorkspace = (caller: McpInvocationScope) =>
-    Effect.flatMap(LocalThreadCliCall, (call) =>
-      call === undefined ? Effect.undefined : cliWorkspace(caller),
-    );
-  const localCliThreads = Effect.fn("Banneret.localCliThreads")(function* <T extends ThreadShell>(
+  const localCliWorkspace = Effect.fn("Banneret.localCliWorkspace")(function* (
     caller: McpInvocationScope,
-    selected: string | null,
-    targets: ReadonlyArray<T>,
   ) {
     const call = yield* LocalThreadCliCall;
-    if (call === undefined) return [];
+    if (call === undefined) return undefined;
+    const selection = yield* cliWorkspace(caller);
+    if (selection === localCliLookupFailed) yield* Ref.set(call.lookupFailed, true);
+    return selection;
+  });
+  const localCliThreads = Effect.fn("Banneret.localCliThreads")(function* <T extends ThreadShell>(
+    caller: McpInvocationScope,
+    selected: LocalCliWorkspaceSelection,
+    targets: ReadonlyArray<T>,
+    fresh = false,
+  ) {
+    const call = yield* LocalThreadCliCall;
+    if (call === undefined || selected === localCliLookupFailed) return [];
+    const memberships = fresh ? new Map<string, string | undefined>() : call.memberships;
     const owned = yield* assigned(
       targets.filter((thread) => thread.deletedAt === null && !isLinkedThread(thread)),
     );
@@ -105,7 +115,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       if (workspace === undefined) continue;
       const matches = selected === null || (workspace?.id ?? "personal") === selected;
       if (!matches && call.target !== thread.id) continue;
-      if (!(yield* localCliWorkspaceAllowed(workspace, call.memberships))) continue;
+      if (!(yield* localCliWorkspaceAllowed(workspace, memberships))) continue;
       // The shell only counts pending guest messages. Read the share itself, even when it is empty.
       const records = yield* engine.getThreadRecords(thread.id, []).pipe(Effect.option);
       if (Option.isNone(records) || records.value.thread.guestShare != null) continue;
@@ -460,6 +470,21 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const notFoundInProject =
     (input: { readonly projectId: ProjectId; readonly threadId: ThreadId }) => () =>
       new ThreadManagementThreadNotFoundError(input);
+
+  const recheckLocalCliThread = Effect.fn("Banneret.recheckLocalCliThread")(function* (
+    caller: McpInvocationScope,
+    threadId: ThreadId,
+  ) {
+    const selection = yield* localCliWorkspace(caller);
+    if (selection === undefined || selection === localCliLookupFailed) return false;
+    const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    if (target === null) return false;
+    return (yield* localCliThreads(caller, selection, [target], true)).length > 0;
+  });
+  const cliCaller = Effect.gen(function* () {
+    const caller = yield* scope;
+    return caller && (yield* localCliWorkspace(caller)) !== undefined ? caller : undefined;
+  });
   const orchestrator: OrchestratorV2["Service"] = {
     ...engine,
     ...protectReads(engine),
@@ -477,10 +502,35 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       ).pipe(Effect.flatMap(reachableTransfers)),
     getThreadTranscript: (id) => checked(id, threads.getThreadTranscript(id)),
     getTurnItem: (input) => checked(input.threadId, threads.getTurnItem(input)),
-    sendToThread: (input) =>
-      checkedWith(input.threadId, threads.sendToThread(input), notFoundInProject(input), "send"),
-    waitForThread: (input) =>
-      checkedWith(input.threadId, threads.waitForThread(input), notFoundInProject(input), "wait"),
+    sendToThread: Effect.fn("Banneret.scopedSendToThread")(function* (input) {
+      const caller = yield* cliCaller;
+      const send = threads.sendToThread(input);
+      return yield* checkedWith(
+        input.threadId,
+        caller === undefined
+          ? send
+          : send.pipe(
+              Effect.provideService(LocalCliSendDispatch, {
+                target: input.threadId,
+                recheck: recheckLocalCliThread(caller, input.threadId),
+              }),
+            ),
+        notFoundInProject(input),
+        "send",
+      );
+    }),
+    waitForThread: Effect.fn("Banneret.scopedWaitForThread")(function* (input) {
+      const caller = yield* cliCaller;
+      const result = yield* checkedWith(
+        input.threadId,
+        threads.waitForThread(input),
+        notFoundInProject(input),
+        "wait",
+      );
+      if (caller && !(yield* recheckLocalCliThread(caller, input.threadId)))
+        return yield* notFoundInProject(input)();
+      return result;
+    }),
     interruptThread: (input) =>
       checkedWith(
         input.threadId,

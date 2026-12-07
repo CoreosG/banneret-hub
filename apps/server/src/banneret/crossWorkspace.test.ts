@@ -26,7 +26,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -70,6 +72,7 @@ import { crossWorkspaceCommand } from "./crossWorkspaceCli.ts";
 import { personRequests } from "./personRequests.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { bindLocalThreadCli, LocalThreadCliCall, threadWorkspaceFlag } from "./localThreadCli.ts";
+import { prepareMcpThreadLaunch } from "./mcpProjectLaunch.ts";
 import { scopedMilestoneHub } from "./scopedMilestones.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./relay/Enrolment.ts";
@@ -173,31 +176,43 @@ const grantTo = (threadId: ThreadId) =>
   );
 
 /** What a caller reaches of the company thread: listing, reading, sending and waiting. */
-const setup = Effect.fn("test.crossWorkspaceReach")(function* (guestShared = false) {
+const setup = Effect.fn("test.crossWorkspaceReach")(function* (
+  guestShared: boolean | Ref.Ref<boolean> = false,
+  finishWait: Effect.Effect<void> = Effect.void,
+) {
   yield* ownWorkspaces;
   const mocks = yield* Layer.build(threadMocks);
   const engine = Context.get(mocks, OrchestratorV2);
+  const service = Context.get(mocks, ThreadManagementService);
   const [threads] = yield* makeAgentWorkspaceThreads(
-    Context.get(mocks, ThreadManagementService),
+    {
+      ...service,
+      waitForThread: (input) => Effect.andThen(finishWait, service.waitForThread(input)),
+    },
     {
       ...engine,
       getThreadRecords: (id) =>
-        Effect.succeed({
-          thread: { guestShare: guestShared && id === companyThread ? { messages: [] } : null },
-        } as never),
+        Effect.map(
+          typeof guestShared === "boolean" ? Effect.succeed(guestShared) : Ref.get(guestShared),
+          (shared) =>
+            ({
+              thread: { guestShare: shared && id === companyThread ? { messages: [] } : null },
+            }) as never,
+        ),
     },
     { listShells: () => Effect.succeed([]) },
   );
   const target = { threadId: companyThread, projectId: scratch };
-  return (scope: McpInvocationScope) =>
+  return (scope: McpInvocationScope, threadId = companyThread) =>
     Effect.gen(function* () {
       const listed = (yield* threads.listProjectThreads({ includeSubagents: false })).map(
         (thread) => thread.id,
       );
-      const read = (yield* threads.getThreadShell(companyThread)) !== null;
+      const read = (yield* threads.getThreadShell(threadId)) !== null;
       const send = yield* threads
         .sendToThread({
           ...target,
+          threadId,
           commandId: CommandId.make("send"),
           messageId: MessageId.make("hello"),
           text: "Hello",
@@ -207,8 +222,10 @@ const setup = Effect.fn("test.crossWorkspaceReach")(function* (guestShared = fal
           creationSource: "mcp",
         })
         .pipe(Effect.isSuccess);
-      const wait = yield* threads.waitForThread({ ...target, timeoutMs: 1 }).pipe(Effect.isSuccess);
-      return { company: listed.includes(companyThread), read, send, wait };
+      const wait = yield* threads
+        .waitForThread({ ...target, threadId, timeoutMs: 1 })
+        .pipe(Effect.isSuccess);
+      return { company: listed.includes(threadId), read, send, wait };
     }).pipe(Effect.provideService(McpInvocationContext, scope));
 });
 
@@ -244,7 +261,12 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
     yield* seedLink("cli", "Thread CLI");
     const id = AuthSessionId.make("cli");
     const outsideWorkspace = yield* Ref.make(false);
-    const call = { target: companyThread, outsideWorkspace, memberships: new Map() };
+    const call = {
+      target: companyThread,
+      outsideWorkspace,
+      lookupFailed: yield* Ref.make(false),
+      memberships: new Map(),
+    };
     const companyReach = reach(cli).pipe(Effect.provideService(LocalThreadCliCall, call));
     const bind = (selected: Option.Option<string>) =>
       bindLocalThreadCli(id).pipe(Effect.provideService(threadWorkspaceFlag, selected));
@@ -314,6 +336,7 @@ it.effect(
           Effect.provideService(LocalThreadCliCall, {
             target: companyThread,
             outsideWorkspace,
+            lookupFailed: yield* Ref.make(false),
             memberships: new Map(),
           }),
           Effect.provideService(BanneretEnrolment, {
@@ -373,11 +396,113 @@ it.effect("hides guest-shared threads from local CLI listing, reads and sends", 
         Effect.provideService(LocalThreadCliCall, {
           target: companyThread,
           outsideWorkspace,
+          lookupFailed: yield* Ref.make(false),
           memberships: new Map(),
         }),
       ),
     ).toEqual(none);
     expect(yield* Ref.get(outsideWorkspace)).toBe(false);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("discards a CLI wait result when the thread gains a guest share during the wait", () =>
+  Effect.gen(function* () {
+    const shared = yield* Ref.make(false);
+    const waiting = yield* Deferred.make<void>();
+    const reply = yield* Deferred.make<void>();
+    const reach = yield* setup(
+      shared,
+      Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(reply))),
+    );
+    yield* seedLink("cli", "Thread CLI");
+    yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+      Effect.provideService(threadWorkspaceFlag, Option.none()),
+    );
+    const result = yield* reach(cli).pipe(
+      Effect.provideService(LocalThreadCliCall, {
+        target: companyThread,
+        outsideWorkspace: yield* Ref.make(false),
+        lookupFailed: yield* Ref.make(false),
+        memberships: new Map(),
+      }),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(waiting);
+    yield* Ref.set(shared, true);
+    yield* Deferred.succeed(reply, undefined);
+    expect(yield* Fiber.join(result)).toEqual({ ...all, wait: false });
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("denies Personal thread access when the CLI workspace lookup fails", () =>
+  Effect.gen(function* () {
+    const reach = yield* setup();
+    expect(yield* reach(cli, personalThread)).toEqual(all);
+    yield* seedLink("cli", "Thread CLI");
+    yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+      Effect.provideService(threadWorkspaceFlag, Option.none()),
+    );
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE banneret_local_thread_cli`;
+    const lookupFailed = yield* Ref.make(false);
+    expect(
+      yield* reach(cli, personalThread).pipe(
+        Effect.provideService(LocalThreadCliCall, {
+          target: personalThread,
+          outsideWorkspace: yield* Ref.make(false),
+          lookupFailed,
+          memberships: new Map(),
+        }),
+      ),
+    ).toEqual(none);
+    expect(yield* Ref.get(lookupFailed)).toBe(true);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
+it.effect("refuses a launch into an Enterprise project whose enrolment was revoked", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("company-project");
+    const workspaceRoot = "/company-project";
+    const origin = "https://company.example";
+    yield* put({
+      workspaces: [
+        {
+          ...company,
+          kind: "enterprise",
+          projectKeys: [`path:${environmentId}:${workspaceRoot}`],
+          relay: { origin, displayName: company.name },
+        },
+      ],
+    });
+    const enrolment = yield* BanneretEnrolment;
+    const failure = yield* prepareMcpThreadLaunch(undefined, cli, projectId).pipe(
+      Effect.provide(
+        Layer.mock(ProjectService)({
+          getShell: () =>
+            Effect.succeed(
+              Option.some({
+                id: projectId,
+                workspaceRoot,
+                legacyScratch: false,
+                repositoryIdentity: null,
+              } as never),
+            ),
+        }),
+      ),
+      Effect.provideService(BanneretEnrolment, {
+        ...enrolment,
+        relay: () =>
+          Effect.succeed({
+            status: Effect.succeed({
+              state: "revoked",
+              relayOrigin: origin,
+              workspaceId: company.id,
+            }),
+          } as RelayEnrolment),
+      }),
+      Effect.flip,
+    );
+    expect(failure.message).toBe("The project is no longer available.");
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 

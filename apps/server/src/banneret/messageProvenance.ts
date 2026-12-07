@@ -1,6 +1,9 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+export { authorizeLocalCliDispatch } from "./localCliDispatch.ts";
+export { reminderDelivery } from "./memory/promptHook.ts";
+
 export const VerifiedInputAuthor = Context.Reference<"user" | "agent">(
   "banneret/VerifiedInputAuthor",
   { defaultValue: () => "agent" },
