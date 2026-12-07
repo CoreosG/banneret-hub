@@ -17,7 +17,7 @@ import { useOpenTask } from "../useOpenTask";
 import { LeaseChip } from "../ui/Chips";
 import { BellOffIcon, HashIcon, LockIcon, SendIcon, XIcon, UsersIcon } from "lucide-react";
 import { Button, InlineButton } from "../../components/ui/button";
-import { chatsHref } from "./chatLinks";
+import { chatsHref, recipeOriginalAskHref } from "./chatLinks";
 import { leaveRule } from "./chats.logic";
 import { LeaveConfirm } from "./chatParts";
 import { chatsChanged, useChatActions, useChatEditRevision } from "./useChats";
@@ -952,12 +952,17 @@ export function Timeline({
                         <section data-agent-card data-tone={m.card.tone}>
                           <strong>{m.card.title}</strong>
                           <dl>
-                            {m.card.fields.map((f) => (
-                              <div key={f.label}>
-                                <dt>{f.label}</dt>
-                                <dd>{f.value}</dd>
-                              </div>
-                            ))}
+                            {m.card.fields.map((f) => {
+                              const source = recipeOriginalAskHref(m, f);
+                              return (
+                                <div key={f.label}>
+                                  <dt>{f.label}</dt>
+                                  <dd>
+                                    {source ? <a href={source}>Open original ask</a> : f.value}
+                                  </dd>
+                                </div>
+                              );
+                            })}
                           </dl>
                           {recipesOffered(flags) &&
                             m.card.title === "Recipe run" &&

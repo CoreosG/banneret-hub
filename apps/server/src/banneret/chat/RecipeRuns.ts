@@ -26,6 +26,7 @@ import {
   RunId,
   ThreadId,
   RECIPE_DRAFT_MAX,
+  RECIPE_ORIGINAL_ASK_FIELD,
   type BanneretRecipeRun,
   type ModelSelection,
   type RecipeRunCard,
@@ -61,7 +62,21 @@ const failed = new Set(["failed", "cancelled", "interrupted", "stopped"]);
 export const RECIPE_RUN_MAX_MS = 30 * 60_000;
 const HOUR_MS = 3_600_000;
 
-const INVOCATION_MAX = 1000;
+const INVOCATION_MAX_BYTES = 1000;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const invocationExcerpt = (text: string) => {
+  if (Buffer.byteLength(text) <= INVOCATION_MAX_BYTES) return text;
+  const ellipsis = "…";
+  let remaining = INVOCATION_MAX_BYTES - Buffer.byteLength(ellipsis);
+  let end = 0;
+  for (const { segment, index } of graphemes.segment(text)) {
+    remaining -= Buffer.byteLength(segment);
+    if (remaining < 0) break;
+    end = index + segment.length;
+  }
+  return text.slice(0, end) + ellipsis;
+};
 const StoredContext = Schema.fromJsonString(Schema.NullOr(RecipeContext));
 const encodeContext = Schema.encodeSync(StoredContext);
 const decodeContext = Schema.decodeSync(StoredContext);
@@ -334,14 +349,14 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
   relayDraft = false,
 ) {
   const body = text.slice(0, RECIPE_DRAFT_MAX);
-  let expired = false;
+  let expiredQuote: string | undefined;
   if (row.ask !== null && row.state === "posting_approved") {
     const ask = yield* readRecipeAsk(relay, row.ask);
     if (ask?.state === "answered" && ask.answer?.by === row.handle) return;
     if (!ask || ask.to.kind === "person" || ask.to.handle !== row.handle)
       return yield* askUnavailable;
     if (ask.state === "expired") {
-      expired = true;
+      expiredQuote = invocationExcerpt(ask.question);
     } else if (ask?.state === "draft" && relayDraft) {
       yield* relay.signedChat("POST", "asks/" + encodeURIComponent(row.ask) + "/confirm", {
         post: true,
@@ -385,7 +400,12 @@ const postResult = Effect.fn("RecipeRuns.post")(function* (
       tone: "ok",
       fields: [
         { label: "Run", value: runLabel(row) },
-        ...(expired ? [{ label: "Answer to an expired ask", value: row.invocation ?? "" }] : []),
+        ...(expiredQuote !== undefined
+          ? [
+              { label: "Answer to an expired ask", value: expiredQuote },
+              { label: RECIPE_ORIGINAL_ASK_FIELD, value: row.message },
+            ]
+          : []),
       ],
       links: [],
     },
@@ -525,6 +545,10 @@ export const settleOrchestratorDraft = Effect.fn("RecipeRuns.settleOrchestratorD
 ) {
   // A run routed to the person cannot be taken over, even with its delivery id.
   if (row.origin !== relay.origin || row.posting !== "orchestrator" || row.state !== "reviewing") {
+    return false;
+  }
+  // Staged relay drafts require a verified person to make their final decision.
+  if (decision !== "pass" && row.ask !== null && (yield* store.relayDraft(row))) {
     return false;
   }
   if (decision === "edit" || decision === "pass") {
@@ -806,10 +830,9 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
           : d.message.author.kind === "agent"
             ? d.message.author.handle
             : null,
-      invocation: (d.reason === "ask" && d.message.ask
-        ? d.message.ask.question
-        : d.message.text
-      ).slice(0, INVOCATION_MAX),
+      invocation: invocationExcerpt(
+        d.reason === "ask" && d.message.ask ? d.message.ask.question : d.message.text,
+      ),
       project: recipe.project_id,
       posting:
         recipe.posting === "keep" || recipe.posting === "orchestrator" ? recipe.posting : "now",
@@ -882,7 +905,9 @@ export const makeRecipeRuns = Effect.fn("RecipeRuns.make")(function* <PE>(
   });
 
   const reviewDestination = Effect.fn("RecipeRuns.reviewDestination")(function* (row: RunRow) {
-    if (row.posting !== "orchestrator") return "kept" as const;
+    if (row.posting !== "orchestrator" || (row.ask !== null && (yield* store.relayDraft(row)))) {
+      return "kept" as const;
+    }
     const target = (yield* store.configuration(row))?.approvalTo;
     const approver =
       target && contextPorts?.approver && (yield* contextPorts.approver(row, target));

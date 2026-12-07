@@ -305,12 +305,14 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
     against the current designation. A missing designation returns the draft to the owner. In its owner's
     conversation, the assigned role can post, edit or discard with Read and write access, or pass at any tool
     level. A pass returns the draft to the person. **Keep for my approval** always routes to the person.
+    A staged relay draft can only be posted, edited or discarded by the verified person.
     [apps/server/src/banneret/agents/recipeApproval.ts]
   - **Ask drafts.** When a relay delivers an ask in draft mode, the Hub stages its answer privately on the
     relay and retains a local copy. An ask already opened in direct mode keeps a local draft if the recipe
     holds its reply. The Hub confirms an active relay draft through the recipe approval controls. If the relay
     says the ask expired, an approved draft posts to the same lane from the recipe handle, with **Answer to
-    an expired ask** and the original question quoted on its card. [apps/server/src/banneret/chat/RecipeRuns.ts]
+    an expired ask**, a grapheme-safe excerpt of the original question and a link to its message.
+    The local draft is cleared on post or discard. [apps/server/src/banneret/chat/RecipeRuns.ts]
   - **Guided setup.** The approved direction uses a dedicated setup chat in the selected project's workspace.
     The local setup service keeps the unsaved form against that chat, project and channel. It fills the form
     from the chat's current proposal and preserves fields omitted by the proposal. Only the verified person

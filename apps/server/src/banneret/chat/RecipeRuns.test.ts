@@ -680,10 +680,13 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
       yield* (yield* makeRecipes).put(recipe({ posting: "keep" }));
       const runs = yield* makeRuns();
       const d = delivery({}, true);
+      const excerpt = "x".repeat(983) + "👩‍💻" + "e\u0301";
+      const question = excerpt + "👨‍👩‍👧‍👦 needs attention?";
       const person = { id: "p1", login: "person-b" };
       const ask = {
         ...d.message.ask!,
         mode: "draft",
+        question,
         to: { kind: "agent", handle: "h_recipe", owner: person },
         from: { handle: "h_other", owner: person },
         onBehalfOf: person,
@@ -720,6 +723,14 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
         state: "kept",
         draft: "A bad row.",
       });
+      // Even if a staged draft was routed by an older Hub, it cannot be finalized by the orchestrator.
+      const staged = (yield* runs.store.get(origin, "d1"))!;
+      const routed = { ...staged, posting: "orchestrator", state: "reviewing" } as const;
+      for (const decision of ["post", "discard", "edit"] as const) {
+        expect(yield* settleOrchestratorDraft(runs.store, relay, routed, decision, "Edited")).toBe(
+          false,
+        );
+      }
       state = "expired";
       yield* TestClock.adjust("2 hours");
       yield* runs.reconcile(relay);
@@ -733,12 +744,17 @@ it.effect("uses relay draft mode while active and quotes the original ask after 
           text: "An invalid row.",
           card: {
             fields: expect.arrayContaining([
-              { label: "Answer to an expired ask", value: "Why did the export fail?" },
+              { label: "Answer to an expired ask", value: excerpt + "…" },
+              { label: "Original ask", value: d.message.id },
             ]),
           },
         },
       });
-      expect(yield* runs.store.get(origin, "d1")).toMatchObject({ state: "posted" });
+      expect(yield* runs.store.get(origin, "d1")).toMatchObject({
+        state: "posted",
+        draft: null,
+        reason: null,
+      });
     }),
   );
 });
