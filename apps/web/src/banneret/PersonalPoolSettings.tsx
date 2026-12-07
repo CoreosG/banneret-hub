@@ -14,9 +14,9 @@ import {
 import { Textarea } from "../components/ui/textarea";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { enrolmentRpc, useEnrolmentView } from "./enrolmentStore";
-import { useEnterpriseFeed } from "./useEnterpriseFeed";
 import { usePoolResources, useReadingOutcome } from "./ui/MachineResources";
-import { SandboxControlSettings } from "./SandboxControlSettings";
+import { SandboxControlSettings, useSandboxControlPerson } from "./SandboxControlSettings";
+import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
 
 export const personalNetworkSection = "personal-sandbox-network";
 
@@ -30,52 +30,74 @@ export function usePersonalPool(environmentId: EnvironmentId | null) {
 
 export function PersonalPoolSettingsEntry() {
   const primary = usePrimaryEnvironmentId();
+  const workspaceId = useWorkspacesStore((state) => state.activeId);
+  const workspace = useWorkspaces().find((entry) => entry.id === workspaceId);
+  const relayOrigin = workspace?.relay?.origin ?? null;
   const environmentId = useSearch({
     strict: false,
     select: (search) =>
       typeof search.machine === "string" ? EnvironmentId.make(search.machine) : primary,
   });
-  return environmentId ? (
-    <PersonalPoolSettings key={environmentId} environmentId={environmentId} />
+  return environmentId && (workspaceId === null || relayOrigin !== null) ? (
+    <PersonalPoolSettings
+      key={JSON.stringify([environmentId, workspaceId, relayOrigin])}
+      {...{ environmentId, workspaceId, relayOrigin }}
+    />
   ) : null;
 }
 
-function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId }) {
+function PersonalPoolSettings({
+  environmentId,
+  workspaceId,
+  relayOrigin,
+}: {
+  environmentId: EnvironmentId;
+  workspaceId: string | null;
+  relayOrigin: string | null;
+}) {
   const [edited, setEdited] = useState<string>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
   const [saved, setSaved] = useState<readonly string[]>();
   const [registered, setRegistered] = useState<boolean>();
   const [remove, setRemove] = useState(false);
-  const enterprise = useEnterpriseFeed();
-  const status = usePersonalPool(environmentId);
+  const companyMode = workspaceId !== null;
+  const status = usePersonalPool(companyMode ? null : environmentId);
   const local = status?.ok ? status.value : null;
-  const origin = enterprise?.target.relayOrigin ?? null;
-  const companyView = useEnrolmentView(environmentId, origin);
-  const companyTarget = origin === null ? null : { relayOrigin: origin, environmentId };
-  const companyPool = usePoolResources(
-    companyTarget,
-    enterprise?.feed.sections.includes("pool") === true,
-  );
-  const companyMachine = companyView?.machineId;
-  const companyMode =
-    companyTarget !== null && companyMachine !== undefined && companyPool?.personal === "on";
-  const companyRegistered =
+  const companyView = useEnrolmentView(environmentId, relayOrigin);
+  const companyTarget =
     companyMode &&
-    companyPool.hosts.some(
-      (host) => host.kind === "personal" && host.hostId === `personal-${companyMachine}`,
-    );
+    relayOrigin !== null &&
+    companyView?.state === "configured" &&
+    companyView.workspaceId === workspaceId
+      ? { relayOrigin, environmentId }
+      : null;
+  const companyPool = usePoolResources(companyTarget, companyTarget !== null);
+  const hostId = companyView?.machineId ? `personal-${companyView.machineId}` : null;
+  const companyReady = companyTarget !== null && hostId !== null && companyPool?.personal === "on";
+  const companyRegistered =
+    companyReady &&
+    companyPool.hosts.some((host) => host.kind === "personal" && host.hostId === hostId);
   const companyRuntime = useReadingOutcome(
-    companyMode && companyTarget ? `${environmentId}/${companyTarget.relayOrigin}` : null,
+    companyRegistered ? JSON.stringify([environmentId, workspaceId, relayOrigin, hostId]) : null,
     () => enrolmentRpc.personalRuntime(companyTarget!),
   );
-  const runtime = companyRuntime?.ok ? companyRuntime.value : null;
+  const runtime =
+    companyRuntime?.ok && companyRuntime.value?.hostId === hostId ? companyRuntime.value : null;
+  const companyPerson = useSandboxControlPerson(environmentId, companyReady);
   const active = registered ?? (companyMode ? companyRegistered : (local?.registered ?? false));
-  const allowlist = saved ?? runtime?.allowlist ?? local?.allowlist ?? [];
-  const configured = local?.configured === true;
-  const canEdit = local !== null && (companyMode || configured);
+  const allowlist = saved ?? (companyMode ? runtime?.allowlist : local?.allowlist) ?? [];
+  const canRegister = companyMode ? companyReady && companyPerson : local?.configured === true;
+  const canRemove = !companyMode && canRegister && active;
+  const canEdit = companyMode ? companyPerson && runtime !== null : local?.configured === true;
 
-  async function update(kind: "register" | "network") {
+  async function update(kind: "register" | "remove" | "network") {
+    if (
+      useWorkspacesStore.getState().activeId !== workspaceId ||
+      pending ||
+      !(kind === "register" ? canRegister : kind === "remove" ? canRemove : canEdit)
+    )
+      return;
     setPending(true);
     setMessage(undefined);
     try {
@@ -86,13 +108,13 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
       } else {
         const result = await enrolmentRpc.personalSettings(
           environmentId,
-          kind === "register"
-            ? { kind: "enable", enabled: !active }
-            : { kind: "network", allowlist: (edited ?? "").split(/\s+/).filter(Boolean) },
+          kind === "network"
+            ? { kind: "network", allowlist: (edited ?? "").split(/\s+/).filter(Boolean) }
+            : { kind: "enable", workspaceId, enabled: kind === "register" },
         );
         if (!result.ok) {
           setMessage(result.message);
-        } else if (kind === "register") {
+        } else if (kind !== "network") {
           setRegistered(result.value.registered);
           setRemove(false);
         } else {
@@ -106,7 +128,7 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
     setPending(false);
   }
 
-  if (!companyMode && !configured && local === null) return null;
+  if (companyMode ? !companyReady : local === null) return null;
   return (
     <>
       <SettingsSection title="Personal host">
@@ -117,7 +139,7 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
               ? "Only you can book sandboxes on this machine."
               : local?.removed
                 ? "This machine was removed from Personal Pool."
-                : configured || companyMode
+                : local?.configured || companyMode
                   ? "Offer sandbox slots from this Linux machine."
                   : "Set up the Pool runner on this Linux machine to offer sandbox slots."
           }
@@ -126,18 +148,14 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
               <Link to="/pool" className="text-sm underline underline-offset-2">
                 Open Pool
               </Link>
-            ) : (
-              <Button
-                size="sm"
-                disabled={!canEdit || pending}
-                onClick={() => void update("register")}
-              >
+            ) : canRegister ? (
+              <Button size="sm" disabled={pending} onClick={() => void update("register")}>
                 Register personal host
               </Button>
-            )
+            ) : null
           }
         />
-        {active && !companyMode && (
+        {canRemove && (
           <SettingsRow
             title="Remove personal host"
             description="Ends bookings and removes this machine from Personal Pool."
@@ -153,7 +171,7 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
             }
           />
         )}
-        <Dialog open={remove} onOpenChange={setRemove}>
+        <Dialog open={canRemove && remove} onOpenChange={setRemove}>
           <DialogPopup>
             <DialogHeader>
               <DialogTitle>Remove this personal host?</DialogTitle>
@@ -168,7 +186,7 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
               <Button
                 variant="destructive"
                 disabled={pending}
-                onClick={() => void update("register")}
+                onClick={() => void update("remove")}
               >
                 Remove host
               </Button>
@@ -208,7 +226,9 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
           />
         </SettingsSection>
       )}
-      {(companyMode || configured) && <SandboxControlSettings environmentId={environmentId} />}
+      {(companyMode || local?.configured) && (
+        <SandboxControlSettings environmentId={environmentId} />
+      )}
     </>
   );
 }

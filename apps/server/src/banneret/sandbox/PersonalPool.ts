@@ -88,6 +88,11 @@ export const personalPoolHandlers = (person: Effect.Effect<boolean>) => ({
       case "read":
         return yield* run("status", undefined, decodeStatus, unavailable);
       case "enable":
+        if (action.workspaceId !== null)
+          return yield* new BanneretRelayError({
+            code: "workspace_mismatch",
+            message: "Open the Personal workspace to change this host's registration.",
+          });
         return yield* run("enable", action.enabled, decodeStatus);
       case "network":
         return yield* run("network", action.allowlist, decodeStatus);

@@ -32,6 +32,7 @@ import {
 import { PageHeader } from "./ui/PageHeader";
 
 import { SandboxControls } from "./SandboxControls";
+import { useSandboxControlPerson } from "./SandboxControlSettings";
 
 const labels = {
   asked: "Requested",
@@ -186,6 +187,7 @@ function PersonalHostCard({
   );
   const reading = runtime?.ok && runtime.value?.hostId === host.hostId ? runtime.value : null;
   const enabled = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const companyPerson = useSandboxControlPerson(target.environmentId, !local && enabled);
   const label = owner?.label ?? host.personalLabel ?? "Personal machine";
   const count = (local ?? reading)?.allowlist.length;
   const slots = host.policy?.limits.sandbox_slots;
@@ -237,7 +239,9 @@ function PersonalHostCard({
       <SandboxControls
         {...{ pool, target, taskId }}
         hostId={host.hostId}
-        enabled={enabled && host.reporting && (local !== undefined || runtime?.ok === true)}
+        enabled={
+          enabled && host.reporting && (local !== undefined || (companyPerson && reading !== null))
+        }
         personalLabel={label}
         signInsUnavailable={(local ?? reading)?.signInsUnavailable ?? false}
         checkingSignIns={!local && !reading}

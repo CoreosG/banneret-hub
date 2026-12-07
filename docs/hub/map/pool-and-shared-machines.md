@@ -134,7 +134,7 @@ Hub server. The relay derives the personal host ID from the signing machine. It 
 credential for the runner's separate key, and the Hub writes it in owner-only local state. The relay
 authorizes host calls while the original machine remains joined and personal hosts are allowed.
 
-A personal host appears only in its owner's Pool view. The owner can book its sandboxes. It offers no seats.
+A personal host appears only in its owner's Pool view. Launching or cancelling one of its sandboxes requires a confirmed person session, including launches that use the saved control mode. The host offers no seats.
 The relay's `pool.personal` ceilings bound the slots, sizes, run time and idle time from the host file.
 The same queue policy, per-person caps and signed booking checks apply. The running booking names the
 sandbox's separate enrolled machine and can satisfy a required-sandbox rule for the matching task.
@@ -168,6 +168,8 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
 ### Personal Linux runner
 
 **Personal workspace.** A Linux owner can register a personal host in **Settings → Environments** without joining a company. The Personal workspace shows its own **Pool** entry. The local Pool adapter persists owner-only offers and receipts. The existing runner handles the same sandbox startup, timeout and cleanup states under the owner's OS account. Company Pool reads stay scoped to their relay. [Personal Pool setup](../../banneret/pool-host.md#personal-pool-with-no-company)
+
+**Settings scope.** Environments uses the active workspace and selected machine. Company host controls wait for that company's Pool data. The local registration can only be removed in Personal. The saved control mode is displayed as text for unverified sessions.
 
 **Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. On the rootless personal runner, unavailable sign-in mounts show a message before submission and the form offers **From this machine** when the host allows it. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
 **Status:** Approved · 2026-12-01

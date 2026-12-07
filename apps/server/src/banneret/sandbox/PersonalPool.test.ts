@@ -16,6 +16,7 @@ it.effect(
         Effect.flip(
           handlers[BANNERET_RELAY_WS_METHODS.personalPoolSettings]({
             kind: "enable",
+            workspaceId: null,
             enabled: true,
           }),
         ),
@@ -40,4 +41,15 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("refuses to remove a local personal host from a company workspace", () =>
+  Effect.gen(function* () {
+    const settings = personalPoolHandlers(Effect.succeed(true))[
+      BANNERET_RELAY_WS_METHODS.personalPoolSettings
+    ];
+    expect(
+      yield* Effect.flip(settings({ kind: "enable", workspaceId: "company", enabled: false })),
+    ).toMatchObject({ code: "workspace_mismatch" });
+  }),
 );

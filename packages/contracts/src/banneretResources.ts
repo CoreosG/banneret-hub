@@ -197,7 +197,7 @@ export const PersonalHostRuntime = S.Struct({
 });
 export const PersonalPoolSettingsAction = S.Union([
   S.Struct({ kind: S.Literal("read") }),
-  S.Struct({ kind: S.Literal("enable"), enabled: S.Boolean }),
+  S.Struct({ kind: S.Literal("enable"), workspaceId: S.NullOr(S.String), enabled: S.Boolean }),
   S.Struct({
     kind: S.Literal("network"),
     allowlist: S.Array(S.String.check(S.isMaxLength(100))).check(S.isMaxLength(64)),
