@@ -263,7 +263,7 @@ export const makePauseStore = Effect.gen(function* () {
           text: row.body,
           attachments: [],
           mode: "queue",
-          createdBy: row.owner ? "user" : "agent",
+          createdBy: "agent",
           creationSource: "server",
         });
       }

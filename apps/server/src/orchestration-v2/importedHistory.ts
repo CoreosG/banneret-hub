@@ -60,7 +60,7 @@ export function importedMessageEvents(input: {
     ];
   }
   const message: OrchestrationV2ConversationMessage = {
-    createdBy: input.message.role === "user" ? "user" : "agent",
+    createdBy: "agent",
     creationSource: "server",
     id: messageId,
     threadId: input.threadId,
@@ -77,7 +77,7 @@ export function importedMessageEvents(input: {
     input.message.role === "user"
       ? {
           ...common,
-          createdBy: "user",
+          createdBy: "agent",
           creationSource: "server",
           type: "user_message",
           messageId,

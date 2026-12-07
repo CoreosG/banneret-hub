@@ -67,6 +67,7 @@ import { claudeMemoryLaunch } from "./modeLaunch.ts";
 import { replayContextEntries } from "./promptHook.ts";
 import { standingRulesLabel, type NoteStore, type Proposal } from "./store.ts";
 import { setupWatcher } from "./watcher.ts";
+import { layerMemory } from "../../persistence/Sqlite.ts";
 
 const instanceId = ProviderInstanceId.make("claude");
 const driver = ProviderDriverKind.make("claudeAgent");
@@ -115,6 +116,7 @@ const profile = (baseDir: string) => {
     getThreadRecords: (id: ThreadId) => Effect.succeed(records(id) as never),
   };
   return Layer.mergeAll(
+    layerMemory,
     Layer.mock(ThreadManagementService)(reads),
     Layer.mock(OrchestratorV2)({ ...reads, getMessagesById: () => Effect.succeed(new Map()) }),
     Layer.mock(ProjectService)({

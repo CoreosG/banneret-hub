@@ -1,4 +1,5 @@
 import { queuedEditAttribution, VerifiedInputAuthor } from "./messageProvenance.ts";
+import { prepareEvent } from "./orchestratorHooks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -17,6 +18,7 @@ import {
   AuthSessionId,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type AuthClientSession,
   type PersonDeviceRequest,
 } from "@t3tools/contracts";
@@ -134,28 +136,55 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       messageId,
       text: "Hello",
       createdBy: "user",
-      creationSource: "web",
+      creationSource: "mobile",
     } as const;
     const rows = [
       row("owner", "desktop-bootstrap", "desktop"),
       row("paired", "one-time-token", "desktop"),
     ];
     let actor: OrchestrationV2Actor | undefined;
+    let creationSource: string | undefined;
+    let personVerified: boolean | undefined;
+    const writtenMessage = (createdBy: OrchestrationV2Actor | undefined) =>
+      Effect.map(
+        prepareEvent(command as OrchestrationV2ServerCommand, {
+          type: "message.updated",
+          payload: {
+            id: messageId,
+            role: "user",
+            createdBy,
+            personVerified: undefined as true | undefined,
+          },
+        }),
+        (event) => {
+          personVerified = event.payload?.personVerified;
+        },
+      );
     const intake = {
       dispatchCommand: (input: OrchestrationV2Command) =>
         Effect.gen(function* () {
           actor = "createdBy" in input ? input.createdBy : yield* VerifiedInputAuthor;
+          if ("creationSource" in input) creationSource = input.creationSource;
+          if (input.type === "message.dispatch") yield* writtenMessage(actor);
         }),
-      launchThread: (input: { readonly createdBy?: OrchestrationV2Actor }) =>
-        Effect.sync(() => {
+      launchThread: (input: {
+        readonly createdBy?: OrchestrationV2Actor;
+        readonly creationSource?: string;
+      }) =>
+        Effect.gen(function* () {
           actor = input.createdBy;
+          creationSource = input.creationSource;
+          yield* writtenMessage(actor);
         }),
     };
     const threads = {
       getThreadShell: () => Effect.succeed({ ...liveThreadShell(threadId), activeRunId: runId }),
       getThreadRecords: () =>
         Effect.succeed({ runs: [{ id: runId, userMessageId: messageId }], messages: [] }),
-      getMessagesById: () => Effect.sync(() => new Map([[messageId, { createdBy: actor }]])),
+      getMessagesById: () =>
+        Effect.sync(
+          () => new Map([[messageId, { createdBy: actor, creationSource, personVerified }]]),
+        ),
     } as never;
     for (const [session, expected] of [
       ["paired", "agent"],
@@ -165,14 +194,30 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       expect(yield* ws.asCaller(VerifiedInputAuthor)).toBe(expected);
       yield* ws.dispatchCommand(command as never, { managesProviders: false });
       expect(actor).toBe(expected);
+      expect(creationSource).toBe("mobile");
       expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");
       for (const type of ["runtime-request.respond", "queued-run.edit"] as const) {
         yield* ws.dispatchCommand({ type, threadId } as never, { managesProviders: false });
         expect(actor).toBe(expected);
       }
+      const feedback = yield* ws.asCaller(
+        prepareEvent({ type: "runtime-request.respond" } as OrchestrationV2ServerCommand, {
+          type: "message.updated",
+          payload: { role: "user", createdBy: "user" },
+        }),
+      );
+      expect(feedback.payload).toEqual({
+        role: "user",
+        createdBy: expected,
+        ...(expected === "user" ? { personVerified: true } : {}),
+      });
       expect(
         yield* queuedEditAttribution.pipe(Effect.provideService(VerifiedInputAuthor, expected)),
-      ).toEqual(expected === "user" ? {} : { createdBy: "agent", senderThreadId: undefined });
+      ).toEqual(
+        expected === "user"
+          ? {}
+          : { createdBy: "agent", senderThreadId: undefined, personVerified: undefined },
+      );
       yield* ws.launchThread({ ...command, initialMessage: { text: "Hello" } } as never);
       expect(actor).toBe(expected);
       expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");

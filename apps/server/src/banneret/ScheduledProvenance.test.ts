@@ -25,9 +25,11 @@ it.effect("only verified schedule writes carry person provenance into subsequent
     const projectId = ProjectId.make("schedule-project");
     const threadId = ThreadId.make("schedule-thread");
     const dispatched: (OrchestrationV2Actor | undefined)[] = [];
+    const deliveryAuthors: OrchestrationV2Actor[] = [];
     const record = (author: OrchestrationV2Actor | undefined) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         dispatched.push(author);
+        deliveryAuthors.push(yield* VerifiedInputAuthor);
       });
     const fixtures = Layer.mergeAll(
       ManagedPolicy.layerTest(),
@@ -77,14 +79,33 @@ it.effect("only verified schedule writes carry person provenance into subsequent
         })
         .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
       expect(verified.createdBy).toBe("user");
+      yield* schedules
+        .runNow({ id: verified.id })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
       yield* schedules.runNow({ id: verified.id });
+
+      const { task: disabled } = yield* schedules.setEnabled({ id: verified.id, enabled: false });
+      expect(disabled.createdBy).toBe("user");
+      const { task: enabledByAgent } = yield* schedules.setEnabled({
+        id: verified.id,
+        enabled: true,
+      });
+      expect(enabledByAgent.createdBy).toBe("agent");
+      yield* schedules
+        .runNow({ id: verified.id })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      yield* schedules.setEnabled({ id: verified.id, enabled: false });
+      const { task: enabledByPerson } = yield* schedules
+        .setEnabled({ id: verified.id, enabled: true })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      expect(enabledByPerson.createdBy).toBe("user");
 
       const { task: edited } = yield* schedules.upsert({
         ...input,
         id: verified.id,
         threadMode: "continue",
         threadId,
-        prompt: "Replace the prompt",
+        schedule: { type: "interval", everyMs: 120_000 },
       });
       expect(edited.createdBy).toBe("agent");
       yield* schedules.runNow({ id: edited.id });
@@ -95,7 +116,30 @@ it.effect("only verified schedule writes carry person provenance into subsequent
         "agent",
       );
       yield* schedules.runNow({ id: legacy.id });
-      expect(dispatched).toEqual(["agent", "user", "agent", "agent"]);
+      expect(dispatched).toEqual(["agent", "user", "agent", "agent", "agent", "agent"]);
+      expect(deliveryAuthors).toEqual(dispatched);
+
+      const newProject = ProjectId.make("moved-schedule-project");
+      yield* schedules.setEnabled({ id: edited.id, enabled: false });
+      yield* schedules
+        .setEnabled({ id: edited.id, enabled: true })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      yield* schedules.moveThreadTasks({ threadIds: [threadId], projectId: newProject });
+      const moved = (yield* schedules.list()).tasks.find((task) => task.id === edited.id);
+      expect(moved).toMatchObject({ projectId: newProject, createdBy: "agent" });
+      yield* schedules
+        .runNow({ id: edited.id })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      expect(dispatched.at(-1)).toBe("agent");
+      expect(deliveryAuthors.at(-1)).toBe("agent");
+
+      yield* schedules
+        .moveThreadTasks({ threadIds: [threadId], projectId })
+        .pipe(Effect.provideService(VerifiedInputAuthor, "user"));
+      expect((yield* schedules.list()).tasks.find((task) => task.id === edited.id)).toMatchObject({
+        projectId,
+        createdBy: "user",
+      });
     }).pipe(Effect.provide(Schedules.layer.pipe(Layer.provide(fixtures))));
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

@@ -23,6 +23,7 @@ import { setupChatMemory } from "./chatSummary.ts";
 import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
 import { personalMessage } from "./corrections.ts";
+import { effectiveWorkAuthor } from "../workAuthority.ts";
 import {
   candidates,
   reminderPrompt,
@@ -206,9 +207,13 @@ export const setupWatcher = Effect.gen(function* () {
       run,
       id,
       engine.getMessagesById(thread, [id]).pipe(
-        Effect.map((rows) => {
+        Effect.flatMap((rows) => {
           const m = rows.get(id);
-          return m && personalMessage(m) ? m.text : undefined;
+          return m && personalMessage(m)
+            ? effectiveWorkAuthor(thread, run).pipe(
+                Effect.map((author) => (author === "agent" ? undefined : m.text)),
+              )
+            : Effect.undefined;
         }),
         Effect.orElseSucceed(() => undefined),
       ),

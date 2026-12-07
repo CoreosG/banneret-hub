@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { layerMemory } from "../../persistence/Sqlite.ts";
 import type { McpServer } from "effect/ai";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 
@@ -51,6 +52,7 @@ export const shellOf = (id: ThreadId) => ({ ...liveThreadShell(id), activeRunId:
 
 const layersFor = (threadId: ThreadId) =>
   Layer.mergeAll(
+    layerMemory,
     Activity.layer,
     Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
     Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),

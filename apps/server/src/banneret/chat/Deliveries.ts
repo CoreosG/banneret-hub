@@ -1099,7 +1099,7 @@ export const makeDeliveries = Effect.gen(function* () {
               text: deliveryText(d),
               attachments: [],
               mode: "queue",
-              createdBy: d.fromOwner ? "user" : "agent",
+              createdBy: "agent",
               creationSource: "server",
             });
         }),

@@ -10,7 +10,7 @@ import { memoryEnabled, isPluginMemoryTool } from "../memory/settings.ts";
 import { activeRun, answeringAsk } from "../chat/AnswerTurn.ts";
 import { isRecipeRunThread } from "../chat/LaneWake.ts";
 import * as NodeSqlite from "node:sqlite";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
@@ -22,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, type McpServer } from "effect/ai";
 import { forward, type StoredTransport } from "./transport.ts";
 import { rpcResponse } from "./catalog.ts";
@@ -30,6 +31,7 @@ import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvo
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { openWorkAuthority } from "../workAuthority.ts";
 import {
   approvalStore,
   type Approval,
@@ -227,6 +229,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const machineScope = yield* Effect.scope;
       const env = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
       const threads = yield* ThreadManagementService;
+      yield* openWorkAuthority();
       const activity = yield* PreviewAgentActivity;
       const server = yield* mcp;
       const threadIssues = yield* Effect.serviceOption(ThreadIssueService);
@@ -241,10 +244,15 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         (db) => Effect.sync(() => db.close()),
       );
       const store = approvalStore(db, (yield* LocalSecretPolicy).scanners);
-      const services =
-        yield* Effect.context<
-          Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>
-        >();
+      const services = yield* Effect.context<
+        | Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>
+        | SqlClient.SqlClient
+      >();
+      const personAuthorized = (thread: ThreadId, turn: RunId) =>
+        personStartedTurn(threads, thread, turn).pipe(
+          Effect.provideContext(services),
+          Effect.orElseSucceed(() => false),
+        );
       const revision = yield* SubscriptionRef.make(0);
       const changed = SubscriptionRef.update(revision, (n) => n + 1);
       const maskedCalls = new Map<string, { args: string; context: string }>();
@@ -289,6 +297,15 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             return yield* error("The original call is no longer available.");
           const ctx = (yield* decode((original ?? row).context)) as CallContext;
           const args = yield* decodeArgs((original ?? row).args);
+          const requireAuthority = Effect.gen(function* () {
+            if (
+              (row.authorized === "auto" || row.authorized === "rule") &&
+              (!(yield* current(row)) || !(yield* personAuthorized(thread, RunId.make(row.turn))))
+            )
+              return yield* error(
+                "This turn's authority changed. Ask the person before trying again.",
+              );
+          });
           const permitted = Effect.gen(function* () {
             if (!(yield* current(row)) || !(yield* activity.active(thread)))
               return yield* error("The original turn has ended.");
@@ -308,6 +325,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             return yield* error("The tool source changed.");
           yield* permitted;
           if (row.source === toolkitSource) {
+            yield* requireAuthority;
             const mainChange = mainChangeAction(row.name, args);
             if (mainChange && row.authorized !== "person")
               return yield* error(
@@ -355,8 +373,14 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           if (plugin.company && (taskTool === "tasks_claim" || taskTool === "tasks_release")) {
             // The lease lock orders this claim against a workspace move of the same thread.
             const answer = yield* withThreadLeaseLock(
-              callTaskWrite(plugin.relayOrigin, plugin.company, thread, taskTool, args),
-            ).pipe(Effect.mapError((failure) => error(failure.detail)));
+              requireAuthority.pipe(
+                Effect.andThen(
+                  callTaskWrite(plugin.relayOrigin, plugin.company, thread, taskTool, args).pipe(
+                    Effect.mapError((failure) => error(failure.detail)),
+                  ),
+                ),
+              ),
+            );
             const missed = yield* followClaim({
               threadId: thread,
               relayOrigin: plugin.relayOrigin,
@@ -383,6 +407,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             : { state: "ready" as const, token: plugin.token };
           if (access.state !== "ready")
             return yield* error(`You are not signed in to ${plugin.manifest.description}.`);
+          yield* requireAuthority;
           const sent = yield* Effect.tryPromise({
             try: (signal) =>
               forward(
@@ -467,7 +492,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               ? (yield* threads.getMessagesById(thread, [messageId])).get(messageId)
               : undefined;
             const own =
-              message?.createdBy === "user" &&
+              message !== undefined &&
               !message.senderThreadId &&
               !message.linkedSender &&
               !isLinkedThread(shell) &&
@@ -494,7 +519,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               !card &&
               !safe.masked &&
               !isRecipeRunThread(thread) &&
-              (yield* personStartedTurn(threads, thread).pipe(Effect.orElseSucceed(() => false)));
+              (yield* personAuthorized(thread, shell.activeRunId));
             // A rule never beats a company lock, an unreadable policy or a tool the settings omit.
             const ruleEligible = eligible && !ruleBlockedBy.has(setting.source);
             const turn = shell.activeRunId;
@@ -513,13 +538,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                   name,
                   args: safe.args,
                   context: safe.context,
-                  allowAlways:
-                    !card &&
-                    !safe.masked &&
-                    !sensitive &&
-                    own &&
-                    !(messageId && answeringAsk(messageId)) &&
-                    !isRecipeRunThread(thread),
+                  allowAlways: eligible && !sensitive && own,
                 },
                 original.args,
                 eligible && setting.value === "auto",

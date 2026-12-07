@@ -37,13 +37,22 @@ settlement never settles it.
 Setting, clearing or creating the main orchestrator over WebSocket requires a verified person session.
 An agent can request a set or clear, and each request needs approval from a verified person. A project
 change preserves the main slot, even when both roles name the same thread. Settling a replaced project
-orchestrator also requires a verified person. A WebSocket message counts as person-started only if
-its sending session was verified when it sent the message. Answering a runtime question or routing
-a task to the company main carries the verified status of the answering or routing session.
+orchestrator also requires a verified person. A person-started message carries `personVerified`
+after the server verifies its author. The message keeps its original creation source. An older
+message with no marker cannot authorize Auto or Always. Those records do not identify a verified
+person session. Relay deliveries, their paused replays, and imported history carry agent attribution.
+Answering a runtime question or routing a task to the company main carries the verified status of
+the answering or routing session.
 Editing a queued prompt from an unverified session drops any existing person attribution.
-Saving a schedule records whether its prompt came from a verified person. A later unverified save
-removes person attribution. Runs use the saved prompt's attribution. An older schedule without
-verified attribution and input supplied by a webhook run as agent-authored.
+Auto and Always use the most recent actor who changed a run. Resuming, steering, editing,
+or moving work updates its authority in the same commit. A verified person can reauthorize it.
+Saving or re-enabling a schedule records the caller's verified attribution. A timing edit
+or a move of its bound thread reauthorizes the schedule too. Scheduled firings and manual runs from a verified person use the saved
+prompt's attribution. An unverified manual run, an older schedule without verified attribution,
+and input supplied by a webhook run as agent-authored.
+
+A local MAIN in conflict with a peer can reclaim the relay slot from its Orchestrator thread menu.
+The verified person reselects the local thread and keeps the peer thread.
 
 The Hub never makes a main orchestrator on its own. The first time a person opens the sidebar row with none set,
 a setup card asks. See "Setting up the main orchestrator".
@@ -290,9 +299,9 @@ An orchestrator follows upstream's move to another machine; there is no second w
   person on this machine can use **Make main**, and any existing main stays in place until the
   person makes that choice. A No project thread lands in this machine's No project, with its workspace
   recorded. The company must be joined here and its relay must list the sending machine.
-- **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it. It gives
-  up its roles only once the relay names the thread it moved to as their holder; until then the role stays, so it
-  never vanishes between two machines (a destination that wrote nothing, or wrote as another person, leaves it).
+- **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it.
+  A project role follows once the relay confirms the destination holder. The source keeps its offline
+  MAIN until a verified person clears or replaces it there.
 - **A moved thread is local** when it arrived over a full-access link or its person adopted it: memory, the
   Memory value, tool levels, the plugin session and discovery follow the machine's own rules. A thread a linked
   agent started stays linked, and one moved over a link below full access stays fenced until adopted
@@ -300,9 +309,11 @@ An orchestrator follows upstream's move to another machine; there is no second w
 - **Other machines.** A machine with no main of its own shows the main the relay names on another machine
   (see "The sidebar row"). Setting up a main here, by **Create my main orchestrator** or by picking a thread,
   first asks **Settle the main orchestrator on `<machine>`?** with **Settle**, **Keep both** and Cancel; the
-  server refuses the call without that answer, an agent's call too (an agent can only keep). The relay record is
-  then replaced and names the holder it replaced; when that machine reads it, it drops the role and, for
-  Settle, settles the thread, or waits while the thread is still working.
+  server requires an answer from a verified person. The relay record names the device that replaced
+  the role. Its signature authenticates the device, and the current relay contract carries no
+  independently verifiable person approval. The previous machine keeps its MAIN and shows
+  **Conflict**. A verified person can clear the role on that machine or explicitly set MAIN there
+  again. Project roles still reconcile separately.
 - **Remove machine.** In Machines, the first click on **Remove** for a machine the relay names as a holder shows
   that orchestrators live there and offers **Move them first**, which opens upstream's handoff dialog for the
   first of them when this window is connected to that machine. **Remove for good** still works

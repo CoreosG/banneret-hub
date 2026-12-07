@@ -760,6 +760,47 @@ it.each(["archive", "delete", "remount"] as const)(
   },
 );
 
+it("shows a conflict when the relay names another main and this machine still holds MAIN", async () => {
+  using _storage = keepBrowserStorage();
+  using _clean = cleanUp();
+  const server = machine();
+  const target = company("Company workspace").target;
+  const key = relayKey(target);
+  const main = ThreadId.make("local-main");
+  server.state.slot = {
+    ...empty,
+    main,
+    elsewhere: [
+      {
+        role: "main",
+        slot: "main",
+        environmentId: EnvironmentId.make("peer"),
+        threadId: ThreadId.make("peer-main"),
+        machineId: "peer-device",
+        machine: "Laptop",
+        online: true,
+      },
+    ],
+  };
+  useOrchestrators.setState({ byRelay: { [key]: server.state.slot } });
+  vi.mocked(useQuietThreadShell).mockReturnValue({ title: "Local main" } as NonNullable<
+    ReturnType<typeof useQuietThreadShell>
+  >);
+  try {
+    await using _screen = await render(
+      <SidebarProvider>
+        <SidebarMenu>
+          <MainOrchestratorRow target={target} />
+        </SidebarMenu>
+      </SidebarProvider>,
+    );
+    await expect.element(page.getByTestId("orchestrator-status")).toHaveTextContent("Conflict");
+    expect(useOrchestrators.getState().byRelay[key]?.main).toBe(main);
+  } finally {
+    vi.mocked(useQuietThreadShell).mockRestore();
+  }
+});
+
 forEachViewport("the main orchestrator row says what a click does", async (at) => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();

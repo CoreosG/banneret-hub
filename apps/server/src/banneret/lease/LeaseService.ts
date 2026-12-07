@@ -2200,7 +2200,7 @@ export const sessionHandlers = (
         Orchestrator.selection(input, is ? "person" : "agent", {
           ...session,
           verifiedPerson: Effect.succeed(is),
-        }),
+        }).pipe(Effect.provideService(VerifiedInputAuthor, inputAuthor(is))),
       ),
     // Where a task goes is the person's call, and a take is marked the person's only when this session is.
     [TASK_LEASE_WS_METHODS.take]: Effect.fn("LeaseService.session.take")(function* (

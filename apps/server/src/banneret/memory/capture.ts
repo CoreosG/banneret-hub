@@ -19,6 +19,7 @@ import { readCaptureSettings, mayCaptureWithProvider } from "./captureSettings.t
 import { personalMessage } from "./corrections.ts";
 import { safeMemoryPayload } from "./files.ts";
 import { withoutLaneBrief } from "../chat/LaneText.ts";
+import { effectiveWorkAuthor } from "../workAuthority.ts";
 
 const proposals = Schema.Struct({
   notes: Schema.Array(
@@ -83,6 +84,16 @@ export const setupCapture = Effect.gen(function* () {
       if (
         event.type === "run.updated" &&
         !human.some((message) => message.runId === event.payload.id)
+      )
+        return;
+      const captureRun =
+        event.type === "run.updated" ? event.payload.id : (user ?? messages.at(-1))?.runId;
+      if (
+        captureRun &&
+        (yield* effectiveWorkAuthor(thread, captureRun).pipe(
+          Effect.map((author) => author === "agent"),
+          Effect.orElseSucceed(() => true),
+        ))
       )
         return;
 

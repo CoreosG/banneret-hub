@@ -4,6 +4,7 @@ import { isMemoryFileError, scanMemory } from "./files.ts";
 export const personalMessage = (m: OrchestrationV2ConversationMessage) =>
   m.role === "user" &&
   m.createdBy === "user" &&
+  m.personVerified === true &&
   (m.creationSource === "web" || m.creationSource === "mobile") &&
   !m.scheduledTaskId &&
   !m.senderThreadId &&

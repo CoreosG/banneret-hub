@@ -1,3 +1,4 @@
+import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
@@ -459,8 +460,19 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
   return { threadId: thread.id };
 });
 
-export const moveLocked = (...args: Parameters<typeof moveWithAccess>) =>
-  withThreadLeaseLock(moveWithAccess(...args));
+export const moveLocked = (...args: Parameters<typeof moveWithAccess>) => {
+  const verified = args[2]?.verifiedPerson;
+  const move = moveWithAccess(...args);
+  return withThreadLeaseLock(
+    verified === undefined
+      ? move
+      : verified.pipe(
+          Effect.flatMap((person) =>
+            move.pipe(Effect.provideService(VerifiedInputAuthor, inputAuthor(person))),
+          ),
+        ),
+  );
+};
 
 export const move = (input: ThreadMoveInput, session?: MoveSession) =>
   designationLock.withPermits(1)(moveLocked(input, undefined, session));
@@ -528,5 +540,8 @@ export const rpcHandlers = (session: MoveSession) => ({
   [BANNERET_THREAD_MOVE_WS_METHODS.move]: (input: ThreadMoveInput) =>
     move(input, session).pipe(Effect.mapError(asMoveError)),
   [BANNERET_THREAD_MOVE_WS_METHODS.copy]: (input: ThreadMoveInput) =>
-    copy(input, "person", session).pipe(Effect.mapError(asMoveError)),
+    (session.verifiedPerson ?? Effect.succeed(false)).pipe(
+      Effect.flatMap((person) => copy(input, person ? "person" : "agent", session)),
+      Effect.mapError(asMoveError),
+    ),
 });

@@ -287,7 +287,14 @@ const turnStartedBy = (
         runs: [{ id: RunId.make("active"), userMessageId: MessageId.make(messageId) }],
       }),
     getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
-      Effect.succeed(new Map(ids.map((id) => [id, { createdBy, creationSource }]))),
+      Effect.succeed(
+        new Map(
+          ids.map((id) => [
+            id,
+            { createdBy, creationSource, personVerified: createdBy === "user" },
+          ]),
+        ),
+      ),
   } as never;
   return Layer.merge(
     Layer.mock(Orchestrator.OrchestratorV2)(reads),
@@ -339,7 +346,11 @@ const ownTurn = (events: PubSub.PubSub<never>) => {
             runtimeRequests: [],
           }),
     getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
-      Effect.succeed(new Map(ids.map((id) => [id, { createdBy: "user", creationSource: "web" }]))),
+      Effect.succeed(
+        new Map(
+          ids.map((id) => [id, { createdBy: "user", creationSource: "web", personVerified: true }]),
+        ),
+      ),
     streamDomainEvents: Stream.fromPubSub(events),
     dispatch: (command: { type: string; projectId?: ProjectId }) =>
       Effect.sync(() => {
@@ -1670,7 +1681,12 @@ describe("agent toolkit listing", () => {
             }),
           getMessagesById: (_id: ThreadId, ids: ReadonlyArray<MessageId>) =>
             Effect.succeed(
-              new Map(ids.map((id) => [id, { createdBy: "user", creationSource: "web" }])),
+              new Map(
+                ids.map((id) => [
+                  id,
+                  { createdBy: "user", creationSource: "web", personVerified: true },
+                ]),
+              ),
             ),
         } as never;
         yield* serveAgents({
@@ -7120,6 +7136,7 @@ describe("agent lease tools against the fake relay", () => {
                     Effect.sync(() => {
                       expect(status.machineId).toBeDefined();
                       expect(input.mode).toBe("queue");
+                      expect(input.createdBy).toBe("agent");
                       receipts.add(input.commandId);
                       sent.push(input.text);
                       if (simulateShutdown)

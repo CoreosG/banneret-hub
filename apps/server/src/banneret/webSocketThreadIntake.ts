@@ -1,10 +1,11 @@
 import * as Effect from "effect/Effect";
 import { EnvironmentAuth, type AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
-import type * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
+import * as Intake from "../orchestration-v2/ThreadMessageIntake.ts";
 import { withCreationProvenance } from "../orchestration-v2/ThreadManagementService.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { makeScratchLaunch } from "./scratchCreation.ts";
+import { withQueueActivation } from "./workAuthority.ts";
 
 type DispatchArgs = Parameters<typeof Intake.dispatchCommand>;
 type LaunchInput = Parameters<typeof Intake.launchThread>[0];
@@ -24,33 +25,34 @@ export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
         effect.pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
       ),
     dispatchCommand: (...[command, sender]: DispatchArgs) => {
-      if (command.type === "runtime-request.respond" || command.type === "queued-run.edit")
-        return Effect.flatMap(actor, (createdBy) =>
-          intake
-            .dispatchCommand(command, sender)
-            .pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
-        );
-      if (!("creationSource" in command)) return intake.dispatchCommand(command, sender);
       return Effect.flatMap(actor, (createdBy) =>
-        intake.dispatchCommand(
-          withCreationProvenance(command, {
-            createdBy,
-            creationSource: command.creationSource ?? "web",
-          }),
-          sender,
-        ),
+        intake
+          .dispatchCommand(
+            withCreationProvenance(command, {
+              createdBy,
+              creationSource: "creationSource" in command ? command.creationSource : "web",
+            }),
+            sender,
+          )
+          .pipe(
+            withQueueActivation(command),
+            Effect.provideService(VerifiedInputAuthor, createdBy),
+          ),
       );
     },
     launchThread: (input: LaunchInput) =>
-      Effect.flatMap(actor, (createdBy) => intake.launchThread({ ...input, createdBy })),
+      Effect.flatMap(actor, (createdBy) =>
+        intake
+          .launchThread({ ...input, createdBy })
+          .pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
+      ),
   };
 };
 
 export const wsIntake = Effect.fn("Banneret.webSocketThreadIntake")(function* (
   session: AuthenticatedSession,
-  intake: Pick<typeof Intake, "dispatchCommand" | "launchThread">,
 ) {
   const auth = yield* EnvironmentAuth;
   const scratchLaunch = yield* makeScratchLaunch(session);
-  return { scratchLaunch, ...webSocketProvenance(session, auth, intake) };
+  return { scratchLaunch, ...webSocketProvenance(session, auth, Intake) };
 });

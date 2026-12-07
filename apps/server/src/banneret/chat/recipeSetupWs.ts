@@ -1,5 +1,6 @@
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
+  WS_METHODS,
   type EnvironmentAuthorizationError,
   type OrchestrationV2Command,
   type OrchestrationV2ShellStreamItem,
@@ -17,6 +18,7 @@ import {
   RecipeSetupOwner,
   withSetupOwner,
 } from "./recipeSetupPrivacy.ts";
+import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -91,5 +93,29 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   handlers: object,
   ...auth: Parameters<typeof makeSetupOwnerCheck>
 ) {
-  installThreadRpcPrivacy(handlers, yield* makeSetupOwnerCheck(...auth));
+  const person = yield* makeSetupOwnerCheck(...auth);
+  installThreadRpcPrivacy(handlers, person);
+  const table = handlers as Record<string, Handler>;
+  const author = person.pipe(Effect.map(inputAuthor));
+  for (const method of [
+    methods.dispatchCommand,
+    WS_METHODS.scheduledTasksUpsert,
+    WS_METHODS.scheduledTasksSetEnabled,
+    WS_METHODS.scheduledTasksRunNow,
+    WS_METHODS.threadsMoveWorkspace,
+    WS_METHODS.projectsCreateFromThread,
+    WS_METHODS.threadHandoffStart,
+    WS_METHODS.threadHandoffCancel,
+  ]) {
+    const handle = table[method];
+    if (!handle) continue;
+    table[method] = (input, options) =>
+      Rpc.wrapMap(handle(input, options), (response) =>
+        isStream(response)
+          ? response
+          : Effect.flatMap(author, (who) =>
+              response.pipe(Effect.provideService(VerifiedInputAuthor, who)),
+            ),
+      );
+  }
 });

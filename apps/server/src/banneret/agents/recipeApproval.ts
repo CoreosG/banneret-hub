@@ -10,6 +10,7 @@ import { laneDataBlock, laneNonce } from "../chat/LaneText.ts";
 import { resolveRecipeOrchestrator } from "../chat/RecipeReport.ts";
 import { makeRecipeRunStore, settleOrchestratorDraft, type RunRow } from "../chat/RecipeRuns.ts";
 import { levelFor, toolkitSource } from "../plugins/levels.ts";
+import { personStartedTurn } from "../plugins/threadSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretAgentRelays } from "./AgentRelays.ts";
 import { assertOwnCaller, ownScope } from "./threadHandlers.ts";
@@ -58,9 +59,14 @@ export const recipeApprovalHandler = Effect.fn("BanneretAgents.recipeApproval")(
 
   const threads = yield* ThreadManagementService;
   const run = yield* activeRun(threads, caller);
-  const message =
+  const opening =
     run && (yield* threads.getMessagesById(caller, [run.userMessageId])).get(run.userMessageId);
-  if (message?.createdBy !== "user" || !run || /^(chat-|agent-ask:)/.test(run.userMessageId)) {
+  if (
+    !run ||
+    !opening ||
+    opening.senderThreadId !== undefined ||
+    !(yield* personStartedTurn(threads, caller, run.id).pipe(Effect.orElseSucceed(() => false)))
+  ) {
     return yield* denied("Recipe approval is available in the owner's conversation.");
   }
   const access = yield* levelFor(caller, toolkitSource);

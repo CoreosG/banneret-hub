@@ -2674,7 +2674,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\nBlue\n\nWhich sizes?\nNone selected");
       assert.equal(answered.messages[0]?.role, "user");
-      assert.equal(answered.messages[0]?.createdBy, "agent");
       assert.equal(answered.runs.length, 1);
       assert.deepEqual(
         (yield* outbox.listByCommandId(command.commandId)).map((effect) => effect.request.type),
@@ -10188,7 +10187,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         afterEdit.messages.find((message) => message.id === queuedRun.userMessageId)?.text,
         "Updated queued text.",
       );
-      assert.equal(afterEdit.messages[1]?.createdBy, "agent");
       assert.deepEqual(
         afterEdit.runs.find((run) => run.id === queuedRun.id)?.modelSelection,
         editedSelection,

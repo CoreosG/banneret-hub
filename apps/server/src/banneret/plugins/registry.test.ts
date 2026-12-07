@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { layerMemory } from "../../persistence/Sqlite.ts";
 
 import * as Redacted from "effect/Redacted";
 import { ServerConfig } from "../../config.ts";
@@ -64,6 +65,7 @@ const thread = {
 };
 let archivedAt: string | null = null;
 const layers = Layer.mergeAll(
+  layerMemory,
   Activity.layer,
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
   Layer.mock(ProjectionStoreV2)({

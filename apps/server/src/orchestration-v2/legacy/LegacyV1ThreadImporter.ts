@@ -265,7 +265,7 @@ function messageEvents(
   const attachments = attachmentsFor(row);
   const context = contextFor(row);
   const message: OrchestrationV2ConversationMessage = {
-    createdBy: row.role === "user" ? "user" : "agent",
+    createdBy: "agent",
     creationSource: "server",
     id: messageId,
     threadId,
@@ -299,7 +299,7 @@ function messageEvents(
     row.role === "user"
       ? {
           ...baseTurnItem,
-          createdBy: "user",
+          createdBy: "agent",
           creationSource: "server",
           type: "user_message",
           messageId,
