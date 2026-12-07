@@ -1,7 +1,4 @@
-// Banneret Hub: whether a WebSocket session belongs to the person. An agent with a shell can mint a pairing
-// link and pair itself, so a pairing alone proves nothing: a paired device counts as the person's only after
-// the person confirms it on a device that already does. The desktop app's own launch, the startup link and
-// T3 Connect are the roots that need no confirmation, as is the operator's own dev token.
+// A paired session counts after confirmation by a counted device or the local first-device command.
 import {
   AuthAccessWriteScope,
   type AuthSessionId,
@@ -10,16 +7,16 @@ import {
   type PersonDeviceRequest,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous read, for the session store's own revoke path
-import * as NodeFS from "node:fs";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerConfig from "../config.ts";
-import { workspacesFilePath } from "./Workspaces.ts";
+import {
+  FIRST_DEVICE_MAX_ATTEMPTS,
+  readPersonDevices,
+  readPersonDevicesAt,
+  updatePersonDevices,
+} from "./personDeviceStore.ts";
 
 // Subjects that need no confirmation: the desktop launch and the startup link. A CLI-issued session is a `bot`
 // and never counts, whatever subject it was given.
@@ -31,38 +28,8 @@ const DEV_TOKEN_SUBJECT = "reusable-dev-token";
 /** True when the server runs from source, as dev and test stacks do; a built or packaged server never does. */
 const runsFromSource = import.meta.url.endsWith(".ts");
 
-const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const lock = Semaphore.makeUnsafe(1);
-const confirmedFile = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  return path.join(path.dirname(yield* workspacesFilePath), "confirmed-devices.json");
-});
-/** An unreadable file reads as nothing confirmed: no pairing is trusted by mistake. */
-const readConfirmedAt = (stateDir: string): ReadonlySet<string> => {
-  try {
-    const ids: unknown = JSON.parse(
-      NodeFS.readFileSync(`${stateDir}/banneret/confirmed-devices.json`, "utf8"),
-    );
-    return new Set(
-      Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
-    );
-  } catch {
-    return new Set<string>();
-  }
-};
-const readConfirmed = Effect.map(ServerConfig.ServerConfig, (config) =>
-  readConfirmedAt(config.stateDir),
-);
-const writeConfirmed = Effect.fn("BanneretPersonDevices.write")(function* (
-  ids: ReadonlySet<string>,
-) {
-  const file = yield* confirmedFile;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  yield* fs.writeFileString(file + ".new", yield* encodeIds([...ids]));
-  yield* fs.rename(file + ".new", file);
-});
+export const isConfirmableDevice = (row: Pick<AuthClientSession, "subject" | "client">) =>
+  row.client.deviceType !== "bot" && CONFIRMABLE_SUBJECTS.has(row.subject);
 
 type SessionAuth = Pick<EnvironmentAuth.EnvironmentAuth["Service"], "listClientSessions">;
 type Caller = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "scopes">;
@@ -89,7 +56,10 @@ export const countsAsPerson = (
 export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")(
   function* (session: Pick<Caller, "sessionId">, auth: SessionAuth) {
     const current = (yield* auth.listClientSessions(session.sessionId)).find((row) => row.current);
-    return current !== undefined && countsAsPerson(current, yield* readConfirmed);
+    return (
+      current !== undefined &&
+      countsAsPerson(current, new Set((yield* readPersonDevices)?.confirmed))
+    );
   },
   Effect.orElseSucceed(() => false),
 );
@@ -102,8 +72,22 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   auth: SessionAuth,
 ) {
   const rows = yield* auth.listClientSessions(session.sessionId);
-  const confirmed = yield* readConfirmed;
+  const state = yield* readPersonDevices;
+  const confirmed = new Set(state?.confirmed);
+  const counting = rows.filter((row) => countsAsPerson(row, confirmed)).length;
+  const first = state?.first;
   const current = rows.find((row) => row.current);
+  const now = yield* Clock.currentTimeMillis;
+  const firstDeviceCode =
+    counting === 0 &&
+    current !== undefined &&
+    isConfirmableDevice(current) &&
+    first?.kind === "pending" &&
+    first.sessionId === session.sessionId &&
+    first.expiresAt > now &&
+    first.failures < FIRST_DEVICE_MAX_ATTEMPTS
+      ? first.code
+      : null;
   const canConfirm = current !== undefined && countsAsPerson(current, confirmed);
   const listed = rows.map((row) => {
     const counts = countsAsPerson(row, confirmed);
@@ -122,13 +106,14 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         .filter(Boolean)
         .join(" · "),
       counts,
-      confirmable:
-        !counts && CONFIRMABLE_SUBJECTS.has(row.subject) && row.client.deviceType !== "bot",
+      confirmable: !counts && isConfirmableDevice(row),
     };
   });
   // Names, addresses and session ids are the person's: a session that does not count gets the count alone.
   return {
     canConfirm,
+    firstDeviceAvailable: state !== null && counting === 0,
+    firstDeviceCode,
     unconfirmed: listed.filter((device) => device.confirmable).length,
     devices: canConfirm ? listed : [],
   } satisfies PersonDeviceStates;
@@ -157,7 +142,7 @@ export const guardRevocation = (
   revocationGuardOn
     ? Effect.gen(function* () {
         const rows = yield* list(currentSessionId);
-        const confirmed = readConfirmedAt(config.stateDir);
+        const confirmed = new Set(readPersonDevicesAt(config.stateDir)?.confirmed);
         const counting = rows.filter(
           (row) => countsAsPerson(row, confirmed) && row.sessionId !== targetSessionId,
         );
@@ -196,24 +181,63 @@ export const personDevicesHandler = (session: Caller, auth: SessionAuth) =>
         "not_person",
         "Only a confirmed device of the person can confirm another.",
       );
-    const rows: ReadonlyArray<AuthClientSession> = yield* auth.listClientSessions(
-      session.sessionId,
-    );
-    const target = rows.find((row) => row.sessionId === input.sessionId);
-    if (target === undefined) return yield* refuse("not_found", "That device is no longer paired.");
-    if (target.client.deviceType === "bot" || !CONFIRMABLE_SUBJECTS.has(target.subject))
-      return yield* refuse(
-        "not_confirmable",
-        "Only a device paired with a link or T3 Connect can be confirmed; sessions the CLI or an agent holds cannot.",
-      );
-    yield* lock.withPermits(1)(
+    yield* updatePersonDevices((state) =>
       Effect.gen(function* () {
-        const live = new Set(rows.map((row) => row.sessionId as string));
-        const ids = new Set([...(yield* readConfirmed)].filter((id) => live.has(id)));
-        if (input.confirmed) ids.add(input.sessionId);
-        else ids.delete(input.sessionId);
-        yield* writeConfirmed(ids);
+        const rows = yield* auth.listClientSessions(session.sessionId);
+        const ids = new Set(state.confirmed);
+        if (!rows.some((row) => row.current && countsAsPerson(row, ids)))
+          return yield* refuse("not_person", "Only a confirmed device can confirm another.");
+        const target = rows.find((row) => row.sessionId === input.sessionId);
+        if (!target) return yield* refuse("not_found", "That device is no longer paired.");
+        if (!isConfirmableDevice(target))
+          return yield* refuse("not_confirmable", "Only a paired device can be confirmed.");
+        const live = new Set(rows.map((row) => String(row.sessionId)));
+        const confirmed = new Set(state.confirmed.filter((id) => live.has(id)));
+        if (input.confirmed) confirmed.add(input.sessionId);
+        else {
+          confirmed.delete(input.sessionId);
+          if (!rows.some((row) => countsAsPerson(row, confirmed)))
+            return yield* refuse(
+              "last_counting_device",
+              "Confirm another device before unconfirming the last confirmed device.",
+            );
+        }
+        return { next: { ...state, confirmed: [...confirmed] }, value: undefined };
       }),
     );
     return yield* statesOf(session, auth);
   });
+
+/** The confirmation notice is shared. Only the selected session sees that a challenge is open. */
+export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
+  Stream.tick("5 seconds").pipe(
+    Stream.mapEffect(() =>
+      Effect.gen(function* () {
+        const rows = yield* auth.listClientSessions(session.sessionId);
+        const state = yield* readPersonDevices;
+        const confirmed = new Set(state?.confirmed);
+        const firstDeviceAvailable =
+          state !== null && !rows.some((row) => countsAsPerson(row, confirmed));
+        const first = state?.first;
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          firstDeviceAvailable,
+          confirmedAt: first?.kind === "confirmed" && !firstDeviceAvailable ? first.at : null,
+          challenge:
+            firstDeviceAvailable &&
+            first?.kind === "pending" &&
+            first.sessionId === session.sessionId &&
+            first.expiresAt > now &&
+            first.failures < FIRST_DEVICE_MAX_ATTEMPTS
+              ? first.id
+              : null,
+        };
+      }),
+    ),
+    Stream.changesWith(
+      (a, b) =>
+        a.firstDeviceAvailable === b.firstDeviceAvailable &&
+        a.confirmedAt === b.confirmedAt &&
+        a.challenge === b.challenge,
+    ),
+  );

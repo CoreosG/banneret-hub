@@ -229,3 +229,25 @@ it("shows the link id of a request for a thread on another machine, and sends it
     },
   );
 });
+
+it("shows a CLI request from a connected remote machine and sends the answer there", async () => {
+  const remote = EnvironmentId.make("remote-hub");
+  machine([waitingRequest]);
+  mayRevoke.value = true;
+  await using _screen = await render(<PeerGrantsSection environmentId={remote} />);
+  await expect.element(page.getByText("Waiting for you")).toBeVisible();
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.list }),
+    { environmentId: remote, input: {} },
+  );
+  await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+  expect(respond).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
+    expect.objectContaining({
+      environmentId: remote,
+      input: expect.objectContaining({ decision: "confirm" }),
+    }),
+  );
+});

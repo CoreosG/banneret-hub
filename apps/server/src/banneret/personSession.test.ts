@@ -202,6 +202,28 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("unconfirming the last confirmed device requires confirming another first", () =>
+  Effect.gen(function* () {
+    const root = row("root", "desktop-bootstrap", "desktop");
+    const phone = row("phone", "one-time-token", "mobile");
+    const laptop = row("laptop", "one-time-token", "desktop");
+    yield* call(devices("root", [root, phone]), {
+      action: "confirm",
+      sessionId: phone.sessionId,
+      confirmed: true,
+    });
+    const fromPhone = devices("phone", [phone, laptop]);
+    const unconfirm = { action: "confirm", sessionId: phone.sessionId, confirmed: false } as const;
+    expect(yield* Effect.flip(call(fromPhone, unconfirm))).toMatchObject({
+      code: "last_counting_device",
+    });
+    yield* call(fromPhone, { action: "confirm", sessionId: laptop.sessionId, confirmed: true });
+    const after = yield* call(fromPhone, unconfirm);
+    expect(after).toMatchObject({ canConfirm: false, firstDeviceAvailable: false });
+    expect(yield* as("laptop", [phone, laptop])).toBe(true);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("the device list says which devices count, and who may confirm", () =>
   Effect.gen(function* () {
     const rows = [
@@ -236,7 +258,13 @@ it.effect("a session that does not count gets the number of waiting devices, not
       row("phone", "one-time-token", "mobile"),
     ];
     const seen = yield* call(devices("agent", rows), { action: "list" });
-    expect(seen).toEqual({ canConfirm: false, unconfirmed: 2, devices: [] });
+    expect(seen).toEqual({
+      canConfirm: false,
+      firstDeviceAvailable: false,
+      firstDeviceCode: null,
+      unconfirmed: 2,
+      devices: [],
+    });
     expect(JSON.stringify(seen)).not.toContain("phone");
     const mine = yield* call(devices("root", rows), { action: "list" });
     expect(mine.unconfirmed).toBe(2);

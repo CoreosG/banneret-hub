@@ -209,6 +209,18 @@ that applies wins:
   `confirmed-devices.json`). A device type a client claims counts for nothing, and a CLI-issued session never
   counts, whatever subject it was given. The dev token counts only when the server runs from source. An agent
   that mints a link, pairs itself or approves its own Connect request stays unconfirmed.
+- **First device on a headless machine.** Settings → Access names the machine and offers to copy
+  `banneret device confirm-first` when no session there counts. The command needs interactive input and output
+  and an OS account that owns the Hub data. It lists paired devices by name, type, time and fingerprint.
+  Only the selected session sees a six-digit code in Access. The terminal checks the code against that
+  session for five minutes and locks the challenge on the fifth wrong entry. A second terminal cannot
+  start another challenge while one is open. Success consumes the code and confirms that one device.
+  Before it saves the confirmation, the Hub appends the authorization time and device fingerprint to
+  `banneret/first-device-audit.jsonl` in the state directory. The machine publishes a confirmation notice.
+  The command and its Settings hint become available again when no active session counts. To unconfirm the
+  last counting device, confirm another device first. Access on the selected remote machine also lists its
+  pending cross-workspace requests. An agent running as the Hub's OS user can use a pseudo-terminal or
+  write the local confirmation state directly.
 
 Storage: `banneret-settings.json` beside the workspaces file (personal defaults and per-thread values), written
 atomically; a missing or damaged file means no settings. Plugin tools are listed once an agent has listed them on
