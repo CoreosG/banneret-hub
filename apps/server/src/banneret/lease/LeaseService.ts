@@ -2120,6 +2120,7 @@ const personOnly = (person: Effect.Effect<boolean>) => {
   return {
     "memory.review": guard(rpcHandlers["memory.review"]),
     "memory.confirmProposals": guard(rpcHandlers["memory.confirmProposals"]),
+    "memory.setSetting": guard(rpcHandlers["memory.setSetting"]),
     "memory.restoreDropped": guard(rpcHandlers["memory.restoreDropped"]),
     // Dropped candidates carry the wording and origin of other chats, so only a person sees them.
     "memory.dropped": guard(rpcHandlers["memory.dropped"]),
