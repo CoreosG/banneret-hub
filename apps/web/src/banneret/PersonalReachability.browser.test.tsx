@@ -127,7 +127,12 @@ const personalUsage = status({
   ],
 });
 
-async function mountPersonal({ mainThread = false, heldCall = false, emptyBudget = false } = {}) {
+async function mountPersonal({
+  mainThread = false,
+  heldCall = false,
+  emptyBudget = false,
+  pairedDevice = false,
+} = {}) {
   await using resources = new AsyncDisposableStack();
   const viewport = [window.innerWidth, window.innerHeight] as const;
   resources.defer(() => page.viewport(...viewport));
@@ -257,18 +262,20 @@ async function mountPersonal({ mainThread = false, heldCall = false, emptyBudget
     canConfirm: true,
     firstDeviceAvailable: false,
     firstDeviceCode: null,
-    unconfirmed: 1,
+    unconfirmed: pairedDevice ? 1 : 0,
     unused: 0,
-    devices: [
-      {
-        sessionId: AuthSessionId.make("reachability-device"),
-        counts: false,
-        confirmable: true,
-        current: false,
-        label: "Paired laptop",
-        detail: "",
-      },
-    ],
+    devices: pairedDevice
+      ? [
+          {
+            sessionId: AuthSessionId.make("reachability-device"),
+            counts: false,
+            confirmable: true,
+            current: false,
+            label: "Paired laptop",
+            detail: "",
+          },
+        ]
+      : [],
   } satisfies PersonDeviceStates);
   feed(FIRST_DEVICE_CHANGES_WS_METHOD, {
     firstDeviceAvailable: false,
@@ -379,7 +386,7 @@ it("changes a guard threshold even when usage is temporarily unreadable", async 
     ]);
 });
 
-it("shows incoming and outgoing links from Environments [#520]", async () => {
+it("shows incoming and outgoing links from Environments", async () => {
   await using _app = await mountPersonal();
   await follow(settings, button("Environments"), button(/^Render scenarios,/));
   const details = page.getByRole("group", { name: "Details", exact: true });
@@ -390,7 +397,7 @@ it("shows incoming and outgoing links from Environments [#520]", async () => {
 });
 
 it("reaches a paired device from Settings › Sharing & access", async () => {
-  await using _app = await mountPersonal();
+  await using _app = await mountPersonal({ pairedDevice: true });
   await follow(settings, button("Sharing & access"));
   await visible(page.getByRole("heading", { name: "Paired devices to confirm" }));
   await visible(page.getByText("Paired laptop", { exact: true }));
