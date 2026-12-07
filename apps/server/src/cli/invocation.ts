@@ -233,11 +233,17 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
 });
 
 /** A hint's command, run against the caller's `--base-dir` when one was given. */
-export const resolveHostCliHint = (
+const rawHostCliHint = (
   subcommand: string,
   baseDir: Option.Option<string>,
   args: ReadonlyArray<string> = [],
-) => hostHint(baseDir, args, (all) => resolveHostCliCommand(subcommand, all));
+) =>
+  resolveHostCliCommand(subcommand, [
+    ...Option.match(baseDir, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
+    ...args,
+  ]).pipe(Effect.map(({ command }) => command));
+
+export const resolveHostCliHint = hostHint(rawHostCliHint);
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node

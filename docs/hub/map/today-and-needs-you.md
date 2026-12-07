@@ -192,6 +192,11 @@ Only opening Today (the page mount for that workspace's relay) counts as an open
 
 ### Needs you
 
+On desktop and web, the sidebar’s **Needs you** entry opens **Work** in the Orchestrator surface when available.
+Each row opens its source, such as a message, an approval or a thread question. Decisions and replies happen
+there. The standalone Needs you page shows its own filters and cards.
+[Orchestrator surface](orchestrators.md#orchestrator-surface)
+
 **Classes.** The relay orders items by class, then oldest first, then the order it recorded them, then id
 [relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract
 [relay internal/hub/contract/relay-v1/types.go:474-486]:

@@ -26,6 +26,7 @@ import {
   personDevicesHandler,
 } from "./personSession.ts";
 import { personGatedHandlers } from "./personGates.ts";
+import { bookingControl } from "./sandbox/control.ts";
 import { rpcHandlers as watchHandlers } from "./OrchestratorWatch.ts";
 import { scratchOwnershipRpcHandlers } from "./ScratchOwnership.ts";
 import { approvalHandlers } from "./plugins/approvalHandlers.ts";
@@ -446,5 +447,36 @@ it.effect("every person-only action is wired to the confirmed-person check", () 
     );
     // The orchestrator tab acts as the person only for a session that counts.
     expect(lease).toContain('is ? "person" : "agent"');
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("only a person can enter or leave outside sandbox control", () =>
+  Effect.gen(function* () {
+    const rows = [
+      row("person", "desktop-bootstrap", "desktop"),
+      row("agent", "one-time-token", "desktop"),
+    ];
+    const config = yield* ServerConfig.ServerConfig;
+    const setting = (id: string) =>
+      personGatedHandlers(
+        as(id, rows).pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      )[BANNERET_RELAY_WS_METHODS.sandboxControl];
+    const refusal = { code: "not_person" };
+    expect(yield* setting("person")({ kind: "read" })).toBe("inside");
+    expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(
+      refusal,
+    );
+    expect(yield* Effect.flip(bookingControl("outside", Effect.succeed(false)))).toMatchObject(
+      refusal,
+    );
+    expect(yield* setting("person")({ kind: "set", control: "outside" })).toBe("outside");
+    expect(yield* bookingControl(undefined, Effect.succeed(false))).toBe("outside");
+    expect(yield* Effect.flip(bookingControl("inside", Effect.succeed(false)))).toMatchObject(
+      refusal,
+    );
+    expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "inside" }))).toMatchObject(
+      refusal,
+    );
+    expect(yield* setting("person")({ kind: "set", control: "inside" })).toBe("inside");
   }).pipe(Effect.provide(layer)),
 );

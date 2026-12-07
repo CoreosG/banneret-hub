@@ -3,24 +3,69 @@ name: Banneret release egress
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
+  hook-budget:
+    name: Hook budget
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      over-budget: ${{ steps.budget.outputs.over-budget }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Check the pushed main commit
+        id: budget
+        run: bash .github/scripts/check-hook-budget.sh
+
+  report-main-hook-budget:
+    name: Report main hook budget failure
+    needs: hook-budget
+    if: >-
+      ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && needs.hook-budget.outputs.over-budget == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const report = require('./.github/scripts/report-main-failure.cjs');
+            await report(github, context, {
+              check: 'hook budget',
+              description: 'The upstream patch on main exceeded the 900-line hook budget',
+              diagnostics: 'the measured patch and per-file breakdown',
+            });
+
   egress:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: Check the PR head against the upstream patch cap
+          fetch-depth: 0
+      - name: Test hook-budget checks
+        run: node --test .github/scripts/hook-budget.test.mjs .github/scripts/report-main-failure.test.cjs
+      - name: Check the PR merged into the current main
         run: |
-          tag="$(cat scripts/banneret/UPSTREAM_TAG)"
-          git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "+refs/tags/$tag:refs/upstream-tags/$tag"
-          node scripts/banneret/hook-budget.mjs --by-file
-          node --test .github/scripts/hook-budget.test.mjs
+          head="$(git rev-parse HEAD)"
+          bash .github/scripts/merge-pr-into-main.sh
+          bash .github/scripts/check-hook-budget.sh
+          git switch --detach "$head"
       - uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"

@@ -1,5 +1,7 @@
 // @effect-diagnostics globalDate:off -- The relay and tracker must agree on when their lease comments landed.
+import * as Effect from "effect/Effect";
 import { serveFakeGitHub } from "../../metrics/core/forge.ts";
+import { FakeForgeReply, type ForgeReply } from "./fakeForgeReply.ts";
 
 interface Comment {
   readonly author: string;
@@ -47,11 +49,7 @@ export function handoffTracker(titles: ReadonlyArray<string>) {
     name: null,
     avatarUrl: "https://bench.test/avatar",
   });
-  const reply: NonNullable<NonNullable<Parameters<typeof serveFakeGitHub>[0]>["reply"]> = async ({
-    method,
-    path,
-    body,
-  }) => {
+  const reply: ForgeReply = async ({ method, path, body }) => {
     if (path === "/api/graphql") {
       const {
         operationName,
@@ -146,7 +144,7 @@ export function handoffTracker(titles: ReadonlyArray<string>) {
   return {
     issues,
     release,
-    forge: serveFakeGitHub({ reply }),
+    forge: serveFakeGitHub().pipe(Effect.provideService(FakeForgeReply, reply)),
     mirrorWith(control: (path: string, input: unknown) => Promise<unknown>) {
       mirror = (issue, comments) =>
         control("/board/tracker", {

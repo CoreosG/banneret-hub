@@ -234,9 +234,6 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
   };
 
   async function create(replace?: "settle" | "keep") {
-    // A main on another of the person's machines is never replaced unasked.
-    const remote = remoteMainOf(scope);
-    if (remote && !replace) return askAboutRemoteMain(remote, create);
     setBusy("create");
     setError(null);
     const made = await callOrchestrator(target, {
@@ -278,6 +275,11 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
         description: "Change it from Orchestrator setup….",
       });
     if (thread) open(thread);
+  }
+
+  function requestCreate() {
+    const remote = remoteMainOf(scope);
+    return remote ? askAboutRemoteMain(remote, create) : create();
   }
 
   async function answer(choice: "deferred" | "declined") {
@@ -595,7 +597,7 @@ function SetupDialog({ card, open }: { card: SetupCard; open: (thread: ThreadId)
                   >
                     Not now
                   </Button>
-                  <Button disabled={busy !== null || noModel} onClick={() => void create()}>
+                  <Button disabled={busy !== null || noModel} onClick={() => void requestCreate()}>
                     Create my main orchestrator
                   </Button>
                 </>

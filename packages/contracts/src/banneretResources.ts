@@ -1,4 +1,9 @@
-import { poolSignInProviders, type Resources, type PoolWarnings } from "./banneretPool.ts";
+import {
+  poolControlModes,
+  poolSignInProviders,
+  type Resources,
+  type PoolWarnings,
+} from "./banneretPool.ts";
 import * as S from "effect/Schema";
 import { poolSizeName, poolSlots, poolSwitches } from "./banneretPoolFounder.ts";
 
@@ -62,7 +67,13 @@ export const WorkspaceReceipt = S.Struct({
   hostId: S.String,
   state: S.Literals(["asked", "approved", "ready_to_join", "active", "suspended", "removed"]),
 });
+export const SandboxControlMode = S.Literals(poolControlModes);
+export const SandboxControlSetting = S.Union([
+  S.Struct({ kind: S.Literal("read") }),
+  S.Struct({ kind: S.Literal("set"), control: SandboxControlMode }),
+]);
 export const SandboxReceipt = S.Struct({
+  control: S.optionalKey(SandboxControlMode),
   missingSignIns: S.optionalKey(S.Array(S.Literals(poolSignInProviders))),
   proposedEndsAt: S.optionalKey(S.String),
   taskId: S.NullOr(S.String),
@@ -85,6 +96,7 @@ export const SandboxReceipt = S.Struct({
 export const SandboxAction = S.Union([
   S.Struct({
     kind: S.Literal("launch"),
+    control: S.optionalKey(SandboxControlMode),
     hostId: S.String,
     size: poolSizeName,
     image: S.String,
@@ -110,6 +122,7 @@ export const PoolResources = S.Struct({
       per_person: S.optionalKey(
         S.Struct({ running: S.optionalKey(S.Natural), waiting: S.optionalKey(S.Natural) }),
       ),
+      control: S.optionalKey(S.Array(SandboxControlMode)),
       required: S.optionalKey(S.Literals(["on", "off"])),
       images: S.Array(S.Struct({ name: S.String, digest: S.String })),
     }),
@@ -125,8 +138,10 @@ export const PoolResources = S.Struct({
       policy: S.NullOr(
         S.Struct({
           warnings: WarningPolicy,
+          control: S.optionalKey(S.Array(SandboxControlMode)),
           queuePolicy: S.optionalKey(poolRuntimePolicy),
           limits: S.Struct({
+            noSeatBookings: S.optionalKey(S.Literals(["on", "off"])),
             workspaceLimits: S.Struct({ max: S.Number }),
             sandbox_slots: poolSlots,
           }),

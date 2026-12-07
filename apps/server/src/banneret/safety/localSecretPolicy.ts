@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
+import { redactLaneBriefFields, redactLaneBriefText } from "../chat/LaneText.ts";
 import { builtInSecrets, finishSecretScan, type SecretScanner } from "./secretScan.ts";
 
 type PolicyReader = () => SecretScanner | null | undefined;
@@ -45,6 +46,7 @@ function* redactSecretFieldsSteps(
   shouldYield?: () => boolean,
 ): Generator<void, unknown> {
   if (!scanners) return undefined;
+  value = redactLaneBriefFields(value);
   for (const scanner of scanners) {
     const strings: string[] = [];
     const collect = (node: unknown) => {
@@ -122,7 +124,7 @@ export function* redactSecretTextSteps(
   shouldYield?: () => boolean,
 ): Generator<void, string | undefined> {
   if (!scanners) return undefined;
-  let safe = value;
+  let safe = redactLaneBriefText(value);
   for (const scanner of scanners) {
     const [next] = (yield* scanner.redactAllSteps([safe], shouldYield)) ?? [];
     if (next === undefined) return undefined;

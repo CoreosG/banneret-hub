@@ -1,12 +1,11 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import { defaultInclude, defineConfig } from "vite-plus";
+import { defaultInclude, defineConfig } from "../../scripts/banneret/desktopVite.mjs";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
-import { banneretDesktopPack } from "../../scripts/banneret/brand.mjs";
 
 const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts"];
@@ -88,7 +87,7 @@ export default defineConfig({
       },
     },
   },
-  pack: banneretDesktopPack([
+  pack: [
     {
       format: "cjs",
       outDir: "dist-electron",
@@ -182,7 +181,7 @@ export default defineConfig({
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
     },
-  ]),
+  ],
   test: {
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.
@@ -198,7 +197,6 @@ export default defineConfig({
           include: [...defaultInclude, "../../native/kde-snap-shot/src/*.test.ts"],
           exclude: ["**/node_modules/**", ...domTests],
           setupFiles: [
-            "./src/banneret/test/upstreamFixtures.setup.ts",
             "../../packages/shared/src/testing/longTempDir.ts",
             "../../packages/shared/src/testing/providerEnv.ts",
             "../../packages/shared/src/testing/gitEnv.ts",

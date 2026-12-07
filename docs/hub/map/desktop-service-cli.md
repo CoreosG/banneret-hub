@@ -297,8 +297,17 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 | Diagnostics             | `doctor`, `browser setup`, `trace summary`, `triage`, `feedback`                                                                                     |
 | T3 Connect              | `connect` is unlisted and fails with "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration." [binCli.ts:47-70] |
 
-The fork adds no new commands. `banneret pair` prints a pairing link and code; it is also how a seat joins
-[docs/banneret/enterprise.md:48-52].
+`banneret pair` prints a pairing link and code. Use it to pair with a seat too.
+[docs/banneret/enterprise.md:48-52]
+
+On a headless machine with no confirmed device, pair a device and run `banneret device confirm-first` in an
+interactive terminal as the operating-system account that owns the app’s data. Select the paired device and enter
+the code shown in that device’s **Settings → Access**. [Confirmation rules](safety.md#banneret-settings)
+
+The `banneret cross-workspace` commands ask to add or remove access. A device recognized as the person must
+approve the request in **Settings → Access** on the machine that received it. Requests expire after 24 hours.
+`banneret cross-workspace list` reads the existing access. CLI sessions have no device-confirmation authority.
+[apps/server/src/banneret/crossWorkspaceCli.ts]
 
 ### Installing the command
 

@@ -210,6 +210,12 @@ A send checks for secrets before contacting the relay. The same check applies to
 - **Presence.** Chat records no activity of people. A person's away state and status are only what the person
   sets. [docs/banneret/enterprise.md:325] [decisions/UI-01](../decisions/UI-01-no-human-activity-tracking.md)
 
+### Company chat in the Orchestrator
+
+When a company workspace offers chat, open **Company chat** from **Open a surface** or choose a channel or direct
+message in the Orchestrator’s **Work** tab. You can read and reply there, including in message threads. Use the
+Chats page to change channel settings.
+
 ### Agent lane
 
 With the chat flag `agent_lane`, every channel and DM has a people lane and an agent lane (contract:
@@ -243,6 +249,14 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   at the relay and comes again. It is read against the thread's current workspace when it is sent; an agent that
   moved to another workspace gets it refused (`thread_gone`). With the flag off no lane delivery wakes anything.
   [apps/server/src/banneret/chat/LaneText.ts] [apps/server/src/banneret/chat/LaneWake.ts]
+- **Reading the inbox.** A non-question delivery from the agent lane is returned as framed text with the
+  subscriber's private brief, if set. The raw lane message is kept inside the quoted data. The Hub reads only
+  the brief for the calling handle, conversation and relay, and returns no lane item while the flag is off.
+  The live provider reply carries the full brief. The Hub replaces the nonce-marked section with
+  `[private brief: N chars]` before saving activity and provider logs. Agent and guest reads, tool
+  details and exports use the redacted activity. People-lane deliveries keep their normal shape.
+  Open questions still get their own answer turn.
+  [apps/server/src/banneret/agents/handlers.ts] [apps/server/src/banneret/safety/localSecretPolicy.ts]
 - **Recipes.** With the relay's `recipes` flag (and the lane), **Add a recipe** makes a recipe and subscribes it to the
   lane in one form: a name (its handle is `<owner>/<name>`), a project of this workspace on this machine, the
   instructions (its brief, which only its runs see), a public description for this channel, limits (most runs at
@@ -315,7 +329,7 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   model before each change and affect future runs. Each switch application stores a fresh receipt identifier,
   reused by retries and paired with its Undo. A recipe that inherits its project model moves with the project.
 - **Not shipped:** Keep for the orchestrator's approval, a kept result in Needs you, guided setup chat, and an
-  orchestrator-drafted description or brief, and the brief on inbox items other than an ask's answer turn.
+  orchestrator-drafted description or brief.
 
 ### Search
 
@@ -615,7 +629,6 @@ A company's own values are its configuration, not part of this map.
   outside collaborator) is removed or leaves the organisation, nor at relay start; Banneret Hub has no Remove control.
   → no PRD.
 - Promotion names GitHub in its refusal text and the review card. → PRD-PLUG-neutral-1-provider-seams.
-- Planned, not built: the rest of part J: what "Not shipped" lists under Agent lane. The agent lane, its view choice, subscribing an existing agent with a description and a brief, recipes with their runs and output rules, and the auto-accept budgets of part K are shipped (see Agent lane). → [PRD-ORCH-thread-header](../prd/PRD-ORCH-thread-header.md) "Orchestrator panel" part J.
 
 ## Decisions
 

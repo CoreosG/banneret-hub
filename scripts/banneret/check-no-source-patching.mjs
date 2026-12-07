@@ -30,12 +30,12 @@ const allowedHooks = [
 // make-install-scripts.mjs writes installer artifacts with a plain transform function.
 
 const allowedImports = {
-  // The desktop config wraps existing pack entries with the brand plugin.
-  "apps/desktop/vite.config.ts": ["scripts/banneret/brand.mjs", "banneretDesktopPack"],
-  // The server pack helper applies the brand plugin and sets dependency bundling.
-  "apps/server/vite.config.ts": ["scripts/banneret/serverPack.ts", "banneretServerPack"],
-  // The web config applies the brand plugin to the Vite build.
-  "apps/web/vite.config.ts": ["scripts/banneret/brand.mjs", "banneretBrandPlugin"],
+  "apps/desktop/vite.config.ts": [
+    "scripts/banneret/desktopVite.mjs",
+    ["defaultInclude", "defineConfig"],
+  ],
+  "apps/server/vite.config.ts": ["scripts/banneret/serverPack.ts", ["defineConfig", "mergeConfig"]],
+  "apps/web/vite.config.ts": ["scripts/banneret/webVite.mjs", ["defineConfig"]],
 };
 
 const viteConfig = /^apps\/[^/]+\/vite\.config\.ts$/;
@@ -139,12 +139,12 @@ export function checkSource(file, source, upstream = "") {
         ? NodePath.posix.join(NodePath.posix.dirname(file), specifier)
         : specifier.replace(/^\//, "");
       if (!target.startsWith("scripts/banneret/")) continue;
-      const [path, name] = allowedImports[file] ?? [];
+      const [path, names] = allowedImports[file] ?? [];
       if (
         target === path &&
         entry.bindings?.length &&
-        entry.bindings.every(
-          (binding) => (binding.imported?.name ?? binding.imported?.value) === name,
+        entry.bindings.every((binding) =>
+          names.includes(binding.imported?.name ?? binding.imported?.value),
         )
       ) {
         continue;

@@ -2,6 +2,7 @@
   "id": "dev",
   "workspaces": "off",
   "showNames": "off",
+  "noSeatBookings": "on",
   "workspaceLimits": {
     "max": 4,
     "each": {

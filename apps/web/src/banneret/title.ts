@@ -21,18 +21,15 @@ export function resolveActiveThreadRouteRef(
   return resolveThreadRef(target, draft, redirect);
 }
 
-export function title(router: AppRouter) {
+/** Refresh the title when a rendered route turns into a draft or out of one. */
+export function title(router: AppRouter, onChange: () => void) {
   const readDraft = () =>
     resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {})?.kind === "draft";
   let isDraft = readDraft();
-  return {
-    read: () => (isDraft ? m(msg("New thread")) : null),
-    /** Calls `onChange` once a rendered route has turned into a draft, or out of one. */
-    watch: (onChange: () => void) =>
-      router.subscribe("onRendered", () => {
-        const wasDraft = isDraft;
-        isDraft = readDraft();
-        if (wasDraft !== isDraft) onChange();
-      }),
-  };
+  router.subscribe("onRendered", () => {
+    const wasDraft = isDraft;
+    isDraft = readDraft();
+    if (wasDraft !== isDraft) onChange();
+  });
+  return () => (isDraft ? m(msg("New thread")) : null);
 }

@@ -29,7 +29,7 @@ import { FetchHttpClient } from "effect/http";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
-import { recoverRefusedHandoff } from "../../banneret/handoffRecovery.testkit.ts";
+import { attemptRefusedHandoff, refusalCases } from "../../banneret/handoffRefusal.testkit.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
@@ -689,9 +689,9 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged", "checkout blocked", "recovering"] as const)(
-  "a receiver refusal releases the source thread (%s)",
-  (reason) =>
+it.live.each(refusalCases)(
+  "a move refused because the %s releases the source thread (recovery: %s)",
+  ([reason, recovering]) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -702,7 +702,7 @@ it.live.each(["branch diverged", "checkout blocked", "recovering"] as const)(
         const a = yield* makeLaptop(laptopRepo, turns);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
-        if (reason !== "checkout blocked") {
+        if (reason === "branch diverged") {
           // The box has its own commit on the branch the laptop's thread is on.
           yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
           yield* fileSystem.writeFileString(
@@ -721,21 +721,14 @@ it.live.each(["branch diverged", "checkout blocked", "recovering"] as const)(
           yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
         }
 
-        if (reason === "recovering") {
-          yield* a.orchestrator.dispatch(recoverRefusedHandoff(threadId, box.environmentId));
-          yield* a.handoff.settle(threadId);
-        } else {
-          yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
-        }
-        const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({
-          state: "failed",
-          lastError: expect.stringContaining(
-            reason === "checkout blocked"
-              ? "A checkout already sits where this one would go."
-              : "commits the handed-off work lacks",
-          ),
-        });
+        const failed = yield* attemptRefusedHandoff(a, threadId, box.environmentId, recovering);
+        expect(failed.message).toContain(
+          reason === "branch diverged"
+            ? "commits the handed-off work lacks"
+            : "A checkout already sits where this one would go.",
+        );
+        const here = failed.projection;
+        expect(here.thread.handoff).toMatchObject({ state: "failed" });
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",

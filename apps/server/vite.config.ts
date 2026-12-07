@@ -1,14 +1,13 @@
 import "vite-plus/test/config";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
-import { defineConfig, mergeConfig } from "vite-plus";
+import { defineConfig, mergeConfig } from "../../scripts/banneret/serverPack.ts";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
-import { banneretServerPack } from "../../scripts/banneret/serverPack.ts";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 
 // NSIS install time tracks file count, not bytes.
@@ -98,7 +97,7 @@ export default mergeConfig(
         },
       },
     },
-    pack: banneretServerPack(packExecutable, {
+    pack: {
       plugins: [
         {
           // Every server module reads its version from this manifest import.
@@ -171,13 +170,12 @@ export default mergeConfig(
           repoEnv.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
       },
-    }),
+    },
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
       setupFiles: [
-        "./src/banneret/test/upstreamFixtures.setup.ts",
         "./src/testUtils/gitConfig.setup.ts",
         "./src/testUtils/managedServiceEnv.setup.ts",
       ],
@@ -185,4 +183,5 @@ export default mergeConfig(
       testTimeout: 120_000,
     },
   }),
+  packExecutable,
 );

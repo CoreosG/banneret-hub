@@ -29,14 +29,18 @@ class SandboxTest(unittest.TestCase):
         cfg = dict(origin="https://relay.example", **self.policy, runner=dict(time_limit="1h", idle_limit="5m",
                                                                             images={self.digest:"example/image"}))
         self.jobs = Bookings(Path(directory.name), cfg, self.runtime, self.report, "boot", now=lambda:1)
-        body = json.dumps(dict(hostId="dev", size="gpu", image=self.digest)).encode()
-        key = Ed25519PrivateKey.generate()
+        key = self.key = Ed25519PrivateKey.generate()
+        self.sign_offer()
+        self.seats = [dict(person="p1", name="user-a", uid=1234)]
+
+    def sign_offer(self, **fields):
+        body = json.dumps(dict(hostId="dev", size="gpu", image=self.digest, **fields)).encode()
+        key = self.key
         header = b"relay/v1\nPOST\n/relay/v1/pool/sandboxes\nm1\n1\ntime\n"
         b64 = lambda data: base64.b64encode(data).decode()
         self.offer = dict(id="sandbox", offerId="first", machineId="m1", personId="p1", deadline="2030-01-01T00:00:00Z",
                           counter="1", sentAt="time", bodyBase64=b64(body), signature=b64(key.sign(header+body)),
                           publicKey=b64(key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)))
-        self.seats = [dict(person="p1", name="user-a", uid=1234)]
 
     def accept(self):
         self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
@@ -48,6 +52,90 @@ class SandboxTest(unittest.TestCase):
             self.accept()
         self.assertFalse(self.jobs.jobs)
         self.runtime.start.assert_not_called()
+
+    def test_outside_uses_signed_choice_and_never_reports_sign_ins(self):
+        self.sign_offer(control="outside")
+        self.policy["control"] = ["outside"]
+        self.jobs.sign_ins = {"codex": ".codex"}
+        key = self.accept()
+        self.jobs.step(key, [], ["missing_sign_ins"])
+        job = self.jobs.jobs[key]
+        self.assertEqual(job["control"], "outside")
+        self.assertNotIn("sign_ins", job)
+        self.assertNotIn("missingSignIns", self.report.call_args.args[1])
+        podman = Podman()
+        with (patch.object(podman, "clean_mounts"),
+              patch.object(podman, "command") as command,
+              patch.object(podman, "verify")):
+            podman.create(job)
+        args = command.call_args_list[0].args
+        self.assertIn("BANNERET_SANDBOX_CONTROL=outside", args)
+        self.assertIn("--http-proxy=false", args)
+        self.assertNotIn("--volume", args)
+
+    def test_local_control_ceiling_rejects_signed_outside_before_start(self):
+        self.sign_offer(control="outside")
+        self.policy["control"] = ["outside"]
+        self.jobs.config["runner"]["control"] = ["inside"]
+        self.jobs.step(self.accept(), [])
+        self.runtime.start.assert_not_called()
+        self.assertEqual(self.report.call_args.args[1]["reason"], "not_offered")
+
+    def test_throwaway_cleanup_retries_after_container_removal_without_reusing_uid(self):
+        self.sign_offer(control="outside")
+        self.policy["control"] = ["outside"]
+        self.policy["limits"]["noSeatBookings"] = "on"
+        self.jobs.config["runner"].update(noSeatBookings="on", throwaway={
+            "uids": [61001, 61002], "subids": [300000, 499999],
+            "tasks": {"gpu": 50}, "image_store": "/approved/images",
+        })
+        self.seats = []
+        def missing(_identity):
+            raise KeyError()
+        with (patch("throwaway.pwd.getpwuid", side_effect=missing),
+              patch("throwaway.pwd.getpwnam", side_effect=missing),
+              patch("throwaway.grp.getgrgid", side_effect=missing),
+              patch("throwaway.grp.getgrnam", side_effect=missing),
+              patch("throwaway.HOMES", str(self.jobs.path.parent)),
+              patch("throwaway.subid_rows", return_value=[]),
+              patch("throwaway.pwd.getpwall", return_value=[]),
+              patch("throwaway.grp.getgrall", return_value=[]),
+              patch("throwaway.provision") as provision,
+              patch("throwaway.start_manager"),
+              patch("throwaway.remove", side_effect=[RuntimeError("busy"), None]) as remove):
+            key = self.accept()
+            self.jobs.step(key, [])
+            self.assertEqual(self.jobs.jobs[key]["uid"], 61001)
+            self.assertEqual(self.jobs.jobs[key]["account_phase"], "ready")
+            self.assertEqual(self.jobs.jobs[key]["throwaway"]["subid"], 300000)
+            provision.assert_called_once()
+            self.jobs.step(key, [dict(sandboxId="sandbox", offerId="first", action="cancel")])
+            self.assertEqual(self.jobs.jobs[key]["phase"], "quarantined")
+            self.assertEqual(self.jobs.jobs[key]["account_phase"], "removing")
+            self.assertEqual(self.report.call_args.args[1]["state"], "cleanup_failed")
+            self.jobs.retry_cleanup("sandbox", "first")
+            self.assertEqual(remove.call_count, 2)
+            self.runtime.clean.assert_called_once()
+            self.assertFalse(self.jobs.jobs)
+            self.offer["offerId"] = "second"
+            second = self.jobs.jobs[self.accept()]
+            self.assertEqual(second["uid"], 61002)
+            self.assertEqual(second["throwaway"]["subid"], 365536)
+
+    def test_throwaway_requires_outside_and_both_switches(self):
+        self.seats = []
+        self.sign_offer(control="outside")
+        self.policy["control"] = ["inside", "outside"]
+        self.policy["limits"]["noSeatBookings"] = "on"
+        with patch("throwaway.reserve") as reserve:
+            self.jobs.step(self.accept(), [])
+            reserve.assert_not_called()
+            self.assertEqual(self.report.call_args.args[1]["reason"], "member_account_missing")
+            self.sign_offer(control="inside")
+            self.jobs.config["runner"]["noSeatBookings"] = "on"
+            self.jobs.step(self.accept(), [])
+            reserve.assert_not_called()
+            self.assertEqual(self.report.call_args.args[1]["reason"], "member_account_missing")
 
     def test_cancel_extend_and_verified_cleanup(self):
         key=self.accept()
