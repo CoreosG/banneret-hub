@@ -2427,31 +2427,76 @@ export const rpcHandlers = {
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.task(input.relayOrigin, input.taskId)),
 };
 
-/** Whether an action is the person's own to take: where a hand-off goes, and deciding or routing an ask. */
 const personOnlyAction = (action: ChannelAction) =>
   (action.kind === "acceptHandoff" && action.choice !== undefined) ||
   action.kind === "askDecision" ||
   action.kind === "askChoose" ||
-  action.kind === "askAddAgent";
+  action.kind === "askAddAgent" ||
+  action.kind === "answer" ||
+  action.kind === "askConfirm" ||
+  ((action.kind === "ownerAsks" || action.kind === "officeAsks") && action.state === "draft");
 
-/**
- * Where a hand-off goes, and approving an ask, changing its route or adding its agent to the channel, are
- * the person's: another kind of session is refused before anything is forwarded under their enrolment.
- */
+const PERSON_REQUIRED = {
+  ok: false,
+  code: "person_required",
+  message: "Only the person at the app can do this.",
+} as const;
+
+const askPage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    items: Schema.Array(Schema.Unknown),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
+);
+const publicAsk = Schema.is(
+  Schema.Struct({
+    state: Schema.Literals([
+      "waiting_owner",
+      "open",
+      "answered",
+      "declined",
+      "unanswered",
+      "cancelled",
+      "expired",
+      "orphaned",
+    ]),
+  }),
+);
+
+/** Do not forward draft reads or decisions under the owner's enrolment from an agent session. */
 export const sessionRpcHandlers = (isPerson: Effect.Effect<boolean>) => ({
-  [BANNERET_RELAY_FEED_WS_METHODS.chat]: (input: {
+  [BANNERET_RELAY_FEED_WS_METHODS.chat]: Effect.fnUntraced(function* (input: {
     relayOrigin: string;
     action: ChannelAction;
-  }): Effect.Effect<ChannelResult> =>
-    personOnlyAction(input.action)
-      ? Effect.flatMap(isPerson, (person): Effect.Effect<ChannelResult> =>
-          person
-            ? rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input)
-            : Effect.succeed({
-                ok: false as const,
-                code: "person_required",
-                message: "Only the person at the app can do this.",
-              }),
-        )
-      : rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input),
+  }) {
+    const { action } = input;
+    if (personOnlyAction(action)) {
+      if (!(yield* isPerson)) return PERSON_REQUIRED;
+      // The generic action is a person's own reply. Handle-scoped answers go through the agent or recipe path.
+      if (action.kind === "answer" && action.answer.asHandle !== undefined) {
+        return {
+          ok: false as const,
+          code: "invalid",
+          message: "Answer from the appropriate agent or recipe.",
+        };
+      }
+    }
+    const result = yield* rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.chat](input);
+    // Mixed pages can include owner-only draft answer text, even when no local run exists.
+    if (
+      result.ok &&
+      (action.kind === "reviewAsks" ||
+        action.kind === "ownerAsks" ||
+        action.kind === "officeAsks") &&
+      !(yield* isPerson)
+    ) {
+      const page = askPage(result.value);
+      if (Option.isNone(page)) return PERSON_REQUIRED;
+      return {
+        ok: true as const,
+        value: { items: page.value.items.filter(publicAsk), nextCursor: page.value.nextCursor },
+      };
+    }
+    return result;
+  }),
 });

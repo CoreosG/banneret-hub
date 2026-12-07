@@ -151,6 +151,11 @@ export const makeRecipeRunStore = Effect.gen(function* () {
     reason TEXT, draft TEXT, updated INTEGER NOT NULL,
     PRIMARY KEY (origin, delivery)
   )`.pipe(Effect.orDie);
+  // Clear copies from runs that settled before terminal transitions began clearing the draft.
+  yield* sql`UPDATE banneret_recipe_runs SET draft = NULL, reason = NULL
+    WHERE (draft IS NOT NULL OR reason IS NOT NULL) AND state IN ('posted', 'discarded')`.pipe(
+    Effect.orDie,
+  );
   yield* sql`CREATE TABLE IF NOT EXISTS banneret_recipe_run_context (
     origin TEXT NOT NULL, delivery TEXT NOT NULL, configuration TEXT NOT NULL,
     PRIMARY KEY (origin, delivery)
@@ -191,6 +196,12 @@ export const makeRecipeRunStore = Effect.gen(function* () {
         ? sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} ORDER BY created DESC LIMIT 200`
         : sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin} AND recipe = ${recipe} ORDER BY created DESC LIMIT 200`
       ).pipe(Effect.orDie),
+    controlsAskDraft: (origin: string, askId: string) =>
+      count(sql<{ n: number }>`SELECT COUNT(*) AS n FROM banneret_recipe_runs
+        WHERE origin = ${origin} AND ask = ${askId}
+          AND state IN ('drafting', 'kept', 'reviewing', 'posting_approved', 'discarding')`).pipe(
+        Effect.map((n) => n > 0),
+      ),
     pending: (origin: string) =>
       sql<RunRow>`SELECT * FROM banneret_recipe_runs WHERE origin = ${origin}
         AND state IN ('awaiting_ok', 'kept') ORDER BY created DESC`.pipe(Effect.orDie),
@@ -254,7 +265,10 @@ export const makeRecipeRunStore = Effect.gen(function* () {
       sql<{ delivery: string }>`UPDATE banneret_recipe_runs SET state = ${to}, updated = ${now},
           thread = COALESCE(${fields.thread ?? null}, thread), run = COALESCE(${fields.run ?? null}, run),
           started = COALESCE(${fields.started ?? null}, started),
-          reason = COALESCE(${fields.reason ?? null}, reason), draft = COALESCE(${fields.draft ?? null}, draft)
+          reason = CASE WHEN ${to} IN ('posted', 'discarded') THEN NULL
+            ELSE COALESCE(${fields.reason ?? null}, reason) END,
+          draft = CASE WHEN ${to} IN ('posted', 'discarded') THEN NULL
+            ELSE COALESCE(${fields.draft ?? null}, draft) END
         WHERE origin = ${row.origin} AND delivery = ${row.delivery}
           AND state IN ${sql.in(from as string[])} RETURNING delivery`.pipe(
         Effect.orDie,
@@ -277,7 +291,7 @@ export const toRecipeRun = (row: RunRow): BanneretRecipeRun => ({
   ...(row.thread !== null && { threadId: row.thread }),
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created)),
   ...(row.reason !== null && { reason: row.reason }),
-  ...(row.draft !== null && { draft: row.draft }),
+  ...(row.state === "kept" && row.draft !== null && { draft: row.draft }),
 });
 
 const closed = (e: { readonly code?: string }) =>

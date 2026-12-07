@@ -551,6 +551,9 @@ it.effect(
         expect(calls[0]!.body.text).toBe("Mentions the billing team.");
         expect((yield* runs.store.get(origin, "d1"))?.state).toBe("posted");
         expect(yield* runs.store.pending(origin)).toEqual([]);
+        const posted = (yield* runs.store.get(origin, "d1"))!;
+        expect(posted).toMatchObject({ state: "posted", draft: null, reason: null });
+        expect(toRecipeRun(posted)).not.toHaveProperty("draft");
         // A second decision finds nothing waiting.
         expect(yield* settleKept(runs.store, relayOf(calls), "d1", "post")).toBe(false);
         expect(calls).toHaveLength(1);
@@ -585,7 +588,9 @@ it.effect(
           path: "asks/a1/answer",
           body: { none: true, reason: "discarded", asHandle: "h_recipe" },
         });
-        expect((yield* runs.store.get(origin, "d1"))?.state).toBe("discarded");
+        const discarded = (yield* runs.store.get(origin, "d1"))!;
+        expect(discarded).toMatchObject({ state: "discarded", draft: null, reason: null });
+        expect(toRecipeRun(discarded)).not.toHaveProperty("draft");
       }),
     );
   },

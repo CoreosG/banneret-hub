@@ -19,6 +19,8 @@ import { makeThreadRelayResolvers } from "../agents/AgentRelays.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { handleId } from "./AgentChat.ts";
+import { recipeDraftOnRelay } from "./RecipeAskDraft.ts";
+import { makeRecipeRunStore } from "./RecipeRuns.ts";
 import { makeRecipes } from "./Recipes.ts";
 
 interface Row {
@@ -65,6 +67,12 @@ export const makeLaneBriefs = Effect.gen(function* () {
 export interface LaneAccess {
   /** The relay offers the agent lane right now (its chat flag `agent_lane`). */
   readonly offered: (relayOrigin: string) => Effect.Effect<boolean>;
+  readonly controlsAskDraft?: (relayOrigin: string, askId: string) => Effect.Effect<boolean>;
+  readonly relayAskDraft?: (
+    relayOrigin: string,
+    askId: string,
+    action: "answer" | "askConfirm",
+  ) => Effect.Effect<boolean, unknown>;
   /** The agent is a thread on this machine that works in that relay's workspace now. */
   readonly localAgent: (relayOrigin: string, handle: string) => Effect.Effect<boolean>;
 }
@@ -82,16 +90,23 @@ export const makeLaneAccess = Effect.gen(function* () {
     : Option.none();
   const feed = yield* BanneretRelayFeed;
   const recipes = yield* makeRecipes;
+  const recipeRuns = yield* makeRecipeRunStore;
+  const enrolment = yield* BanneretEnrolment;
   // The server provides both; a build without them would refuse every subscription, so say so.
   if (Option.isNone(threads) || Option.isNone(relays))
     yield* Effect.logWarning("Agent lane: no thread store here, so no agent can be subscribed");
   return {
     offered: feed.agentLane,
+    controlsAskDraft: recipeRuns.controlsAskDraft,
+    relayAskDraft: Effect.fn("BanneretLane.relayAskDraft")(function* (origin, ask, action) {
+      const relay = yield* enrolment.relay(origin);
+      return relay ? yield* recipeDraftOnRelay(relay, ask, action) : false;
+    }),
     localAgent: Effect.fn("BanneretLane.localAgent")(
       function* (relayOrigin: string, handle: string) {
         // A recipe is saved on this machine for this workspace's relay: it is here by being saved.
-      if ((yield* recipes.byHandle(relayOrigin, handle)) !== undefined) return true;
-      if (Option.isNone(threads) || Option.isNone(relays)) return false;
+        if ((yield* recipes.byHandle(relayOrigin, handle)) !== undefined) return true;
+        if (Option.isNone(threads) || Option.isNone(relays)) return false;
         const snapshot = yield* threads.value.getShellSnapshot({ location: "active" });
         const thread = snapshot.threads.find(
           (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
@@ -189,18 +204,52 @@ const SUBSCRIBE_NEEDS_LOCAL: ChannelResult = {
   definitive: true,
 };
 
-/**
- * Wraps the chat call so that an agent session cannot subscribe or unsubscribe an agent, and a
- * subscription is made only for an agent of this machine that works in the channel's workspace.
- */
+const ASK_NEEDS_PERSON: ChannelResult = {
+  ok: false,
+  message: "Only the person at the app can do this.",
+  code: "person_required",
+  definitive: true,
+};
+
+const RECIPE_ASK_DRAFT: ChannelResult = {
+  ok: false,
+  message: "Review this draft with the recipe's approval controls.",
+  code: "recipe_draft",
+  definitive: true,
+};
+
+const ASK_CHECK_UNAVAILABLE: ChannelResult = {
+  ok: false,
+  message: "Could not check the ask's current draft state.",
+  code: "ask_check_unavailable",
+};
+
+/** Guard generic ask actions and agent-lane subscriptions before using the owner's relay credentials. */
 export const guardLaneChat =
   <A extends { readonly relayOrigin: string; readonly action: ChannelAction }, E, R>(
     personSession: Effect.Effect<boolean>,
     access: LaneAccess,
     chat: (input: A) => Effect.Effect<ChannelResult, E, R>,
   ) =>
-  (input: A) => {
-    const { action } = input;
+  (input: A): Effect.Effect<ChannelResult, E, R> => {
+    const { action, relayOrigin } = input;
+    if (action.kind === "answer" || action.kind === "askConfirm") {
+      const kind = action.kind;
+      return Effect.gen(function* () {
+        if (!(yield* personSession)) return ASK_NEEDS_PERSON;
+        if (access.controlsAskDraft && (yield* access.controlsAskDraft(relayOrigin, action.id))) {
+          return RECIPE_ASK_DRAFT;
+        }
+        if (access.relayAskDraft) {
+          const remote = yield* access
+            .relayAskDraft(relayOrigin, action.id, kind)
+            .pipe(Effect.result);
+          if (remote._tag === "Failure") return ASK_CHECK_UNAVAILABLE;
+          if (remote.success) return RECIPE_ASK_DRAFT;
+        }
+        return yield* chat(input);
+      });
+    }
     if (action.kind !== "subscribeLane") return chat(input);
     return Effect.flatMap(personSession, (isPerson) =>
       !isPerson
