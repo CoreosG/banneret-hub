@@ -6,7 +6,7 @@ import type { RelayEnrolment } from "../relay/Enrolment.ts";
 import { RelayCallError } from "../relay/RelayClient.ts";
 import { readAsks } from "./lenient.ts";
 
-export const readRecipeAsk = Effect.fn("RecipeRuns.readAsk")(function* (
+const readRecipeAsk = Effect.fn("RecipeRuns.readAsk")(function* (
   relay: RelayEnrolment,
   id: string,
   state?: "draft",
