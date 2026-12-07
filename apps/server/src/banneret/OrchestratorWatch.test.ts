@@ -48,7 +48,7 @@ const local = (hour: number, minute = 0, day = 6) =>
   DateTime.toEpochMillis(
     DateTime.makeZonedUnsafe(
       { year: 2026, month: 12, day, hour, minute },
-      { timeZone: DateTime.zoneMakeLocal() },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
     ),
   );
 const item = (id: string, wakes = true): WatchItem => ({ id, label: `item ${id}`, wakes });
