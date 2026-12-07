@@ -9,7 +9,7 @@ import {
   expectUnclipped,
   forEachViewport,
 } from "../test/viewports";
-import { COMPANY, ENVIRONMENT, status } from "./fixtures.testkit";
+import { account, COMPANY, ENVIRONMENT, status } from "./fixtures.testkit";
 import { SwitchCard } from "./UsageSwitchCard";
 import { UsageGuardSettings } from "./UsageGuardSettings";
 import "~/index.css";
@@ -186,7 +186,9 @@ it("edits a workspace's fallback list and options", async () => {
 it("shows values, not controls, to a session that is not a verified person's", async () => {
   arrange({ canChange: false });
   await using screen = await render(settings());
-  await expect.element(screen.getByText(/Only you can change the usage guard/)).toBeVisible();
+  await expect
+    .element(screen.getByText(/Change the usage guard from a confirmed device/))
+    .toBeVisible();
   const codex = screen.getByRole("region", { name: "Codex · person-a" });
   await expect
     .element(codex.getByLabelText("Thresholds for Codex · person-a"))
@@ -335,4 +337,91 @@ it("gives each threshold control one accessible name, so the bar's ticks never s
     expect(codex.getByLabelText(new RegExp(word)).elements()).toHaveLength(1);
   }
   expect(codex.getByRole("meter").element().querySelectorAll("[aria-label]")).toHaveLength(0);
+});
+
+const personalAccount = () =>
+  account("codex:person-a", "Codex · person-a", {
+    enabled: false,
+    thresholds: {},
+    workspaces: [
+      {
+        workspaceId: "personal",
+        name: "Personal",
+        state: "off",
+        effective: {},
+        companySet: [],
+      },
+    ],
+  });
+
+it("still shows readable usage in a read-only session without exposing workspace data", async () => {
+  arrange({
+    canChange: false,
+    status: status({
+      accounts: [{ ...personalAccount(), workspaces: [] }],
+      workspaces: [],
+    }),
+  });
+  await using screen = await render(settings());
+  await expect
+    .element(screen.getByRole("meter", { name: "Codex usage" }))
+    .toHaveAttribute("aria-valuenow", "86");
+  await expect
+    .element(screen.getByRole("switch", { name: "Guard on for Codex · person-a" }))
+    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: /Sharing & access/ })).toBeVisible();
+});
+
+forEachViewport("Personal Settings Usage Guard", async (at) => {
+  arrange({ status: status({ accounts: [personalAccount()], workspaces: [] }) });
+  const ui = () => (
+    <div className="h-dvh overflow-y-auto bg-background text-foreground">{settings()}</div>
+  );
+  await using screen = await render(ui());
+  const card = screen.getByRole("region", { name: "Codex · person-a" });
+  const switcher = card.getByRole("switch", { name: "Guard on for Codex · person-a" });
+  await expect.element(card.getByRole("meter")).toBeVisible();
+  await switcher.click();
+  const updated = () => guard.saveAccount.mock.lastCall?.[1];
+  expect(updated()).toMatchObject({ enabled: true });
+  for (const [label, value, kind] of [
+    ["Warn at · Codex", "75", "warn"],
+    ["Switch at · Codex", "85", "switch"],
+    ["Stop at · Codex", "95", "stop"],
+  ] as const) {
+    const current = updated();
+    guard.status = {
+      person: true,
+      events: [],
+      workspaces: [],
+      accounts: [
+        {
+          ...personalAccount(),
+          ...current,
+        },
+      ],
+    };
+    await screen.rerender(ui());
+    await card.getByRole("combobox", { name: label }).selectOptions(value);
+    expect(updated()).toMatchObject({ enabled: true, thresholds: { [kind]: Number(value) } });
+  }
+  guard.status = {
+    person: true,
+    events: [],
+    workspaces: [],
+    accounts: [
+      {
+        ...personalAccount(),
+        ...updated(),
+        workspaces: [
+          { ...personalAccount().workspaces[0]!, state: "normal", effective: updated().thresholds },
+        ],
+      },
+    ],
+  };
+  await screen.rerender(ui());
+  await expect.element(switcher).toBeChecked();
+  expectUnclipped(card.getByRole("meter").element(), "usage meter");
+  expectNoPageScroll();
+  await at.screenshot();
 });

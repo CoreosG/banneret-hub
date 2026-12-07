@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { UsageGuard } from "./Guard.ts";
 import { rpcHandlers, statusFor } from "./Service.ts";
 
@@ -106,3 +111,28 @@ it("sends a verified person the whole status, and anyone else readings with no w
   assert.deepStrictEqual(other.accounts[0]!.thresholds, { stop: 90 });
   assert.notInclude(JSON.stringify(other), "Company workspace");
 });
+
+it.effect("refreshes an open feed after a device is confirmed without a usage change", () =>
+  Effect.gen(function* () {
+    const verified = yield* Ref.make(false);
+    const initial = yield* Deferred.make<void>();
+    const handlers = rpcHandlers(Ref.get(verified));
+    const seen = yield* handlers["server.banneretUsageGuardWatch"]().pipe(
+      Stream.tap(() => Deferred.succeed(initial, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.provideService(UsageGuard, {
+        ...guard,
+        status: Effect.succeed(full),
+        watch: Stream.concat(Stream.succeed(full), Stream.never),
+      }),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(initial);
+    yield* TestClock.adjust("5 seconds");
+    yield* Ref.set(verified, true);
+    yield* TestClock.adjust("5 seconds");
+    const statuses = yield* Fiber.join(seen);
+    assert.deepStrictEqual(statuses, [statusFor(full, false), statusFor(full, true)]);
+  }),
+);

@@ -29,11 +29,11 @@ it("writes tokens short and shares plainly", () => {
 });
 
 it("words the chip with tokens and the share, and only tokens without a window", () => {
-  expect(budgetLabel(budget())).toBe("Memory: 7.8k tokens/turn (4%)");
-  expect(compactBudgetLabel(budget())).toBe("Memory 4%");
+  expect(budgetLabel(budget(), LIMITS)).toBe("Memory: 7.8k tokens/turn (4% of 10% limit)");
+  expect(compactBudgetLabel(budget(), LIMITS)).toBe("Memory 4% / 10%");
   const unknown = budget({ window: null, percent: null });
-  expect(budgetLabel(unknown)).toBe("Memory: 7.8k tokens/turn");
-  expect(compactBudgetLabel(unknown)).toBe("Memory 7.8k");
+  expect(budgetLabel(unknown, LIMITS)).toBe("Memory: 7.8k tokens/turn");
+  expect(compactBudgetLabel(unknown, LIMITS)).toBe("Memory 7.8k");
 });
 
 it("draws the bar to the index-only limit with the warning mark where the limit says", () => {
@@ -108,7 +108,7 @@ it("says index only when the cost could not be measured, never a number under th
     percent: null,
     state: "indexOnly",
   });
-  expect(budgetLabel(unmeasured)).toBe("Memory: index only");
-  expect(compactBudgetLabel(unmeasured)).toBe("Memory: index only");
+  expect(budgetLabel(unmeasured, LIMITS)).toBe("Memory: index only");
+  expect(compactBudgetLabel(unmeasured, LIMITS)).toBe("Memory: index only");
   expect(budgetNote("indexOnly", LIMITS, false)).toMatch(/could not be worked out/);
 });

@@ -419,6 +419,10 @@ it.effect("every person-only action refuses a session that is not the person's",
     expect((yield* refusal(lease["memory.confirmProposals"]({} as never))).detail).toContain(
       "Only a person can confirm or change memory",
     );
+    for (const enabled of [true, false])
+      expect((yield* refusal(lease["memory.setSetting"]({ enabled }))).detail).toContain(
+        "Only a person can confirm or change memory",
+      );
   }).pipe(Effect.provide(layer)),
 );
 

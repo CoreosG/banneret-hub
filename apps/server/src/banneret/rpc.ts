@@ -47,6 +47,7 @@ import * as WorktreeJanitor from "./worktrees/Janitor.ts";
 
 import * as OrchestratorWatch from "./OrchestratorWatch.ts";
 import { projectOrchestratorRpcHandlers } from "./ProjectOrchestratorLive.ts";
+import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
 
@@ -96,6 +97,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...(yield* projectOrchestratorRpcHandlers(person)),
     ...(yield* needsResolveRpcHandlers(person)),
     ...memoryChipRpcHandlers(person),
+    "memory.personalNotes": personalNotesHandler(person),
     ...(yield* orchestratorSetupRpcHandlers(person)),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),

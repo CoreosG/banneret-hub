@@ -48,7 +48,7 @@ it("says what memory adds to each turn and what is going in", async () => {
   using _storage = keepBrowserStorage();
   arrange(budgetResult());
   await using screen = await render(<MemoryChip thread={thread} size="sm" />);
-  const chip = screen.getByRole("button", { name: "Memory: 7.8k tokens/turn (4%)" });
+  const chip = screen.getByRole("button", { name: "Memory: 7.8k tokens/turn (4% of 10% limit)" });
   await expect.element(chip).toBeVisible();
   expect(memory.callBudget).toHaveBeenCalledWith(ENVIRONMENT, {
     kind: "read",
@@ -72,14 +72,16 @@ it("turns amber over the warning and says only titles are sent past the limit", 
   arrange(budgetResult({ budget: budget({ tokens: 12_400, percent: 6.2, state: "warn" }) }));
   {
     await using screen = await render(<MemoryChip thread={thread} size="sm" />);
-    const chip = screen.getByRole("button", { name: "Memory: 12.4k tokens/turn (6%)" });
+    const chip = screen.getByRole("button", {
+      name: "Memory: 12.4k tokens/turn (6% of 10% limit)",
+    });
     await expect.element(chip).toHaveAttribute("data-memory-chip", "warn");
     await chip.click();
     await expect.element(screen.getByText(/Over the 5% warning\. Past 10%/)).toBeVisible();
   }
   arrange(budgetResult({ budget: budget({ tokens: 24_000, percent: 12, state: "indexOnly" }) }));
   await using screen = await render(<MemoryChip thread={thread} size="sm" />);
-  await screen.getByRole("button", { name: "Memory: 24k tokens/turn (12%)" }).click();
+  await screen.getByRole("button", { name: "Memory: 24k tokens/turn (12% of 10% limit)" }).click();
   await expect.element(screen.getByText(/Only note titles are sent now/)).toBeVisible();
 });
 
@@ -96,7 +98,7 @@ it("shows tokens alone when the provider reports no window, and the short form w
   }
   arrange(budgetResult());
   await using screen = await render(<MemoryChip thread={thread} size="xs" />);
-  await expect.element(screen.getByText("Memory 4%")).toBeVisible();
+  await expect.element(screen.getByText("Memory 4% / 10%")).toBeVisible();
 });
 
 it("says index only when the cost could not be measured, and lists no parts", async () => {
@@ -120,6 +122,13 @@ it("says index only when the cost could not be measured, and lists no parts", as
     .not.toBeInTheDocument();
 });
 
+it("shows a measured zero against the limit in an empty Personal chat", async () => {
+  using _storage = keepBrowserStorage();
+  arrange(budgetResult({ budget: budget({ tokens: 0, percent: 0 }) }));
+  await using screen = await render(<MemoryChip thread={thread} size="xs" />);
+  await expect.element(screen.getByText("Memory 0% / 10%")).toBeVisible();
+});
+
 it("draws nothing when memory adds nothing to this chat or the read fails", async () => {
   using _storage = keepBrowserStorage();
   arrange(budgetResult({ budget: null }));
@@ -129,14 +138,6 @@ it("draws nothing when memory adds nothing to this chat or the read fails", asyn
   }
   arrange(budgetResult(), true);
   await using screen = await render(<MemoryChip thread={thread} size="sm" />);
-  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
-});
-
-it("hides the chip when the server reports measured zero", async () => {
-  using _storage = keepBrowserStorage();
-  arrange(budgetResult({ budget: budget({ measured: true, tokens: 0, percent: 0 }) }));
-  await using screen = await render(<MemoryChip thread={thread} size="sm" />);
-  await vi.waitFor(() => expect(memory.callBudget).toHaveBeenCalled());
   await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
 });
 
@@ -169,7 +170,7 @@ it("lets an agent read the thresholds without editing them", async () => {
   await expect.element(screen.getByRole("button", { name: "Save limits" })).not.toBeInTheDocument();
 });
 
-forEachViewport("memory chip popover", async (at) => {
+forEachViewport("Personal chat memory budget", async (at) => {
   using _storage = keepBrowserStorage();
   arrange(
     budgetResult({
@@ -182,7 +183,7 @@ forEachViewport("memory chip popover", async (at) => {
       <MemoryChip thread={thread} size="sm" />
     </div>,
   );
-  const chip = screen.getByRole("button", { name: "Memory: 18.8k tokens/turn (9%)" });
+  const chip = screen.getByRole("button", { name: "Memory: 18.8k tokens/turn (9% of 10% limit)" });
   await chip.click();
   const list = screen.getByRole("list", { name: "What is going in" });
   await expect.element(list).toBeVisible();

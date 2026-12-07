@@ -243,10 +243,10 @@ export const MemoryChip = memo(function MemoryChip(props: {
   const menuProps = useComposerMenuProps();
   const { result, refresh } = useBudget(props.thread, open);
   const budget = result?.budget;
-  if (!result || !budget || (budget.measured && budget.tokens === 0)) return null;
+  if (!result || !budget) return null;
   const warned = budget.state !== "ok";
   const Icon = warned ? AlertTriangleIcon : BookOpenIcon;
-  const label = budgetLabel(budget);
+  const label = budgetLabel(budget, result.limits);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -264,7 +264,7 @@ export const MemoryChip = memo(function MemoryChip(props: {
           className={cn("size-4", warned ? "text-warning-foreground" : "text-muted-foreground")}
         />
         <span data-composer-control-label className={cn(warned && "text-warning-foreground")}>
-          {props.size === "xs" ? compactBudgetLabel(budget) : label}
+          {props.size === "xs" ? compactBudgetLabel(budget, result.limits) : label}
         </span>
       </PopoverTrigger>
       <PopoverPopup

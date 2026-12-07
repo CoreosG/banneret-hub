@@ -22,18 +22,20 @@ export function percentLabel(percent: number) {
 }
 
 /** The chip's text: "Memory: 7.8k tokens/turn (4%)". Without a window only the tokens show. */
-export function budgetLabel(budget: MemoryBudgetView) {
+export function budgetLabel(budget: MemoryBudgetView, limits: MemoryBudgetLimits) {
   if (!budget.measured) return "Memory: index only";
   const tokens = `Memory: ${tokensLabel(budget.tokens)} tokens/turn`;
-  return budget.percent === null ? tokens : `${tokens} (${percentLabel(budget.percent)})`;
+  return budget.percent === null
+    ? tokens
+    : `${tokens} (${percentLabel(budget.percent)} of ${limits.indexOnlyPercent}% limit)`;
 }
 
 /** The short form for a narrow composer. */
-export function compactBudgetLabel(budget: MemoryBudgetView) {
+export function compactBudgetLabel(budget: MemoryBudgetView, limits: MemoryBudgetLimits) {
   if (!budget.measured) return "Memory: index only";
   return budget.percent === null
     ? `Memory ${tokensLabel(budget.tokens)}`
-    : `Memory ${percentLabel(budget.percent)}`;
+    : `Memory ${percentLabel(budget.percent)} / ${limits.indexOnlyPercent}%`;
 }
 
 /** Where the bar fills to and where its two marks sit, as shares of the bar. The bar ends at the index-only limit. */
