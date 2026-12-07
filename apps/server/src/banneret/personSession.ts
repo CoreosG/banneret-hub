@@ -191,15 +191,16 @@ const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
 export const sweepUnusedPairings = (sessions: PairingCleanup) =>
   removeUnused(sessions).pipe(
     Effect.catch((cause) => Effect.logWarning("Could not remove unused paired devices.", cause)),
-    Effect.repeat(Schedule.spaced("1 hour")),
-    Effect.forkScoped({ startImmediately: true }),
   );
 
 export const pairingCleanupLayer = Layer.effectDiscard(
   Effect.gen(function* () {
     const lifecycle = pairingLifecycleOf(yield* SessionStore);
     if (lifecycle === undefined) return yield* Effect.die("Missing Hub pairing lifecycle");
-    yield* sweepUnusedPairings(lifecycle);
+    yield* sweepUnusedPairings(lifecycle).pipe(
+      Effect.repeat(Schedule.spaced("1 hour")),
+      Effect.forkScoped({ startImmediately: true }),
+    );
   }),
 );
 
