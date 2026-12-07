@@ -58,7 +58,15 @@ import { sandboxPolicyFixture } from "../lease/leaseTracker.testkit.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { taskIdForLinks } from "../relay/Snapshot.ts";
 import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
-import { environmentId, external, inThread, makeHub, ORIGIN, shellOf } from "./company.testkit.ts";
+import {
+  environmentId,
+  external,
+  inThread,
+  makeHub,
+  nextApproval,
+  ORIGIN,
+  shellOf,
+} from "./company.testkit.ts";
 import * as ProviderLeases from "./providerLeases.ts";
 import { REQUIRED } from "./filters.ts";
 import { SOURCE_TIMEOUTS } from "./sourceClient.ts";
@@ -1093,13 +1101,7 @@ describe("take and release against a company's tracker", () => {
 describe("linking a thread to the task its agent claimed", () => {
   const approveNext = Effect.gen(function* () {
     const approvals = yield* approvalMachine(environmentId);
-    const row = yield* approvals.updates.pipe(
-      Stream.mapEffect(() => approvals.list()),
-      Stream.filter((rows) => rows.length > 0),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-      Effect.map((rows) => rows[0]!),
-    );
+    const row = yield* nextApproval(approvals);
     yield* approvals.decide(row.id, "once", "Member A", "");
   });
 
@@ -1272,7 +1274,7 @@ describe("linking a thread to the task its agent claimed", () => {
 
         // A read whose answer talks about a claim links nothing.
         company.state.cards[0]!.task.title = "claimed T1 {status: claimed}";
-        yield* t.call("fixture_tasks_read", { taskId: "T1" });
+        yield* call("tasks_read", { taskId: "T1" });
         expect(keys()).toEqual(["PLAT-7"]);
         company.state.cards[0]!.task.title = "Task PLAT-1";
 

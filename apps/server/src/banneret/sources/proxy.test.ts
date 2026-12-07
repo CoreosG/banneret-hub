@@ -19,10 +19,12 @@ import { pluginSource, setLevel } from "../plugins/levels.ts";
 import { pluginsForThread } from "../plugins/session.ts";
 import { relayHash } from "../relay/Enrolment.ts";
 import {
+  approvedCompanyCall,
   environmentId,
   external,
   inThread,
   makeHub,
+  nextApproval,
   ORIGIN,
   read,
   shellOf,
@@ -134,15 +136,10 @@ describe("company sources in a thread", () => {
           );
           const approvals = yield* approvalMachine(environmentId);
           const held = yield* t.call("fixture_chat_post").pipe(Effect.forkChild);
-          const next = yield* approvals.updates.pipe(
-            Stream.mapEffect(() => approvals.list()),
-            Stream.filter((rows) => rows.length > 0),
-            Stream.runHead,
-            Effect.flatMap(Effect.fromOption),
-          );
+          const next = yield* nextApproval(approvals);
           yield* set("teamChat", false);
           expect(yield* Fiber.join(notice)).toMatchObject({ _tag: "Some" });
-          yield* approvals.decide(next[0]!.id, "once", "Member A", "");
+          yield* approvals.decide(next.id, "once", "Member A", "");
           expect((yield* Fiber.join(held)).text).toContain("feature_unavailable");
           expect((yield* t.call("fixture_chat_post")).text).toContain("feature_unavailable");
 
@@ -220,7 +217,9 @@ describe("company sources in a thread", () => {
           ["fixture_memory_person_confirm", "for a person only"],
         ] as const)
           expect((yield* t.call(name)).text).toContain(reason);
-        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
+        expect(
+          (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
+        ).toContain("company:fixture_skills_get");
 
         // E1: the person sets a level for the source like for any other.
         expect(yield* levelHandlers["plugins.levels"]({ threadId })).toEqual([
@@ -228,14 +227,8 @@ describe("company sources in a thread", () => {
           { source: "plugin:co-fixture-gw", level: "read_write" },
         ]);
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
-        expect(yield* t.names).toEqual([
-          "fixture_tasks_list_boards",
-          "fixture_tasks_list_tasks",
-          "fixture_tasks_read",
-          "fixture_skills_list",
-          "fixture_skills_get",
-          "fixture_deploy_status",
-        ]);
+        expect(yield* t.names).toEqual([]);
+        expect((yield* t.call("fixture_skills_get")).text).toContain("is set to read");
         expect((yield* t.call("fixture_tasks_claim")).text).toContain("is set to read");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "none");
         expect((yield* t.call("fixture_tasks_read")).text).toContain("is set to none");
@@ -243,13 +236,7 @@ describe("company sources in a thread", () => {
 
         // E3: a write waits for the person, and only the approved call reaches the company.
         const approvals = yield* approvalMachine(environmentId);
-        const nextCard = approvals.updates.pipe(
-          Stream.mapEffect(() => approvals.list()),
-          Stream.filter((rows) => rows.length > 0),
-          Stream.runHead,
-          Effect.flatMap(Effect.fromOption),
-          Effect.map((rows) => rows[0]!),
-        );
+        const nextCard = nextApproval(approvals);
         const writes = () =>
           company.state.calls.filter(
             (c) => c.method === "tools/call" && c.tool === "fixture_tasks_claim",
@@ -292,7 +279,12 @@ describe("company sources in a thread", () => {
         yield* t.publish({ memory: external("fixture-gw") });
         // The switch is off, which is how every machine starts.
         expect(yield* t.names).toHaveLength(5);
-        expect((yield* t.call("fixture_banneret_memory_search")).text).toContain("company:");
+        expect(
+          (yield* approvedCompanyCall(
+            "fixture_banneret_memory_search",
+            t.call("fixture_banneret_memory_search"),
+          )).text,
+        ).toContain("company:");
       }),
     );
   });
@@ -390,7 +382,9 @@ describe("company sources in a thread", () => {
           ),
         ).toBe(false);
         // The rest of the source stays usable.
-        expect((yield* t.call("fixture_skills_get")).text).toContain("company:fixture_skills_get");
+        expect(
+          (yield* approvedCompanyCall("fixture_skills_get", t.call("fixture_skills_get"))).text,
+        ).toContain("company:fixture_skills_get");
         company.state.tools = TOOLS;
         expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
@@ -420,7 +414,9 @@ describe("company sources in a thread", () => {
         expect((yield* t.call("fixture_changes_read")).text).toContain(
           "Example gateway does not offer fixture_changes_approvers, so its Change requests tools are off in this chat.",
         );
-        expect((yield* t.call("fixture_tasks_read")).text).toContain("company:fixture_tasks_read");
+        expect(
+          (yield* approvedCompanyCall("fixture_tasks_read", t.call("fixture_tasks_read"))).text,
+        ).toContain("company:fixture_tasks_read");
       }),
     );
   });
@@ -444,7 +440,7 @@ describe("company sources in a thread", () => {
         );
         expect(yield* t.names).toContain("fixture_repoAccess_grant");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read");
-        expect(yield* t.names).toContain("fixture_repoAccess_list");
+        expect(yield* t.names).not.toContain("fixture_repoAccess_list");
         expect(yield* t.names).not.toContain("fixture_repoAccess_grant");
         expect((yield* t.call("fixture_repoAccess_grant")).text).toContain("is set to read");
         yield* setLevel(threadId, pluginSource("co-fixture-gw"), "read_write");
@@ -452,13 +448,7 @@ describe("company sources in a thread", () => {
         // A write waits for the person whatever the source says of it.
         const approvals = yield* approvalMachine(environmentId);
         const held = yield* t.call("fixture_repoAccess_grant").pipe(Effect.forkChild);
-        const card = yield* approvals.updates.pipe(
-          Stream.mapEffect(() => approvals.list()),
-          Stream.filter((rows) => rows.length > 0),
-          Stream.runHead,
-          Effect.flatMap(Effect.fromOption),
-          Effect.map((rows) => rows[0]!),
-        );
+        const card = yield* nextApproval(approvals);
         expect(card.name).toBe("fixture_repoAccess_grant");
         expect(company.state.calls.some((c) => c.method === "tools/call")).toBe(false);
         yield* approvals.decide(card.id, "once", "Member A", "");

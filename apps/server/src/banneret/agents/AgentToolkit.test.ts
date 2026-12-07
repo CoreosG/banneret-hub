@@ -1351,7 +1351,7 @@ describe("agent toolkit listing", () => {
         const card = yield* firstHeld(approvals);
         expect(card).toMatchObject({ name: "banneret_thread_move", allowAlways: false });
         yield* approvals.decide(card.id, "once", "Owner", "");
-        expect((yield* Fiber.join(copy)).result).toBeDefined();
+        expect((yield* Fiber.join(copy).pipe(Effect.timeout("5 seconds"))).result).toBeDefined();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

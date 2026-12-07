@@ -318,6 +318,7 @@ it.live(
           Stream.runHead,
           Effect.flatMap(Effect.fromOption),
           Effect.map((rows) => rows[0]!),
+          Effect.timeout("5 seconds"),
         );
         const request = {
           jsonrpc: "2.0",
@@ -328,6 +329,7 @@ it.live(
         const submit = (body: typeof request) =>
           send(server.headers.Authorization!, JSON.stringify(body)).pipe(
             Effect.flatMap((res) => res.json),
+            Effect.timeout("8 seconds"),
           );
         const hinted = yield* submit({
           ...request,

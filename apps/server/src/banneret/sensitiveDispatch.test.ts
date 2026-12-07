@@ -63,6 +63,9 @@ import {
   mcpAutoHandler,
 } from "./upstreamMcpApproval.ts";
 
+const approvalDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.timeout("5 seconds"));
+
 it("classifies every WS RPC in the transport group", () => {
   expect([...WsRpcGroup.requests.keys()].filter((name) => !knownDispatch("ws", name))).toEqual([]);
   expect(dispatchKind("ws", "new.write", {})).toBe("sensitive");
@@ -195,7 +198,7 @@ const here = EnvironmentId.make("fixture-local");
 const there = EnvironmentId.make("fixture-peer");
 const decodeProof = Schema.decodeUnknownSync(Schema.fromJsonString(PeerWriteProof));
 
-it.effect("an outside project root change waits for a card showing the resolved call", () =>
+it.live("an outside project root change waits for a card showing the resolved call", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -227,16 +230,16 @@ it.effect("an outside project root change waits for a card showing the resolved 
       }),
       Effect.forkScoped,
     );
-    const card = yield* Queue.take(cards);
+    const card = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(updated).toBe(false);
     expect(card.target.arguments).toEqual(args);
     yield* card.approve;
-    yield* Fiber.join(call);
+    yield* Fiber.join(call).pipe(approvalDeadline);
     expect(updated).toBe(true);
   }),
 );
 
-it.effect("scheduled sends and launches use the guarded peer client and a fresh approval", () =>
+it.live("scheduled sends and launches use the guarded peer client and a fresh approval", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -346,20 +349,20 @@ it.effect("scheduled sends and launches use the guarded peer client and a fresh 
           ...target,
         })
         .pipe(Effect.forkScoped);
-      const card = yield* Queue.take(cards);
+      const card = yield* Queue.take(cards).pipe(approvalDeadline);
       expect(calls).toHaveLength(position);
       expect(prepared).toHaveLength(position);
       expect(card.standalone).toBe(true);
       expect(card.target.arguments).toMatchObject({ message: "Approved text" });
       yield* card.approve;
-      yield* Fiber.join(running);
+      yield* Fiber.join(running).pipe(approvalDeadline);
     }
     expect(prepared).toEqual(["t3_thread_send", "t3_thread_launch"]);
     expect(calls).toEqual(prepared);
   }),
 );
 
-it.effect("the live MCP dispatch refuses unsigned, modified and replayed linked writes", () =>
+it.live("the live MCP dispatch refuses unsigned, modified and replayed linked writes", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -419,25 +422,27 @@ it.effect("the live MCP dispatch refuses unsigned, modified and replayed linked 
             ),
           ),
         );
-    expect(yield* Effect.flip(call("approved"))).toBeDefined();
+    expect(yield* Effect.flip(call("approved").pipe(approvalDeadline))).toBeDefined();
     expect(writes).toBe(0);
     const prepare = yield* call("approved", undefined, "link", true).pipe(Effect.forkScoped);
-    const card = yield* Queue.take(cards);
+    const card = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(writes).toBe(0);
     yield* card.approve;
-    const offered = (yield* Fiber.join(prepare)).content[0];
+    const offered = (yield* Fiber.join(prepare).pipe(approvalDeadline)).content[0];
     expect(offered?.type).toBe("text");
     if (offered?.type !== "text") return;
     const { proof } = decodeProof(offered.text);
-    expect(yield* Effect.flip(call("changed", proof))).toBeDefined();
-    expect(yield* Effect.flip(call("approved", proof, "another-link"))).toBeDefined();
-    yield* call("approved", proof);
-    expect(yield* Effect.flip(call("approved", proof))).toBeDefined();
+    expect(yield* Effect.flip(call("changed", proof).pipe(approvalDeadline))).toBeDefined();
+    expect(
+      yield* Effect.flip(call("approved", proof, "another-link").pipe(approvalDeadline)),
+    ).toBeDefined();
+    yield* call("approved", proof).pipe(approvalDeadline);
+    expect(yield* Effect.flip(call("approved", proof).pipe(approvalDeadline))).toBeDefined();
     expect(writes).toBe(1);
   }),
 );
 
-it.effect("a recovered handoff cannot import the thread without a new approval", () =>
+it.live("a recovered handoff cannot import the thread without a new approval", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -491,14 +496,14 @@ it.effect("a recovered handoff cannot import the thread without a new approval",
       ),
     );
     const recovery = yield* service.settle(id).pipe(Effect.forkScoped);
-    const card = yield* Queue.take(cards);
+    const card = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(card.target.arguments).toMatchObject({
       projectId: handoff.projectId,
       source: { handoffId: handoff.handoffId },
     });
     expect(remoteCalls).toBe(0);
     yield* card.refuse ?? Effect.void;
-    yield* Fiber.join(recovery);
+    yield* Fiber.join(recovery).pipe(approvalDeadline);
     expect(remoteCalls).toBe(0);
   }),
 );
@@ -508,7 +513,7 @@ const upstream = {
   transport: { type: "http", url: "https://mcp.example.test/api", headers: [] },
 } as const;
 
-it.effect("only a verified device can approve switching on Auto for a specific upstream", () =>
+it.live("only a verified device can approve switching on Auto for a specific upstream", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -521,11 +526,11 @@ it.effect("only a verified device can approve switching on Auto for a specific u
     const status = owner[mcpAutoStatusMethod]({ server: upstream.name });
     expect(yield* status).toEqual({ allowAuto: false, canChange: true });
     const change = yield* owner[mcpAutoMethod](setting).pipe(Effect.forkScoped);
-    const settingCard = yield* Queue.take(cards);
+    const settingCard = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(settingCard.target).toMatchObject(setting);
     expect((yield* status).allowAuto).toBe(false);
     yield* settingCard.approve;
-    expect((yield* Fiber.join(change)).allowAuto).toBe(true);
+    expect((yield* Fiber.join(change).pipe(approvalDeadline)).allowAuto).toBe(true);
     const auto = yield* makeUpstreamAutoLookup;
     const scope = {
       environmentId: here,
@@ -546,14 +551,18 @@ it.effect("only a verified device can approve switching on Auto for a specific u
           params: { name, arguments: { message: "fixture text" } },
         }),
       );
-    expect(yield* approveUpstreamCall(scope, upstream, wire("ordinary_tool"), auto)).toBe("auto");
+    expect(
+      yield* approveUpstreamCall(scope, upstream, wire("ordinary_tool"), auto).pipe(
+        approvalDeadline,
+      ),
+    ).toBe("auto");
     const post = yield* approveUpstreamCall(scope, upstream, wire("banneret_chat_post"), auto).pipe(
       Effect.forkScoped,
     );
-    const postCard = yield* Queue.take(cards);
+    const postCard = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(postCard.target).toMatchObject({ arguments: { message: "fixture text" } });
     yield* postCard.refuse ?? Effect.void;
-    expect(yield* Fiber.join(post)).toBe("refused");
+    expect(yield* Fiber.join(post).pipe(approvalDeadline)).toBe("refused");
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

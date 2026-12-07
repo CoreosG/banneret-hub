@@ -19,7 +19,7 @@ const call = {
   sensitive: false,
   turn: "turn",
   source: "banneret",
-  name: "post",
+  name: "banneret_memory_propose",
   args: '{"text":"original"}',
   context: "{}",
   allowAlways: true,
@@ -312,6 +312,7 @@ test.each([
     },
   ],
   ["company channel", { name: "banneret_chat_post", args: { conversation: "channel" } }],
+  ["unclassified tool", { name: "future_write", args: {} }],
   [
     "person-only settings",
     { name: "server.banneretSettingsSet", args: { id: "relay", value: "auto" } },
