@@ -60,8 +60,8 @@ import {
   ApprovedLinkedMovePlan,
   linkedMoveRolesChanged,
   LinkedWriteApprovalGuard,
-  PeerToolSendGuard,
 } from "../linkedRoleApproval.ts";
+import { PeerToolSendGuard } from "../peerSenderIdentity.ts";
 import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
 import { isForeignOrganizationTarget, someoneElses } from "./threadHandlers.ts";

@@ -6,12 +6,6 @@ export const LinkedWriteApprovalGuard = Context.Reference<
   Effect.Effect<void, OrchestratorMcpFailure>
 >("banneret/LinkedWriteApprovalGuard", { defaultValue: () => Effect.void });
 
-/** Bound to one linked organization call and checked after each MCP handshake. */
-export const PeerToolSendGuard = Context.Reference<Effect.Effect<void, OrchestratorMcpFailure>>(
-  "banneret/PeerToolSendGuard",
-  { defaultValue: () => Effect.void },
-);
-
 export const destinationKeyParts = (local: readonly unknown[], linkedEnvironment?: string) =>
   linkedEnvironment === undefined ? local : [...local, linkedEnvironment];
 

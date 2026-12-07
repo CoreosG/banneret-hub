@@ -3,7 +3,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - read protected startup configuration and compare credentials in constant time.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import type { OrchestrationV2LinkedSender, EnvironmentId } from "@t3tools/contracts";
+import type {
+  OrchestrationV2LinkedSender,
+  EnvironmentId,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -71,6 +75,12 @@ export const verifiedPeerSender = Effect.fnUntraced(function* (link: McpClientCa
     ? sender
     : undefined;
 });
+
+/** Bound to one linked organization call and checked after each MCP handshake. */
+export const PeerToolSendGuard = Context.Reference<Effect.Effect<void, OrchestratorMcpFailure>>(
+  "banneret/PeerToolSendGuard",
+  { defaultValue: () => Effect.void },
+);
 
 export const peerSenderCredential = (
   environmentId: EnvironmentId,

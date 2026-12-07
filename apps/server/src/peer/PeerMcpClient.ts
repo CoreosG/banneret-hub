@@ -1,4 +1,3 @@
-import { PeerToolSendGuard } from "../banneret/linkedRoleApproval.ts";
 import {
   type EnvironmentId,
   OrchestratorMcpFailure,
@@ -19,7 +18,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { peerSenderCredential } from "../banneret/peerSenderIdentity.ts";
+import { peerSenderCredential, PeerToolSendGuard } from "../banneret/peerSenderIdentity.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
