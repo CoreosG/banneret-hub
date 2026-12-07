@@ -1,4 +1,5 @@
-import { bookingControl } from "../sandbox/control.ts";
+import { personalPoolHandlers as localPoolHandlers } from "../sandbox/PersonalPool.ts";
+import { bookingControl, isSandboxRuntime } from "../sandbox/control.ts";
 import { withWorkspaceClaims } from "@t3tools/contracts";
 import { chatSettingsAnswerMode, checkChatWrite, makeChatPolicy } from "./ChatPolicy.ts";
 import { LocalSecretPolicy } from "../safety/localSecretPolicy.ts";
@@ -2689,7 +2690,11 @@ const make = Effect.fn("BanneretEnrolment.make")(function* (
         (relay) => relay.status,
       ),
     ),
-    machine: Effect.sync(() => ({ environmentId: shared.environmentId, ...hostFacts() })),
+    machine: Effect.sync(() => ({
+      environmentId: shared.environmentId,
+      ...hostFacts(),
+      ...(isSandboxRuntime && { sandbox: true as const }),
+    })),
     status: (relayOrigin) =>
       Effect.flatMap(lookup(relayOrigin), (relay) =>
         relay === undefined
@@ -2869,6 +2874,7 @@ export const rpcHandlers = {
   // Fails closed: the person-gated overlay in personGates.ts replaces this on the live server.
   ...seatRequestHandlers(Effect.succeed(false)),
   ...personalPoolHandlers(Effect.succeed(false)),
+  ...localPoolHandlers(Effect.succeed(false)),
   [BANNERET_RELAY_WS_METHODS.sandbox]: (input: Parameters<typeof sandboxBooking>[0]) =>
     sandboxBooking(input),
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: Effect.fn("BanneretEnrolment.requestWorkspace")(

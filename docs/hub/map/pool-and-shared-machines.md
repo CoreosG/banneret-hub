@@ -1,7 +1,5 @@
 # Pool and shared machines
 
-**Status:** Approved · 2026-12-01
-
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 
 ## What it is
@@ -168,6 +166,11 @@ The personal setting is off when omitted. Turning it off hides the hosts and end
   [scripts/banneret/pool/provision.py:57-75]. A hostile relay can lower limits but never raise them.
 
 ### Personal Linux runner
+
+**Personal workspace.** A Linux owner can register a personal host in **Settings → Environments** without joining a company. The Personal workspace shows its own **Pool** entry. The local Pool adapter persists owner-only offers and receipts. The existing runner handles the same sandbox startup, timeout and cleanup states under the owner's OS account. Company Pool reads stay scoped to their relay. [Personal Pool setup](../../banneret/pool-host.md#personal-pool-with-no-company)
+
+**Booking controls.** The form reads the person's default control preference and intersects it with the host's supported modes. On the rootless personal runner, unavailable sign-in mounts show a message before submission and the form offers **From this machine** when the host allows it. The personal host card shows the outbound network policy and allowlist count. **Edit** opens the allowlist for that environment. A confirmed person session is required for registration and the local settings and booking RPCs. The allowlist addresses stay on the owner machine and apply to new sandboxes. [Pool page](../../../apps/web/src/banneret/PoolPage.tsx) [Personal host settings](../../../apps/web/src/banneret/PersonalPoolSettings.tsx)
+**Status:** Approved · 2026-12-01
 
 The host kit's `pool agent --personal HOST_FILE` and `pool cleanup --personal HOST_FILE` use a local,
 owner-only host credential. The signed offer must name that credential's person. The runner uses its own OS

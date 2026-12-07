@@ -1,7 +1,13 @@
-// Banneret Hub: Personal's one sidebar row, the main orchestrator, above its projects. A company
-// workspace has the row among its own (EnterpriseSidebarRows.tsx); a named Solo workspace holds no
-// orchestrators and gets none.
-import { SidebarGroup, SidebarMenu } from "../components/ui/sidebar";
+// Banneret Hub: Personal's orchestrator and Pool entries sit above its projects.
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { ServerIcon } from "lucide-react";
+import {
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebar,
+} from "../components/ui/sidebar";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useFeature } from "./featuresStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
@@ -18,11 +24,28 @@ export function PersonalRows() {
       workspaces,
     ) === null;
   const enabled = useFeature(environmentId, null, "orchestrators");
-  if (environmentId === null || !personal || !enabled) return null;
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  if (environmentId === null || !personal) return null;
   return (
     <SidebarGroup>
       <SidebarMenu aria-label="Personal">
-        <MainOrchestratorRow target={{ environmentId, relayOrigin: PERSONAL_ORIGIN }} />
+        {enabled && (
+          <MainOrchestratorRow target={{ environmentId, relayOrigin: PERSONAL_ORIGIN }} />
+        )}
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            isActive={pathname === "/pool"}
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              void navigate({ to: "/pool" });
+            }}
+          >
+            <ServerIcon />
+            <span>Pool</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
       </SidebarMenu>
     </SidebarGroup>
   );

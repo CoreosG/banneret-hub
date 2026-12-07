@@ -1,6 +1,14 @@
+import { Link } from "@tanstack/react-router";
+import { LaptopIcon } from "lucide-react";
+import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { useActiveWorkspaceId } from "./featuresStore";
+import { personalNetworkSection, usePersonalPool } from "./PersonalPoolSettings";
+import { useEnrolmentStore } from "./enrolmentStore";
 import { useState } from "react";
 import {
   AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type PersonalPoolStatus,
   type PoolResources,
   type WorkspaceReceipt,
 } from "@t3tools/contracts";
@@ -19,6 +27,7 @@ import {
   sandboxSlotsLabel,
   usePoolResources,
   usePoolSeatReading,
+  useReadingOutcome,
 } from "./ui/MachineResources";
 import { PageHeader } from "./ui/PageHeader";
 
@@ -148,8 +157,146 @@ function HostCard({
     </section>
   );
 }
+function PersonalHostCard({
+  host,
+  pool,
+  target,
+  local,
+  taskId,
+}: {
+  host: PoolResources["hosts"][number];
+  pool: PoolResources;
+  target: RelayTarget;
+  local?: typeof PersonalPoolStatus.Type | undefined;
+  taskId?: string | undefined;
+}) {
+  const machine = useEnrolmentStore(
+    (state) =>
+      Object.entries(state.views).find(([, views]) =>
+        views?.some(
+          (view) =>
+            view.relayOrigin === target.relayOrigin && `personal-${view.machineId}` === host.hostId,
+        ),
+      )?.[0],
+  );
+  const ownerId = local ? target.environmentId : machine ? EnvironmentId.make(machine) : null;
+  const owner = useEnvironment(ownerId);
+  const runtime = useReadingOutcome(!local && ownerId ? `${host.hostId}/${ownerId}` : null, () =>
+    enrolmentRpc.personalRuntime({ ...target, environmentId: ownerId! }),
+  );
+  const reading = runtime?.ok && runtime.value?.hostId === host.hostId ? runtime.value : null;
+  const enabled = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const label = owner?.label ?? host.personalLabel ?? "Personal machine";
+  const count = (local ?? reading)?.allowlist.length;
+  const slots = host.policy?.limits.sandbox_slots;
+  const free = host.contention?.freeSlots;
+  const editable = ownerId !== null && (local !== undefined || reading !== null);
+  const removed = local?.removed === true;
+  return (
+    <section className="space-y-2 rounded-lg border bg-card p-4" aria-label={label}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <LaptopIcon className="size-4 text-muted-foreground" aria-hidden />
+        <h2 className="font-semibold">{label}</h2>
+        <span className="rounded bg-muted px-1.5 py-0.5 text-xs">Personal host</span>
+        <span className="text-sm text-muted-foreground">
+          {removed ? "Removed" : host.reporting ? "Host reporting" : "Offline"}
+        </span>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Only you can book here. This machine enforces the limits.
+      </p>
+      <p className="text-sm">
+        Network: outbound only ·{" "}
+        {count === undefined ? "Allowlist unavailable" : `Allowlist (${count})`}{" "}
+        {editable && (
+          <Link
+            to="/settings/connections"
+            search={{ machine: ownerId! }}
+            hash={personalNetworkSection}
+            className="underline underline-offset-2"
+            aria-label="Edit network allowlist"
+          >
+            Edit
+          </Link>
+        )}
+      </p>
+      {removed ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Bookings on this host are ending.
+        </p>
+      ) : host.reporting && slots ? (
+        <p className="text-sm">
+          Capacity: {sandboxSlotsLabel(slots)} sandbox slots
+          {free && ` · ${sandboxSlotsLabel(free)} free`}
+        </p>
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          No current host reading. Reconnect {label} to book here.
+        </p>
+      )}
+      <SandboxControls
+        {...{ pool, target, taskId }}
+        hostId={host.hostId}
+        enabled={enabled && host.reporting && (local !== undefined || runtime?.ok === true)}
+        personalLabel={label}
+        signInsUnavailable={(local ?? reading)?.signInsUnavailable ?? false}
+        checkingSignIns={!local && !reading}
+        hideBookingForm={removed}
+        request={
+          local ? (action) => enrolmentRpc.personalBooking(target.environmentId, action) : undefined
+        }
+      />
+    </section>
+  );
+}
+
+function PersonalPoolPage() {
+  const environmentId = usePrimaryEnvironmentId();
+  const response = usePersonalPool(environmentId);
+  const local = response?.ok ? response.value : null;
+  const pool = local?.pool;
+  return (
+    <SidebarInset role="main" className="scrollbar-gutter-both h-dvh overflow-y-auto">
+      <WorkspacePageHeader electron={isElectron}>Personal / Pool</WorkspacePageHeader>
+      <div className="mx-auto w-full max-w-4xl space-y-4 p-6">
+        <PageHeader title="Pool" />
+        {local && pool && environmentId && pool.hosts.length > 0 ? (
+          pool.hosts.map((host) => (
+            <PersonalHostCard
+              key={host.hostId}
+              {...{ local, host, pool }}
+              target={{ environmentId, relayOrigin: "personal" }}
+            />
+          ))
+        ) : (
+          <p className="text-sm">
+            {response && !response.ok ? (
+              "Open Pool from your confirmed Hub session."
+            ) : (
+              <>
+                {local?.removed
+                  ? "This machine was removed from Pool."
+                  : "Set up your personal host to book sandboxes."}{" "}
+                <Link to="/settings/connections" className="underline underline-offset-2">
+                  Open Environments
+                </Link>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+    </SidebarInset>
+  );
+}
+
 export function PoolPage({ taskId }: { taskId?: string | undefined } = {}) {
+  const active = useActiveWorkspaceId();
+  return active === null ? <PersonalPoolPage /> : <CompanyPoolPage taskId={taskId} />;
+}
+
+function CompanyPoolPage({ taskId }: { taskId?: string | undefined }) {
   const enterprise = useEnterpriseFeed();
+
   const enabled = enterprise?.feed.sections.includes("pool") ?? false;
   const pool = usePoolResources(enterprise?.target ?? null, enabled);
   if (!enterprise || !enabled) return null;
@@ -163,23 +310,44 @@ export function PoolPage({ taskId }: { taskId?: string | undefined } = {}) {
         {!pool ? (
           <p role="status">Waiting for pool resources.</p>
         ) : pool.hosts.length === 0 ? (
-          <p>No shared hosts.</p>
+          <p className="text-sm">
+            {pool.personal === "on" ? (
+              <>
+                Register a personal host to book here.{" "}
+                <Link to="/settings/connections" className="underline underline-offset-2">
+                  Open Environments
+                </Link>
+              </>
+            ) : (
+              "No shared hosts."
+            )}
+          </p>
         ) : (
-          pool.hosts.map((host) => (
-            <HostCard
-              key={JSON.stringify([
-                enterprise.environmentId,
-                enterprise.target.relayOrigin,
-                enterprise.enrolment.me?.login,
-                host.hostId,
-              ])}
-              taskId={taskId}
-              pool={pool}
-              host={host}
-              target={enterprise.target}
-              seat={pool.me.workspaces.find((w) => w.hostId === host.hostId)}
-            />
-          ))
+          [...pool.hosts]
+            .sort((a, b) => Number(b.kind === "personal") - Number(a.kind === "personal"))
+            .map((host) =>
+              host.kind === "personal" ? (
+                <PersonalHostCard
+                  key={host.hostId}
+                  {...{ host, taskId, pool }}
+                  target={enterprise.target}
+                />
+              ) : (
+                <HostCard
+                  key={JSON.stringify([
+                    enterprise.environmentId,
+                    enterprise.target.relayOrigin,
+                    enterprise.enrolment.me?.login,
+                    host.hostId,
+                  ])}
+                  taskId={taskId}
+                  pool={pool}
+                  host={host}
+                  target={enterprise.target}
+                  seat={pool.me.workspaces.find((w) => w.hostId === host.hostId)}
+                />
+              ),
+            )
         )}
       </div>
     </SidebarInset>

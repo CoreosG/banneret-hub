@@ -9,6 +9,7 @@ import {
 import {
   BANNERET_RELAY_WS_METHODS,
   type SandboxAction,
+  type PersonalPoolSettingsAction,
   type WarningPolicy,
   type OfficeEdit,
   type PoolFounderAction,
@@ -42,6 +43,22 @@ const foldersCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
 const sandboxCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:sandbox",
   tag: BANNERET_RELAY_WS_METHODS.sandbox,
+});
+const personalSettingsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Personal host settings",
+  tag: BANNERET_RELAY_WS_METHODS.personalPoolSettings,
+});
+const personalBookingCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Personal sandbox booking",
+  tag: BANNERET_RELAY_WS_METHODS.personalPoolBooking,
+});
+const personalRuntimeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Personal host runtime",
+  tag: BANNERET_RELAY_WS_METHODS.personalHostRuntime,
+});
+const registerPersonalCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "Register a personal host",
+  tag: BANNERET_RELAY_WS_METHODS.poolRegisterPersonal,
 });
 const requestWorkspaceCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:request-workspace",
@@ -130,6 +147,24 @@ export const relayKey = (target: RelayTarget) =>
 
 /** Every relay call a screen makes; tests replace these. */
 export const enrolmentRpc = {
+  personalSettings: (environmentId: EnvironmentId, input: typeof PersonalPoolSettingsAction.Type) =>
+    outcome(runAtomCommand(appAtomRegistry, personalSettingsCommand, { environmentId, input })),
+  personalBooking: (environmentId: EnvironmentId, input: typeof SandboxAction.Type) =>
+    outcome(runAtomCommand(appAtomRegistry, personalBookingCommand, { environmentId, input })),
+  personalRuntime: ({ environmentId, relayOrigin }: RelayTarget) =>
+    outcome(
+      runAtomCommand(appAtomRegistry, personalRuntimeCommand, {
+        environmentId,
+        input: { relayOrigin },
+      }),
+    ),
+  registerPersonal: ({ environmentId, relayOrigin }: RelayTarget) =>
+    outcome(
+      runAtomCommand(appAtomRegistry, registerPersonalCommand, {
+        environmentId,
+        input: { relayOrigin },
+      }),
+    ),
   tailscaleLogin: (environmentId: EnvironmentId) =>
     outcome(runAtomCommand(appAtomRegistry, tailscaleLoginCommand, { environmentId, input: {} })),
   resources: (environmentId: EnvironmentId, policy?: WarningPolicy) =>

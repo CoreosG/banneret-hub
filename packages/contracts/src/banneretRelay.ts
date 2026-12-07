@@ -23,6 +23,9 @@ import { PLUGIN_RPCS, PLUGIN_SCOPES, PLUGIN_AGGREGATES } from "./banneretPlugins
 // The server holds the machine key and device token and makes every relay call; clients see only
 // the view below, which never carries either.
 import {
+  PersonalHostRuntime,
+  PersonalPoolSettingsAction,
+  PersonalPoolStatus,
   SandboxAction,
   SandboxControlMode,
   SandboxControlSetting,
@@ -77,6 +80,9 @@ export const BANNERET_RELAY_WS_METHODS = {
   officeHeard: "banneret.officeHeard",
   poolFounder: "banneret.poolFounder",
   poolRegisterPersonal: "banneret.poolRegisterPersonal",
+  personalPoolSettings: "server.banneretPersonalPoolSettings",
+  personalPoolBooking: "server.banneretPersonalPoolBooking",
+  personalHostRuntime: "server.banneretPersonalHostRuntime",
   pool: "banneret.poolResources",
   probe: "banneretRelay.probe",
   status: "banneretRelay.status",
@@ -182,6 +188,7 @@ export type BanneretEnrolmentView = typeof BanneretEnrolmentView.Type;
 
 /** What this environment tells every relay about itself: the facts support matches a join by. */
 export const BanneretEnrolmentMachine = Schema.Struct({
+  sandbox: Schema.optionalKey(Schema.Literal(true)),
   poolHostId: Schema.optional(Schema.String),
   environmentId: Schema.String,
   hostname: Schema.String,
@@ -337,6 +344,21 @@ export const BANNERET_RELAY_RPCS = [
     success: PoolFounderView,
     error: RelayRpcError,
   }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.personalPoolSettings, {
+    payload: PersonalPoolSettingsAction,
+    success: PersonalPoolStatus,
+    error: RelayRpcError,
+  }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.personalPoolBooking, {
+    payload: SandboxAction,
+    success: SandboxReceipt,
+    error: RelayRpcError,
+  }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.personalHostRuntime, {
+    payload: Schema.Struct(RelayTarget),
+    success: Schema.NullOr(PersonalHostRuntime),
+    error: RelayRpcError,
+  }),
   Rpc.make(BANNERET_RELAY_WS_METHODS.poolRegisterPersonal, {
     payload: Schema.Struct(RelayTarget),
     success: Schema.Struct({ hostId: Schema.String }),
@@ -375,6 +397,9 @@ export const BANNERET_RELAY_RPC_SCOPES = {
   [BANNERET_RELAY_WS_METHODS.officeHeard]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.poolFounder]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.poolRegisterPersonal]: AuthEnvironmentMaintainScope,
+  [BANNERET_RELAY_WS_METHODS.personalPoolSettings]: AuthEnvironmentMaintainScope,
+  [BANNERET_RELAY_WS_METHODS.personalPoolBooking]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_WS_METHODS.personalHostRuntime]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.pool]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandbox]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: AuthOrchestrationOperateScope,
@@ -403,6 +428,9 @@ export const BANNERET_RELAY_RPC_AGGREGATES = {
   [BANNERET_RELAY_WS_METHODS.officeHeard]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.poolFounder]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.poolRegisterPersonal]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.personalPoolSettings]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.personalPoolBooking]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.personalHostRuntime]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.pool]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandbox]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: "banneret-relay",

@@ -4,6 +4,8 @@ import { SettingsRow } from "../components/settings/settingsLayout";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { usePrimaryEnvironment } from "../state/environments";
 import { attachedServerOf } from "./attachedServer";
+import { CrossWorkspaceAccess } from "./CrossWorkspaceAccess";
+import { PersonalPoolSettingsEntry } from "./PersonalPoolSettings";
 
 export { ownsBackend } from "./attachedServer";
 
@@ -33,4 +35,12 @@ export function BackgroundServiceRow() {
   );
 }
 
-export { CrossWorkspaceAccess as PeerGrants } from "./CrossWorkspaceAccess";
+// The Environments page mounts these Hub-owned sections together.
+export function PeerGrants() {
+  return (
+    <>
+      <PersonalPoolSettingsEntry />
+      <CrossWorkspaceAccess />
+    </>
+  );
+}
