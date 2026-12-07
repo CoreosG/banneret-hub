@@ -242,7 +242,6 @@ const rawHostCliHint = (
     ...Option.match(baseDir, { onNone: () => [], onSome: (dir) => ["--base-dir", dir] }),
     ...args,
   ]).pipe(Effect.map(({ command }) => command));
-
 export const resolveHostCliHint = hostHint(rawHostCliHint);
 
 /**
