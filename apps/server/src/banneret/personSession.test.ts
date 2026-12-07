@@ -573,13 +573,13 @@ it.effect("only a confirmed person can sign a connection proof for an outside sa
     const method = BANNERET_RELAY_WS_METHODS.sandboxConnect;
     let lookups = 0;
     let probes = 0;
-    const relay = {
+    const relayStub = {
       connectSandbox: (id: string) =>
         Effect.sync(() => {
           probes++;
           return { bookingId: id, sandboxMachineId: "sandbox" };
         }),
-    } as RelayEnrolment;
+    } satisfies Pick<RelayEnrolment, "connectSandbox">;
     const services = Layer.merge(
       Layer.succeed(Features, { ...Features.defaultValue(), enabled: () => Effect.succeed(true) }),
       Layer.succeed(BanneretEnrolment, {
@@ -587,7 +587,7 @@ it.effect("only a confirmed person can sign a connection proof for an outside sa
         relay: () =>
           Effect.sync(() => {
             lookups++;
-            return relay;
+            return relayStub as unknown as RelayEnrolment;
           }),
       }),
     );
