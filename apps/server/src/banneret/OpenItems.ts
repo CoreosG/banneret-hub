@@ -29,6 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 
 /** One lock for every change, so two answers to one item never both deliver. */
 const lock = Semaphore.makeUnsafe(1);
@@ -495,9 +496,12 @@ export const makeOpenItems = Effect.gen(function* () {
         attachments: [],
         mode: "queue",
         createdBy: "user",
-        creationSource: "web",
+        creationSource: "server",
       })
-      .pipe(Effect.mapError(() => failed));
+      .pipe(
+        Effect.provideService(VerifiedInputAuthor, "user"),
+        Effect.mapError(() => failed),
+      );
   });
 
   /**

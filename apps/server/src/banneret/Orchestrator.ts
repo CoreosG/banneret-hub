@@ -1,4 +1,4 @@
-import { VerifiedInputAuthor } from "./messageProvenance.ts";
+import { VerifiedInputAuthor, verifiedMessageAttribution } from "./messageProvenance.ts";
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { readScratchOwners, readScratchWorkspaceId } from "./ScratchOwnership.ts";
 import { scratchThreadWorkspaceId } from "@t3tools/contracts";
@@ -709,8 +709,7 @@ export const sendTaskMessage = Effect.fn("BanneretOrchestrator.sendTaskMessage")
     text,
     attachments: [],
     mode: "queue",
-    createdBy: yield* VerifiedInputAuthor,
-    creationSource: "web",
+    ...(yield* verifiedMessageAttribution),
   });
 });
 

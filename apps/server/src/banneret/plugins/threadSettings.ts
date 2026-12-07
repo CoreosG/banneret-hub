@@ -1,3 +1,4 @@
+import { effectiveWorkAuthor, scheduleStillAuthorized } from "../workAuthority.ts";
 // Banneret Hub: the per-thread Banneret settings (docs/hub/map/safety.md#banneret-settings). The Relay
 // row and one row per tool that writes, resolved by `resolveSetting` for the approval hold and for every
 // screen alike.
@@ -662,9 +663,8 @@ export const callSetting = Effect.fn("ThreadSettings.callSetting")(
 const MAX_SENDER_HOPS = 3;
 
 /**
- * Whether the person started this thread's active turn: their own message, or one their local agent
- * thread sent during a turn they started (the recorded sending turn, never a later one). Answer,
- * review, delegated, subagent, linked and guest-shared turns are someone else's.
+ * Effective authority comes from the last actor who changed the work. An unchanged run can inherit the
+ * opening message's authority or the authority of the local run that sent it.
  */
 export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(function* (
   threads: Threads,
@@ -699,7 +699,19 @@ export const personStartedTurn = Effect.fn("ThreadSettings.personStartedTurn")(f
       return false;
     const message = (yield* threads.getMessagesById(current, [messageId])).get(messageId);
     if (!message || message.linkedSender) return false;
-    if (message.senderThreadId === undefined) return message.createdBy === "user";
+    const author = yield* effectiveWorkAuthor(current, runId).pipe(
+      Effect.orElseSucceed(() => "agent" as const),
+    );
+    if (author !== "opening") return author === "user";
+    if (message.senderThreadId === undefined)
+      return (
+        message.createdBy === "user" &&
+        message.personVerified === true &&
+        (message.scheduledTaskId === undefined ||
+          (yield* scheduleStillAuthorized(message.scheduledTaskId).pipe(
+            Effect.orElseSucceed(() => false),
+          )))
+      );
     if (message.senderThreadId === current) return false;
     runId = dispatchingTurn(current, messageId);
     current = message.senderThreadId;

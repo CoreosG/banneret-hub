@@ -117,18 +117,19 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
     if (slot !== undefined) wanted.set(slot, thread);
   }
 
-  let next = local;
+  const droppedProjects = new Set<string>();
   for (const [slot, thread] of wanted) {
     const record = bySlot.get(slot);
     if (record?.environmentId === here && record.threadId === thread) continue;
     const other = record !== undefined && record.environmentId !== here;
     const superseded =
       other && record.previous?.environmentId === here && record.previous.threadId === thread;
-    if (superseded) {
-      // The person chose Settle: end the thread first; one still working waits for the next look.
-      const alsoMain =
-        slot !== "main" &&
-        Object.values(yield* readDesignations).some((roles) => roles.main === thread);
+    // A peer record cannot clear MAIN. An explicit local selection can publish it again.
+    if (superseded && slot !== "main") {
+      // For a project replacement, end a thread the replacement asked to settle once it is idle.
+      const alsoMain = Object.values(yield* readDesignations).some(
+        (roles) => roles.main === thread,
+      );
       if (record.previous?.settle === true && !alsoMain) {
         const settled = yield* settleReplaced(thread, record.revision).pipe(
           Effect.catch((cause) =>
@@ -138,17 +139,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         if (!settled) continue;
       }
       // Another machine took the role over, on the person's word: this thread stays an ordinary one.
-      next =
-        slot === "main"
-          ? { ...next, main: null }
-          : {
-              ...next,
-              projects: Object.fromEntries(
-                Object.entries(next.projects).filter(
-                  ([projectId]) => slotsOfProjects.get(projectId as ProjectId) !== slot,
-                ),
-              ),
-            };
+      droppedProjects.add(slot);
       continue;
     }
     if (other && explicit?.slot !== slot) continue;
@@ -164,7 +155,17 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
       ),
     );
   }
-  if (next !== local) yield* saveDesignations(scope.key, next);
+  if (droppedProjects.size > 0) {
+    yield* saveDesignations(scope.key, {
+      ...local,
+      projects: Object.fromEntries(
+        Object.entries(local.projects).filter(([id]) => {
+          const slot = slotsOfProjects.get(id as ProjectId);
+          return slot === undefined || !droppedProjects.has(slot);
+        }),
+      ),
+    });
+  }
 
   const heldHere = new Set([local.main, ...Object.values(local.projects)]);
   for (const record of records) {
@@ -365,16 +366,16 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
 });
 
 /**
- * A thread that has moved away gives up its roles only once the relay names the thread it moved to as their
- * holder, so a role never vanishes between two machines. False: some role is not confirmed yet, and all stay.
+ * A thread that has moved away gives up its project roles once the relay names the new holder.
+ * Its MAIN remains on this machine until a verified person changes it here.
  */
 export const releaseDepartedRoles = Effect.fn("BanneretOrchestratorRelay.releaseDepartedRoles")(
   function* (
     threadId: ThreadId,
     destination: { readonly environmentId: string; readonly threadId: string },
   ) {
-    const held = Object.entries(yield* readDesignations).filter(
-      ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
+    const held = Object.entries(yield* readDesignations).filter(([, state]) =>
+      Object.values(state.projects).includes(threadId),
     );
     if (held.length === 0) return true;
     const scopes = yield* loadScopes();
@@ -385,14 +386,10 @@ export const releaseDepartedRoles = Effect.fn("BanneretOrchestratorRelay.release
         scope?.relayOrigin === undefined ? undefined : yield* joinedRelay(scope.relayOrigin);
       if (relay === undefined) return false;
       const records = yield* readRelayDesignations(relay);
-      const slots = [
-        ...(state.main === threadId ? ["main"] : []),
-        ...Object.entries(state.projects).flatMap(([projectId, id]) =>
-          id === threadId && slotsOfProjects.has(projectId as ProjectId)
-            ? [slotsOfProjects.get(projectId as ProjectId)!]
-            : [],
-        ),
-      ];
+      const slots = Object.entries(state.projects).flatMap(([projectId, id]) => {
+        const slot = slotsOfProjects.get(projectId as ProjectId);
+        return id === threadId && slot !== undefined ? [slot] : [];
+      });
       const named = (slot: string) =>
         records?.some(
           (record) =>
@@ -402,7 +399,9 @@ export const releaseDepartedRoles = Effect.fn("BanneretOrchestratorRelay.release
         ) === true;
       if (slots.length === 0 || !slots.every(named)) return false;
     }
-    yield* designationLock.withPermits(1)(dropThreadRoles(threadId));
+    yield* designationLock.withPermits(1)(
+      dropThreadRoles(threadId, (_workspace, role) => role === "main"),
+    );
     return true;
   },
 );

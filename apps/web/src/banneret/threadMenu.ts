@@ -187,6 +187,18 @@ export function banneretThreadMenu(ref: ScopedThreadRef): BanneretThreadMenu | n
         : `Make my main orchestrator for ${scope.name}`,
     });
     if (isMain) {
+      if (current.elsewhere?.some((role) => role.role === "main")) {
+        const reclaim = `${mainId}:reclaim` as const;
+        actions.set(reclaim, () =>
+          selectOrchestrator(scope.target, {
+            action: "set",
+            relayOrigin: scope.target.relayOrigin,
+            threadId: ref.threadId,
+            replace: "keep",
+          }).then(() => undefined),
+        );
+        roles.push({ id: reclaim, label: `Reclaim main orchestrator for ${scope.name}` });
+      }
       actions.set(`${mainId}:setup`, async () => {
         showOrchestratorSetup(ref, scope.target);
         navigateToThread(ref);

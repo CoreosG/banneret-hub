@@ -3,7 +3,10 @@ import * as Effect from "effect/Effect";
 import { RpcGroup } from "effect/rpc";
 import type * as Rpc from "effect/rpc/Rpc";
 
-type BanneretRpc<R extends Rpc.Any> = Extract<R, { readonly _tag: `banneret${string}.${string}` }>;
+type BanneretRpc<R extends Rpc.Any> = Extract<
+  R,
+  { readonly _tag: `banneret${string}.${string}` | `memory.${string}` }
+>;
 type CoreRpc<R extends Rpc.Any> = Exclude<R, BanneretRpc<R>>;
 type GroupServices<R extends Rpc.Any, All> = RpcGroup.HandlersServices<
   R,
@@ -16,7 +19,8 @@ type Services<R extends Rpc.Any, All> =
 
 /** Keep the remaining fork RPCs in their own inference group. */
 export function partitionWsRpcHandlers<R extends Rpc.Any>(requests: readonly R[]) {
-  const isBanneret = (rpc: R): rpc is BanneretRpc<R> => /^banneret[^.]*\./.test(rpc._tag);
+  const isBanneret = (rpc: R): rpc is BanneretRpc<R> =>
+    /^(?:banneret[^.]*|memory)\./.test(rpc._tag);
   const isCore = (rpc: R): rpc is CoreRpc<R> => !isBanneret(rpc);
   const core = RpcGroup.make(...requests.filter(isCore));
   const banneret = RpcGroup.make(...requests.filter(isBanneret));

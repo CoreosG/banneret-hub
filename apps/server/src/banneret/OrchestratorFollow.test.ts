@@ -424,12 +424,12 @@ it.effect(
         expect((yield* designated(destination, origin)).main).toBe(arrived);
         expect(yield* relayHeld(away)).toHaveLength(1);
 
-        // The source's thread has departed: it gives the role up, and knows where the main is now.
+        // The source keeps its offline MAIN until the person resolves the conflict here.
         source.departed.add(old);
         yield* source.run(releaseDeparted(old, { environmentId: "machine-b", threadId: arrived }));
         const afterSource = yield* designated(source, origin);
         expect(afterSource.main).toBeNull();
-        expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: null } });
+        expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: old } });
         expect(afterSource.elsewhere).toEqual([
           {
             role: "main",
@@ -662,14 +662,36 @@ it.effect("setting up a main here asks before it replaces the one on another mac
           yield* designationLock.withPermits(1)(syncCompanyQuietly(scope, null));
         }),
       );
-      expect((yield* designated(source, origin)).main).toBeNull();
+      expect(yield* designated(source, origin)).toMatchObject({
+        main: old,
+        elsewhere: [{ role: "main", environmentId: "machine-b", threadId: arrived }],
+      });
       expect(source.settled).toEqual([]);
+      const reclaim = {
+        action: "set",
+        threadId: old,
+        replace: "keep",
+        relayOrigin: origin,
+      } as const;
+      expect(yield* source.run(Effect.flip(selection(reclaim, "agent")))).toMatchObject({
+        detail: expect.stringContaining("Only a confirmed device"),
+      });
+      yield* source.run(selection(reclaim, "person"));
+      expect(yield* relayHeld(home)).toMatchObject([
+        {
+          slot: "main",
+          environmentId: "machine-a",
+          threadId: old,
+          previous: { threadId: arrived },
+        },
+      ]);
+      expect(yield* designated(source, origin)).not.toHaveProperty("elsewhere");
     }),
   ),
 );
 
 it.effect(
-  "Settle ends the replaced thread when its machine next reads the record, once it is idle",
+  "a signed peer replacement never settles or clears MAIN without local person approval",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -696,10 +718,12 @@ it.effect(
         yield* reconcile;
         expect(source.settled).toEqual([]);
         expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: old } });
-        // Idle: it is settled, and the role goes.
+        // An idle thread is still held locally because the record proves only device authority.
         source.working.delete(old);
         yield* reconcile;
-        expect(source.settled).toEqual([old]);
+        expect(source.settled).toEqual([]);
+        expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: old } });
+        yield* source.run(selection({ action: "set", threadId: null, relayOrigin: origin }));
         expect(yield* source.run(readDesignations)).toMatchObject({ company: { main: null } });
       }),
     ),

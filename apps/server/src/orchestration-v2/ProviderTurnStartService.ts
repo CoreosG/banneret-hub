@@ -1,4 +1,4 @@
-import { guardSandboxTurnStart } from "../banneret/sandbox/control.ts";
+import { guardSandboxTurnStart, providerPromptAuthority } from "../banneret/providerTurn.ts";
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -430,6 +430,7 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const authorizeProviderPrompt = yield* providerPromptAuthority;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -935,6 +936,7 @@ export const layer: Layer.Layer<
                 hasAttachments: false,
                 // A scheduled delivery keeps its task author's createdBy.
                 sentByPerson:
+                  (yield* authorizeProviderPrompt(run, providerMessage)) &&
                   providerMessage.createdBy === "user" &&
                   providerMessage.scheduledTaskId === undefined,
               }),

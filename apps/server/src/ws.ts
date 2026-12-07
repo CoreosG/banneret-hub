@@ -141,7 +141,6 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -832,7 +831,6 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
-  "memory",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1560,7 +1558,7 @@ export const layerWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const wsIntake = yield* BanneretRpc.wsIntake(currentSession, ThreadMessageIntake);
+      const ThreadMessageIntake = yield* BanneretRpc.wsIntake(currentSession);
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -2196,7 +2194,7 @@ export const layerWsRpc = (
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
-                    : wsIntake.dispatchCommand(
+                    : ThreadMessageIntake.dispatchCommand(
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
                           creationSource:
@@ -2385,7 +2383,7 @@ export const layerWsRpc = (
                       }),
                     ),
                     Effect.flatMap((workspaceStrategy) =>
-                      wsIntake.launchThread({
+                      ThreadMessageIntake.launchThread({
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                         ...(input.reuseExistingThread === undefined
@@ -2418,7 +2416,7 @@ export const layerWsRpc = (
                         creationSource: input.creationSource ?? "web",
                       }),
                     ),
-                    wsIntake.scratchLaunch(input),
+                    ThreadMessageIntake.scratchLaunch(input),
                     Effect.provide(intakeContext),
                   ),
                 )
@@ -2580,7 +2578,7 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-        [WS_METHODS.scheduledTasksUpsert]: (task) => wsIntake.asCaller(scheduledTasks.upsert(task)),
+        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
@@ -3060,7 +3058,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.threadHandoffStart]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(wsIntake.asCaller(threadHandoff.start(input))),
+            Effect.andThen(threadHandoff.start(input)),
           ),
         [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(

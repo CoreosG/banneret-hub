@@ -55,7 +55,12 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { heldContinuations } from "./HeldContinuations.ts";
 import { selection as selectOrchestrator } from "./Orchestrator.ts";
 import { designatedThreads, saveDesignations } from "./OrchestratorState.ts";
-import { copy as copyThread, move as moveThread, plan as planThread } from "./ThreadMove.ts";
+import {
+  copy as copyThread,
+  move as moveThread,
+  plan as planThread,
+  rpcHandlers,
+} from "./ThreadMove.ts";
 import { makeWorkspaceThreadListFilter } from "./workspaceThreadListFilter.ts";
 import { makeScratchCreation } from "./scratchCreation.ts";
 import {
@@ -1006,6 +1011,25 @@ it.effect("a copy an agent asks for is recorded as made by an agent through MCP"
         createdBy: "user",
         creationSource: "web",
       });
+    }),
+  );
+});
+
+it.effect("WebSocket copies carry the session's verified author", () => {
+  const w = world();
+  return w.run(
+    Effect.gen(function* () {
+      for (const session of [moveSession, personMoveSession]) {
+        yield* rpcHandlers(session)[BANNERET_THREAD_MOVE_WS_METHODS.copy]({
+          threadId: id("in-worktree"),
+          projectId: personal,
+        });
+      }
+      expect(
+        w.commands
+          .filter((command) => command.type === "thread.fork")
+          .map((command) => command.createdBy),
+      ).toEqual(["agent", "user"]);
     }),
   );
 });
@@ -2211,3 +2235,4 @@ describe("a thread handed to another machine keeps its workspace and its task", 
     );
   });
 });
+import { BANNERET_THREAD_MOVE_WS_METHODS } from "@t3tools/contracts";

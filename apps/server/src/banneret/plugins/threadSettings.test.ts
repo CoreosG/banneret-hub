@@ -130,6 +130,8 @@ function world(
                   {
                     createdBy: turn.createdBy ?? "user",
                     creationSource: turn.creationSource ?? "web",
+                    personVerified:
+                      turn.creationSource === undefined && (turn.createdBy ?? "user") === "user",
                     ...(turn.senderThreadId && { senderThreadId: turn.senderThreadId }),
                     ...(turn.linkedSender && {
                       linkedSender: {
@@ -480,6 +482,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
       expect(yield* started("relayed")).toBe(false);
       expect(yield* started("review-abc")).toBe(false);
       expect(yield* started("system")).toBe(false);
+      expect(yield* started("legacy")).toBe(false);
       // A guest's message, sent on by the host.
       expect(yield* started("guest")).toBe(false);
       // The share ended mid-turn: the guest's message still makes the turn someone else's.
@@ -489,6 +492,7 @@ it.effect("personStartedTurn holds only for the person's own turns", () =>
     }),
     {
       mine: { turn: {} },
+      legacy: { turn: { createdBy: "user", creationSource: "web" } },
       worker: { turn: { createdBy: "agent", creationSource: "mcp", senderThreadId: "lead" } },
       lead: { turn: { idle: true } },
       answer: {

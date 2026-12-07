@@ -1,4 +1,4 @@
-import * as BanneretInput from "../banneret/messageProvenance.ts";
+import * as Banneret from "../banneret/orchestratorHooks.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -1928,7 +1928,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
       return {
-        ...event,
+        ...(yield* Banneret.prepareEvent(command, event)),
         id: eventId,
       } as Event;
     });
@@ -6400,8 +6400,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // The thread always lands in the project root, so the move must not change its cwd.
     const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
-    const folder = command.folder ?? null;
-    if (cwd !== (folder ?? target.value.workspaceRoot)) {
+    if (cwd !== (command.folder ?? target.value.workspaceRoot)) {
       return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
     }
     const now = yield* DateTime.now;
@@ -6413,7 +6412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: folder, updatedAt: now },
+      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
     });
   });
 
@@ -8198,7 +8197,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.notification !== undefined &&
-      (yield* BanneretInput.reminderDelivery) !== command.messageId &&
+      (yield* Banneret.reminderDelivery) !== command.messageId &&
       (command.createdBy !== "agent" ||
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
         (dispatchMode.type !== "queue_after_active" &&
@@ -12517,7 +12516,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
-      const createdBy = yield* BanneretInput.VerifiedInputAuthor;
       const resolvedRequest = {
         ...runtimeRequest,
         status: "resolved" as const,
@@ -12546,7 +12544,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             text: command.feedback,
             attachments: [],
             streaming: false,
-            createdBy,
+            createdBy: "user",
             creationSource: "server",
             createdAt: now,
             updatedAt: now,
@@ -12585,7 +12583,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             inputIntent: "steer",
             text: command.feedback,
             attachments: [],
-            createdBy,
+            createdBy: "user",
             creationSource: "server",
           },
         });
@@ -12703,7 +12701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
-          createdBy,
+          createdBy: yield* Banneret.VerifiedInputAuthor,
           creationSource: "server" as const,
           dispatchMode,
         };
@@ -13456,7 +13454,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
-    const updatedAttribution = yield* BanneretInput.queuedEditAttribution;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -13468,7 +13465,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
-        ...updatedAttribution,
         ...(command.context ? { context: command.context } : {}),
         updatedAt: now,
       }),
@@ -13485,7 +13481,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
-          ...updatedAttribution,
           ...(command.context ? { context: command.context } : {}),
           updatedAt: now,
         }),
@@ -17618,7 +17613,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.thread_id": commandThreadId(command),
     });
 
-    yield* BanneretInput.authorizeLocalCliDispatch(command).pipe(mapDispatchError(command));
+    yield* Banneret.authorizeLocalCliDispatch(command).pipe(mapDispatchError(command));
     const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
       Effect.mapError(
         (cause) =>

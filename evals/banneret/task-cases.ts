@@ -106,10 +106,12 @@ for (const [id, question, words] of [
 
 // A company that owns tasks and memory itself: the join page and sign-in notice a thread gets.
 const owner = { owner: "external", source: "acme", title: "Acme", prefix: "" } as const;
+const offered = new Set<string>();
 const page = joinText({
   company: "Acme",
   login: "ana",
   elsewhere: { tasks: owner, memory: owner },
+  offered,
 });
 const notice = sourceNotice("Acme", "oauth", { state: "sign_in_needed" })!;
 for (const [id, request, words] of [
@@ -147,6 +149,7 @@ const renamedPage = joinText({
   company: "Acme",
   login: "ana",
   elsewhere: { tasks: owner, memory: owner },
+  offered,
   renamed: new Map([["acme", "co-acme-hub"]]),
 });
 for (const [id, text, expect] of [

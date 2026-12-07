@@ -74,11 +74,16 @@ export function MainOrchestratorRow({ target }: { readonly target: RelayTarget }
   if (away) return <MainOrchestratorElsewhere target={target} away={away} />;
   const setUp = main === null && !designations?.mainOffline && designations?.choice !== undefined;
   const Icon = setUp ? CirclePlusIcon : WorkflowIcon;
-  const status = designations?.mainOffline
-    ? { label: "Offline", dotClass: "bg-sidebar-muted-foreground" }
-    : shown !== null && pinned
-      ? orchestratorStatus(pinned)
-      : null;
+  const conflict =
+    (main !== null || designations?.mainOffline) &&
+    designations?.elsewhere?.some((role) => role.role === "main");
+  const status = conflict
+    ? { label: "Conflict", dotClass: "bg-sidebar-muted-foreground" }
+    : designations?.mainOffline
+      ? { label: "Offline", dotClass: "bg-sidebar-muted-foreground" }
+      : shown !== null && pinned
+        ? orchestratorStatus(pinned)
+        : null;
   const button = (
     <SidebarMenuButton
       isActive={shown !== null && pathname === `/${environmentId}/${shown}`}

@@ -229,7 +229,7 @@ const make = Effect.gen(function* () {
               ...(input.updatedAt === undefined ? {} : { updatedAt: input.updatedAt }),
             },
           },
-          createdBy: "user",
+          createdBy: "agent",
           creationSource: "web",
         }),
       ),

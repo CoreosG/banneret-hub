@@ -140,6 +140,39 @@ describe("the thread menu's Banneret items", () => {
     expect(menu.decorate([{ id: "archive", label: "Archive" }])[0]?.label).toBe("Archive");
   });
 
+  it("reclaims the current main after a peer replacement and keeps the peer thread", async () => {
+    const relayOrigin = "https://relay.example.com";
+    useOrchestrators.setState({
+      byRelay: {
+        [relayKey({ environmentId: env, relayOrigin })]: {
+          main: "in-co" as ThreadId,
+          projects: {},
+          elsewhere: [
+            {
+              role: "main",
+              slot: "main",
+              threadId: "peer-main" as ThreadId,
+              environmentId: "peer" as EnvironmentId,
+              machineId: "peer-machine",
+              machine: "Peer",
+              online: true,
+            },
+          ],
+        },
+      },
+    });
+    vi.mocked(runAtomCommand).mockResolvedValue(
+      AsyncResult.success({ main: "in-co", projects: {} }) as never,
+    );
+    const menu = banneretThreadMenu(ref("in-co"))!;
+    const reclaim = find(roles(menu), "Reclaim main orchestrator for Company")!;
+    await menu.run(reclaim.id as `banneret-${string}`);
+    expect(vi.mocked(runAtomCommand)).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      environmentId: env,
+      input: { action: "set", threadId: "in-co", relayOrigin, replace: "keep" },
+    });
+  });
+
   it("asks Settle, Keep both or Cancel before replacing the main orchestrator", async () => {
     vi.mocked(runAtomCommand).mockResolvedValue(
       AsyncResult.success({ main: null, projects: {} }) as never,
