@@ -126,7 +126,7 @@ export function NeedsPage() {
   const items = feed.needs?.filter(matches) ?? null;
   const receipts =
     items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
-  const visibleCount = feed.needs?.filter(matches).length ?? 0;
+  const visibleCount = items?.length ?? 0;
   const count = items === null && feed.needsCount === null ? null : needsFigure(feed, null);
   return (
     <FeedFrame title="Needs you" company={workspace.name}>

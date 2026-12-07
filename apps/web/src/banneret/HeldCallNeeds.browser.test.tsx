@@ -1,7 +1,7 @@
 // Banneret Hub: a call held for a person also waits in Needs you, so it is never stranded behind a
 // thread pane. Either place decides it, and the first decision clears both.
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { CallApproval } from "@t3tools/contracts";
+import type { BanneretWorkspace, CallApproval } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,17 +17,24 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
-import { fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { callApprovalsFeed } from "./CallApprovals";
+import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
+import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectUnclipped, forEachViewport } from "./test/viewports";
 
 // App imports start primary discovery, so its HTTP fixture must already be installed.
-const { thread } = await vi.hoisted(async () => {
+const { thread, companyThread } = await vi.hoisted(async () => {
   const { installFakeEnvironment, threadWithHistory } = await import("../../test/fakeEnvironment");
   const thread = threadWithHistory("held-needs", 1);
-  installFakeEnvironment([thread]);
-  return { thread };
+  const { ProjectId } = await import("@t3tools/contracts");
+  const projectId = ProjectId.make("company-project");
+  const companyThread = { ...threadWithHistory("held-company", 1), projectId };
+  installFakeEnvironment([thread, companyThread], {
+    extraProjects: [{ id: projectId, title: "company-project" }],
+  });
+  return { thread, companyThread };
 });
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -55,6 +62,14 @@ const heldMove: CallApproval = {
   reason: "",
 };
 
+const company = {
+  id: "company",
+  name: "Example Company",
+  kind: "enterprise",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  projectKeys: [`path:${ENVIRONMENT_ID}:/workspace/company-project`],
+  relay: { origin: "https://company.example.test", displayName: "Example Company" },
+} satisfies BanneretWorkspace;
 type Decision = { id: string; choice: "once" | "always" | "refuse" | "dismiss"; reason: string };
 
 /**
@@ -64,20 +79,25 @@ type Decision = { id: string; choice: "once" | "always" | "refuse" | "dismiss"; 
 function serveHeld(resources: AsyncDisposableStack, initial: readonly CallApproval[]) {
   let calls = [...initial];
   const decided: Decision[] = [];
-  const watchers = new Set<{ queue: Queue.Enqueue<readonly CallApproval[]>; threadId?: string }>();
-  const view = (threadId?: string) =>
-    threadId
-      ? calls.filter((call) => call.threadId === threadId)
-      : calls.filter((call) => call.state === "pending");
+  type Read = { threadId: string } | { workspaceId?: string };
+  const watchers = new Set<{ queue: Queue.Enqueue<readonly CallApproval[]>; input: Read }>();
+  const view = (input: Read) =>
+    calls.filter((call) =>
+      "threadId" in input
+        ? call.threadId === input.threadId
+        : call.state === "pending" &&
+          (input.workspaceId === undefined ||
+            input.workspaceId === (call.threadId === companyThread.id ? company.id : "personal")),
+    );
   const publish = () => {
-    for (const { queue, threadId } of watchers) Queue.offerUnsafe(queue, view(threadId));
+    for (const { queue, input } of watchers) Queue.offerUnsafe(queue, view(input));
   };
   resources.use(
-    answerRpc("plugins.approvals", (input: { threadId?: string }) =>
+    answerRpc("plugins.approvals", (input: Read) =>
       Stream.callback<readonly CallApproval[]>((queue) =>
         Effect.sync(() => {
-          watchers.add({ queue, ...(input.threadId ? { threadId: input.threadId } : {}) });
-          Queue.offerUnsafe(queue, view(input.threadId));
+          watchers.add({ queue, input });
+          Queue.offerUnsafe(queue, view(input));
         }),
       ),
     ),
@@ -136,7 +156,11 @@ async function start(
   });
   const { decided, expireAll } = serveHeld(resources, calls);
   // A feed another test left mounted would answer from its own fake server.
-  for (const input of [{}, { threadId: thread.id }])
+  for (const input of [
+    { workspaceId: "personal" },
+    { workspaceId: company.id },
+    { threadId: thread.id },
+  ])
     appAtomRegistry.refresh(callApprovalsFeed({ environmentId: ENVIRONMENT_ID, input }));
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
@@ -180,6 +204,40 @@ it("lists a held call in Needs you, and approving there runs it and clears the t
     .element(page.getByRole("button", { name: "Review decisions" }))
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+});
+
+it("keeps held items and their sidebar counts in their own workspace", async () => {
+  await using resources = new AsyncDisposableStack();
+  const workspaces = useWorkspacesStore.getState();
+  const enrolments = useEnrolmentStore.getState();
+  resources.defer(() => {
+    useWorkspacesStore.setState(workspaces, true);
+    useEnrolmentStore.setState(enrolments, true);
+  });
+  useWorkspacesStore.setState({ local: [company], activeId: company.id });
+  storeEnrolmentView(ENVIRONMENT_ID, {
+    state: "configured",
+    workspaceId: company.id,
+    relayOrigin: company.relay.origin,
+  });
+  const heldCompany: CallApproval = {
+    ...heldMove,
+    id: "company-call",
+    threadId: companyThread.id,
+    threadTitle: companyThread.title,
+  };
+  const { app } = await start(resources, "/needs", true, [heldMove, heldCompany]);
+  await using _app = app;
+  const personal = page.getByRole("link", { name: thread.title, exact: true });
+  const work = page.getByRole("link", { name: companyThread.title, exact: true });
+  const count = page.getByTestId("needs-count");
+  await expect.element(work).toBeVisible();
+  await expect.element(personal).not.toBeInTheDocument();
+  await expect.element(count).toHaveTextContent("1");
+  await act(() => useWorkspacesStore.setState({ activeId: null }));
+  await expect.element(personal).toBeVisible();
+  await expect.element(work).not.toBeInTheDocument();
+  await expect.element(count).toHaveTextContent("1");
 });
 
 it("denies a held call from Needs you with a reason for the agent", async () => {

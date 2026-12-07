@@ -122,7 +122,10 @@ export const PLUGIN_RPCS = [
   }),
   Rpc.make("plugins.approvals", {
     stream: true,
-    payload: Schema.Struct({ threadId: Schema.optional(ThreadId) }),
+    payload: Schema.Union([
+      Schema.Struct({ threadId: ThreadId }),
+      Schema.Struct({ workspaceId: Schema.NonEmptyString }),
+    ]),
     success: Schema.Array(CallApproval),
     error: levels.error,
   }),

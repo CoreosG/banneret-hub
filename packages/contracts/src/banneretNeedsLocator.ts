@@ -6,6 +6,8 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 
+import { ThreadId } from "./baseSchemas.ts";
+
 const Id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
 
 export const NeedsLocator = Schema.Union([
@@ -95,9 +97,26 @@ export class NeedsResolveError extends Schema.TaggedError<NeedsResolveError>()(
   { code: Schema.Literals(["not_person", "unavailable"]), message: Schema.String },
 ) {}
 
-export const NEEDS_LOCATOR_WS_METHODS = { resolve: "server.banneretNeedsResolve" } as const;
+export const NEEDS_LOCATOR_WS_METHODS = {
+  resolve: "server.banneretNeedsResolve",
+  waiting: "server.banneretNeedsWaiting",
+} as const;
 
 export const banneretNeedsLocatorRpcs = [
+  Rpc.make(NEEDS_LOCATOR_WS_METHODS.waiting, {
+    payload: Schema.Struct({
+      workspaceId: Id,
+      threadIds: Schema.Array(ThreadId).check(Schema.isMaxLength(100)),
+    }),
+    success: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        title: Schema.String,
+        kind: Schema.Literals(["question", "approval"]),
+      }),
+    ),
+    error: Schema.Union([NeedsResolveError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(NEEDS_LOCATOR_WS_METHODS.resolve, {
     payload: Schema.Struct({ workspaceId: Schema.String, locator: NeedsLocator }),
     success: NeedsResolution,

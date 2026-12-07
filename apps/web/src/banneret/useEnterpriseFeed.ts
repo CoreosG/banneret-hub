@@ -17,6 +17,7 @@ import { useEffect } from "react";
 import { useWorkspaceFeatures } from "./featuresStore";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentView } from "./enrolmentStore";
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { type EnvironmentFeed, useEnvironmentFeed, watchFeed } from "./relayFeedStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
@@ -100,8 +101,14 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
   const teamChat = featureOn("teamChat");
   const sourceOn: typeof featureOn = (feature) =>
     feature === "health" ? health : featureOn(feature);
+  const sameWorkspace = (item: BanneretFeedNeedsItem) =>
+    item.chatRead !== undefined ||
+    !item.deepLink?.threadId ||
+    threadPlace(item.deepLink.environmentId, item.deepLink.threadId, activeId) !== "other";
   const visible = (item: BanneretFeedNeedsItem) =>
-    item.kind === APPROVAL_REQUEST_NEEDS_KIND ? approvals : banneretNeedVisible(item, sourceOn);
+    sameWorkspace(item) &&
+    (item.kind === APPROVAL_REQUEST_NEEDS_KIND ? approvals : banneretNeedVisible(item, sourceOn));
+  const needs = needsYou ? (feed.needs?.filter(visible) ?? null) : null;
   const today = feed.today && {
     ...feed.today,
     needsYou: needsYou
@@ -135,8 +142,12 @@ export function useEnterpriseFeed(): EnterpriseFeed | null {
           activity: featureOn("feed") ? feed.activity : null,
           graveyard: featureOn("feed") ? feed.graveyard : null,
           needsCount:
-            needsYou && banneretNeedSourceFeatures.every(sourceOn) ? feed.needsCount : null,
-          needs: needsYou ? (feed.needs?.filter(visible) ?? null) : null,
+            needsYou &&
+            banneretNeedSourceFeatures.every(sourceOn) &&
+            (feed.needs === null || feed.needs.every(sameWorkspace))
+              ? feed.needsCount
+              : null,
+          needs,
         },
       };
 }

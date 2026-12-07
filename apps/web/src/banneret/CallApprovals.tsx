@@ -1,3 +1,5 @@
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
+import { readActiveWorkspaceId, useActiveWorkspaceId } from "./featuresStore";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -76,6 +78,10 @@ export function CallApprovalCard({
       <Link
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams({ environmentId, threadId: call.threadId as ThreadId })}
+        onClick={(event) => {
+          if (threadPlace(environmentId, call.threadId, readActiveWorkspaceId()) !== "here")
+            event.preventDefault();
+        }}
         className="underline underline-offset-2 hover:text-foreground"
       >
         {call.threadTitle}
@@ -212,9 +218,10 @@ export function useCallApprovalCards(
   threadId?: ThreadId,
   enabled = true,
 ) {
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
   const result = useAtomValue(
     enabled
-      ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : {} })
+      ? callApprovalsFeed({ environmentId, input: threadId ? { threadId } : { workspaceId } })
       : noApprovals,
   );
   const cards = (result?._tag === "Success" ? result.value : []).map((call) => ({
@@ -256,13 +263,17 @@ function useDecidingMachines() {
   return connected.filter((environmentId) => allowed.has(environmentId));
 }
 
-const heldCallsByMachine = environmentAtomList("web-held-calls", (environmentId) =>
-  callApprovalsFeed({ environmentId, input: {} }),
+const heldCallsByWorkspace = Atom.family((workspaceId: string) =>
+  environmentAtomList("web-held-calls", (environmentId) =>
+    callApprovalsFeed({ environmentId, input: { workspaceId } }),
+  ),
 );
 
 /** Calls held for a person on every machine this client can decide on, for the sidebar. */
 export function useHeldCallCount() {
-  return useAtomValue(heldCallsByMachine(environmentIdsKey(useDecidingMachines())), (results) =>
+  const workspaceId = useActiveWorkspaceId() ?? "personal";
+  const feed = heldCallsByWorkspace(workspaceId)(environmentIdsKey(useDecidingMachines()));
+  return useAtomValue(feed, (results) =>
     results.reduce(
       (count, result) =>
         count +
@@ -282,5 +293,8 @@ export function LocalCallApprovals() {
 }
 
 function LocalApprovalList({ environmentId }: { environmentId: EnvironmentId }) {
-  return useCallApprovalCards(environmentId).map(({ content }) => content);
+  const workspaceId = useActiveWorkspaceId();
+  return useCallApprovalCards(environmentId).flatMap(({ call, content }) =>
+    threadPlace(environmentId, call.threadId, workspaceId) === "other" ? [] : [content],
+  );
 }

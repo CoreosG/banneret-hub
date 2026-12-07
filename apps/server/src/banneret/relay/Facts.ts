@@ -91,6 +91,7 @@ export type FactsThread = Pick<
   | "branch"
   | "issues"
   | "lineage"
+  | "delegatedFrom"
   | "status"
   | "activityRunStatus"
   | "pendingRuntimeRequest"
@@ -223,9 +224,14 @@ type Liveness = Pick<ActivityFact, "state" | "waiting" | "stopReason" | "process
  * "waiting for you"; a live run is working; a finished run waits for the person's next message; a
  * failed or stopped run is stopped. Null when the thread has no session to report.
  */
-function livenessOf(thread: FactsThread): Liveness | null {
+const waitingRequest = (thread: FactsThread) => {
   const request = thread.pendingRuntimeRequest?.kind;
-  if (request !== undefined && request !== "auth_refresh") {
+  return request === "auth_refresh" ? undefined : request;
+};
+
+function livenessOf(thread: FactsThread): Liveness | null {
+  const request = waitingRequest(thread);
+  if (request !== undefined) {
     return {
       state: "waiting",
       waiting: request === "user_input" ? "question" : "permission",
@@ -238,7 +244,7 @@ function livenessOf(thread: FactsThread): Liveness | null {
       : thread.status;
   if (LIVE_RUN.has(status)) return { state: "working", processRunning: true };
   // A subagent whose run ended has no session of its own; its parent carries the work.
-  if (thread.lineage.relationshipToParent === "subagent") return null;
+  if (thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom) return null;
   if (thread.latestRunId === null) return null;
   switch (status) {
     case "failed":
@@ -272,8 +278,8 @@ export function buildActivity(input: {
         ID.test(thread.id) &&
         thread.archivedAt === null &&
         thread.deletedAt === null &&
-        thread.settledAt === null &&
-        thread.settledOverride !== "settled",
+        ((thread.settledAt === null && thread.settledOverride !== "settled") ||
+          waitingRequest(thread) !== undefined),
     )
     .toSorted((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt));
 
@@ -537,8 +543,8 @@ export const layer = Layer.effect(
           .filter(
             (entry) =>
               projectIds.has(entry.projectId) &&
-              entry.settledAt === null &&
-              entry.settledOverride !== "settled",
+              ((entry.settledAt === null && entry.settledOverride !== "settled") ||
+                entry.mayBeLive),
           )
           .slice(0, MAX_THREAD_READ)
           .map((entry) => entry.id);

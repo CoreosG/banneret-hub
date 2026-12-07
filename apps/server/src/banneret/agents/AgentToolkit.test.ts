@@ -34,7 +34,7 @@ import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-fac
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
 import { refreshHandoffs } from "./SandboxHandoff.ts";
-import type { NeedsLocator, PoolConfig } from "@t3tools/contracts";
+import type { NeedsLocator, OrchestrationV2ThreadShell, PoolConfig } from "@t3tools/contracts";
 import {
   RelayClient,
   generateMachineKey,
@@ -158,6 +158,7 @@ import * as AgentMcp from "./mcp.ts";
 import * as ThreadSettings from "../plugins/threadSettings.ts";
 import * as BanneretRpc from "../rpc.ts";
 import { needsResolveRpcHandlers } from "../NeedsLocators.ts";
+import { filterLocalRelayNeeds } from "../NeedsWorkspace.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { callApprovalLocator } from "../NeedsLocatorOf.ts";
 import { approvalHandlers } from "../plugins/approvalHandlers.ts";
@@ -275,6 +276,7 @@ const turnStartedBy = (
     ...(others.linked.has(id) && { linkOrigin: { sessionId: "far", label: "Far laptop" } }),
   });
   const reads = {
+    streamDomainEvents: Stream.never,
     getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
     getThreadRecords: (id: ThreadId) =>
       Effect.succeed({
@@ -950,11 +952,27 @@ describe("agent toolkit listing", () => {
               input,
             ),
           ),
-        approvalCards: asPerson(
-          Stream.runHead(
-            approvalHandlers(Effect.succeed("Desk"), Effect.succeed(true))["plugins.approvals"]({}),
+        waitingNeeds: (workspaceId: string, ids: ReadonlyArray<string>) =>
+          asPerson(
+            Effect.flatMap(needsResolveRpcHandlers(Effect.succeed(true)), (rpc) =>
+              rpc["server.banneretNeedsWaiting"]({
+                workspaceId,
+                threadIds: ids.map((id) => ThreadId.make(id)),
+              }),
+            ),
           ),
-        ),
+        visibleRelayNeeds: (
+          workspaceId: string,
+          items: Parameters<typeof filterLocalRelayNeeds>[2],
+        ) => asPerson(filterLocalRelayNeeds(workspaceId, ENVIRONMENT, items)),
+        approvalCards: (workspaceId = "personal") =>
+          asPerson(
+            Stream.runHead(
+              approvalHandlers(Effect.succeed("Desk"), Effect.succeed(true))["plugins.approvals"]({
+                workspaceId,
+              }),
+            ),
+          ),
         setCompanyDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
           saveDesignations("ent-company", state).pipe(Effect.provide(local)),
         setSoloDesignations: (state: Parameters<typeof saveDesignations>[1]) =>
@@ -2268,7 +2286,10 @@ describe("agent toolkit listing", () => {
     const env = ENVIRONMENT;
     const RAISED = "2026-12-06T10:00:00.000Z";
     /** Every thread exists, except `gone-thread`, and has the request waiting that the map names. */
-    const needsThreads = (waiting: Map<string, { id: string; createdAt: string }>) => {
+    const needsThreads = (
+      waiting: Map<string, { id: string; createdAt: string }>,
+      overrides: ReadonlyMap<string, Partial<OrchestrationV2ThreadShell>> = new Map(),
+    ) => {
       const shell = (id: ThreadId) =>
         id === "gone-thread"
           ? null
@@ -2278,15 +2299,20 @@ describe("agent toolkit listing", () => {
               pendingRuntimeRequest: waiting.has(id)
                 ? {
                     id: waiting.get(id)!.id,
-                    kind: "user_input",
+                    kind: "user_input" as const,
                     createdAt: DateTime.makeUnsafe(waiting.get(id)!.createdAt),
                   }
                 : null,
+              ...overrides.get(id),
             };
       const reads = {
         getThreadShell: (id: ThreadId) => Effect.succeed(shell(id) as never),
         getThreadRecords: (id: ThreadId) =>
-          Effect.succeed(idleThreadProjection(liveThreadShell(id))),
+          Effect.succeed(
+            idleThreadProjection(
+              (shell(id) ?? liveThreadShell(id)) as ReturnType<typeof liveThreadShell>,
+            ),
+          ),
       };
       return Layer.merge(
         Layer.mock(Orchestrator.OrchestratorV2)(reads),
@@ -2307,6 +2333,102 @@ describe("agent toolkit listing", () => {
       at: RAISED,
     });
     const notAvailable = { state: "unavailable", reason: "not_available" } as const;
+
+    it.live("lists only this workspace’s live questions, including a cross-machine delegate", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const delegatedFrom = {
+            environmentId: EnvironmentId.make("personal-laptop"),
+            threadId: ThreadId.make("scratch-solo"),
+            title: "Personal parent",
+          };
+          const completedChild = ThreadId.make("completed-delegate");
+          const companyChild = COMPANY_THREAD;
+          const companyProject = ProjectId.make(THREAD_PROJECTS.get(companyChild)!);
+          const { waitingNeeds, visibleRelayNeeds } = yield* serveAgents({
+            projectShells: [...PROJECTS.values()],
+            threadServices: needsThreads(
+              waitingSince(companyChild, "scratch-solo"),
+              new Map([
+                [companyChild, { delegatedFrom, settledAt: DateTime.makeUnsafe(RAISED) }],
+                [
+                  completedChild,
+                  {
+                    delegatedFrom,
+                    projectId: companyProject,
+                    settledAt: DateTime.makeUnsafe(RAISED),
+                  },
+                ],
+              ]),
+            ),
+          });
+          const ids = [companyChild, completedChild, "scratch-solo"];
+          expect((yield* waitingNeeds("ent-company", ids)).map((row) => row.threadId)).toEqual([
+            companyChild,
+          ]);
+          expect((yield* waitingNeeds("personal", ids)).map((row) => row.threadId)).toEqual([
+            "scratch-solo",
+          ]);
+          const cached = ids.map((threadId) => ({
+            id: threadId,
+            title: threadId,
+            kind: "thread_question",
+            createdAt: RAISED,
+            deepLink: { environmentId: env, threadId },
+          }));
+          cached.push({
+            id: "stale-task",
+            title: "Completed task",
+            kind: "other",
+            createdAt: RAISED,
+            deepLink: { environmentId: env, threadId: completedChild },
+          });
+          expect((yield* visibleRelayNeeds("ent-company", cached)).map((row) => row.id)).toEqual([
+            companyChild,
+          ]);
+          expect((yield* visibleRelayNeeds("personal", cached)).map((row) => row.id)).toEqual([
+            "scratch-solo",
+          ]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
+
+    it.live("a delegated child cannot file an open item under the Personal parent", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { listOpenItems } = yield* serveAgents({
+            projectShells: [...PROJECTS.values()],
+            threadServices: needsThreads(
+              new Map(),
+              new Map([
+                [
+                  COMPANY_THREAD,
+                  {
+                    delegatedFrom: {
+                      environmentId: EnvironmentId.make("personal-laptop"),
+                      threadId: ThreadId.make("scratch-solo"),
+                      title: "Personal parent",
+                    },
+                  },
+                ],
+              ]),
+            ),
+          });
+          const child = yield* (yield* mcpSessions)("company");
+          const refused = yield* child.call("banneret_open_item", {
+            action: "create",
+            title: "Delegated audit",
+            kind: "answer",
+            happened: "Audit complete.",
+          });
+          expect(JSON.stringify(refused.result)).toContain(
+            "A linked or shared thread cannot move threads or set orchestrators.",
+          );
+          expect((yield* listOpenItems("personal")).items).toEqual([]);
+          expect((yield* listOpenItems("ent-company")).items).toEqual([]);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    );
 
     it.live("opens a thread at its question, in the workspace that owns it", () =>
       Effect.scoped(
@@ -2453,8 +2575,9 @@ describe("agent toolkit listing", () => {
             local: true,
           });
           // The card the Needs page lists carries the same locator.
-          const [card] = Option.getOrThrow(yield* approvalCards);
+          const [card] = Option.getOrThrow(yield* approvalCards());
           expect(card!.locator).toEqual(locator);
+          expect(Option.getOrThrow(yield* approvalCards("ent-company"))).toEqual([]);
           yield* approvals.decide(row.id, "once", "Desk", "");
           yield* Fiber.join(held);
           expect(yield* resolveNeeds("personal", locator)).toMatchObject({

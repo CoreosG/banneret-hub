@@ -103,7 +103,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       targets.filter((thread) => thread.deletedAt === null && !isLinkedThread(thread)),
     );
     if (owned.length === 0) return owned;
-    const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, true).pipe(
+    const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, {
+      requireKnownIdentity: true,
+    }).pipe(
       Effect.option,
     );
     if (Option.isNone(resolved)) return [];

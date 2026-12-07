@@ -34,7 +34,8 @@ const TAB_WORD: Readonly<Record<SurfaceTab, string>> = {
 export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }) {
   const role = useOrchestratorRole(props.threadRef);
   const login = useEnrolmentView(role?.environmentId ?? null, role?.relayOrigin || null)?.me?.login;
-  if (role === null)
+  const scope = role === null ? null : scopeOf(role.environmentId, role.relayOrigin);
+  if (role === null || (role.relayOrigin !== "" && !scope))
     return (
       <p
         data-testid="orchestrator-none"
@@ -49,6 +50,7 @@ export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }
       key={`${role.environmentId}/${role.relayOrigin}/${login ?? ""}`}
       threadRef={props.threadRef}
       role={role}
+      workspaceId={scope?.workspaceId ?? "personal"}
     />
   );
 }
@@ -56,6 +58,7 @@ export function OrchestratorPanel(props: { readonly threadRef: ScopedThreadRef }
 function Panel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly role: NonNullable<ReturnType<typeof useOrchestratorRole>>;
+  readonly workspaceId: string;
 }) {
   const { role, threadRef } = props;
   const scope = scopeOf(role.environmentId, role.relayOrigin);
@@ -65,7 +68,7 @@ function Panel(props: {
   const company = role.relayOrigin !== "";
   // Company chat opens inside the Work tab, in place of its sections, with a way back.
   const enterprise = useCompanyChat(role, threadRef);
-  const work = useWork(threadRef, role, scope?.workspaceId ?? "personal", enterprise);
+  const work = useWork(threadRef, role, props.workspaceId, enterprise);
   const chats = useCompanyChats(enterprise);
   const [chat, setChat] = useState<ChatTarget | null>(null);
   const reading = remembered.tab === "work" && chat !== null && enterprise !== null;

@@ -27,6 +27,7 @@ import relayDefaultsJson from "../../../../docs/banneret/template-pack/relay-def
 import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
 import { useThreadShell } from "../state/entities";
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { relayKey, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
@@ -51,6 +52,9 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
   readPrimaryEnvironmentTarget: () => null,
 }));
 
+vi.mock("./orchestratorSurface/inWorkspace", () => ({
+  threadPlace: vi.fn(() => "here"),
+}));
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 
@@ -841,7 +845,11 @@ describe("Enterprise Today and Needs you", () => {
       /stuck (for \d+ (min|hours?|days?)|for under a minute|since [A-Z][a-z]{2} \d+)/,
     );
 
-    await userEvent.click(page.getByRole("button", { name: "Open thread" }));
+    const open = page.getByRole("button", { name: "Open thread" });
+    vi.mocked(threadPlace).mockReturnValueOnce("other");
+    await userEvent.click(open);
+    expect(router.state.location.pathname).toBe("/today");
+    await userEvent.click(open);
     await expect.element(page.getByText("Thread page")).toBeVisible();
     expect(router.state.location.pathname).toBe("/local/th_1");
   });

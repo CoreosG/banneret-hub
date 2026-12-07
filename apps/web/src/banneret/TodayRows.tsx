@@ -1,3 +1,5 @@
+import { readActiveWorkspaceId } from "./featuresStore";
+import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { ApprovalNeedRow } from "./ApprovalRequests";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 // Banneret Hub: the rows Today and Needs you draw, on the fork UI kit. Every relay string renders as
@@ -118,6 +120,7 @@ const OPEN_LOOK =
 function OpenTarget(props: {
   readonly deepLink: BanneretFeedDeepLink | undefined;
   readonly url?: string | undefined;
+  readonly keepWorkspace?: boolean;
 }) {
   const navigate = useNavigate();
   const environmentId =
@@ -141,12 +144,17 @@ function OpenTarget(props: {
         <button
           type="button"
           className={OPEN_LOOK}
-          onClick={() =>
+          onClick={() => {
+            if (
+              props.keepWorkspace &&
+              threadPlace(target.environmentId, target.threadId, readActiveWorkspaceId()) !== "here"
+            )
+              return;
             void navigate({
               to: "/$environmentId/$threadId",
               params: { environmentId: target.environmentId, threadId: target.threadId },
-            })
-          }
+            });
+          }}
         >
           <MessageSquareIcon className="size-3.5 text-muted-foreground" aria-hidden />
           Open thread
@@ -313,7 +321,7 @@ function StandardNeedsRow(props: Parameters<typeof NeedsRow>[0]) {
             </button>
           </>
         ) : (
-          <OpenTarget deepLink={item.deepLink} url={item.url} />
+          <OpenTarget deepLink={item.deepLink} url={item.url} keepWorkspace />
         )}
       </SectionRow>
     </li>

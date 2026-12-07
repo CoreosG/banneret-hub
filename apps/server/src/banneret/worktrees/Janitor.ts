@@ -1,3 +1,4 @@
+import { needsWorkspaceLookup } from "../NeedsWorkspace.ts";
 import { Features, machineFeatureEnabled } from "../Features.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { ownerOf, ownersByKey } from "../relay/Facts.ts";
@@ -121,7 +122,10 @@ interface JanitorShape {
   /** Moves back any worktree an interrupted action or process check left aside. */
   readonly recover: Effect.Effect<void>;
   readonly seedRules: Effect.Effect<void>;
-  readonly needs: Effect.Effect<ReadonlyArray<KeptWorktree>, BanneretWorktreeError>;
+  readonly needs: Effect.Effect<
+    ReadonlyArray<KeptWorktree & { readonly projectId: ProjectId }>,
+    BanneretWorktreeError
+  >;
   readonly resolve: (input: {
     readonly path: string;
     readonly fingerprint: string;
@@ -379,12 +383,13 @@ export const make = Effect.gen(function* () {
       return {
         path: candidate.path,
         threadId: candidate.threadId,
+        projectId: candidate.projectId,
         threadTitle: candidate.threadTitle,
         branch: yield* branchOf(candidate.path),
         reason: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`,
         idleDays: Math.floor((now - candidate.idleSince) / DAY_MS),
         fingerprint: yield* fingerprintOf(candidate.path),
-      } satisfies KeptWorktree;
+      } satisfies KeptWorktree & { readonly projectId: ProjectId };
     },
     // Gone, or not readable as a worktree: there is nothing to ask about.
     Effect.orElseSucceed(() => null),
@@ -404,7 +409,7 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const roots = yield* managedRoots(settings);
     const { kept } = yield* state.read;
-    const items: KeptWorktree[] = [];
+    const items: Array<KeptWorktree & { projectId: ProjectId }> = [];
     for (const candidate of yield* candidates(settings, now)) {
       if (!(yield* housekeepingAllowed(candidate.threads.map((thread) => thread.projectId))))
         continue;
@@ -791,8 +796,20 @@ export const layer = Layer.effect(
 );
 
 export const rpcHandlers = {
-  [BANNERET_WORKTREES_WS_METHODS.needs]: () =>
-    Effect.flatMap(WorktreeJanitor, (janitor) => janitor.needs),
+  [BANNERET_WORKTREES_WS_METHODS.needs]: Effect.fn(
+    function* ({ workspaceId }: { workspaceId: string }) {
+      const items = yield* (yield* WorktreeJanitor).needs;
+      if (items.length === 0) return [];
+      const shells = items.map(({ threadId: id, projectId }) => ({ id, projectId }));
+      const workspaceOf = yield* needsWorkspaceLookup(shells);
+      return items.flatMap(({ projectId, ...item }) =>
+        workspaceOf({ id: item.threadId, projectId }) === workspaceId ? [item] : [],
+      );
+    },
+    Effect.mapError((cause) =>
+      isWorktreeError(cause) ? cause : refuse("Worktree ownership could not be read."),
+    ),
+  ),
   [BANNERET_WORKTREES_WS_METHODS.resolve]: (input: {
     readonly path: string;
     readonly fingerprint: string;

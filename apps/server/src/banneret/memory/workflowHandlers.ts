@@ -1,3 +1,4 @@
+import { scopedNeedsThreads } from "../NeedsWorkspace.ts";
 import { TaskLeaseError, type ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -145,7 +146,7 @@ export const workflowHandlers = {
   "memory.workflowNeeds": Effect.fn(function* ({ workspaceId }: { workspaceId: string }) {
     if (!(yield* memoryEnabled)) return null;
     const id = (yield* readDesignations)[workspaceId]?.main;
-    if (!id) return null;
+    if (!id || !(yield* scopedNeedsThreads(workspaceId, [id])).has(id)) return null;
     const access = yield* accessMain(id);
     return (yield* access.open((s) => s.workflow(id).current()?.pending, "watcher")) ? id : null;
   }, Effect.mapError(failed)),

@@ -8,9 +8,8 @@
 ## What it is
 
 Today, Needs you and Feed are the company pages of an Enterprise workspace. They show what the active
-workspace's relay says. For Personal, only Needs you shows anything: this machine's own exact-call approvals and
-workflow review items, and the kept worktrees of every connected machine
-[apps/web/src/banneret/NeedsPage.tsx:39-55; apps/web/src/banneret/WorktreeNeeds.tsx:206-213].
+workspace's relay says. Needs you also reads exact-call approvals, workflow reviews and kept worktrees for the
+active workspace. Personal has only these local sources.
 
 - **Today** answers five questions on one page: what needs you, what is stuck, which agents work now, what shipped,
   and how things are (Health).
@@ -18,7 +17,7 @@ workflow review items, and the kept worktrees of every connected machine
 - **Feed** is the company's activity, newest first, with the **Graveyard** (tasks ruled dead, each with its cause)
   as a second tab.
 
-The relay derives every row. The Hub only names, orders and draws them. A page that the relay does not advertise is
+The relay derives the company feed rows. The Hub combines the scoped local sources with that feed. A page that the relay does not advertise is
 not shown; before the relay's capabilities are first read, every section shows with its last-known state
 [apps/web/src/banneret/relayFeed.logic.ts:180-187]. The pages never record or show human activity times; they show agent sessions and machine connectivity.
 
@@ -196,6 +195,17 @@ On desktop and web, the sidebar’s **Needs you** entry opens **Work** in the Or
 Each row opens its source, such as a message, an approval or a thread question. Decisions and replies happen
 there. The standalone Needs you page shows its own filters and cards.
 [Orchestrator surface](orchestrators.md#orchestrator-surface)
+
+**Workspace.** The server scopes local Needs you reads to the active workspace before returning item titles.
+A thread belongs to the project it runs in on the machine that holds it. No project uses the thread's recorded
+workspace. Delegation does not affect either rule. A completed or settled delegate can still have a real
+pending question or approval. Completion alone creates no Needs you item. A delegated thread cannot file
+orchestrator open items on behalf of its parent.
+
+The sidebar badge uses the visible company feed and the workspace's pending exact-call approvals. The Hub
+rechecks relay links to local threads against their current workspace and drops questions and approvals that
+have cleared. Opening a local Needs you source keeps the current workspace. Any surface that intentionally
+offers a source in another workspace names that workspace and asks before switching.
 
 **Classes.** The relay orders items by class, then oldest first, then the order it recorded them, then id
 [relay internal/hub/enrolment/needs.go:25-48]. The class of a kind is fixed in the contract

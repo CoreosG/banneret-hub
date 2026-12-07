@@ -34,6 +34,13 @@ vi.mock("../threadMenu", () => ({
     target: { environmentId: "desk", relayOrigin: "https://relay.test" },
   }),
 }));
+vi.mock("./useNeedsWaiting", () => ({
+  useNeedsWaiting: (
+    _environmentId: string,
+    _workspaceId: string,
+    candidates: Array<{ id: string }>,
+  ) => candidates.map(({ id }) => ({ threadId: id, title: `Thread ${id}`, kind: "question" })),
+}));
 vi.mock("./role", async (original) => ({
   ...(await original<typeof import("./role")>()),
   useOrchestratorRole: vi.fn(),
@@ -241,7 +248,7 @@ it("leaves out held calls and questions of another workspace, in the rows and in
   await expect.element(screen.getByTestId("needs-badge")).toHaveTextContent("2");
 });
 
-it("does not offer Open for a relay link to a thread of another workspace", async () => {
+it("excludes a relay item whose thread is in another workspace", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
   places.set("t-personal", "other");
@@ -265,10 +272,9 @@ it("does not offer Open for a relay link to a thread of another workspace", asyn
   });
   await using screen = await mount();
   const rows = screen.getByTestId("needs-row");
-  await expect.poll(() => rows.elements().length).toBe(2);
-  await expect.poll(() => rows.nth(0).element().textContent).toContain("Not available here");
-  await expect.element(rows.nth(0).getByRole("button", { name: "Open" })).not.toBeInTheDocument();
-  await expect.element(rows.nth(1).getByRole("button", { name: "Open" })).toBeVisible();
+  await expect.poll(() => rows.elements().length).toBe(1);
+  await expect.element(screen.getByText("A question", { exact: true })).not.toBeInTheDocument();
+  await expect.element(rows.nth(0).getByRole("button", { name: "Open" })).toBeVisible();
 });
 
 it("opens the thread at the named card when two held calls share it", async () => {

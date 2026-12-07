@@ -6,22 +6,22 @@ import {
   NeedsResolveError,
   type NeedsLocator,
   type NeedsResolution,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { ownScope } from "./agents/threadHandlers.ts";
+import { scopedNeedsThreads, pendingNeedsRequest } from "./NeedsWorkspace.ts";
 import { makeOpenItems } from "./OpenItems.ts";
 import { loadScopes } from "./OrchestratorScope.ts";
 import { approvalMachine } from "./plugins/approvals.ts";
 import { BanneretRelayFeed } from "./relay/RelayFeed.ts";
 
 type Needed =
-  | Effect.Services<ReturnType<typeof ownScope>>
+  | Effect.Services<ReturnType<typeof scopedNeedsThreads>>
   | Effect.Services<ReturnType<typeof loadScopes>>
   | ServerEnvironment;
 
@@ -89,7 +89,6 @@ const readPage = (value: unknown) => {
 export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandlers")(function* (
   personSession: Effect.Effect<boolean>,
 ) {
-  const threads = yield* ThreadManagementService;
   const openItems = yield* makeOpenItems;
   const feed = yield* BanneretRelayFeed;
   const environment = yield* ServerEnvironment;
@@ -130,16 +129,12 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
       return (yield* linked(locator.environmentId))
         ? { state: "available", locator, local: false }
         : notAvailable;
-    const shell = yield* threads
-      .getThreadShell(locator.threadId as never)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null || shell === undefined || shell.deletedAt !== null) return notAvailable;
-    const scope = yield* ownScope(locator.threadId as never).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (scope?.key !== workspaceId) return notAvailable;
+    const shell = (yield* scopedNeedsThreads(workspaceId, [locator.threadId as ThreadId]).pipe(
+      Effect.orElseSucceed(() => new Map()),
+    )).get(locator.threadId as ThreadId);
+    if (shell === undefined) return notAvailable;
     if (waiting !== undefined) {
-      const pending = shell.pendingRuntimeRequest;
+      const pending = pendingNeedsRequest(shell);
       const answered = gone("question_answered", "That question or approval was already answered.");
       if (pending === null) return answered;
       if (pending.id !== waiting.id) {
@@ -261,6 +256,30 @@ export const needsResolveRpcHandlers = Effect.fn("BanneretNeedsLocators.rpcHandl
   });
 
   return {
+    [NEEDS_LOCATOR_WS_METHODS.waiting]: Effect.fn(function* (input: {
+      workspaceId: string;
+      threadIds: ReadonlyArray<ThreadId>;
+    }) {
+      if (!(yield* personSession)) return [];
+      const scoped = yield* scopedNeedsThreads(input.workspaceId, [
+        ...new Set(input.threadIds),
+      ]).pipe(
+        Effect.provideContext(services),
+        Effect.orElseSucceed(() => new Map()),
+      );
+      return [...scoped.values()].flatMap((thread) => {
+        const pending = pendingNeedsRequest(thread);
+        return pending === null
+          ? []
+          : [
+              {
+                threadId: thread.id,
+                title: thread.title,
+                kind: pending.kind === "user_input" ? ("question" as const) : ("approval" as const),
+              },
+            ];
+      });
+    }),
     [NEEDS_LOCATOR_WS_METHODS.resolve]: (input: {
       readonly workspaceId: string;
       readonly locator: NeedsLocator;

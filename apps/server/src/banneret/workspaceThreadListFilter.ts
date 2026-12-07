@@ -47,10 +47,10 @@ export const makeWorkspaceResolver = Effect.gen(function* () {
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
     threads: ReadonlyArray<ThreadProject>,
-    requireKnownIdentity = false,
+    { requireKnownIdentity = false, includePersonalWhenUnconfigured = false } = {},
   ) {
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
-    if (workspaces.length === 0) return undefined;
+    if (workspaces.length === 0 && !includePersonalWhenUnconfigured) return undefined;
     // Unknown ownership hides every No project thread, and gives a No project caller nothing.
     const scratchOwners = yield* readScratchOwners.pipe(
       Effect.provideContext(state),

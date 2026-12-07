@@ -1,3 +1,4 @@
+import { filterLocalRelayNeeds } from "../NeedsWorkspace.ts";
 import {
   APPROVAL_REQUESTS_FLAG,
   APPROVAL_REQUEST_NEEDS_KIND,
@@ -753,6 +754,12 @@ export const reconcileHandoffsWhileEnabled = (
     Stream.runDrain,
   );
 
+type FilterLocalNeeds = (
+  workspaceId: string,
+  environmentId: string,
+  items: ReadonlyArray<BanneretFeedNeedsItem>,
+) => Effect.Effect<ReadonlyArray<BanneretFeedNeedsItem>>;
+
 const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   enrolment: RelayEnrolment,
   environmentId: string,
@@ -763,6 +770,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   trackers?: FindTracker,
   handoffs?: Effect.Success<typeof makeHandoffs>,
   workflowDocuments: WorkflowDocumentsShape = NO_WORKFLOW_DOCUMENTS,
+  filterLocalNeeds?: FilterLocalNeeds,
 ) {
   const files =
     yield* Effect.context<
@@ -915,13 +923,17 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   ) {
     const sources = yield* needSources;
     const approvals = yield* approvalRequestsEnabled;
+    const items = value.items.filter((item) =>
+      item.kind === APPROVAL_REQUEST_NEEDS_KIND
+        ? approvals
+        : banneretNeedVisible(item, (key) => sources.get(key) === true),
+    );
+    if (!filterLocalNeeds) return { ...value, items };
+    const workspaceId = (yield* enrolment.status).workspaceId;
     return {
       ...value,
-      items: value.items.filter((item) =>
-        item.kind === APPROVAL_REQUEST_NEEDS_KIND
-          ? approvals
-          : banneretNeedVisible(item, (key) => sources.get(key) === true),
-      ),
+      items:
+        workspaceId === undefined ? [] : yield* filterLocalNeeds(workspaceId, environmentId, items),
     };
   });
   const visibleSnapshot = Effect.gen(function* () {
@@ -941,6 +953,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       feed: (yield* enabled("feed")) ? current.feed : null,
       graveyard: (yield* enabled("feed")) ? current.graveyard : null,
       needsCount:
+        !filterLocalNeeds &&
         (yield* enabled("needsYou")) &&
         (!approvalRequestsOffered || approvals) &&
         [...(yield* needSources).values()].every(Boolean)
@@ -2215,6 +2228,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
   agents?: Effect.Success<typeof makeDeliveries>,
   trackers?: FindTracker,
   handoffs?: Effect.Success<typeof makeHandoffs>,
+  filterLocalNeeds?: FilterLocalNeeds,
 ) {
   const options = { ...DEFAULT_OPTIONS, ...overrides };
   const features = yield* Features;
@@ -2247,6 +2261,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
           trackers,
           handoffs,
           workflowDocuments,
+          filterLocalNeeds,
         ).pipe(Effect.provideContext(files), Effect.provideService(Features, features));
         feeds.set(relay.origin, added);
         return added;
@@ -2364,7 +2379,18 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const agents = yield* makeDeliveries;
     const drivers = yield* SourceControlDrivers;
-    return yield* make({}, agents, trackerDrivers(drivers), yield* makeHandoffs);
+    const services =
+      yield* Effect.context<Effect.Services<ReturnType<typeof filterLocalRelayNeeds>>>();
+    return yield* make(
+      {},
+      agents,
+      trackerDrivers(drivers),
+      yield* makeHandoffs,
+      (workspaceId, environmentId, items) =>
+        filterLocalRelayNeeds(workspaceId, environmentId, items).pipe(
+          Effect.provideContext(services),
+        ),
+    );
   }),
 );
 
