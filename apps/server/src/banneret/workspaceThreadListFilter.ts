@@ -1,5 +1,11 @@
-import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type OrchestrationProjectShell,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as Option from "effect/Option";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
@@ -11,11 +17,29 @@ import { readForMemory } from "./Workspaces.ts";
 
 type ThreadProject = { readonly id: ThreadId; readonly projectId: ProjectId };
 
+export const readProjectWorkspaceIdentity = Effect.fn("Banneret.readProjectWorkspaceIdentity")(
+  function* (
+    project: OrchestrationProjectShell,
+    enrichment: ProjectEnrichmentService["Service"] | undefined,
+    identityRequired: boolean,
+  ) {
+    if (enrichment === undefined) return identityRequired ? undefined : project;
+    const result = yield* enrichment
+      .readRepositoryIdentity(project.workspaceRoot)
+      .pipe(Effect.exit);
+    if (Exit.isFailure(result)) return undefined;
+    const repositoryIdentity = result.value;
+    // The Git resolver also returns null on timeout or failure. A repository claim may still apply.
+    if (repositoryIdentity === null && identityRequired) return undefined;
+    return { ...project, repositoryIdentity };
+  },
+);
+
 /**
- * Resolves each thread's workspace: its id, null for Personal, undefined when unknown. Undefined
+ * Resolves each thread's workspace: its record, null for Personal, undefined when unknown. Undefined
  * as a whole when no workspace is set up.
  */
-const makeWorkspaceResolver = Effect.gen(function* () {
+export const makeWorkspaceResolver = Effect.gen(function* () {
   const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
   const folders = yield* ManagedProjectFolders;
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
@@ -23,6 +47,7 @@ const makeWorkspaceResolver = Effect.gen(function* () {
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
     threads: ReadonlyArray<ThreadProject>,
+    requireKnownIdentity = false,
   ) {
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
     if (workspaces.length === 0) return undefined;
@@ -32,6 +57,8 @@ const makeWorkspaceResolver = Effect.gen(function* () {
       Effect.option,
     );
     const projectOwners = ownersByKey(workspaces);
+    const identityRequired =
+      requireKnownIdentity && projectOwners.keys().some((key) => key.startsWith("repo:"));
     const byId = new Map((yield* projects.listShells()).map((project) => [project.id, project]));
     const memberships = yield* Effect.forEach(
       [...new Set(threads.map((thread) => thread.projectId))],
@@ -40,13 +67,8 @@ const makeWorkspaceResolver = Effect.gen(function* () {
           const project = byId.get(id);
           const scratch = project?.legacyScratch || (yield* folders.isScratchProject(id));
           const resolved =
-            project && !scratch && enrichment
-              ? {
-                  ...project,
-                  repositoryIdentity: yield* enrichment.readRepositoryIdentity(
-                    project.workspaceRoot,
-                  ),
-                }
+            project && !scratch
+              ? yield* readProjectWorkspaceIdentity(project, enrichment, identityRequired)
               : project;
           return [id, { scratch, project: resolved }] as const;
         }),
@@ -64,7 +86,7 @@ const makeWorkspaceResolver = Effect.gen(function* () {
         Option.getOrElse(scratchOwners, () => ({})),
         environmentId,
       );
-      return owner === null ? undefined : (owner?.id ?? null);
+      return owner === null ? undefined : (owner ?? null);
     };
     return workspaceOf;
   });
@@ -81,8 +103,8 @@ export const makeThreadWorkspace = Effect.map(
     ) =>
       resolve(projects, environmentId, [thread]).pipe(
         Effect.map((workspaceOf) => {
-          const id = workspaceOf?.(thread);
-          return id === undefined ? null : (id ?? "personal");
+          const workspace = workspaceOf?.(thread);
+          return workspace === undefined ? null : (workspace?.id ?? "personal");
         }),
       ),
 );
@@ -103,9 +125,13 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
       caller ? [...threads, caller] : threads,
     );
     if (workspaceOf === undefined) return threads;
-    const callerWorkspace = caller ? workspaceOf(caller) : null;
+    const workspaceId = (thread: ThreadProject) => {
+      const workspace = workspaceOf(thread);
+      return workspace === null ? null : workspace?.id;
+    };
+    const callerWorkspace = caller ? workspaceId(caller) : null;
     return callerWorkspace === undefined
       ? []
-      : threads.filter((thread) => workspaceOf(thread) === callerWorkspace);
+      : threads.filter((thread) => workspaceId(thread) === callerWorkspace);
   });
 });

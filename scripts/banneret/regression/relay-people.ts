@@ -2,6 +2,7 @@ export interface FakeRelay {
   readonly url: string;
   readonly close: () => Promise<void>;
   readonly approve: (code: string, person: { login: string; role: "founder" }) => unknown;
+  readonly removeStaff: (login: string) => void;
 }
 
 export type FakeRelayOptions = Readonly<Record<string, unknown>>;

@@ -506,8 +506,7 @@ establishing a common user identity across machines. Links paired below Full acc
 their own link session, subject to the same workspace filter. Linked sessions without a local thread get no workspace
 thread listing [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
-One caller reaches threads in **every workspace on this machine**, and the same workspace check decides it
-[apps/server/src/banneret/crossWorkspace.ts]:
+Cross-workspace thread access on this machine depends on who is calling:
 
 - **A thread a person granted.** `thread cross-workspace grant <thread>` asks for it; once a person confirms, that
   one thread can list, read, message and wait on threads in every workspace here, and take every other thread action
@@ -517,10 +516,17 @@ One caller reaches threads in **every workspace on this machine**, and the same 
   revoke that reports success is never undone by a grant running at the same time. No MCP tool grants or revokes.
   Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
   granted and each thread keeps its own workspace.
-- **The CLI is not that caller.** `thread list`, `show` and `send`, and the `workflow` and `feedback` commands, run
-  with a short-lived session of the machine's account: five minutes, renewed each minute while the command runs and revoked when it ends, so a crash never leaves a long-lived token. Anyone who can
-  run a shell can run them, so they reach the workspace the check gives any client with no thread, never every
-  workspace. Nothing in the server treats "can run the CLI" as proof of a person.
+- **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
+  workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
+  from the enrolled relay. If repository claims could determine a project's workspace and Git returns no
+  identity, the CLI leaves the workspace unknown. Threads owned by a linked peer or shared with a guest are
+  excluded. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
+  the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
+  Listing still filters by the selected project. Show and send resolve a thread ID without switching workspaces.
+  An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
+  minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
+  keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
+  [apps/server/src/banneret/localThreadCli.ts].
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
 the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each

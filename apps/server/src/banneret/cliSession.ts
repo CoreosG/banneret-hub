@@ -10,9 +10,11 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 
 import { SessionStore } from "../auth/SessionStore.ts";
+import { bindLocalThreadCli } from "./localThreadCli.ts";
 
 export const keepCliSessionAlive = (sessionId: AuthSessionId) =>
-  Effect.serviceOption(SessionStore).pipe(
+  bindLocalThreadCli(sessionId).pipe(
+    Effect.andThen(Effect.serviceOption(SessionStore)),
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.void,
