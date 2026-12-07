@@ -17,7 +17,8 @@ from urllib.request import build_opener, HTTPSHandler, Request
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from outside_endpoint import BookingProof, _Server, request_signing_input, signing_input
+from outside_endpoint import (BookingProof, Refused, ToolActivity, _Server, request_signing_input,
+                              signing_input, tool_signing_input)
 
 
 class OutsideEndpointTest(unittest.TestCase):
@@ -114,10 +115,40 @@ class OutsideEndpointTest(unittest.TestCase):
         self.assertEqual(send("connect", valid), {"bookingId": "booking", "sandboxMachineId": "sandbox"})
         probe.assert_called_once_with(job)
         refused("connect", valid)
+
+        proof.tool = Mock(return_value={"ok": True, "output": ""})
+        proof.activity = ToolActivity()
+        operation = '{"kind":"list","path":"."}'
+        challenge = send("challenge", initial())
+        signed_tool = dict(nonce=challenge["nonce"], operation=operation,
+                           signature=base64.b64encode(key.sign(
+                               tool_signing_input(proof.origin, digest, challenge, operation))).decode())
+        refused("connect", {**signed_tool, "operation": operation + " "})
+        proof.tool.assert_not_called()
+        challenge = send("challenge", initial())
+        signed_tool.update(nonce=challenge["nonce"], signature=base64.b64encode(key.sign(
+            tool_signing_input(proof.origin, digest, challenge, operation))).decode())
+        self.assertEqual(send("connect", signed_tool)["tool"], {"ok": True, "output": ""})
+        proof.tool.assert_called_once_with(job, operation)
+        refused("connect", signed_tool)
+        self.assertEqual(proof.activity.idle("booking", 100, 4, clock[0]), (clock[0], False))
+
         ended = signed(send("challenge", initial()))
         save_job(phase="ending")
         refused("connect", ended)
 
+
+    def test_active_tool_holds_idle_limit_and_completed_call_restarts_it(self):
+        activity = ToolActivity()
+        activity.begin("booking")
+        with self.assertRaises(Refused):
+            activity.begin("booking")
+        self.assertEqual(activity.idle("booking", 10, 5, 20), (10, False))
+        activity.finish("booking", 22)
+        self.assertEqual(activity.idle("booking", 10, 5, 25), (22, False))
+        self.assertEqual(activity.idle("booking", 10, 5, 27), (22, True))
+        with self.assertRaises(Refused):
+            activity.begin("booking")
 
     def test_partial_body_is_closed_on_idle_and_during_continuous_drips(self):
         with tempfile.TemporaryDirectory() as folder:

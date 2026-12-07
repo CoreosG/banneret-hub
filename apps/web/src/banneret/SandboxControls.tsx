@@ -1,3 +1,4 @@
+import { OutsideChatBooking } from "./OutsideChat";
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import type {
   EnvironmentId,
@@ -138,6 +139,9 @@ function Booking({
         </p>
       )}
       {data?.reason && <p>{data.reason.replaceAll("_", " ")}</p>}
+      {data?.state === "running" && data.control === "outside" && enabled && !request && (
+        <OutsideChatBooking target={target} bookingId={id} />
+      )}
       {data?.state === "starting" && personalLabel && <p>The host is starting your sandbox.</p>}
       {data?.state === "starting" && !personalLabel && data.control !== "outside" && (
         <p>

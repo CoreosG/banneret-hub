@@ -42,6 +42,7 @@ import { PoolFounderAction, PoolFounderView } from "./banneretPoolFounder.ts";
 export * from "./banneretPoolFounder.ts";
 export * from "./banneretResources.ts";
 import * as Rpc from "effect/rpc/Rpc";
+import { ProjectId, ThreadId } from "./baseSchemas.ts";
 import * as Schema from "effect/Schema";
 
 import {
@@ -76,6 +77,7 @@ export const BANNERET_RELAY_WS_METHODS = {
   sandbox: "banneret.sandbox",
   sandboxControl: "banneret.sandboxControl",
   sandboxConnect: "banneret.sandboxConnect",
+  sandboxChat: "banneret.sandboxChat",
   requestWorkspace: "banneret.requestWorkspace",
   officeEdit: "banneret.officeEdit",
   officeHeard: "banneret.officeHeard",
@@ -303,6 +305,30 @@ const WsBanneretRelayMatchProjectsRpc = Rpc.make(BANNERET_RELAY_WS_METHODS.match
   error: RelayRpcError,
 });
 
+export const OutsideChatAction = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("available") }),
+  Schema.Struct({
+    kind: Schema.Literal("start"),
+    relayOrigin: Schema.String,
+    bookingId: Schema.String,
+    projectId: ProjectId,
+  }),
+  Schema.Struct({ kind: Schema.Literals(["status", "reconnect"]), threadId: ThreadId }),
+]);
+export type OutsideChatAction = typeof OutsideChatAction.Type;
+
+export const OutsideChatState = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+  Schema.Struct({ state: Schema.Literal("available") }),
+  Schema.Struct({
+    state: Schema.Literals(["connected", "disconnected"]),
+    threadId: ThreadId,
+    machine: Schema.String,
+    sandbox: Schema.String,
+  }),
+]);
+export type OutsideChatState = typeof OutsideChatState.Type;
+
 /** Spread into `WsRpcGroup`. */
 export const BANNERET_RELAY_RPCS = [
   Rpc.make(BANNERET_RELAY_WS_METHODS.resources, {
@@ -313,6 +339,11 @@ export const BANNERET_RELAY_RPCS = [
   Rpc.make(BANNERET_RELAY_WS_METHODS.folders, {
     payload: Schema.Struct({}),
     success: FolderSizes,
+    error: RelayRpcError,
+  }),
+  Rpc.make(BANNERET_RELAY_WS_METHODS.sandboxChat, {
+    payload: OutsideChatAction,
+    success: OutsideChatState,
     error: RelayRpcError,
   }),
   Rpc.make(BANNERET_RELAY_WS_METHODS.sandboxConnect, {
@@ -413,6 +444,7 @@ export const BANNERET_RELAY_RPC_SCOPES = {
   [BANNERET_RELAY_WS_METHODS.sandbox]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.sandboxConnect]: AuthOrchestrationOperateScope,
+  [BANNERET_RELAY_WS_METHODS.sandboxChat]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_WS_METHODS.probe]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_WS_METHODS.status]: AuthOrchestrationReadScope,
@@ -445,6 +477,7 @@ export const BANNERET_RELAY_RPC_AGGREGATES = {
   [BANNERET_RELAY_WS_METHODS.sandbox]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandboxControl]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.sandboxConnect]: "banneret-relay",
+  [BANNERET_RELAY_WS_METHODS.sandboxChat]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.requestWorkspace]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.probe]: "banneret-relay",
   [BANNERET_RELAY_WS_METHODS.status]: "banneret-relay",

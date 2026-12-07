@@ -1,3 +1,11 @@
+import { callOutsideTool } from "../sandbox/OutsideChat.ts";
+import {
+  isOutsideThread,
+  readOutsideBinding,
+  OUTSIDE_READ_TOOL,
+  OUTSIDE_WRITE_TOOL,
+} from "../sandbox/OutsideThread.ts";
+import { ServerConfig as OutsideServerConfig } from "../../config.ts";
 import { trackThreadTake, withThreadLeaseLock } from "../lease/ThreadLeaseOwnership.ts";
 import { currentReviewHead, reviewSource } from "../chat/ReviewCheckout.ts";
 import { Trackers } from "../trackers.ts";
@@ -1111,6 +1119,18 @@ const make = Effect.gen(function* () {
         );
       }),
     ),
+    [OUTSIDE_READ_TOOL]: McpToolAccess.readsAsCaller(({ operation }) =>
+      callerThreadId.pipe(
+        Effect.flatMap((id) => callOutsideTool(id, operation)),
+        Effect.mapError(poolFailure),
+      ),
+    ),
+    [OUTSIDE_WRITE_TOOL]: McpToolAccess.actsAsCaller(({ operation }) =>
+      callerThreadId.pipe(
+        Effect.flatMap((id) => callOutsideTool(id, operation)),
+        Effect.mapError(poolFailure),
+      ),
+    ),
     banneret_pool_status: McpToolAccess.readsAsCaller(() =>
       Effect.gen(function* () {
         const { relay } = yield* requireRelay;
@@ -1364,6 +1384,14 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { thread, relay } = yield* requireRelay;
           const { relayOrigin, sourceTask, ...ref } = yield* leaseRef(relay, taskId);
+          const binding = isOutsideThread(thread.threadId)
+            ? yield* readOutsideBinding(
+                (yield* OutsideServerConfig).stateDir,
+                thread.threadId,
+              ).pipe(Effect.mapError(poolFailure))
+            : undefined;
+          if (binding && binding.relayOrigin !== relayOrigin) return yield* notInCompany;
+          const booking = binding?.bookingId ?? sandboxId;
           if (retryProjectStatus) {
             const status = yield* checkTask({ ...ref, relayOrigin }).pipe(
               Effect.provideContext(threadContext),
@@ -1383,17 +1411,17 @@ const make = Effect.gen(function* () {
               },
               thread.threadId,
               false,
-              sandboxId,
+              booking,
             ).pipe(Effect.provideContext(threadContext));
           }
-          if (sourceTask && sandboxId !== undefined)
+          if (sourceTask && booking !== undefined)
             return yield* new OrchestratorMcpFailure({
               code: "capability_denied",
               message: "Sandbox claims are unavailable for this task.",
             });
           if (
             !sourceTask &&
-            !sandboxId &&
+            !booking &&
             (yield* hasHandoff(relay.relayOrigin, relay.me.login, taskId).pipe(
               Effect.provideContext(watchContext),
               Effect.mapError(poolFailure),
@@ -1411,11 +1439,11 @@ const make = Effect.gen(function* () {
           const result = yield* trackThreadTake(
             input,
             thread.threadId,
-            takeTask(input, thread.threadId, false, sandboxId),
+            takeTask(input, thread.threadId, false, booking),
           ).pipe(
             Effect.provideContext(threadContext),
             Effect.mapError((error) =>
-              sandboxId !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
+              booking !== undefined && error.message === SANDBOX_CLAIM_REQUIRED
                 ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
                 : isTaskLeaseError(error)
                   ? error
@@ -1423,6 +1451,14 @@ const make = Effect.gen(function* () {
             ),
           );
           if (result.outcome === "taken") {
+            if (binding)
+              yield* follow({
+                relayOrigin,
+                login: relay.me.login,
+                threadId: thread.threadId,
+                taskId,
+                id: binding.bookingId,
+              }).pipe(Effect.provideContext(watchContext), Effect.mapError(poolFailure));
             if (sourceTask)
               yield* updateTaskLink(
                 thread.threadId,

@@ -550,8 +550,14 @@ export interface RelayEnrolment {
   ) => Effect.Effect<PoolFounderView, BanneretRelayError>;
   readonly connectSandbox?: (
     id: string,
+    operation?: string,
+    expectedMachine?: string,
   ) => Effect.Effect<
-    { readonly bookingId: string; readonly sandboxMachineId: string },
+    {
+      readonly bookingId: string;
+      readonly sandboxMachineId: string;
+      readonly tool?: { readonly ok: boolean; readonly output: string };
+    },
     BanneretRelayError
   >;
   readonly sandbox: (
@@ -2366,7 +2372,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         Effect.flatMap((reply) => decodeReply(PoolFounderView, reply)),
         Effect.mapError((error) => new BanneretRelayError({ message: error.message })),
       ),
-    connectSandbox: Effect.fn("BanneretEnrolment.connectSandbox")(function* (id: string) {
+    connectSandbox: Effect.fn("BanneretEnrolment.connectSandbox")(function* (
+      id: string,
+      operation?: string,
+      expectedMachine?: string,
+    ) {
       const unavailable = () =>
         new BanneretRelayError({
           code: "outside_connection_unavailable",
@@ -2392,6 +2402,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         receipt.state !== "running" ||
         receipt.control !== "outside" ||
         receipt.machineId === null ||
+        (expectedMachine !== undefined && receipt.machineId !== expectedMachine) ||
         endpoint === undefined ||
         Option.isNone(key)
       )
@@ -2404,6 +2415,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           sandboxMachineId: receipt.machineId,
         },
         key.value,
+        operation,
       );
     }),
     sandbox: (action) =>

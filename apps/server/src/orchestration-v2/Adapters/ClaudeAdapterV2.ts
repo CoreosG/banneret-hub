@@ -1,3 +1,5 @@
+import { restrictOutsideClaude, outsideMcpSession } from "../../banneret/sandbox/OutsideClaude.ts";
+import { OUTSIDE_SANDBOX_POLICY } from "../../banneret/sandbox/OutsideThread.ts";
 import { claudeMemoryLaunch } from "../../banneret/memory/modeLaunch.ts";
 import { chatToolHistoryInput } from "@t3tools/contracts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -14515,7 +14517,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const outsideSandbox = turnInput.runtimePolicy.sandboxPolicy === OUTSIDE_SANDBOX_POLICY;
+          const mcpSession = outsideMcpSession(
+            yield* mcpSessions.read(turnInput.threadId),
+            outsideSandbox,
+          );
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -14810,7 +14816,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 .open({
                   threadId: turnInput.threadId,
                   providerSessionId: input.providerSessionId,
-                  options: memory.options(queryOptions),
+                  options: restrictOutsideClaude(memory.options(queryOptions), outsideSandbox),
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })

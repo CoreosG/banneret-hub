@@ -1,4 +1,10 @@
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
+import {
+  isOutsideThread,
+  outsideChatEnabled,
+  OUTSIDE_READ_TOOL,
+  OUTSIDE_WRITE_TOOL,
+} from "../sandbox/OutsideThread.ts";
 import { memorySettingChanges } from "../plugins/threadSettings.ts";
 import { agentMemoryBoxes, readsNotes } from "../memory/agentAccess.ts";
 import { usesOwnerAnswerPolicy } from "../chat/turnPolicy.ts";
@@ -181,6 +187,8 @@ export const toolOffered = Effect.fn("BanneretAgentMcp.toolOffered")(function* (
   target: string,
   method: McpServer.MiddlewareOptions["method"],
 ) {
+  if (target === OUTSIDE_READ_TOOL || target === OUTSIDE_WRITE_TOOL)
+    return isOutsideThread(thread.threadId) && (yield* outsideChatEnabled());
   const relays = yield* AgentRelays.BanneretAgentRelays;
   const memoryContext =
     yield* Effect.context<

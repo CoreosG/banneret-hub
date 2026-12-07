@@ -1,3 +1,4 @@
+import { OutsideChatHeader } from "../OutsideChat";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { BoxIcon } from "lucide-react";
@@ -216,11 +217,12 @@ function ThreadHeader({
           : []),
       ]
     : [];
+  const outside = thread.threadId.startsWith("outside-sandbox-");
   const sandbox =
-    useEnrolmentStore((state) => state.machines[id]?.sandbox === true) && !embedded && !hidden;
+    useEnrolmentStore((state) => state.machines[id]?.sandbox === true) && !outside && !embedded && !hidden;
   const role = useOrchestratorRole(thread);
   const showOrchestrator = !embedded && !hidden && role !== null;
-  const hasChips = showPauseChip || memoryOpen || sandbox || showOrchestrator;
+  const hasChips = outside || showPauseChip || memoryOpen || sandbox || showOrchestrator;
 
   return (
     <HeaderActions
@@ -256,6 +258,7 @@ function ThreadHeader({
             <BoxIcon className="size-3" aria-hidden /> Sandbox
           </Badge>
         )}
+        {!embedded && !hidden && outside && <OutsideChatHeader thread={thread} />}
         {showOrchestrator && (
           <Button
             type="button"

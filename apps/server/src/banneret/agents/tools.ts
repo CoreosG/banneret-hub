@@ -1,3 +1,5 @@
+import { OutsideRead, OutsideWrite } from "../sandbox/OutsideChat.ts";
+import { OUTSIDE_READ_TOOL, OUTSIDE_WRITE_TOOL } from "../sandbox/OutsideThread.ts";
 // Banneret Hub: the agent toolkit (docs/banneret/agents.md). Offered only to threads whose project is in an
 // Enterprise workspace this machine has joined, and only the tools that workspace's relay names in its
 // capabilities `mcpTools`. Reads come from the relay; lease writes go through LeaseService on the machine's
@@ -527,6 +529,24 @@ export const memoryNames = [
   "banneret_memory_flag",
 ];
 export const AgentToolkit = Toolkit.make(
+  reads(
+    Tool.make(OUTSIDE_READ_TOOL, {
+      ...poolOptions,
+      description:
+        "Read a file, list a directory, or search for text in this chat's sandbox. Use workspace-relative paths.",
+      parameters: Schema.Struct({ operation: OutsideRead }),
+      success: Schema.Struct({ ok: Schema.Boolean, output: Schema.String }),
+    }),
+  ),
+  writes(
+    Tool.make(OUTSIDE_WRITE_TOOL, {
+      ...poolOptions,
+      description:
+        "Run a command, write a file or replace text in this chat's sandbox. Changes require approval.",
+      parameters: Schema.Struct({ operation: OutsideWrite }),
+      success: Schema.Struct({ ok: Schema.Boolean, output: Schema.String }),
+    }),
+  ),
   writes(
     Tool.make("banneret_memory_triage", {
       ...poolOptions,

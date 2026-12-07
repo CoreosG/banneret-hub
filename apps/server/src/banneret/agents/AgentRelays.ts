@@ -1,3 +1,5 @@
+import { ServerConfig as OutsideServerConfig } from "../../config.ts";
+import { isOutsideThread, readOutsideBinding } from "../sandbox/OutsideThread.ts";
 import { readScratchWorkspaceId } from "../ScratchOwnership.ts";
 import { Features, toolsFeatureEnabled } from "../Features.ts";
 // Banneret Hub: which company an agent thread works for (docs/banneret/agents.md). A thread does when its
@@ -119,6 +121,7 @@ export class BanneretAgentRelays extends Context.Service<
 >()("t3/banneret/agents/AgentRelays/BanneretAgentRelays") {}
 
 export const makeThreadRelayResolvers = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(OutsideServerConfig);
   const threads = yield* ThreadManagementService;
   const projects = yield* ProjectService;
   const enrolment = yield* BanneretEnrolment;
@@ -134,6 +137,15 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
     const project = yield* projects.getShell(thread.projectId);
     if (Option.isNone(project)) return undefined;
     const { workspaces } = yield* Workspaces.list().pipe(Effect.provideContext(context));
+    if (isOutsideThread(threadId)) {
+      if (Option.isNone(config)) return undefined;
+      const binding = yield* readOutsideBinding(config.value.stateDir, threadId);
+      const workspace = workspaces.find(
+        (item) =>
+          !item.deleted && item.kind === "enterprise" && item.relay?.origin === binding.relayOrigin,
+      );
+      return workspace ? { workspace, projectId: thread.projectId } : undefined;
+    }
     const owner = ownerOf(ownersByKey(workspaces), project.value, environmentId);
     let workspace = owner ?? undefined;
     if (

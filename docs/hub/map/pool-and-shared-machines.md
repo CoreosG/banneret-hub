@@ -117,6 +117,15 @@ challenge. The host verifies the request signature before creating the challenge
 reused requests. It checks that the booking still names the same running sandbox before and
 after the probe. The relay carries the endpoint address and certificate pin. It carries no tool traffic.
 
+Live outside chat is off until the Hub and host are configured with a passing attended
+host proof. A person opens an outside chat from a running booking. Claude starts in an
+empty local directory with its built-in tools off. Its sandbox file tools and command tool
+use one signed operation per TLS challenge. Commands and writes go through the chat's
+approval checks, and plan mode permits reads only. The host tracks active tool calls for
+idle expiry. Disconnecting leaves the chat and booking in place until the booking ends.
+The existing claim suffix identifies the booking. Outside claim admission also checks a
+fresh proof from the requesting machine for the owner's running booking on that task.
+
 ### Offering a shared machine (joining a shared machine)
 
 1. The host administrator installs the kit under `/opt/banneret-pool` and writes `/etc/banneret-pool.json`

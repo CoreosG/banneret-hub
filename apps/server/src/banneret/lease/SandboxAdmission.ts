@@ -1,3 +1,4 @@
+import { outsideChatEnabled } from "../sandbox/OutsideThread.ts";
 import { PoolResources, TaskLeaseError, type TaskLeaseRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,7 +10,7 @@ type PolicyRelay = Pick<
   RelayEnrolment,
   "capabilitiesVersion" | "confirmCapabilitiesVersion" | "signedGet"
 >;
-type ClaimRelay = PolicyRelay & Pick<RelayEnrolment, "sandbox" | "status">;
+type ClaimRelay = PolicyRelay & Pick<RelayEnrolment, "sandbox" | "status" | "connectSandbox">;
 type Proof = { readonly bookingId?: string | undefined; readonly claimAgent?: string | undefined };
 
 const unknownPolicy = () =>
@@ -102,16 +103,23 @@ const admitOnce = Effect.fn("SandboxAdmission.require")(function* (
     booking.taskId !== task.taskId ||
     booking.state !== "running" ||
     !booking.machineId ||
-    booking.machineId !== before.machineId ||
-    booking.machineId !== now.machineId ||
+    before.machineId !== now.machineId ||
     (proof.claimAgent !== undefined && proof.claimAgent !== bookingAgent(id))
   )
     return yield* missingBooking();
-  if (booking.control === "outside")
-    return yield* new TaskLeaseError({
-      reason: "refused",
-      detail: "The outside sandbox tool connection is unavailable.",
-    });
+  if (booking.control === "outside") {
+    if (!(yield* outsideChatEnabled()) || !relay.connectSandbox)
+      return yield* new TaskLeaseError({
+        reason: "refused",
+        detail: "The outside sandbox tool connection is unavailable.",
+      });
+    const connected = yield* relay
+      .connectSandbox(id, undefined, booking.machineId)
+      .pipe(Effect.mapError(missingBooking));
+    if (connected.sandboxMachineId !== booking.machineId) return yield* missingBooking();
+  } else if (booking.machineId !== now.machineId) {
+    return yield* missingBooking();
+  }
   // A first heartbeat during admission may name the rule read; any other version change refuses.
   const latest = yield* relay.capabilitiesVersion;
   if (latest === undefined ? version !== undefined : `"${latest}"` !== etag)

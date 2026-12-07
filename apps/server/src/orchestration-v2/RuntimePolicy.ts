@@ -1,3 +1,5 @@
+import { ServerConfig } from "../config.ts";
+import { isOutsideThread, outsideRuntimePolicy } from "../banneret/sandbox/OutsideThread.ts";
 import {
   isRuntimeModeAbove,
   managedRuntimeModeCeilingMessage,
@@ -139,6 +141,7 @@ export const layerFromProjectStore: Layer.Layer<
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
+    const config = yield* Effect.serviceOption(ServerConfig);
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -149,6 +152,21 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+        if (isOutsideThread(input.thread.id))
+          return yield* outsideRuntimePolicy(
+            input.thread,
+            instance?.driverKind,
+            Option.getOrUndefined(config)?.stateDir,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new RuntimePolicyResolveError({
+                  providerInstanceId: input.modelSelection.instanceId,
+                  projectId: input.thread.projectId,
+                  cause,
+                }),
+            ),
+          );
         const supportedRuntimeModes =
           instance === undefined
             ? undefined

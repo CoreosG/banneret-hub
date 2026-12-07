@@ -222,13 +222,14 @@ class Podman:
             return personal_runtime_root(job["uid"]) / job["name"] / provider
         return mount_directory(job) / provider
 
-    def command(self, job, *args):
+    def command(self, job, *args, input=None):
         if job.get("personal"):
             return self.personal_command(job, "unshare", "/usr/bin/podman", *args)
         booking_account(job)
         result = subprocess.run(["systemd-run", "--user", "--machine", job["login"] + "@.host",
                                  "--quiet", "--pipe", "--wait", "--collect", "--", "/usr/bin/podman",
-                                 *throwaway.podman_environment(job), *args], text=True, capture_output=True, timeout=45, check=True)
+                                 *throwaway.podman_environment(job), *args], text=True, capture_output=True,
+                                timeout=45, check=True, **({"input": input} if input is not None else {}))
         return result.stdout.strip()
 
     def containers(self, job):
@@ -406,6 +407,14 @@ class Podman:
         if self.machine(job) != job["machine"]:
             raise RuntimeError("Outside sandbox machine changed")
 
+    def outside_tool(self, job, operation):
+        script = Path(__file__).with_name("outside_tool.mjs").read_text()
+        result = json.loads(self.command(job, "exec", "-i", "--user", "65534:65534", job["container_id"], "node",
+                                         "--input-type=module", "-e", script, input=operation))
+        if not isinstance(result.get("ok"), bool) or not isinstance(result.get("output"), str):
+            raise RuntimeError("Sandbox tool response is invalid")
+        return result
+
     def has_work(self, job):
         sql = "SELECT EXISTS(SELECT 1 FROM projection_thread_sessions WHERE active_turn_id IS NOT NULL) AS busy"
         script = ("const db=new(require('node:sqlite').DatabaseSync)('/tmp/banneret/userdata/statev2.sqlite',{readOnly:true});"
@@ -439,7 +448,7 @@ class Podman:
 
 
 class Bookings:
-    def __init__(self, directory, config, runtime, report, boot, now=time.time, *, personal_owner=None):
+    def __init__(self, directory, config, runtime, report, boot, now=time.time, *, personal_owner=None, outside_activity=None):
         self.path = directory / "bookings.json"
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.config, self.runtime, self.report, self.boot, self.now = config, runtime, report, boot, now
@@ -448,6 +457,7 @@ class Bookings:
             sandbox_network.networks(config["runner"].get("network_allow", []))
             if personal_owner is not None else []
         )
+        self.outside_activity = outside_activity
         self.sign_ins = (config.get("runner") or {}).get("sign_ins", {})
         control_facts(config.get("runner") or {})
         if not isinstance(self.sign_ins, dict) or any(
@@ -745,7 +755,11 @@ class Bookings:
             try:
                 if j.get("personal"):
                     self.runtime.verify(j)
-                if self.runtime.has_work(j):
+                if j.get("control") == OUTSIDE and self.outside_activity is not None:
+                    j["idle"], idle = self.outside_activity.idle(j["id"], j["idle"], j["idle_limit"], now)
+                    if idle:
+                        j.update(phase="ending", reason="idle_limit")
+                elif self.runtime.has_work(j):
                     j["idle"]=now
                 elif j["idle_limit"] is not None and now-j["idle"] >= j["idle_limit"]:
                     j.update(phase="ending", reason="idle_limit")
@@ -768,6 +782,8 @@ class Bookings:
 
     def cleanup_ending(self, key):
         job = self.jobs[key]
+        if self.outside_activity is not None:
+            self.outside_activity.forget(job["id"])
         stale = job["phase"] == "stale"
         try:
             self.clean(job)
