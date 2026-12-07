@@ -83,27 +83,27 @@ function PersonalPoolSettings({ environmentId }: { environmentId: EnvironmentId 
         const result = await enrolmentRpc.registerPersonal(companyTarget);
         if (result.ok) setRegistered(true);
         else setMessage(result.message);
-        return;
-      }
-      const entries = (edited ?? "").split(/\s+/).filter(Boolean);
-      const result = await enrolmentRpc.personalSettings(
-        environmentId,
-        kind === "register"
-          ? { kind: "enable", enabled: !active }
-          : { kind: "network", allowlist: entries },
-      );
-      if (result.ok) {
-        if (kind === "register") {
+      } else {
+        const result = await enrolmentRpc.personalSettings(
+          environmentId,
+          kind === "register"
+            ? { kind: "enable", enabled: !active }
+            : { kind: "network", allowlist: (edited ?? "").split(/\s+/).filter(Boolean) },
+        );
+        if (!result.ok) {
+          setMessage(result.message);
+        } else if (kind === "register") {
           setRegistered(result.value.registered);
           setRemove(false);
         } else {
           setSaved(result.value.allowlist);
           setEdited(undefined);
         }
-      } else setMessage(result.message);
-    } finally {
-      setPending(false);
+      }
+    } catch {
+      setMessage("Could not save your Personal Pool settings.");
     }
+    setPending(false);
   }
 
   if (!companyMode && !configured && local === null) return null;

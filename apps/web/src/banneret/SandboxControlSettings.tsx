@@ -107,9 +107,8 @@ export function SandboxControlSettings({
       if (result._tag === "Success") setMode(result.value);
     } catch {
       setProblem(true);
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   }
 
   return (
