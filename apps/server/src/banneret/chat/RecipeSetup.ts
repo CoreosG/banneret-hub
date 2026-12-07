@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { modelForNewThread } from "../Orchestrator.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { isRecipeSetupThread } from "./recipeSetupPrivacy.ts";
 import type { RecipeAccess } from "./RecipeRpc.ts";
 
 const StoredProposal = Schema.fromJsonString(RecipeSetupProposal);
@@ -182,7 +183,7 @@ export const recipeSetupRpcHandlers = Effect.fnUntraced(function* (
     [BANNERET_RECIPE_WS_METHODS.readSetup]: Effect.fn("BanneretRecipes.readSetup")(
       function* (input: { readonly threadId: ThreadId }) {
         yield* person;
-        if (!input.threadId.startsWith("recipe-setup-")) return null;
+        if (!isRecipeSetupThread(input.threadId)) return null;
         const row = yield* setups.read(input.threadId);
         if (!row || !(yield* access.projectInWorkspace(row.relayOrigin, row.projectId)))
           return null;

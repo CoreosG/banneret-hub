@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { isRecipeSetupThread } from "../banneret/chat/recipeSetupPrivacy.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -60,6 +61,7 @@ const admitLink = Effect.gen(function* () {
   const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
   const threadId = params.get("thread");
   if (!threadId) return refusal(400, "invalid_request");
+  if (isRecipeSetupThread(threadId)) return refusal(404, "thread_not_found");
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(ThreadId.make(threadId)).pipe(Effect.option);
   if (shell._tag === "None") return refusal(500, "thread_read_failed");

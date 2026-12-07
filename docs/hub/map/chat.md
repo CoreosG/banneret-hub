@@ -315,11 +315,13 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
     The local draft is cleared on post or discard. [apps/server/src/banneret/chat/RecipeRuns.ts]
   - **Guided setup.** **Guide me in chat** opens a private chat in the selected project's workspace.
     **Back to recipe form** loads the unsaved form with the latest proposal and preserves fields the agent
-    omitted. Only the verified person can retrieve the form or save the recipe.
+    omitted. Only verified devices of the local owner can read the thread, messages or form, or save the
+    recipe. Setup chats are excluded from sharing, exports, search and relay activity.
     [apps/server/src/banneret/chat/RecipeSetup.ts]
   - **Panel draft link.** In the orchestrator's Work tab, **Open** on a recipe draft in Needs you opens
     Company chat at that draft in the Agents lane. The original ask and its time identify the draft in
-    Needs you. A kept draft stays private until it is posted.
+    Needs you. If a project moves, its pending drafts are omitted from its former workspace. A kept draft stays
+    private until it is posted.
 - **Auto-accept budgets** (part K). When a budget lives on this machine (a usage guard account that is on, a recipe's
   account list, or a daily cap) the Hub sets the policy's `autoDecision` to `owner_machine`, and back to `relay` when
   none is left. The relay then keeps a question that matched an auto rule waiting, marked `ruleMatch`, and this machine

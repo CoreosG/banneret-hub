@@ -285,7 +285,9 @@ export const recipeRpcHandlers = Effect.fn("BanneretRecipes.rpcHandlers")(functi
       const rows = yield* input.pendingOnly
         ? runs.pending(input.relayOrigin)
         : runs.list(input.relayOrigin, input.recipeId);
-      return rows.map(toRecipeRun);
+      return (yield* Effect.filter(rows, (run) =>
+        access.projectInWorkspace(input.relayOrigin, run.project),
+      )).map(toRecipeRun);
     }),
     [BANNERET_RECIPE_WS_METHODS.decide]: Effect.fn("BanneretRecipes.decide")(function* (
       input: BanneretRecipeKeptInput,

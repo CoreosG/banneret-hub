@@ -1,6 +1,7 @@
 // Banneret Hub: the private brief an owner gives an agent subscribed to a channel's agent lane. It is
 // stored here, on the owner's machine, under the relay, conversation and handle it was written for, and is
 // put in front of each delivery that wakes that agent from that lane. It is never sent to the relay.
+import { publicThread } from "./recipeSetupPrivacy.ts";
 import {
   BANNERET_LANE_WS_METHODS,
   BanneretLaneError,
@@ -110,7 +111,7 @@ export const makeLaneAccess = Effect.gen(function* () {
         if (Option.isNone(threads) || Option.isNone(relays)) return false;
         const snapshot = yield* threads.value.getShellSnapshot({ location: "active" });
         const thread = snapshot.threads.find(
-          (t) => handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
+          (t) => publicThread(t) && handleId(t.id) === handle && !t.archivedAt && !t.deletedAt,
         );
         // Where the thread works now, not where it was registered.
         return (
