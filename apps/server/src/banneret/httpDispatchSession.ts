@@ -7,15 +7,19 @@ export const HttpDispatchSession = Context.Reference<
   | {
       readonly request: HttpServerRequest.HttpServerRequest;
       readonly session: AuthenticatedSession;
+      readonly transport: "http" | "media";
     }
   | undefined
 >("banneret/HttpDispatchSession", { defaultValue: () => undefined });
 
-// Reuse the already checked DPoP proof inside the admitted request only.
-export const authenticatedHttpRequest = (
+// Reuse an already consumed DPoP proof or media ticket only inside the admitted request.
+export const reuseAuthenticatedRequest = (
   request: HttpServerRequest.HttpServerRequest,
+  transport: "http" | "media",
   authenticate: EnvironmentAuth["Service"]["authenticateHttpRequest"],
 ) =>
   Effect.flatMap(HttpDispatchSession, (cached) =>
-    cached?.request === request ? Effect.succeed(cached.session) : authenticate(request),
+    cached?.request === request && cached.transport === transport
+      ? Effect.succeed(cached.session)
+      : authenticate(request),
   );

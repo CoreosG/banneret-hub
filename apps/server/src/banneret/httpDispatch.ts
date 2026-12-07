@@ -1,4 +1,5 @@
 import * as ByteSize from "effect/ByteSize";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,7 +20,8 @@ import {
   type ServerAuthInternalError,
 } from "../auth/EnvironmentAuth.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { authenticatedHttpRequest, HttpDispatchSession } from "./httpDispatchSession.ts";
+import { requestUrl } from "../requestUrl.ts";
+import { HttpDispatchSession, reuseAuthenticatedRequest } from "./httpDispatchSession.ts";
 import { admitPeerPairing, peerPairingApprovalRoute } from "./peerPairingDispatch.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { dispatchKind, dispatchUsesPayload, knownDispatch } from "./sensitiveActions.ts";
@@ -29,6 +31,17 @@ const forbidden = HttpServerResponse.jsonUnsafe(
   { status: 403 },
 );
 const bodyLimit = HttpIncomingMessage.MaxBodySize;
+const snapshots = /^\/api\/device-hub\/vendor\/serve-(?:sim|emu)\/api\/screenshot$/;
+
+const isDeviceSnapshot = (request: HttpServerRequest.HttpServerRequest) =>
+  request.method === "GET" &&
+  request.headers.upgrade === undefined &&
+  Option.exists(requestUrl(request), ({ pathname }) => snapshots.test(pathname));
+
+export const HttpDispatchRoutes = Context.Reference<(route: string) => void>(
+  "banneret/HttpDispatchRoutes",
+  { defaultValue: () => () => {} },
+);
 
 const authenticationFailure = (
   error: ServerAuthCredentialError | ServerAuthInternalError,
@@ -61,7 +74,13 @@ const requestAuth = Layer.effect(
   Effect.map(EnvironmentAuth, (auth) => ({
     ...auth,
     authenticateHttpRequest: (request) =>
-      authenticatedHttpRequest(request, auth.authenticateHttpRequest),
+      reuseAuthenticatedRequest(request, "http", auth.authenticateHttpRequest),
+    authenticateWebSocketUpgrade: (request, use) =>
+      use === "media"
+        ? reuseAuthenticatedRequest(request, use, (req) =>
+            auth.authenticateWebSocketUpgrade(req, use),
+          )
+        : auth.authenticateWebSocketUpgrade(request, use),
   })),
 );
 
@@ -70,6 +89,7 @@ const dispatchRouter = Layer.effect(
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;
     const auth = yield* EnvironmentAuth;
+    const registered = yield* HttpDispatchRoutes;
     const here = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
     const personServices =
       yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
@@ -78,9 +98,9 @@ const dispatchRouter = Layer.effect(
       const name = `${route.method} ${route.path}`;
       if (!knownDispatch("http", name))
         throw new Error(`Missing HTTP dispatch classification: ${name}`);
-      const readsBody =
-        dispatchUsesPayload("http", name) || dispatchKind("http", name, undefined) === "proof";
+      registered(name);
       const initialKind = dispatchKind("http", name, undefined);
+      const readsBody = dispatchUsesPayload("http", name) || initialKind === "proof";
       if (
         !readsBody &&
         (initialKind === "read" || initialKind === "safe" || initialKind === "request")
@@ -104,11 +124,17 @@ const dispatchRouter = Layer.effect(
           const payload = Option.getOrUndefined(body);
           const kind = readsBody ? dispatchKind("http", name, payload) : initialKind;
           if (kind === "read" || kind === "safe") return yield* route.handler;
+          if (kind === "media-person" && isDeviceSnapshot(request)) return yield* route.handler;
           if (kind === "proof")
             return (yield* admitPeerPairing(here, auth, request, payload))
               ? yield* route.handler
               : forbidden;
-          const result = yield* auth.authenticateHttpRequest(request).pipe(Effect.result);
+          const transport = kind === "media-person" ? "media" : "http";
+          const result = yield* (
+            transport === "media"
+              ? auth.authenticateWebSocketUpgrade(request, transport)
+              : auth.authenticateHttpRequest(request)
+          ).pipe(Effect.result);
           if (result._tag === "Failure")
             return yield* authenticationFailure(result.failure, request);
           const session = result.success;
@@ -119,7 +145,8 @@ const dispatchRouter = Layer.effect(
           )
             return forbidden;
           return yield* route.handler.pipe(
-            Effect.provideService(HttpDispatchSession, { request, session }),
+            Effect.provideService(EnvironmentAuth, auth),
+            Effect.provideService(HttpDispatchSession, { request, session, transport }),
           );
         }),
       };

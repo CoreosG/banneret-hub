@@ -1,6 +1,5 @@
 import { expect, it } from "@effect/vitest";
 import {
-  EnvironmentHttpApi,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -18,12 +17,11 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
-import { HttpClient, HttpClientResponse, HttpRouter, HttpServerRequest } from "effect/http";
+import { HttpClient, HttpClientResponse, HttpServerRequest } from "effect/http";
 import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { IssueService } from "../issue/IssueService.ts";
-import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import { layerInProcessMcpServer, toolkitRegistration } from "../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -52,9 +50,6 @@ import {
   peerPrepareTool,
   PeerWriteProof,
 } from "./peerApproval.ts";
-import { peerPairingApprovalRoute } from "./peerPairingDispatch.ts";
-import { layer as transcriptRoutes } from "./peerTranscriptHttp.ts";
-import { pluginRoute } from "./plugins/proxy.ts";
 import { PeerMcpClient } from "./layers.ts";
 import { Features } from "./Features.ts";
 import { threadHandoffLayer } from "./handoffGuard.ts";
@@ -93,43 +88,6 @@ it.effect("the MCP registration check sees directly registered tools", () =>
     const rejected = yield* Layer.build(layer).pipe(Effect.exit);
     expect(rejected._tag).toBe("Failure");
     expect(String(rejected)).toContain("new_write");
-  }),
-);
-
-it.effect("classifies the live peer and plugin HTTP routes", () =>
-  Effect.gen(function* () {
-    const registered: string[] = [];
-    const router = Layer.effect(
-      HttpRouter.HttpRouter,
-      Effect.map(HttpRouter.make, (router) => ({
-        ...router,
-        add: (method, path) =>
-          Effect.sync(() => {
-            registered.push(`${method} ${path}`);
-          }),
-      })),
-    );
-    const pluginLayers = Layer.mergeAll(
-      Layer.mock(ProjectionStoreV2)({}),
-      Layer.mock(ThreadManagementService)({}),
-      PreviewAgentActivity.layer,
-    );
-    yield* HttpRouter.toHttpEffect(
-      Layer.merge(transcriptRoutes, peerPairingApprovalRoute).pipe(Layer.provide(router)),
-    ).pipe(Effect.asVoid);
-    const peerRoutes = [
-      ...registered.splice(0),
-      ...Object.values(EnvironmentHttpApi.groups.peerLink.endpoints).map(
-        ({ method, path }) => `${method} ${path}`,
-      ),
-    ];
-    expect(peerRoutes.filter((route) => !knownDispatch("peer", route))).toEqual([]);
-    expect(peerRoutes.filter((route) => !knownDispatch("http", route))).toEqual([]);
-    yield* HttpRouter.toHttpEffect(
-      pluginRoute.pipe(Layer.provide(Layer.merge(router, pluginLayers))),
-    ).pipe(Effect.asVoid);
-    expect(registered.length).toBeGreaterThan(0);
-    expect(registered.filter((route) => !knownDispatch("plugin", route))).toEqual([]);
   }),
 );
 
@@ -178,15 +136,31 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
   }),
 );
 
-it.effect("ACP session listing is available before device confirmation", () =>
+it.effect("ACP session management requires confirmation even when listing", () =>
   Effect.gen(function* () {
     const input = { instanceId: "fixture", projectId: "fixture-project" };
-    expect(yield* dispatchWs("server.listAcpRegistrySessions", input, false)).toBe("dispatched");
     const session = { ...input, sessionId: "fixture-session" };
-    for (const method of ["server.importAcpRegistrySession", "server.deleteAcpRegistrySession"]) {
+    for (const method of [
+      "server.listAcpRegistrySessions",
+      "server.importAcpRegistrySession",
+      "server.deleteAcpRegistrySession",
+    ]) {
       expect(yield* Effect.flip(dispatchWs(method, session, false))).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
       });
+      expect(yield* dispatchWs(method, session, true)).toBe("dispatched");
+    }
+  }),
+);
+
+it.effect("unconfirmed sessions cannot supply a project's host scripts over WebSocket", () =>
+  Effect.gen(function* () {
+    for (const type of ["project.create", "project.update"]) {
+      const input = { type, scripts: [{ command: "true", runOnWorktreeCreate: true }] };
+      expect(yield* Effect.flip(dispatchWs("projects.mutate", input, false))).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+      });
+      expect(yield* dispatchWs("projects.mutate", input, true)).toBe("dispatched");
     }
   }),
 );

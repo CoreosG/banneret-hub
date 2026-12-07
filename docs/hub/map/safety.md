@@ -551,9 +551,12 @@ relay-v1/examples/facts-request.json].
 The Hub classifies each registered HTTP route, WebSocket method and MCP tool in the dispatch
 registry. Unclassified writes require fresh approval. HTTP dispatch uses the route the router
 selected. Plugin catalogs cannot designate their own calls as safe to run. The Hub refuses
-sensitive HTTP and WebSocket writes, including project root changes and worktree layout approvals,
-from unconfirmed sessions. A paired session with orchestration access can answer a pending provider
-question. The Hub checks the stored request type before accepting a reply. Provider approval
+sensitive HTTP and WebSocket writes, including changes to project roots and host scripts, worktree
+layout approvals, and Live Activities preferences, from unconfirmed sessions. Device proxy access
+requires confirmation except for snapshot GETs. Live ACP session listing also requires confirmation
+because it can start a provider and install its executable. Each HTTP route retains its own access
+checks, including setup chat privacy. A paired session with orchestration access can answer a pending
+provider question. The Hub checks the stored request type before accepting a reply. Provider approval
 decisions require a confirmed device. Sensitive agent and background writes need a confirmed
 person's card for the action, destination and payload hash.
 Auto and Always apply only to calls the registry permits to reuse approval.

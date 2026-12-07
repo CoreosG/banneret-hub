@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { mcpRead, mcpSafe, mcpSensitive, wsSafe, wsSensitive } from "./dispatchCatalog.ts";
 import {
+  deviceHubDispatch,
   httpPerson,
   httpRead,
   httpSafe,
@@ -30,6 +31,7 @@ type DispatchKind =
   | "read"
   | "safe"
   | "sensitive"
+  | "media-person"
   | "attested"
   | "request"
   | "proof"
@@ -103,15 +105,19 @@ const safeMcpActions = (choices: readonly string[]) => {
     safe.has(String(field(args, "action"))) ? "safe" : "sensitive";
 };
 const projectUpdate = (args: unknown): DispatchKind =>
-  ["workspaceRoot", "repository", "repositoryUrl"].some((key) => field(args, key) !== undefined)
+  ["workspaceRoot", "repository", "repositoryUrl", "scripts"].some(
+    (key) => field(args, key) !== undefined,
+  )
     ? "sensitive"
     : "safe";
-const projectMutation = (args: unknown): DispatchKind =>
-  field(args, "type") === "project.create"
-    ? "safe"
-    : field(args, "type") === "project.update"
-      ? projectUpdate(args)
-      : "sensitive";
+const projectMutation = (args: unknown): DispatchKind => {
+  const type = field(args, "type");
+  if (type === "project.create") {
+    const scripts = field(args, "scripts");
+    return Array.isArray(scripts) && scripts.length > 0 ? "sensitive" : "safe";
+  }
+  return type === "project.update" ? projectUpdate(args) : "sensitive";
+};
 
 const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
   http: new Map([
@@ -119,6 +125,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("safe", httpSafe),
     ...from("sensitive", httpPerson),
     ...from("request", [`POST ${peerPairingApprovalPath}`]),
+    [deviceHubDispatch, "media-person"],
     ["POST /api/projects/mutate", projectMutation],
     [
       "POST /oauth/mcp/decision",
@@ -255,6 +262,7 @@ export const sensitiveAction = (input: {
   return (
     input.roleChange === true ||
     kind === "sensitive" ||
+    kind === "media-person" ||
     kind === "proof" ||
     kind === "attested" ||
     kind === "runtime-question" ||

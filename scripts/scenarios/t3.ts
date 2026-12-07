@@ -34,7 +34,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
-import { scenarioCredential } from "../banneret/regression/scenarioAuth.ts";
+import { issueScenarioSession } from "../banneret/regression/scenarioAuth.ts";
 import { run, ScenarioError } from "./shell.ts";
 
 export interface T3State {
@@ -133,9 +133,9 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     }),
   );
   const connect = Effect.fn("scenario.connect")(function* (origin: string) {
-    const issued = yield* scenarioCredential(home, origin);
+    const issued = yield* issueScenarioSession(home, origin);
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
-    return { client, headers: { authorization: `Bearer ${issued}` } };
+    return { client, headers: { authorization: `Bearer ${issued.stdout.trim()}` } };
   }, Effect.provide(FetchHttpClient.layer));
   const api = Effect.gen(function* () {
     const { origin, startedAt } = yield* runtimeState;

@@ -21,3 +21,6 @@ export const scenarioCredential = Effect.fn("scenario.projectCredential")(functi
     .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
   return yield* Effect.fromNullishOr(response.cookies.cookies[0]?.value);
 });
+
+export const issueScenarioSession = (home: string, origin: string) =>
+  scenarioCredential(home, origin).pipe(Effect.map((stdout) => ({ stdout })));

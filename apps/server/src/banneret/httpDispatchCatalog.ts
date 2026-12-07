@@ -1,6 +1,7 @@
 export const peerPairingPath = "/api/peer-link/client-pairing";
 export const peerPairingApprovalPath = `${peerPairingPath}/approval`;
 export const peerPairingDispatch = `POST ${peerPairingPath}`;
+export const deviceHubDispatch = "* /api/device-hub/*";
 
 export const httpRead = [
   "GET *",
@@ -39,7 +40,6 @@ export const httpRead = [
 
 // Protocol dispatchers and bearer, signature or one-time credential routes keep their own gates.
 export const httpSafe = [
-  "* /api/device-hub/*",
   "* /banneret/plugins/:source",
   "* /mcp",
   "* /mcp/up/*",
@@ -59,7 +59,6 @@ export const httpSafe = [
   "POST /api/auth/browser-session",
   "POST /api/auth/websocket-ticket",
   "POST /api/auth/websocket-ticket/:use",
-  "POST /api/connect/live-activity-preference",
   "POST /api/connect/reachability",
   "POST /api/guest/messages",
   "POST /api/guest/redeem",
@@ -91,6 +90,7 @@ export const httpPerson = [
   "POST /api/auth/pairing-links/revoke",
   "POST /api/auth/pairing-token",
   "POST /api/connect/link-proof",
+  "POST /api/connect/live-activity-preference",
   "POST /api/connect/preferences",
   "POST /api/connect/relay-config",
   "POST /api/connect/unlink",
