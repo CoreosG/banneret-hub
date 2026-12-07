@@ -120,12 +120,12 @@ it.effect("cannot re-import a private setup chat from its native provider histor
         ('private-native', ${threadId}, 'codex', ${instance}, 'stopped', '',
          '{"nativeThreadRef":{"nativeId":"private-session"}}')
     `;
-    const outcome = (providerSessionId: string) =>
+    const outcome = (providerSessionId: string, providerInstanceId = instance) =>
       ({
         _tag: "Duplicate",
         source: {
           provider: "codex",
-          providerInstanceId: instance,
+          providerInstanceId,
           providerSessionId,
           filePath: "/test/chat.jsonl",
           size: 12,
@@ -138,7 +138,13 @@ it.effect("cannot re-import a private setup chat from its native provider histor
     const omitSetup = yield* makeRecipeSetupImportFilter;
     expect(
       yield* Stream.runCollect(
-        omitSetup(Stream.make(outcome("private-session"), outcome("public-session"))),
+        omitSetup(
+          Stream.make(
+            outcome("private-session"),
+            outcome("private-session", ProviderInstanceId.make("alternate-codex")),
+            outcome("public-session"),
+          ),
+        ),
       ),
     ).toEqual([outcome("public-session")]);
   }).pipe(Effect.provide(layerMemory)),
