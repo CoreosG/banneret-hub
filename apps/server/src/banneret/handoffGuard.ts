@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 // @effect-diagnostics nodeBuiltinImport:off - the id upstream derives is a plain SHA-256.
@@ -38,7 +39,8 @@ import { threadWorkspace } from "./plugins/workspace.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
 import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import { readForMemory } from "./Workspaces.ts";
-import { designationLock, readDesignations } from "./OrchestratorState.ts";
+import { designationLock, readDesignations, reserveHandoffStart } from "./OrchestratorState.ts";
+import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import { loadScopes, PERSONAL_KEY } from "./OrchestratorScope.ts";
 import {
   followRoles,
@@ -101,11 +103,18 @@ const deny = (message: string) =>
  * this thread as the holder, so the machine it lands on can take the role over. A Personal role has no
  * relay to carry it yet.
  */
-export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (threadId: ThreadId) {
+export const guardRoles = Effect.fn("Banneret.guardHandoffRoles")(function* (
+  threadId: ThreadId,
+  person = false,
+) {
   const held = Object.entries(yield* readDesignations).filter(
     ([, state]) => state.main === threadId || Object.values(state.projects).includes(threadId),
   );
   if (held.length === 0) return;
+  if (!person && held.some(([, state]) => state.main === threadId))
+    return yield* refused(
+      "Only a confirmed device of the person can move a main orchestrator to another machine.",
+    );
   if (held.some(([key]) => key === PERSONAL_KEY))
     return yield* refused(
       "A Personal orchestrator can't move to another machine yet. Retire its role first, move the thread, then set one up again there.",
@@ -142,11 +151,12 @@ export const guardHandoffStart = Effect.fn("Banneret.guardHandoffStart")(functio
     readonly environmentId: EnvironmentId;
     readonly projectId?: ProjectId | undefined;
   },
+  person: boolean,
 ) {
   yield* requireNoThreadLease(input.threadId).pipe(
     Effect.mapError((error) => refused(error.message)),
   );
-  yield* guardRoles(input.threadId);
+  yield* guardRoles(input.threadId, person);
   const thread = yield* (yield* ThreadManagementService).getThreadShell(input.threadId);
   if (!thread) return;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
@@ -267,6 +277,7 @@ export const layer = Layer.effect(
   ThreadHandoff,
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff;
+    const lifetime = yield* Effect.scope;
     const context =
       yield* Effect.context<
         Effect.Services<ReturnType<typeof guardHandoffStart> | ReturnType<typeof isScratchThread>>
@@ -294,13 +305,21 @@ export const layer = Layer.effect(
           : offered;
       }),
       start: Effect.fn("Banneret.startHandoff")(function* (input) {
-        yield* guardHandoffStart(handoff, input).pipe(
-          Effect.provideContext(context),
-          Effect.mapError((cause) =>
-            cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
-          ),
+        const person = (yield* VerifiedInputAuthor) === "user";
+        const start = Effect.gen(function* () {
+          yield* reserveHandoffStart(input.threadId);
+          yield* guardHandoffStart(handoff, input, person).pipe(
+            Effect.provideContext(context),
+            Effect.mapError((cause) =>
+              cause._tag === "ThreadHandoffError" ? cause : refused(cause.message),
+            ),
+          );
+          return yield* handoff.start(input);
+        });
+        return yield* Effect.scoped(start).pipe(
+          Effect.forkIn(lifetime),
+          Effect.flatMap(Fiber.join),
         );
-        return yield* handoff.start(input);
       }),
     });
   }),
@@ -602,8 +621,8 @@ export const importLayer = Layer.effect(
           yield* withRoleServices(recordScratchOwner(arrived.threadId, scratchOwner)).pipe(
             failing("The thread's workspace could not be recorded. Try again."),
           );
-        // The roles are the relay's before they are this machine's; a move that cannot be confirmed fails,
-        // and the role stays where it was.
+        // A project role follows only after the relay confirms it. The imported thread can be
+        // made main through the usual person action on this machine.
         yield* withRoleServices(followRoles(project.value, roles, arrived, scratchOwner)).pipe(
           failing("The orchestrator role could not be moved. Try again."),
         );

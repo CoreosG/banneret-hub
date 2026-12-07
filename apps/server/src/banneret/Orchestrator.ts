@@ -34,6 +34,7 @@ import {
   designationView,
   dropThreadRoles,
   emptyDesignations,
+  handoffIsStarting,
   readDesignations,
   saveDesignations,
   saveProjectDesignationLocked,
@@ -450,6 +451,13 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
   if (input.action === "set" && input.threadId) {
     const id = input.threadId;
     const thread = yield* activeThread(id);
+    if (
+      projectId === undefined &&
+      (handoffIsStarting(id) ||
+        thread?.handoff?.state === "pending" ||
+        thread?.handoff?.state === "departing")
+    )
+      return yield* unavailable("Wait for this thread's move to finish before making it main.");
     const slotHolder = projectId ? currentProjects[projectId] : state.main;
     old = slotHolder && slotHolder !== id ? slotHolder : null;
     settleOld =

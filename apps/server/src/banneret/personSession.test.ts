@@ -137,6 +137,7 @@ it.effect("WebSocket sends and initial messages use verified person provenance",
       ["owner", "user"],
     ] as const) {
       const ws = webSocketProvenance(caller(session), listing(rows), intake);
+      expect(yield* ws.asCaller(VerifiedInputAuthor)).toBe(expected);
       yield* ws.dispatchCommand(command as never, { managesProviders: false });
       expect(actor).toBe(expected);
       expect(yield* ThreadSettings.personStartedTurn(threads, threadId)).toBe(expected === "user");

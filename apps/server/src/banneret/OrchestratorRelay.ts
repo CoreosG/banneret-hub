@@ -4,7 +4,6 @@
 // unasked. A relay without the routes, or one that cannot be reached, changes nothing.
 import {
   CommandId,
-  isMovedThreadId,
   OrchestratorMcpFailure,
   type EnvironmentId,
   type OrchestrationProjectShell,
@@ -36,6 +35,7 @@ import {
   emptyDesignations,
   readDesignations,
   saveDesignations,
+  saveProjectDesignationLocked,
 } from "./OrchestratorState.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
 
@@ -274,11 +274,7 @@ interface FollowedRole {
   readonly record: RelayDesignation;
 }
 
-/**
- * The roles that follow a thread arriving in `project`: the records of that company's relay that name the
- * source thread. Refuses, before anything is created, a move the destination cannot keep: it has a main of
- * its own for that company, or the project is not the repository the role is for.
- */
+/** Only a company project role can follow a handoff. A person designates the main on arrival. */
 export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow")(function* (
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
   source: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
@@ -296,15 +292,15 @@ export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow"
     );
     const local = all[scope.key] ?? emptyDesignations;
     for (const record of records ?? []) {
-      if (record.environmentId !== source.environmentId || record.threadId !== source.threadId)
+      if (
+        record.slot === "main" ||
+        record.environmentId !== source.environmentId ||
+        record.threadId !== source.threadId
+      )
         continue;
-      if (record.slot === "main" && local.main !== null && !isMovedThreadId(local.main))
-        return yield* deny(
-          `This machine already has a main orchestrator for ${scope.name}. Retire it first, or keep the thread where it is.`,
-        );
-      if (record.slot !== "main" && (scratchWorkspace !== null || record.slot !== slot))
+      if (scratchWorkspace !== null || record.slot !== slot)
         return yield* deny("This project is not the repository that orchestrator is for.");
-      if (record.slot !== "main" && local.projects[project.id] !== undefined)
+      if (local.projects[project.id] !== undefined)
         return yield* deny("This project already has an orchestrator on this machine.");
       roles.push({ scope, record });
     }
@@ -313,8 +309,8 @@ export const rolesToFollow = Effect.fn("BanneretOrchestratorRelay.rolesToFollow"
 });
 
 /**
- * The relay is written before this machine acts on a role, so a half-finished move never leaves two mains. A
- * record another machine changed meanwhile fails the move; a retry finds a record already naming the thread.
+ * The project slot is written on the relay before this machine uses it. A retry can recover a project
+ * slot already naming the imported thread. The main slot requires an explicit designation.
  */
 export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(function* (
   project: Pick<OrchestrationProjectShell, "id" | "workspaceRoot" | "repositoryIdentity">,
@@ -322,6 +318,8 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
   arrived: { readonly threadId: ThreadId; readonly projectId: ProjectId },
   scratchWorkspace: string | null,
 ) {
+  const projectSlot = scratchWorkspace === null ? yield* slotOfProject(project.id) : undefined;
+  if (!projectSlot) return;
   const here: EnvironmentId = yield* (yield* ServerEnvironment).getEnvironmentId;
   for (const scope of yield* loadScopes()) {
     if (scope.relayOrigin === undefined || !inCompany(scope, project, scratchWorkspace)) continue;
@@ -331,7 +329,10 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
       deny(
         `${scope.name}'s record of this orchestrator changed. The thread stays here, without the role.`,
       );
-    for (const { record } of roles.filter((role) => role.scope.key === scope.key)) {
+    const projectRoles = roles.filter(
+      ({ scope: owner, record }) => owner.key === scope.key && record.slot === projectSlot,
+    );
+    for (const { record } of projectRoles) {
       yield* putRelayDesignation(relay, record.slot, record.revision, arrived.threadId).pipe(
         Effect.catch((error) =>
           isStale(error)
@@ -348,23 +349,17 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
       ),
     );
     const mine = (records ?? []).filter(
-      (record) => record.environmentId === here && record.threadId === arrived.threadId,
+      (record) =>
+        record.slot === projectSlot &&
+        record.environmentId === here &&
+        record.threadId === arrived.threadId,
     );
     // Every role the source held is now the relay's word for this thread, or the move fails here.
-    for (const { record } of roles.filter((role) => role.scope.key === scope.key))
+    for (const { record } of projectRoles)
       if (!mine.some((candidate) => candidate.slot === record.slot)) return yield* unmoved();
     if (mine.length === 0) continue;
     yield* designationLock.withPermits(1)(
-      Effect.gen(function* () {
-        const local = (yield* readDesignations)[scope.key] ?? emptyDesignations;
-        let next = local;
-        for (const record of mine)
-          next =
-            record.slot === "main"
-              ? { ...next, main: arrived.threadId }
-              : { ...next, projects: { ...next.projects, [arrived.projectId]: arrived.threadId } };
-        yield* saveDesignations(scope.key, next);
-      }),
+      saveProjectDesignationLocked(scope.key, arrived.projectId, arrived.threadId),
     );
   }
 });

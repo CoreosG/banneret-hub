@@ -1,4 +1,5 @@
 import { makePauseStore } from "../banneret/PauseStore.ts";
+import * as Provenance from "../banneret/messageProvenance.ts";
 import {
   CommandId,
   MessageId,
@@ -438,7 +439,7 @@ const decodeRow = Effect.fnUntraced(
       modelSelection,
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
-      createdBy: row.created_by,
+      createdBy: Provenance.readScheduleAuthor(row.created_by),
       creationSource: row.creation_source,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -724,7 +725,7 @@ export const layer = Layer.effect(
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
           ${task.interactionMode},
-          ${task.createdBy},
+          ${Provenance.storeScheduleAuthor(task.createdBy)},
           ${task.creationSource},
           ${task.createdAt},
           ${task.updatedAt},
@@ -756,6 +757,7 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
+          created_by = excluded.created_by,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -1174,7 +1176,7 @@ export const layer = Layer.effect(
               attachments: [],
               mode: "queue",
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
-              createdBy: active.createdBy,
+              createdBy: webhook === undefined ? active.createdBy : "agent",
               creationSource: active.creationSource,
             })
             .pipe(
@@ -1214,7 +1216,7 @@ export const layer = Layer.effect(
                         text: prompt,
                         attachments: [],
                       },
-                      createdBy: active.createdBy,
+                      createdBy: webhook === undefined ? active.createdBy : "agent",
                       creationSource: active.creationSource,
                     }),
                   ),
@@ -1739,7 +1741,7 @@ export const layer = Layer.effect(
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
-        createdBy: existingTask?.createdBy ?? input.createdBy ?? "user",
+        createdBy: yield* Provenance.VerifiedInputAuthor,
         creationSource: input.creationSource ?? "web",
         createdAt: existingTask?.createdAt ?? iso(now),
         updatedAt: iso(now),

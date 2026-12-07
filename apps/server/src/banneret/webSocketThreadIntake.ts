@@ -19,6 +19,10 @@ export const webSocketProvenance = <DA, DE, DR, LA, LE, LR>(
 ) => {
   const actor = isVerifiedPersonSession(session, auth).pipe(Effect.map(inputAuthor));
   return {
+    asCaller: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(actor, (createdBy) =>
+        effect.pipe(Effect.provideService(VerifiedInputAuthor, createdBy)),
+      ),
     dispatchCommand: (...[command, sender]: DispatchArgs) => {
       if (command.type === "runtime-request.respond" || command.type === "queued-run.edit")
         return Effect.flatMap(actor, (createdBy) =>

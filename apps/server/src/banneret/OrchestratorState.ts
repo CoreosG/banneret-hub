@@ -1,4 +1,4 @@
-import { OrchestratorDesignations } from "@t3tools/contracts";
+import { OrchestratorDesignations, ThreadHandoffError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +14,27 @@ import { workspacesFilePath } from "./Workspaces.ts";
 
 /** One lock for every change to the designations file, and for every move that rewrites it. */
 export const designationLock = Semaphore.makeUnsafe(1);
+const startingHandoffs = new Set<ThreadId>();
+export const handoffIsStarting = (id: ThreadId) => startingHandoffs.has(id);
+
+// Keep MAIN designation and handoff admission ordered until the handoff has a persisted state.
+export const reserveHandoffStart = (id: ThreadId) =>
+  Effect.acquireRelease(
+    designationLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (handoffIsStarting(id))
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "This thread's move is already starting.",
+          });
+        startingHandoffs.add(id);
+      }),
+    ),
+    () =>
+      Effect.sync(() => {
+        startingHandoffs.delete(id);
+      }),
+  );
 /** Only a replay of the exact call a verified person decided supplies this. */
 export const ConfirmedMainChange = Context.Reference<"set" | "clear" | undefined>(
   "banneret/ConfirmedMainChange",

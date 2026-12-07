@@ -41,6 +41,9 @@ orchestrator also requires a verified person. A WebSocket message counts as pers
 its sending session was verified when it sent the message. Answering a runtime question or routing
 a task to the company main carries the verified status of the answering or routing session.
 Editing a queued prompt from an unverified session drops any existing person attribution.
+Saving a schedule records whether its prompt came from a verified person. A later unverified save
+removes person attribution. Runs use the saved prompt's attribution. An older schedule without
+verified attribution and input supplied by a webhook run as agent-authored.
 
 The Hub never makes a main orchestrator on its own. The first time a person opens the sidebar row with none set,
 a setup card asks. See "Setting up the main orchestrator".
@@ -269,7 +272,9 @@ An orchestrator follows upstream's move to another machine; there is no second w
   settle, archive, delete or move, it brings the two alike. It removes a record naming a thread it no longer holds,
   and publishes a role the relay lacks. It never replaces a record naming another machine unless the person just
   set the role here.
-- **Before the move.** A thread holding a company role moves only when the relay's record names it; the Hub
+- **Before the move.** A verified person must start a handoff for a thread that holds main. A thread
+  with a handoff in progress cannot be designated main. A thread holding a company role moves only
+  when the relay's record names it. The Hub
   publishes it first. Otherwise the move is refused before anything is packed: "`<company>`'s relay can't keep an
   orchestrator across machines yet…" or "Could not confirm this orchestrator with `<company>`…". A Personal role
   is refused ("A Personal orchestrator can't move to another machine yet…"). A company thread keeps to its
@@ -277,13 +282,13 @@ An orchestrator follows upstream's move to another machine; there is no second w
   destination, in the same workspace.
 - **On arrival.** The machine the thread lands on checks the sender against its own record of the link, never the
   payload's claim; with no record of the sending machine no role follows and a company's thread is refused. It
-  reads the relay record before it imports, and refuses before importing when this machine already has a main for
-  that company, or when the project is not the repository a project orchestrator is for. After the import the
-  relay record is rewritten first, with the revision read before; only then does this machine act on the role. A
-  record another machine changed meanwhile, or a relay that cannot be reached, fails the move: the thread stays
-  an ordinary one here and the role stays where the relay says. A retry of the same move finishes the job. A No
-  project thread lands in this machine's No project, in its own folder, with its workspace recorded; the
-  company must be joined here and its relay must list the sending machine.
+  reads the relay record for the project role and checks the destination repository. After the
+  import, it rewrites that role with the revision it read before and installs it after relay
+  confirmation. A changed record or unreachable relay leaves the imported thread without the
+  project role, and a retry can finish it. MAIN is a separate choice. After arrival a verified
+  person on this machine can use **Make main**, and any existing main stays in place until the
+  person makes that choice. A No project thread lands in this machine's No project, with its workspace
+  recorded. The company must be joined here and its relay must list the sending machine.
 - **At `departed`.** The source's thread counts as inactive, so Take and hand-offs no longer reach it. It gives
   up its roles only once the relay names the thread it moved to as their holder; until then the role stays, so it
   never vanishes between two machines (a destination that wrote nothing, or wrote as another person, leaves it).
