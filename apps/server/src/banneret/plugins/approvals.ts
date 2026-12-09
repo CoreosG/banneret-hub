@@ -13,6 +13,7 @@ import * as NodeSqlite from "node:sqlite";
 import {
   EnvironmentId,
   LinkedMoveRolePlan,
+  ProjectId,
   ThreadMovePlan,
   OrchestratorMcpFailure,
   RunId,
@@ -60,6 +61,7 @@ import {
 } from "./threadSettings.ts";
 import { pluginsForThread } from "./session.ts";
 import { withMemoryOption } from "../memory/creationOption.ts";
+import { makeMcpOriginRecorder, McpOriginRecorder } from "../mcpServerOrigins.ts";
 import { withLocalThreadCliCall } from "../localThreadCli.ts";
 import { withPeerThreadCall } from "../peerThreadCall.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
@@ -228,9 +230,40 @@ const refusedInAnswers =
     });
 const moveOutsideAnswers = (handle: Registration["handle"]) =>
   refusedInAnswers(handle, "A thread cannot be moved while answering another agent's question.");
+const withMcpOrigin = (registration: Registration): Registration => {
+  if (registration.tool.name !== "t3_mcp_server_update") return registration;
+  return {
+    ...registration,
+    handle: Effect.fn("McpServerOrigins.recordAgentWrite")(function* (args: unknown) {
+      const record = yield* McpOriginRecorder;
+      const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
+      const operation = registration.handle(args);
+      if (
+        !record ||
+        !scope ||
+        !args ||
+        typeof args !== "object" ||
+        !("name" in args) ||
+        typeof args.name !== "string" ||
+        remoteEnvironment(args, scope.environmentId) !== undefined
+      )
+        return yield* operation;
+      const key = {
+        name: args.name,
+        ...("projectId" in args && typeof args.projectId === "string"
+          ? { projectId: ProjectId.make(args.projectId) }
+          : {}),
+      };
+      return yield* record([key], "agent", operation);
+    }),
+  };
+};
+
 const guardedTools = new Set<string>();
 export function holdWrite(registration: Registration): Registration["handle"] {
-  const options = withPeerThreadCall(withLocalThreadCliCall(withMemoryOption(registration)));
+  const options = withPeerThreadCall(
+    withLocalThreadCliCall(withMemoryOption(withMcpOrigin(registration))),
+  );
   const tool = options.tool;
   if (tool.name === peerPrepareTool || dispatchKind("peer", tool.name, {}) === "attested")
     return options.handle;
@@ -389,7 +422,10 @@ export function holdWrite(registration: Registration): Registration["handle"] {
 }
 
 /** A registration that bypasses the toolkit adapter gets no sensitive dispatch. */
-export const sensitiveMcpDispatch = (server: typeof McpServer) =>
+const installSensitiveMcpDispatch = (
+  server: typeof McpServer,
+  record: Effect.Success<typeof makeMcpOriginRecorder>,
+) =>
   server.middleware(
     (effect, { method, target: name, payload, headers }) => {
       if (method !== "tools/call" || typeof payload !== "object" || payload === null) return effect;
@@ -404,6 +440,10 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
         const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
         if (name === peerPrepareTool) return yield* effect;
         const peerKind = dispatchKind("peer", name, args);
+        const call =
+          name === "t3_mcp_server_update"
+            ? effect.pipe(Effect.provideService(McpOriginRecorder, record))
+            : effect;
         if (scope?.client?.linked && peerKind === "attested") return yield* effect;
         if (scope?.client?.linked && peerKind === "safe") {
           if (scope.client.access === "read-only") return yield* error("This link is read only.");
@@ -417,7 +457,7 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
             args,
             headers[peerApprovalHeader],
           );
-          return yield* effect.pipe(
+          return yield* call.pipe(
             Effect.provideService(replay, name),
             Effect.provideService(SensitiveCallApproval, {
               name,
@@ -431,10 +471,15 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
           !guardedTools.has(name)
         )
           return yield* error(sensitiveApprovalRequired);
-        return yield* effect;
+        return yield* call;
       });
     },
     { global: true },
+  );
+
+export const sensitiveMcpDispatch = (server: typeof McpServer) =>
+  Layer.unwrap(
+    Effect.map(makeMcpOriginRecorder, (record) => installSensitiveMcpDispatch(server, record)),
   );
 
 export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>

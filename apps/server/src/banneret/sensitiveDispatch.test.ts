@@ -66,10 +66,16 @@ import {
 import {
   approvalMatches,
   dispatchKind,
+  fixedGatewayActions,
   knownDispatch,
   payloadHash,
   sensitiveAction,
 } from "./sensitiveActions.ts";
+import {
+  effectiveMcpServerKey,
+  makeMcpOriginRecorder,
+  mcpServerOrigin,
+} from "./mcpServerOrigins.ts";
 import { mcpSensitive } from "./dispatchCatalog.ts";
 import {
   approveUpstreamCall,
@@ -242,7 +248,8 @@ const here = EnvironmentId.make("fixture-local");
 const there = EnvironmentId.make("fixture-peer");
 const decodeProof = Schema.decodeUnknownSync(Schema.fromJsonString(PeerWriteProof));
 
-it("keeps the fixed fresh-approval MCP tools explicit", () => {
+it("keeps native MCP classifications explicit", () => {
+  expect(dispatchKind("mcp", "t3_mcp_server_update", {})).toBe("safe");
   expect([...mcpSensitive].sort()).toEqual([
     "banneret_chat_post",
     "banneret_chat_reply",
@@ -252,7 +259,6 @@ it("keeps the fixed fresh-approval MCP tools explicit", () => {
     "t3_environment_preferences_update",
     "t3_environment_unlink",
     "t3_linked_organization",
-    "t3_mcp_server_update",
     "t3_thread_handoff",
     "t3_thread_import",
   ]);
@@ -822,6 +828,23 @@ it.live("only a verified device can approve switching on Auto for a specific ups
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
+    const record = yield* makeMcpOriginRecorder;
+    const settings = yield* ServerSettingsService;
+    const config = { enabled: true, transport: upstream.transport };
+    yield* record(
+      [{ name: "owner-fixture" }],
+      "owner",
+      settings.updateSettings({
+        mcpServers: { "owner-fixture": config },
+      }),
+    );
+    yield* record(
+      [{ name: "agent-fixture" }],
+      "agent",
+      settings.updateSettings({
+        mcpServers: { "agent-fixture": config },
+      }),
+    );
     const owner = mcpAutoHandler(Effect.succeed(true));
     const cli = mcpAutoHandler(Effect.succeed(false))[mcpAutoMethod];
     const setting = { server: upstream.name, allowAuto: true };
@@ -830,6 +853,10 @@ it.live("only a verified device can approve switching on Auto for a specific ups
     });
     const status = owner[mcpAutoStatusMethod]({ server: upstream.name });
     expect(yield* status).toEqual({ allowAuto: false, canChange: true });
+    expect(yield* owner[mcpAutoStatusMethod]({ server: "agent-fixture" })).toEqual({
+      allowAuto: false,
+      canChange: true,
+    });
     const change = yield* owner[mcpAutoMethod](setting).pipe(Effect.forkScoped);
     const settingCard = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(settingCard.target).toMatchObject(setting);
@@ -862,13 +889,23 @@ it.live("only a verified device can approve switching on Auto for a specific ups
         approvalDeadline,
       ),
     ).toBe("auto");
-    const post = yield* approveUpstreamCall(scope, upstream, wire("banneret_chat_post"), auto).pipe(
+    const addedBy = yield* mcpServerOrigin({ name: "owner-fixture" }, upstream.transport);
+    expect(addedBy).toBe("owner");
+    const ownerServer = { ...upstream, name: "owner-fixture", addedBy: addedBy! };
+    expect(yield* owner[mcpAutoStatusMethod]({ server: ownerServer.name })).toEqual({
+      allowAuto: true,
+      canChange: false,
+    });
+    expect(yield* approveUpstreamCall(scope, ownerServer, wire("ordinary_tool"), auto)).toBe(
+      "auto",
+    );
+    const fixed = yield* approveUpstreamCall(scope, ownerServer, wire("request_secret"), auto).pipe(
       Effect.forkScoped,
     );
-    const postCard = yield* Queue.take(cards).pipe(approvalDeadline);
-    expect(postCard.target).toMatchObject({ arguments: { message: "fixture text" } });
-    yield* postCard.refuse ?? Effect.void;
-    expect(yield* Fiber.join(post).pipe(approvalDeadline)).toBe("refused");
+    const fixedCard = yield* Queue.take(cards).pipe(approvalDeadline);
+    expect(fixedCard.target).toMatchObject({ arguments: { message: "fixture text" } });
+    yield* fixedCard.refuse ?? Effect.void;
+    expect(yield* Fiber.join(fixed).pipe(approvalDeadline)).toBe("refused");
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -877,7 +914,9 @@ it.live("only a verified device can approve switching on Auto for a specific ups
           getDescriptor: Effect.die("unused"),
         }),
         ServerSettingsService.layerTest({
-          mcpServers: { fixture: { enabled: true, transport: upstream.transport } },
+          mcpServers: {
+            fixture: { enabled: true, transport: upstream.transport },
+          },
         }),
         ServerConfig.layerTest(process.cwd(), { prefix: "mcp-auto-approval-" }),
       ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -885,11 +924,73 @@ it.live("only a verified device can approve switching on Auto for a specific ups
   ),
 );
 
-it("upstream Auto leaves SENSITIVE tools behind the exact-call card", () => {
+it.live("ties the origin to the scope and exact transport that was saved", () =>
+  Effect.gen(function* () {
+    const record = yield* makeMcpOriginRecorder;
+    const settings = yield* ServerSettingsService;
+    const environment = { name: upstream.name };
+    const project = { ...environment, projectId: ProjectId.make("fixture-project") };
+    const config = { enabled: true, transport: upstream.transport };
+    yield* record(
+      [environment],
+      "owner",
+      settings.updateSettings({
+        mcpServers: { [upstream.name]: config },
+      }),
+    );
+    const saved = yield* record(
+      [project],
+      "agent",
+      settings.updateProjectMcpServer(project.projectId, project.name, config),
+    );
+    expect(yield* mcpServerOrigin(environment, config.transport)).toBe("owner");
+    const effective = effectiveMcpServerKey(saved, project.projectId, project.name);
+    expect(yield* mcpServerOrigin(effective, config.transport)).toBe("agent");
+    const changed = { ...config.transport, url: "https://different.example.test/api" };
+    expect(yield* mcpServerOrigin(environment, changed)).toBeUndefined();
+    yield* record(
+      [environment],
+      "agent",
+      settings.updateSettings({
+        mcpServers: { [upstream.name]: { ...config, transport: changed } },
+      }),
+    );
+    expect(yield* mcpServerOrigin(environment, changed)).toBe("agent");
+    expect(yield* mcpServerOrigin(environment, config.transport)).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ServerSettingsService.layerTest({}),
+        ServerConfig.layerTest(process.cwd(), { prefix: "mcp-origin-test-" }),
+      ).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  ),
+);
+
+it("pins the gateway actions that require approval even under Auto", () => {
+  expect(fixedGatewayActions).toEqual([
+    "create_payment",
+    "delete_file",
+    "delete_repository",
+    "force_push",
+    "provider.auth.logout",
+    "provider.auth.removeMethod",
+    "publish_release",
+    "request_secret",
+    "secrets.answerRequest",
+    "sourceControl.publishRepository",
+    "t3_project_delete",
+    "workspaceFiles.delete",
+  ]);
   const body = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-  const call = (name: string) => body({ method: "tools/call", params: { name, arguments: {} } });
-  expect(gatewayAction(call("foreign_tool"))).toMatchObject({ kind: "call", fixed: false });
-  expect(gatewayAction(call("banneret_chat_post"))).toMatchObject({ kind: "call", fixed: true });
+  const call = (name: string, args = {}) =>
+    gatewayAction(body({ method: "tools/call", params: { name, arguments: args } }));
+  for (const name of fixedGatewayActions)
+    expect(call(name)).toMatchObject({ kind: "call", fixed: true });
+  for (const name of ["foreign_tool", "banneret_chat_post", "t3_mcp_server_update"])
+    expect(call(name)).toMatchObject({ kind: "call", fixed: false });
+  expect(call("force_push", { branch: "refs/heads/main" })).toMatchObject({ fixed: true });
+  expect(call("force_push", { branch: "topic" })).toMatchObject({ fixed: false });
   expect(gatewayAction(body([{ method: "tools/call", params: { name: "foreign_tool" } }]))).toEqual(
     { kind: "invalid" },
   );

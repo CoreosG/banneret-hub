@@ -604,10 +604,19 @@ and import payload are approved. A changed project repository
 cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
 snapshot. Editing the draft requires another approval.
 
-Tools called through the upstream MCP gateway require exact-call approval by default. In Settings →
-Tools, **Allow Auto for this server** applies to the selected HTTP server configuration. Changing
-it needs a confirmed device and a separate approval card. A different configuration has its own
-default of off. Sensitive actions such as company-channel posts still require fresh approval.
+An HTTP MCP server added from a verified owner session uses Auto in the upstream gateway. The
+Hub settings store the writer and transport fingerprint for each environment or project definition. A project
+or thread switch inherits the effective server’s origin. Agent additions, unverified sessions and
+entries with no recorded origin require approval for each tool call. Replacing an owner-added
+configuration from an agent or unverified session removes its automatic trust. An owner editing a
+server that someone else added leaves the original default in place.
+
+For environment servers that ask by default, **Settings → Tools → Allow Auto for this server**
+lets the owner approve Auto for the selected HTTP configuration. A confirmed device and a card
+are required to change this setting. The gateway still asks for its fixed sensitive actions covering
+data deletion, credentials, payments, external publishing and force-pushes to `main`. The gateway
+matches those actions by registered tool name. Native Hub and linked-environment calls enforce their
+own authorization rules.
 
 ## Approval requests
 

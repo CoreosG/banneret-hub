@@ -534,6 +534,7 @@ export const mcpSafe = [
   "t3_feedback",
   "t3_pending_request",
   "t3_preview_close",
+  "t3_mcp_server_update",
   "t3_project_clone",
   "t3_project_delete",
   "t3_queue",
@@ -566,7 +567,6 @@ export const mcpSensitive = [
   "t3_linked_organization",
   "t3_environment_preferences_update",
   "t3_environment_unlink",
-  "t3_mcp_server_update",
   "t3_thread_handoff",
   "t3_thread_import",
 ] as const;

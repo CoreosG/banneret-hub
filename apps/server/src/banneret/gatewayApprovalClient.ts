@@ -25,6 +25,11 @@ import {
   gatewayAction,
   makeUpstreamAutoLookup,
 } from "./upstreamMcpApproval.ts";
+import {
+  effectiveMcpServerKey,
+  makeMcpOriginLookup,
+  mcpServerTransport,
+} from "./mcpServerOrigins.ts";
 import { payloadHash, sensitiveApprovalRequired } from "./sensitiveActions.ts";
 import { makeSensitiveCompletion } from "./sensitiveCards.ts";
 import { reportUpstreamReply, upstreamReplyMissing } from "./upstreamApprovalReply.ts";
@@ -58,6 +63,7 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettingsService;
     const projections = yield* ProjectionStoreV2;
     const allowsAuto = yield* makeUpstreamAutoLookup;
+    const originOf = yield* makeMcpOriginLookup;
     const approvedHere = new WeakMap<HttpServerRequest.HttpServerRequest, UpstreamApproval>();
 
     return HttpClient.transform(fetch, (send, outgoing) =>
@@ -87,6 +93,18 @@ export const layer = Layer.effect(
         const name = url.pathname.slice(MCP_GATEWAY_PATH_PREFIX.length);
         const route = yield* gateway.upstream(scope, name);
         if (!route || outgoing.url !== route.upstream.transport.url) return refusal;
+        const getServer = Effect.gen(function* () {
+          const configured = yield* settings.getSettings;
+          const thread = yield* projections.getThreadShell(scope.thread.threadId);
+          if (!thread || !gatewayStillAllows(configured, thread, route.upstream)) return undefined;
+          const key = effectiveMcpServerKey(configured, thread.projectId, name);
+          const transport = mcpServerTransport(configured, key);
+          if (!transport) return undefined;
+          return { addedBy: yield* originOf(key, transport) };
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        const server = yield* getServer;
+        if (!server) return refusal;
+        const ownerAdded = server.addedBy === "owner";
         const fingerprint = payloadHash({
           session: scope.thread.providerSessionId,
           upstream: route.upstream,
@@ -107,7 +125,10 @@ export const layer = Layer.effect(
             );
           const approval = yield* approveUpstreamCall(
             scope,
-            route.upstream,
+            {
+              ...route.upstream,
+              ...(server.addedBy === undefined ? {} : { addedBy: server.addedBy }),
+            },
             body,
             allowsAuto,
             outcome.completion,
@@ -129,17 +150,12 @@ export const layer = Layer.effect(
         }
         return yield* Effect.gen(function* () {
           const current = yield* sessions.resolve(token);
-          const allowed = yield* Effect.gen(function* () {
-            return gatewayStillAllows(
-              yield* settings.getSettings,
-              yield* projections.getThreadShell(scope.thread.threadId),
-              route.upstream,
-            );
-          }).pipe(Effect.orElseSucceed(() => false));
+          const currentServer = yield* getServer;
           if (
             current?.thread.providerSessionId !== scope.thread.providerSessionId ||
             !(yield* route.active) ||
-            !allowed
+            !currentServer ||
+            (!receipt && ownerAdded && currentServer.addedBy !== "owner")
           ) {
             if (receipt)
               yield* receipt.finish("The MCP server is no longer available to this thread.");

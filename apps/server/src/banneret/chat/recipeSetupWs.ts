@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   EnvironmentAuthorizationError,
   type OrchestrationV2Command,
+  type ServerSettingsPatch,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,7 @@ import {
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { dispatchKind, runtimeQuestionTarget, sensitiveAction } from "../sensitiveActions.ts";
+import { makeMcpOriginRecorder, mcpServerPatchKeys } from "../mcpServerOrigins.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
@@ -117,6 +119,19 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
     yield* localMachineLabel,
   );
   const table = handlers as Record<string, Handler>;
+  const updateSettings = table[WS_METHODS.serverUpdateSettings];
+  if (updateSettings) {
+    const record = yield* makeMcpOriginRecorder;
+    table[WS_METHODS.serverUpdateSettings] = (input, options) =>
+      Rpc.wrapMap(updateSettings(input, options), (response) => {
+        if (isStream(response)) return response;
+        const keys = mcpServerPatchKeys((input as { readonly patch: ServerSettingsPatch }).patch);
+        if (keys.length === 0) return response;
+        return Effect.flatMap(person, (owner) =>
+          record(keys, owner ? "owner" : "unverified-session", response),
+        );
+      });
+  }
   const author = person.pipe(Effect.map(inputAuthor));
   for (const method of [
     methods.dispatchCommand,

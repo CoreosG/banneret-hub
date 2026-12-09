@@ -18,8 +18,13 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import type { McpGatewayUpstream } from "../mcp/McpGateway.ts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
-import { setUpstreamMcpAuto, upstreamMcpAuto } from "./plugins/threadSettings.ts";
-import { dispatchKind, knownDispatch, payloadHash } from "./sensitiveActions.ts";
+import { mcpServerOrigin } from "./mcpServerOrigins.ts";
+import {
+  setUpstreamMcpAuto,
+  upstreamMcpAuto,
+  type UpstreamMcpOrigin,
+} from "./plugins/threadSettings.ts";
+import { fixedGatewayAction, payloadHash } from "./sensitiveActions.ts";
 import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
 
 const isRefusal = Schema.is(EnvironmentAuthorizationError);
@@ -34,12 +39,18 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
       const { server } = input;
       const allowAuto = "allowAuto" in input ? input.allowAuto : undefined;
       const settings = yield* ServerSettingsService;
-      const getTransport = Effect.map(settings.getSettings, (value) =>
-        Object.hasOwn(value.mcpServers, server) ? value.mcpServers[server]?.transport : undefined,
+      const getServer = Effect.map(settings.getSettings, (value) =>
+        Object.hasOwn(value.mcpServers, server) ? value.mcpServers[server] : undefined,
       );
-      const transport = yield* getTransport;
-      const canChange = transport?.type === "http" && (yield* person);
+      const entry = yield* getServer;
+      const transport = entry?.transport;
       if (transport?.type !== "http") return { allowAuto: false, canChange: false };
+      if ((yield* mcpServerOrigin({ name: server }, transport)) === "owner") {
+        if (allowAuto !== undefined)
+          return yield* refusal("This MCP server uses Auto because the owner added it.");
+        return { allowAuto: true, canChange: false };
+      }
+      const canChange = yield* person;
       const fingerprint = payloadHash(transport);
       const current = yield* upstreamMcpAuto(server, fingerprint);
       if (allowAuto === undefined) return { allowAuto: current, canChange };
@@ -58,7 +69,12 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
         }).pipe(Effect.mapError((error) => refusal(error.message)));
         if (!approved || !(yield* person))
           return yield* refusal("The MCP server setting was not approved.");
-        if (payloadHash((yield* getTransport) ?? null) !== fingerprint)
+        const latest = yield* getServer;
+        if (
+          !latest ||
+          payloadHash(latest.transport) !== fingerprint ||
+          (yield* mcpServerOrigin({ name: server }, latest.transport)) === "owner"
+        )
           return yield* refusal("The MCP server changed while approval was pending.");
         yield* setUpstreamMcpAuto(server, allowAuto ? fingerprint : null).pipe(
           Effect.mapError(() => refusal("The MCP server setting is unavailable.")),
@@ -117,9 +133,7 @@ export const gatewayAction = (body: Uint8Array | undefined) => {
     return { kind: "invalid" as const };
   const tool = params.name;
   const args = "arguments" in params ? params.arguments : {};
-  const fixed = (["mcp", "local", "ws", "peer", "workflow"] as const).some(
-    (surface) => knownDispatch(surface, tool) && dispatchKind(surface, tool, args) === "sensitive",
-  );
+  const fixed = fixedGatewayAction(tool, args);
   return { kind: "call" as const, tool, args, fixed, id: parsed.value.id };
 };
 
@@ -139,7 +153,7 @@ export const makeUpstreamAutoLookup = Effect.gen(function* () {
 
 export const approveUpstreamCall = Effect.fnUntraced(function* (
   scope: McpThreadInvocationScope,
-  upstream: McpGatewayUpstream,
+  upstream: McpGatewayUpstream & { readonly addedBy?: UpstreamMcpOrigin["writer"] },
   body: Uint8Array | undefined,
   allowsAuto: Effect.Success<typeof makeUpstreamAutoLookup>,
   completion?: Effect.Effect<string | null>,
@@ -149,7 +163,8 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
   if (action.kind === "invalid" || body === undefined) return "refused" as const;
   const { name, transport } = upstream;
   const fingerprint = payloadHash(transport);
-  if (!action.fixed && (yield* allowsAuto(name, fingerprint))) return "auto" as const;
+  if (!action.fixed && (upstream.addedBy === "owner" || (yield* allowsAuto(name, fingerprint))))
+    return "auto" as const;
   return (yield* requestSensitiveDispatch(scope.environmentId, {
     surface: "upstream",
     name: action.tool,

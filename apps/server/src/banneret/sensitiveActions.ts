@@ -63,6 +63,29 @@ export const remoteEnvironment = (args: unknown, here: string) => {
   return typeof environment === "string" && environment !== here ? environment : undefined;
 };
 
+export const fixedGatewayActions = [
+  "create_payment",
+  "delete_file",
+  "delete_repository",
+  "force_push",
+  "provider.auth.logout",
+  "provider.auth.removeMethod",
+  "publish_release",
+  "request_secret",
+  "secrets.answerRequest",
+  "sourceControl.publishRepository",
+  "t3_project_delete",
+  "workspaceFiles.delete",
+] as const;
+
+const fixedGatewayNames = new Set<string>(fixedGatewayActions);
+export const fixedGatewayAction = (name: string, args: unknown) => {
+  if (!fixedGatewayNames.has(name)) return false;
+  if (name !== "force_push") return true;
+  const branch = field(args, "branch") ?? field(args, "ref");
+  return typeof branch !== "string" || branch === "main" || branch === "refs/heads/main";
+};
+
 const from = (classification: Classification, names: readonly string[]) =>
   names.map((name): [string, Classification] => [name, classification]);
 const chatReads = new Set([

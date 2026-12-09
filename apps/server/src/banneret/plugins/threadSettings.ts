@@ -65,6 +65,12 @@ import { strictRepositoryIdentity } from "./strictIdentity.ts";
 import { threadWorkspace } from "./workspace.ts";
 
 const Values = Schema.Record(Schema.String, ToolSettingValue);
+const UpstreamMcpOrigin = Schema.Struct({
+  fingerprint: Schema.String,
+  writer: Schema.Literals(["owner", "agent", "unverified-session"]),
+});
+export type UpstreamMcpOrigin = typeof UpstreamMcpOrigin.Type;
+
 const Stored = Schema.Struct({
   personal: Values,
   threads: Schema.Record(Schema.String, Values),
@@ -78,6 +84,7 @@ const Stored = Schema.Struct({
   ),
   memoryThreads: Schema.optionalKey(Schema.Record(Schema.String, MemoryBoxes)),
   upstreamMcpAuto: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  upstreamMcpOrigins: Schema.optionalKey(Schema.Record(Schema.String, UpstreamMcpOrigin)),
 });
 type Stored = typeof Stored.Type;
 const File = Schema.fromJsonString(Stored);
@@ -195,6 +202,20 @@ export const setUpstreamMcpAuto = (name: string, fingerprint: string | null) =>
     if (fingerprint === null) delete policy[name];
     else policy[name] = fingerprint;
     return { ...stored, upstreamMcpAuto: policy };
+  });
+
+export const upstreamMcpOrigins = Effect.map(read, (stored) => stored.upstreamMcpOrigins ?? {});
+
+export const saveUpstreamMcpOrigins = (
+  changes: ReadonlyMap<string, UpstreamMcpOrigin | undefined>,
+) =>
+  save((stored) => {
+    const origins = new Map(Object.entries(stored.upstreamMcpOrigins ?? {}));
+    for (const [key, origin] of changes) {
+      if (origin === undefined) origins.delete(key);
+      else origins.set(key, origin);
+    }
+    return { ...stored, upstreamMcpOrigins: Object.fromEntries(origins) };
   });
 
 /** Refuses to write over an unreadable file, which would silently drop every value it held. */
