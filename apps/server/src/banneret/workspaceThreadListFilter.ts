@@ -6,6 +6,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { confirmsNoRepositoryRemote } from "./plugins/strictIdentity.ts";
+import { ProcessRunner } from "../processRunner.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import * as Option from "effect/Option";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
@@ -22,6 +24,7 @@ export const readProjectWorkspaceIdentity = Effect.fn("Banneret.readProjectWorks
     project: OrchestrationProjectShell,
     enrichment: ProjectEnrichmentService["Service"] | undefined,
     identityRequired: boolean,
+    absenceProbe?: ProcessRunner["Service"],
   ) {
     if (enrichment === undefined) return identityRequired ? undefined : project;
     const result = yield* enrichment
@@ -29,8 +32,13 @@ export const readProjectWorkspaceIdentity = Effect.fn("Banneret.readProjectWorks
       .pipe(Effect.exit);
     if (Exit.isFailure(result)) return undefined;
     const repositoryIdentity = result.value;
-    // The Git resolver also returns null on timeout or failure. A repository claim may still apply.
-    if (repositoryIdentity === null && identityRequired) return undefined;
+    if (
+      repositoryIdentity === null &&
+      identityRequired &&
+      !(absenceProbe && (yield* confirmsNoRepositoryRemote(project.workspaceRoot, absenceProbe)))
+    ) {
+      return undefined;
+    }
     return { ...project, repositoryIdentity };
   },
 );
@@ -43,11 +51,16 @@ export const makeWorkspaceResolver = Effect.gen(function* () {
   const state = yield* Effect.context<Effect.Services<typeof readForMemory>>();
   const folders = yield* ManagedProjectFolders;
   const enrichment = Option.getOrUndefined(yield* Effect.serviceOption(ProjectEnrichmentService));
+  const runner = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner));
   return Effect.fn("Banneret.resolveThreadWorkspaces")(function* (
     projects: Pick<ProjectService["Service"], "listShells">,
     environmentId: EnvironmentId,
     threads: ReadonlyArray<ThreadProject>,
-    { requireKnownIdentity = false, includePersonalWhenUnconfigured = false } = {},
+    {
+      requireKnownIdentity = false,
+      includePersonalWhenUnconfigured = false,
+      confirmRepositoryAbsence = false,
+    } = {},
   ) {
     const workspaces = yield* readForMemory.pipe(Effect.provideContext(state));
     if (workspaces.length === 0 && !includePersonalWhenUnconfigured) return undefined;
@@ -68,7 +81,12 @@ export const makeWorkspaceResolver = Effect.gen(function* () {
           const scratch = project?.legacyScratch || (yield* folders.isScratchProject(id));
           const resolved =
             project && !scratch
-              ? yield* readProjectWorkspaceIdentity(project, enrichment, identityRequired)
+              ? yield* readProjectWorkspaceIdentity(
+                  project,
+                  enrichment,
+                  identityRequired,
+                  confirmRepositoryAbsence ? runner : undefined,
+                )
               : project;
           return [id, { scratch, project: resolved }] as const;
         }),

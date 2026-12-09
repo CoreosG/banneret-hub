@@ -67,6 +67,7 @@ import {
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import { ProcessRunner } from "../processRunner.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
@@ -323,8 +324,28 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
 it.effect("lets a local wake reach work started through an old Full access link", () =>
   Effect.gen(function* () {
     const origin = { sessionId: "old-link", label: "Old link" };
-    const full = yield* setup(false, Effect.void, undefined, { ...origin, access: "full-access" });
-    const fenced = yield* setup(false, Effect.void, undefined, origin);
+    const workspaceRoot = "/company-folder";
+    const project: OrchestrationProjectShell = {
+      id: ProjectId.make("company-project"),
+      title: "Test company project",
+      workspaceRoot,
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: company.updatedAt,
+      updatedAt: company.updatedAt,
+    };
+    const full = yield* setup(false, Effect.void, project, { ...origin, access: "full-access" });
+    const fenced = yield* setup(false, Effect.void, project, origin);
+    yield* put({
+      workspaces: [
+        {
+          ...company,
+          updatedAt: "2026-02-01T00:00:00Z",
+          projectKeys: [`path:${environmentId}:${workspaceRoot}`, "repo:github.com/example/other"],
+        },
+      ],
+    });
     yield* seedLink("cli", "Thread CLI");
     yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
       Effect.provideService(threadWorkspaceFlag, Option.none()),
@@ -333,10 +354,35 @@ it.effect("lets a local wake reach work started through an old Full access link"
       target: companyThread,
       outsideWorkspace: yield* Ref.make(false),
       lookupFailed: yield* Ref.make(false),
+      listWorkspaceNames: new Map<ThreadId, string>(),
     };
     expect(yield* full(cli).pipe(Effect.provideService(LocalThreadCliCall, call))).toEqual(all);
+    expect(call.listWorkspaceNames.get(companyThread)).toBe(company.name);
     expect(yield* fenced(cli).pipe(Effect.provideService(LocalThreadCliCall, call))).toEqual(none);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        testLayer,
+        Layer.mock(ProjectEnrichmentService)({
+          readRepositoryIdentity: () => Effect.succeed(null),
+        }),
+        Layer.mock(ProcessRunner)({
+          run: () =>
+            Effect.succeed({
+              stdout: "",
+              stderr: "fatal: not a git repository (or any of the parent directories): .git",
+              code: ChildProcessSpawner.ExitCode(128),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            }),
+        }),
+      ),
+    ),
+    Effect.scoped,
+  ),
 );
 
 it.effect(

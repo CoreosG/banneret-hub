@@ -581,8 +581,10 @@ Cross-workspace thread access on this machine depends on who is calling:
   granted and each thread keeps its own workspace.
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
-  from the enrolled relay. If repository claims could determine a project's workspace and Git returns no
-  identity, the CLI leaves the workspace unknown. Threads started through Full access links are eligible even
+  from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
+  owner. If Git confirms that the project folder has no repository or remote, the CLI uses the folder's claim.
+  When a repository claim could apply, the CLI requires a verified identity or a confirmed absence.
+  Threads started through Full access links are eligible even
   after their pairing ends. Threads from links with less or unknown access and threads shared with a guest are
   excluded. A named thread whose workspace or current membership cannot be checked returns the reason and where
   to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
@@ -592,7 +594,7 @@ Cross-workspace thread access on this machine depends on who is calling:
   An explicit mismatch says the thread is in another workspace. The CLI binds this access to its short-lived session, renewed each
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
-  [apps/server/src/banneret/localThreadCli.ts].
+  [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
   Personal and company workspaces. Confirmation belongs to the exact incoming link. Confirming a desktop or
   browser session does not also confirm that device's separate agent link. The Hub rechecks sends under the
