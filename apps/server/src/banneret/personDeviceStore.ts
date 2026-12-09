@@ -17,6 +17,7 @@ const Pending = Schema.Struct({
   code: Schema.String.check(Schema.isPattern(/^\d{6}$/)),
   expiresAt: Schema.Int,
   failures: Schema.Int,
+  additional: Schema.optionalKey(Schema.Literal(true)),
 });
 const Done = Schema.Struct({
   kind: Schema.Literal("confirmed"),

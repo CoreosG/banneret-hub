@@ -60,6 +60,8 @@ import {
 } from "@t3tools/banneret-relay-fake";
 import {
   allBoardCards,
+  type AuthClientSession,
+  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthSessionId,
   BANNERET_AGENT_TOOLS,
@@ -1720,7 +1722,7 @@ describe("agent toolkit listing", () => {
             approvalRunId(ThreadId.make("scratch-solo")),
           ).pipe(Effect.provide(authorityDb));
         }
-        refuse(yield* move(), "Confirm this incoming linked device");
+        refuse(yield* move(), "Only a confirmed device can perform this action on Destination");
 
         const root = yield* b.auth.listClientSessions(incoming!.sessionId);
         const rootId = "person-on-destination" as NonNullable<typeof incoming>["sessionId"];
@@ -1734,6 +1736,7 @@ describe("agent toolkit listing", () => {
                 current: current === rootId,
                 subject: "desktop-bootstrap",
                 client: { deviceType: "desktop" as const },
+                scopes: [AuthAccessReadScope, AuthAccessWriteScope],
               },
             ]),
         };
@@ -1764,7 +1767,10 @@ describe("agent toolkit listing", () => {
           confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: false }),
         );
         yield* Deferred.succeed(continueDestination, undefined);
-        refuse(yield* Fiber.join(beforeWithdrawal), "Confirm this incoming linked device");
+        refuse(
+          yield* Fiber.join(beforeWithdrawal),
+          "Settings → Sharing & access → Paired devices to confirm",
+        );
         expect(
           (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
         ).toBeUndefined();
@@ -2163,7 +2169,7 @@ describe("agent toolkit listing", () => {
         yield* onTarget(
           confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: false }),
         );
-        refuse(yield* move(), "Confirm this incoming linked device");
+        refuse(yield* move(), "Settings → Sharing & access → Paired devices to confirm");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -2175,10 +2181,21 @@ describe("agent toolkit listing", () => {
         const baseDir = yield* tempDir;
         const sessionId = AuthSessionId.make("far");
         const rootId = AuthSessionId.make("person-session");
-        const record = (id: AuthSessionId, subject: string, deviceType: "bot" | "desktop") => ({
+        const record = (
+          id: AuthSessionId,
+          subject: string,
+          deviceType: "bot" | "desktop",
+        ): AuthClientSession => ({
           sessionId: id,
           subject,
           client: { deviceType },
+          method: "bearer-access-token",
+          scopes: deviceType === "desktop" ? [AuthAccessReadScope, AuthAccessWriteScope] : [],
+          issuedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+          expiresAt: DateTime.makeUnsafe("2999-01-01T00:00:00Z"),
+          lastConnectedAt: null,
+          connected: false,
+          current: false,
         });
         const auth = {
           listClientSessions: (current: AuthSessionId) =>
@@ -2186,7 +2203,7 @@ describe("agent toolkit listing", () => {
               [
                 record(rootId, "desktop-bootstrap", "desktop"),
                 record(sessionId, "mcp-client", "bot"),
-              ].map((row) => ({ ...row, current: row.sessionId === current })) as never,
+              ].map((row) => ({ ...row, current: row.sessionId === current })),
             ),
         };
         const confirm = personDevicesHandler(
@@ -3987,13 +4004,11 @@ describe("agent toolkit listing", () => {
           .call("banneret_orchestrator", { action: "set" })
           .pipe(Effect.forkScoped);
         const row = yield* firstHeld(approvals);
-        yield* clock.adjust("6 seconds");
+        yield* clock.adjust("10 minutes");
         const reply = yield* Fiber.join(call).pipe(Effect.timeout("2 seconds"));
         expect(reply.result).toMatchObject({
           isError: true,
-          content: [
-            { text: "Setting the orchestrator timed out. Check the designation before retrying." },
-          ],
+          content: [{ text: "Waiting for approval timed out after 10 minutes." }],
         });
         expect((yield* approvals.decide(row.id, "once", "Owner", "")).state).toBe("expired");
         expect(yield* readOrchestrators).toBe(before);

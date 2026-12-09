@@ -99,6 +99,7 @@ const api = HttpApi.make(EnvironmentHttpApi.identifier)
 
 const testServices = Layer.mergeAll(
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
+  Layer.succeed(HostProcess.Hostname, "Fixture Mac"),
   ServerSettingsService.layerTest({ linkedEnvironmentsEnabled: true }),
   ServerConfig.layerTest(process.cwd(), { prefix: "http-dispatch-" }),
   Layer.succeed(HttpRouter.RouterConfig, { caseSensitive: false }),
@@ -338,7 +339,14 @@ it.live("the actual routes preserve their authorization after HTTP dispatch", ()
       });
     const project = { type: "project.update", commandId: "fixture", projectId: initialProject.id };
     const rootChange = { ...project, workspaceRoot: "/new/repo" };
-    expect((yield* post("/API/Projects/Mutate", rootChange)).status).toBe(403);
+    const unconfirmed = yield* post("/API/Projects/Mutate", rootChange);
+    expect(unconfirmed.status).toBe(403);
+    expect(yield* Effect.promise(() => HttpServerResponse.toWeb(unconfirmed).json())).toEqual({
+      code: "device_unconfirmed",
+      message: expect.stringMatching(
+        /Fixture Mac.*Settings → Sharing & access → Paired devices to confirm/,
+      ),
+    });
     const script = {
       id: "fixture",
       name: "Fixture",

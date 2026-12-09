@@ -6,6 +6,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
+import * as NodeCrypto from "node:crypto";
 import { startFakeRelay } from "@t3tools/banneret-relay-fake";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
@@ -16,11 +17,13 @@ import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
+  PERSON_DEVICE_WS_METHOD,
   ProjectId,
   WORKSPACE_FILES_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -32,26 +35,39 @@ import { projectPathKey } from "./Facts.ts";
 import { bootServer, stopServer } from "./serverFixture.ts";
 
 const decodeToken = Schema.decodeUnknownSync(Schema.Struct({ access_token: Schema.String }));
+const decodePairing = Schema.decodeUnknownSync(Schema.Struct({ credential: Schema.String }));
 const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ ticket: Schema.String }));
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 
-/** Exchanges the desktop bootstrap token for a session, then mints a WebSocket ticket. */
-async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>) {
-  await server.ready;
-  const tokenResponse = await fetch(`${server.origin}/oauth/token`, {
+const exchange = (
+  server: Awaited<ReturnType<typeof bootServer>>,
+  credential: string,
+  headers: Record<string, string> = {},
+) =>
+  fetch(`${server.origin}/oauth/token`, {
     method: "POST",
+    headers,
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
-      subject_token: server.bootstrap,
+      subject_token: credential,
       subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
       requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
     }),
   });
-  const token = decodeToken(await tokenResponse.json());
+
+/** Exchanges the desktop bootstrap token for a session, then mints a WebSocket ticket. */
+async function desktopBearer(server: Awaited<ReturnType<typeof bootServer>>) {
+  await server.ready;
+  const tokenResponse = await exchange(server, server.bootstrap);
+  return decodeToken(await tokenResponse.json()).access_token;
+}
+
+async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>, bearer?: string) {
+  const token = bearer ?? (await desktopBearer(server));
   const ticketResponse = await fetch(`${server.origin}/api/auth/websocket-ticket`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${token.access_token}`,
+      Authorization: `Bearer ${token}`,
       [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
     },
   });
@@ -60,8 +76,9 @@ async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>) {
 
 const webSocketProtocol = Effect.fnUntraced(function* (
   server: Awaited<ReturnType<typeof bootServer>>,
+  bearer?: string,
 ) {
-  const ticket = yield* Effect.promise(() => webSocketTicket(server));
+  const ticket = yield* Effect.promise(() => webSocketTicket(server, bearer));
   return RpcClient.layerProtocolSocket().pipe(
     Layer.provide(
       Socket.layerWebSocket(
@@ -71,6 +88,90 @@ const webSocketProtocol = Effect.fnUntraced(function* (
     Layer.provide(RpcSerialization.layerJson),
   );
 });
+
+it.live(
+  "a desktop attached to the local service can open device confirmation and forwarded requests cannot",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(() => bootServer(undefined, undefined, true)),
+        (booted) => Effect.promise(() => stopServer(booted)),
+      );
+      yield* Effect.promise(() => server.ready);
+      const secretPath = NodePath.join(
+        server.home,
+        "userdata",
+        "desktop",
+        `desktop-attach-${server.child.pid}`,
+      );
+      const secret = yield* Effect.promise(() => NodeFSP.readFile(secretPath, "utf8"));
+      const window = Math.floor((yield* Clock.currentTimeMillis) / (12 * 60 * 60 * 1000));
+      const bootstrap = NodeCrypto.createHmac("sha256", secret)
+        .update(`t3-desktop-bootstrap:${window}`)
+        .digest("hex");
+      const forwarded = { "x-forwarded-for": "198.51.100.27" };
+      expect((yield* Effect.promise(() => exchange(server, bootstrap, forwarded))).status).toBe(
+        401,
+      );
+      const desktop = { ...server, bootstrap };
+      const bearer = yield* Effect.promise(() => desktopBearer(desktop));
+      const state = yield* Effect.promise(() =>
+        fetch(`${server.origin}/api/auth/session`, {
+          headers: {
+            ...forwarded,
+            Authorization: `Bearer ${bearer}`,
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
+        }).then((response) => response.json()),
+      );
+      expect(state).toMatchObject({ authenticated: false });
+      const socketTicket = yield* Effect.promise(() => webSocketTicket(server, bearer));
+      const refused = yield* Effect.promise(() =>
+        fetch(
+          `${server.origin}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(socketTicket)}`,
+          { headers: forwarded },
+        ),
+      );
+      expect(refused.status).toBe(401);
+      const protocol = yield* webSocketProtocol(desktop, bearer);
+      const pair = yield* Effect.promise(async () => {
+        const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            "Content-Type": "application/json",
+            [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+          },
+          body: JSON.stringify({ label: "Paired PC" }),
+        });
+        return decodePairing(await reply.json());
+      });
+      const paired = yield* webSocketProtocol({ ...server, bootstrap: pair.credential });
+      yield* Effect.gen(function* () {
+        const client = yield* RpcClient.make(WsRpcGroup);
+        const list = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+        expect(list).toMatchObject({ canConfirm: true, unconfirmed: 1 });
+        const device = list.devices.find(({ label }) => label === "Paired PC");
+        expect(device).toMatchObject({ confirmable: true });
+        const readPaired = Effect.gen(function* () {
+          const pc = yield* RpcClient.make(WsRpcGroup);
+          return yield* pc[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+        }).pipe(Effect.provide(paired));
+        expect(yield* readPaired).toMatchObject({
+          canConfirm: false,
+          devices: [],
+          confirmFrom: "the local desktop app",
+        });
+        expect(
+          yield* client[PERSON_DEVICE_WS_METHOD]({
+            action: "confirm",
+            sessionId: device!.sessionId,
+            confirmed: true,
+          }),
+        ).toMatchObject({ unconfirmed: 0 });
+      }).pipe(Effect.provide(protocol));
+    }).pipe(Effect.scoped),
+);
 
 it.live(
   "banneretRelay.probe through the real server answers the address rule, not 'not running'",

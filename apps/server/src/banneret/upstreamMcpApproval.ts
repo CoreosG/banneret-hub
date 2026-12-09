@@ -20,7 +20,7 @@ import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { setUpstreamMcpAuto, upstreamMcpAuto } from "./plugins/threadSettings.ts";
 import { dispatchKind, knownDispatch, payloadHash } from "./sensitiveActions.ts";
-import { requestSensitiveDispatch } from "./sensitiveCards.ts";
+import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
 
 const isRefusal = Schema.is(EnvironmentAuthorizationError);
 const refusal = (message: string) =>
@@ -47,18 +47,24 @@ export const mcpAutoHandler = (person: Effect.Effect<boolean>) => {
         return yield* refusal("Only a confirmed device can change Auto for an MCP server.");
       if (current === allowAuto) return { allowAuto, canChange };
       const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
-      const approved = yield* requestSensitiveDispatch(environment, {
-        surface: "ws",
-        name: mcpAutoMethod,
-        title: allowAuto ? `Allow Auto for ${server}` : `Require approval for ${server}`,
-        target: { server, endpoint: endpointOf(transport.url), allowAuto, fingerprint },
-      });
-      if (!approved || !(yield* person))
-        return yield* refusal("The MCP server setting was not approved.");
-      if (payloadHash((yield* getTransport) ?? null) !== fingerprint)
-        return yield* refusal("The MCP server changed while approval was pending.");
-      yield* setUpstreamMcpAuto(server, allowAuto ? fingerprint : null);
-      return { allowAuto, canChange };
+      const outcome = yield* makeSensitiveCompletion;
+      return yield* Effect.gen(function* () {
+        const approved = yield* requestSensitiveDispatch(environment, {
+          surface: "ws",
+          name: mcpAutoMethod,
+          title: allowAuto ? `Allow Auto for ${server}` : `Require approval for ${server}`,
+          target: { server, endpoint: endpointOf(transport.url), allowAuto, fingerprint },
+          completion: outcome.completion,
+        }).pipe(Effect.mapError((error) => refusal(error.message)));
+        if (!approved || !(yield* person))
+          return yield* refusal("The MCP server setting was not approved.");
+        if (payloadHash((yield* getTransport) ?? null) !== fingerprint)
+          return yield* refusal("The MCP server changed while approval was pending.");
+        yield* setUpstreamMcpAuto(server, allowAuto ? fingerprint : null).pipe(
+          Effect.mapError(() => refusal("The MCP server setting is unavailable.")),
+        );
+        return { allowAuto, canChange };
+      }).pipe(outcome.observe(() => null));
     },
     Effect.mapError((cause) =>
       isRefusal(cause) ? cause : refusal("The MCP server setting is unavailable."),
@@ -84,10 +90,12 @@ const protocolOnly = new Set([
   "prompts/get",
   "completion/complete",
 ]);
+export const rpcMessageId = Schema.Union([Schema.Number, Schema.String, Schema.Null]);
 const decodeMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       method: Schema.String,
+      id: Schema.optionalKey(rpcMessageId),
       params: Schema.optionalKey(Schema.Unknown),
     }),
   ),
@@ -112,7 +120,7 @@ export const gatewayAction = (body: Uint8Array | undefined) => {
   const fixed = (["mcp", "local", "ws", "peer", "workflow"] as const).some(
     (surface) => knownDispatch(surface, tool) && dispatchKind(surface, tool, args) === "sensitive",
   );
-  return { kind: "call" as const, tool, args, fixed };
+  return { kind: "call" as const, tool, args, fixed, id: parsed.value.id };
 };
 
 export const makeUpstreamAutoLookup = Effect.gen(function* () {
@@ -134,6 +142,7 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
   upstream: McpGatewayUpstream,
   body: Uint8Array | undefined,
   allowsAuto: Effect.Success<typeof makeUpstreamAutoLookup>,
+  completion?: Effect.Effect<string | null>,
 ) {
   const action = gatewayAction(body);
   if (action.kind === "read") return "read" as const;
@@ -146,6 +155,7 @@ export const approveUpstreamCall = Effect.fnUntraced(function* (
     name: action.tool,
     threadId: scope.thread.threadId,
     title: `${name} · ${action.tool}`,
+    ...(completion === undefined ? {} : { completion }),
     target: {
       server: name,
       endpoint: endpointOf(transport.url),

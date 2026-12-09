@@ -293,16 +293,17 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 | Run and connect         | `banneret [path]`, `start`, `serve`, `app`, `up`, `status`, `pair`                                                                                   |
 | Service and updates     | `service`, `update [version]`, `install`, `uninstall`                                                                                                |
 | Work                    | `thread`, `project`, `workflow`                                                                                                                      |
-| Environments and access | `environment`, `auth`, `theme`, `policy`                                                                                                             |
+| Environments and access | `environment`, `auth`, `device`, `theme`, `policy`                                                                                                   |
 | Diagnostics             | `doctor`, `browser setup`, `trace summary`, `triage`, `feedback`                                                                                     |
 | T3 Connect              | `connect` is unlisted and fails with "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration." [binCli.ts:47-70] |
 
 `banneret pair` prints a pairing link and code. Use it to pair with a seat too.
 [docs/banneret/enterprise.md:48-52]
 
-On a headless machine with no confirmed device, pair a device and run `banneret device confirm-first` in an
-interactive terminal as the operating-system account that owns the app’s data. Select the paired device and enter
-the code shown in that device’s **Settings → Access**. [Confirmation rules](safety.md#banneret-settings)
+The host owner can run `banneret device list` in an interactive terminal and use the listed ID with
+`banneret device confirm <id>`. Enter the six-digit code shown in **Settings → Sharing & access** on that
+device. On a headless machine with no confirmed device, `banneret device confirm-first` offers a device
+picker and uses the same code check. [Confirmation rules](safety.md#banneret-settings)
 
 `banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a confirmed linked
 environment. Omitting `--project` moves it to No project.

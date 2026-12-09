@@ -91,7 +91,11 @@ const preparePeerWrite = Effect.fn("PeerWriteApproval.prepare")(function* ({
     name: tool,
     title: `Incoming link · ${tool}`,
     target: { linkSession: client.sessionId, arguments: args, limits: client.narrowedTo },
-  });
+  }).pipe(
+    Effect.mapError(
+      (error) => new OrchestratorMcpFailure({ code: "capability_denied", message: error.message }),
+    ),
+  );
   if (!approved) return yield* denied();
   return yield* issuePeerWriteProof(bindingOf(environmentId, client, tool, args));
 });

@@ -65,6 +65,31 @@ it("says a decision was saved only when someone made one", async () => {
   await expect.element(page.getByRole("status")).toHaveTextContent("Decision saved by Desk");
 });
 
+it("replaces an approved card with the destination refusal", async () => {
+  const call = {
+    id: "peer-delete",
+    threadTitle: "Builder",
+    turn: "run",
+    sensitive: true,
+    threadId: "thread",
+    source: "banneret-local",
+    name: "t3_project_delete",
+    args: '{"environmentId":"fixture-mac"}',
+    allowAlways: false,
+    created: 0,
+    state: "pending" as const,
+    actor: "",
+    reason: "",
+  };
+  const reason = "Approved, but Fixture Mac refused: Confirm the calling device in Settings.";
+  const decide = vi.fn().mockResolvedValue({ ...call, state: "failed", actor: "Desk", reason });
+  await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
+  await page.getByRole("button", { name: "Approve once" }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent(reason);
+  await expect.element(page.getByText("Approve this exact call?")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+});
+
 it("denies without a reason, with a neutral Deny beside Approve once", async () => {
   const call = {
     id: "post",

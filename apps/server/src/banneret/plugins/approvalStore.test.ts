@@ -304,10 +304,10 @@ test.each([
   ],
   ["provider credentials", { name: "provider.auth.logout", args: { instanceId: "provider" } }],
   [
-    "linked write",
+    "linked project deletion",
     {
-      name: "t3_thread_send",
-      args: { environmentId: "destination", threadId: "other-thread" },
+      name: "t3_project_delete",
+      args: { environmentId: "destination", projectId: "other-project" },
       freshApproval: true,
     },
   ],

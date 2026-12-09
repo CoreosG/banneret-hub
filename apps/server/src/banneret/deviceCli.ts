@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - confirms ownership of the local state before opening the database.
 import * as NodeFS from "node:fs";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -8,18 +10,27 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { Command, GlobalFlag, Prompt } from "effect/cli";
+import { Argument, Command, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import { authLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
+import {
+  authLocationFlags,
+  resolveCliAuthConfig,
+  type CliAuthLocationFlags,
+} from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import {
+  beginAdditionalDevice,
   beginFirstDevice,
   deviceFingerprint,
   firstDeviceCandidates,
   submitFirstDevice,
+  terminalDevices,
 } from "./firstDevice.ts";
+import { pairingActivity } from "./pairingActivity.ts";
 
 const isUserError = Schema.is(CliError.UserError);
 const userError = (userMessage: string) =>
@@ -37,92 +48,176 @@ export function ownsDeviceTerminal(input: {
   return input.stdin && input.stdout && input.uid !== undefined && input.uid === input.owner;
 }
 
+const windowsOwnsState = Effect.fn("Banneret.deviceWindowsOwner")(function* (
+  config: ServerConfig.ServerConfig["Service"],
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const check = ChildProcess.make(
+    windowsPowerShellPath(process.env),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `
+      $ErrorActionPreference = 'Stop'
+      $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+      foreach ($path in @($env:BANNERET_DEVICE_BASE, $env:BANNERET_DEVICE_STATE, $env:BANNERET_DEVICE_DB)) {
+        if ((Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier]) -ne $user) { exit 1 }
+      }
+    `,
+    ],
+    {
+      env: {
+        BANNERET_DEVICE_BASE: config.baseDir,
+        BANNERET_DEVICE_STATE: config.stateDir,
+        BANNERET_DEVICE_DB: config.dbPath,
+      },
+      extendEnv: true,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  );
+  return yield* Effect.scoped(Effect.flatMap(spawner.spawn(check), (child) => child.exitCode)).pipe(
+    Effect.timeout("10 seconds"),
+    Effect.match({ onSuccess: (code) => code === 0, onFailure: () => false }),
+  );
+});
+
+const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
+  function* <A, E, R>(flags: CliAuthLocationFlags, run: Effect.Effect<A, E, R>) {
+    const stdin = process.stdin.isTTY === true;
+    const stdout = process.stdout.isTTY === true;
+    const uid = process.getuid?.();
+    if (!stdin || !stdout || process.send !== undefined)
+      return yield* userError("Run this command in an interactive terminal on this machine.");
+    const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+      prepareDirectories: false,
+      quietLogs: true,
+    });
+    const owner = yield* Effect.try({
+      try: () => {
+        const base = NodeFS.statSync(config.baseDir);
+        const state = NodeFS.statSync(config.stateDir);
+        const database = NodeFS.lstatSync(config.dbPath);
+        if (
+          !base.isDirectory() ||
+          !state.isDirectory() ||
+          !database.isFile() ||
+          base.uid !== state.uid ||
+          database.uid !== state.uid
+        )
+          throw new Error("Hub state ownership does not match");
+        return state.uid;
+      },
+      catch: () => userError("Use the existing Hub data directory owned by this account."),
+    });
+    const ownsState =
+      (yield* HostProcess.Platform) === "win32"
+        ? yield* windowsOwnsState(config)
+        : ownsDeviceTerminal({ stdin, stdout, uid, owner });
+    if (!ownsState)
+      return yield* userError("Run this as the OS account that owns the Hub data directory.");
+    return yield* run.pipe(
+      Effect.provide(
+        EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(ServerConfig.layer(config))),
+      ),
+    );
+  },
+  Effect.mapError((cause) =>
+    isUserError(cause)
+      ? cause
+      : userError(cause instanceof Error ? cause.message : "Could not manage paired devices."),
+  ),
+);
+
+const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint?: string) {
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sql = yield* SqlClient.SqlClient;
+  const sessions = auth.listSessions();
+  let challenge;
+  if (fingerprint === undefined) {
+    const candidates = yield* firstDeviceCandidates(sessions);
+    if (candidates.length === 0)
+      return yield* userError("Pair your device with this Hub before running confirm-first.");
+    const device = yield* Prompt.run(
+      Prompt.Select({
+        message: "Choose your paired device",
+        choices: candidates.map((row) => ({
+          title: terminalText(row.client.label ?? row.client.browser ?? "Paired device"),
+          description: `${row.client.deviceType} · paired ${DateTime.formatIso(row.issuedAt)} · ${deviceFingerprint(row.sessionId)}`,
+          value: row.sessionId,
+        })),
+      }),
+    );
+    challenge = yield* sql.withTransaction(beginFirstDevice(sessions, device));
+  } else {
+    challenge = yield* sql.withTransaction(beginAdditionalDevice(sessions, fingerprint));
+  }
+  for (;;) {
+    const now = yield* Clock.currentTimeMillis;
+    const answer = yield* Prompt.run(
+      Prompt.Hidden({
+        message: "Enter the 6-digit code shown in Settings → Sharing & access on that device",
+      }),
+    ).pipe(Effect.timeoutOption(Math.max(0, challenge.expiresAt - now)));
+    if (Option.isNone(answer)) return yield* userError("The confirmation code expired.");
+    const result = yield* sql.withTransaction(
+      submitFirstDevice(sessions, challenge.id, Redacted.value(answer.value)),
+    );
+    if (result === "confirmed") {
+      yield* Console.log(`Device confirmed (${challenge.fingerprint}).`);
+      return;
+    }
+    if (result === "locked")
+      return yield* userError("Too many incorrect codes. Wait for this confirmation to expire.");
+    yield* Console.error("The code did not match.");
+  }
+});
+
 const confirmFirst = Command.make("confirm-first", authLocationFlags).pipe(
   Command.withDescription("Confirm the first paired device from this machine's terminal."),
+  Command.withHandler((flags) => withOwnerTerminal(flags, confirmDevice())),
+);
+
+const confirm = Command.make("confirm", { ...authLocationFlags, id: Argument.String("id") }).pipe(
+  Command.withDescription("Confirm a device by its ID from banneret device list."),
+  Command.withHandler((flags) => withOwnerTerminal(flags, confirmDevice(flags.id))),
+);
+
+const list = Command.make("list", authLocationFlags).pipe(
+  Command.withDescription("List paired devices from this machine's terminal."),
   Command.withHandler((flags) =>
-    Effect.gen(function* () {
-      const stdin = process.stdin.isTTY === true;
-      const stdout = process.stdout.isTTY === true;
-      const uid = process.getuid?.();
-      if (!stdin || !stdout || process.send !== undefined)
-        return yield* userError("Run this command in an interactive terminal on this machine.");
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
-        prepareDirectories: false,
-        quietLogs: true,
-      });
-      const owner = yield* Effect.try({
-        try: () => {
-          const base = NodeFS.statSync(config.baseDir);
-          const state = NodeFS.statSync(config.stateDir);
-          const database = NodeFS.lstatSync(config.dbPath);
-          if (
-            !base.isDirectory() ||
-            !state.isDirectory() ||
-            !database.isFile() ||
-            base.uid !== state.uid ||
-            database.uid !== state.uid
-          )
-            throw new Error("Hub state ownership does not match");
-          return state.uid;
-        },
-        catch: () => userError("Use the existing Hub data directory owned by this account."),
-      });
-      if (!ownsDeviceTerminal({ stdin, stdout, uid, owner }))
-        return yield* userError("Run this as the OS account that owns the Hub data directory.");
-      yield* Effect.gen(function* () {
+    withOwnerTerminal(
+      flags,
+      Effect.gen(function* () {
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sql = yield* SqlClient.SqlClient;
-        const sessions = auth.listSessions();
-        const candidates = yield* firstDeviceCandidates(sessions);
-        if (candidates.length === 0)
-          return yield* userError("Pair your device with this Hub before running confirm-first.");
-        const device = yield* Prompt.run(
-          Prompt.Select({
-            message: "Choose your paired device",
-            choices: candidates.map((row) => ({
-              title: terminalText(row.client.label ?? row.client.browser ?? "Paired device"),
-              description: `${row.client.deviceType} · paired ${DateTime.formatIso(row.issuedAt)} · ${deviceFingerprint(row.sessionId)}`,
-              value: row.sessionId,
-            })),
-          }),
-        );
-        const challenge = yield* sql.withTransaction(beginFirstDevice(sessions, device));
-        for (;;) {
-          const now = yield* Clock.currentTimeMillis;
-          const answer = yield* Prompt.run(
-            Prompt.Hidden({
-              message: "Enter the 6-digit code shown in Settings → Access on that device",
-            }),
-          ).pipe(Effect.timeoutOption(Math.max(0, challenge.expiresAt - now)));
-          if (Option.isNone(answer)) return yield* userError("The confirmation code expired.");
-          const result = yield* sql.withTransaction(
-            submitFirstDevice(sessions, challenge.id, Redacted.value(answer.value)),
+        const rows = yield* terminalDevices(auth.listSessions());
+        if (rows.length === 0) return yield* Console.log("No paired devices.");
+        for (const { row, counts } of rows) {
+          const { sessionId, client } = row;
+          const detail = [
+            client.label ?? client.browser ?? "Paired device",
+            client.os,
+            client.ipAddress,
+          ]
+            .filter((value) => value !== undefined)
+            .map(terminalText);
+          const lastSeen = DateTime.formatIso(DateTime.makeUnsafe(pairingActivity(row)));
+          yield* Console.log(
+            [
+              deviceFingerprint(sessionId),
+              counts ? "Confirmed" : "Unconfirmed",
+              ...detail,
+              `Last seen ${lastSeen}`,
+            ].join(" · "),
           );
-          if (result === "confirmed") {
-            yield* Console.log(`First device confirmed (${deviceFingerprint(device)}).`);
-            return;
-          }
-          if (result === "locked")
-            return yield* userError(
-              "Too many incorrect codes. Wait for this confirmation to expire.",
-            );
-          yield* Console.error("The code did not match.");
         }
-      }).pipe(
-        Effect.provide(
-          EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(ServerConfig.layer(config))),
-        ),
-      );
-    }).pipe(
-      Effect.mapError((cause) =>
-        isUserError(cause)
-          ? cause
-          : userError(
-              cause instanceof Error ? cause.message : "The first device could not be confirmed.",
-            ),
-      ),
+      }),
     ),
   ),
 );
 
-export const deviceCommand = Command.make("device").pipe(Command.withSubcommands([confirmFirst]));
+export const deviceCommand = Command.make("device").pipe(
+  Command.withSubcommands([list, confirm, confirmFirst]),
+);

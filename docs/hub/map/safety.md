@@ -101,17 +101,24 @@ yes. The agent never re-sends it, so the call that runs is the call that was sho
 - Plugin writes and sensitive calls, plus calls that lack a read-only annotation during an answer turn.
 
 A fresh person approval binds an action to its exact target when the call changes an orchestrator
-role, grants or revokes cross-workspace access, changes credentials, writes on a linked machine,
-posts to a company channel, or changes person-only settings. Auto, existing Always decisions and
-run provenance cannot approve these actions. Relay replacement records leave the local role in place
-and raise a confirmation card. Recipe results wait for approval before leaving the owner’s view.
+role, grants or revokes access for another person or workspace, changes credentials or person-only
+security settings, posts to a company channel, or deletes files or moves or deletes threads or
+projects on a linked machine. Auto, existing Always decisions and run provenance cannot approve
+these actions. Relay replacement records leave the local role in place and raise a confirmation
+card. Recipe results wait for approval before leaving the owner’s view.
+
+A pending call expires after 10 minutes and the agent receives `Waiting for approval timed out after
+10 minutes.` An expired approval cannot run the stored call.
+An approval leaves **Needs you** when the decision is saved. The thread card records the execution
+result. A refusal after approval names the machine and gives its reason.
 
 Before holding, the Hub checks that the turn is still active and that the source is still `read_write`
 [plugins/approvals.ts:299-305]. It then reads the call's row in [Banneret settings](#banneret-settings): **Off**
 refuses the call with `<tool> is off for this thread. Ask the person to change it in Banneret settings.`, and
 **Auto** runs it without a card when the turn qualifies.
 
-A thread move is never held. A local move requires a local caller and a target belonging to the person here.
+An ordinary local thread move runs directly. A move over a link or one that changes an orchestrator role
+needs fresh approval. A local move requires a local caller and a target belonging to the person here.
 A confirmed incoming link establishes ownership of the threads it started. The destination must be in the
 agent’s own workspace, and the lease and scratch ownership rules must pass. A self-move waits for the turn’s
 end and stops if the thread moved meanwhile (see [Moving a thread](orchestrators.md#moving-a-thread)). **Agent decision,
@@ -205,17 +212,21 @@ that applies wins:
 - **Which session is the person.** Every person-only action (this one, plugin approval decisions, memory and lease
   confirmations, open item answers, answers to the CLI's cross-workspace requests, cross-workspace revoke, scratch-owner repair, usage guard changes,
   orchestrator mode and project orchestrator offers) takes one check, in `personSession.ts`. A session counts when
-  the server marked it a root (the desktop launch or the startup link) and it is not a `bot`, or when it came
+  the server marked it a root (a local desktop bootstrap or the startup link) and it is not a `bot`, or when it came
   from a pairing link or T3 Connect and a counted device confirmed it (`server.banneretPersonDevices`, kept in
   `confirmed-devices.json`). A device type a client claims counts for nothing, and a CLI-issued session never
   counts, whatever subject it was given. The dev token counts only when the server runs from source. An agent
-  that mints a link, pairs itself or approves its own Connect request stays unconfirmed.
+  that mints a link, pairs itself or approves its own Connect request stays unconfirmed. When the desktop
+  app attaches to the local service, it reads a private bootstrap credential from that server’s state
+  directory. The service accepts the desktop credential only on direct loopback requests. A desktop-launched
+  WSL backend can also accept direct requests over its private connection to the Windows host.
 - **Confirmed incoming links.** Confirm a linked device in Settings → Access to allow its active main
   orchestrator to organize threads and project slots on this machine. The link still cannot perform any
   person-only action. See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
-- **First device on a headless machine.** Settings → Access names the machine and offers to copy
-  `banneret device confirm-first` when no session there counts. The command needs interactive input and output
-  and an OS account that owns the Hub data. It lists paired devices by name, type, time and fingerprint.
+- **Device confirmation from a terminal.** `banneret device list` lists the pairings and their IDs.
+  `banneret device confirm <id>` selects one pairing. Settings → Sharing & access offers to copy
+  `banneret device confirm-first` when no session there counts. All three commands require interactive input
+  and output and the OS account that owns the Hub data.
   Only the selected session sees a six-digit code in Access. The terminal checks the code against that
   session for five minutes and locks the challenge on the fifth wrong entry. A second terminal cannot
   start another challenge while one is open. Success consumes the code and confirms that one device.
@@ -225,10 +236,10 @@ that applies wins:
   last counting device, confirm another device first. Access on the selected remote machine also lists its
   pending cross-workspace requests. An agent running as the Hub's OS user can use a pseudo-terminal or
   write the local confirmation state directly.
-- **Unused pairings.** Settings → Access offers Remove unused from a confirmed device with write
+- **Unused pairings.** Settings → Sharing & access offers Revoke stale from a confirmed device with write
   access. An hourly server sweep applies the same rule automatically. Only unconfirmed pairings
   without session activity for at least seven days are removed. A connected session, the current
-  session, and a device in an active first-device challenge are protected. The Hub logs each removal
+  session, and a device in an active terminal confirmation challenge are protected. The Hub logs each removal
   with its time, fingerprint and reason in `banneret/pairing-cleanup-audit.jsonl` in the state directory.
 
 Storage: `banneret-settings.json` beside the workspaces file (personal defaults and per-thread values), written
@@ -555,21 +566,26 @@ sensitive HTTP and WebSocket writes, including changes to project roots and host
 layout approvals, and Live Activities preferences, from unconfirmed sessions. Device proxy access
 requires confirmation except for snapshot GETs. Live ACP session listing also requires confirmation
 because it can start a provider and install its executable. Each HTTP route retains its own access
-checks, including setup chat privacy. A paired session with orchestration access can answer a pending
+checks, including setup chat privacy. A device confirmation refusal names the destination and points to
+its **Settings → Sharing & access → Paired devices to confirm**. A paired session with orchestration access can answer a pending
 provider question. The Hub checks the stored request type before accepting a reply. Provider approval
 decisions require a confirmed device. Sensitive agent and background writes need a confirmed
 person's card for the action, destination and payload hash.
 Auto and Always apply only to calls the registry permits to reuse approval.
 
-Outbound linked writes, including scheduled workflow sends and launches, hold the resolved call
-before it goes over the link. The receiving Hub issues a signed, single-use proof after its person
-approves the same call. The proof expires after 60 seconds and binds the authenticated link, action,
-payload, sender claim and mode limits. The linked organization tool verifies its own signed proof
-from a confirmed peer and requires its source person's approval for writes. A peer calling without
-the required proof is refused. Issuing a pairing credential over a link requires the receiving
-Hub's approval proof for that exact pairing request. A background operation without a local thread
-places its card in the verified person's Personal Needs you list. A recovered handoff cannot import through a link
-until the destination and import payload are approved. A changed project repository
+Ordinary thread reads, waits, messages, delegation and launches use the existing linked environment
+grant, including sends and launches initiated by a scheduled workflow. The destination checks the link’s
+access level, the caller’s narrower modes, and the workspace and thread the link is allowed to reach.
+
+A protected linked write holds the resolved call before it goes over the link. The receiving Hub
+issues a signed, single-use proof after its person approves the same call. The proof expires after
+60 seconds and binds the authenticated link, action, payload, sender claim and mode limits. The
+linked organization tool verifies its own signed proof from a confirmed peer and requires its
+source person's approval for writes. A peer calling without the required proof is refused. Issuing
+a pairing credential over a link requires the receiving Hub's approval proof for the exact pairing
+request. A background operation without a local thread places its card in the verified person's
+Personal Needs you list. A recovered handoff cannot import through a link until the destination
+and import payload are approved. A changed project repository
 cannot inherit a published role in an unapproved slot. Recipe publication and retry use the approved
 snapshot. Editing the draft requires another approval.
 

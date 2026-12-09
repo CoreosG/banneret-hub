@@ -91,6 +91,7 @@ const device = (
 /** The machine's devices, which a test may change. */
 type State = {
   canConfirm: boolean;
+  confirmFrom?: string;
   firstDeviceAvailable: boolean;
   firstDeviceCode: string | null;
   unconfirmed: number;
@@ -101,6 +102,7 @@ type State = {
 function machine(canConfirm: boolean, stale = false) {
   const state: State = {
     canConfirm,
+    ...(canConfirm ? {} : { confirmFrom: "the local desktop app" }),
     firstDeviceAvailable: false,
     firstDeviceCode: null,
     unconfirmed: 2,
@@ -111,7 +113,9 @@ function machine(canConfirm: boolean, stale = false) {
         confirmable: false,
         current: canConfirm,
       }),
-      device("phone", "Pixel 9", "Mobile · Android · Chrome"),
+      device("phone", "Pixel 9", "Mobile · Android · Chrome · 192.0.2.50", {
+        lastSeen: 1735689600000,
+      }),
       device("tablet", "Studio iPad", "Tablet · iOS · Safari"),
     ],
   };
@@ -187,6 +191,7 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
   await expect.element(page.getByText("Pixel 9")).toBeVisible();
   await expect.element(page.getByText("Studio iPad")).toBeVisible();
+  await expect.element(page.getByText(/Android.*192\.0\.2\.50.*Last seen/)).toBeVisible();
   // A device that already counts is not listed.
   expect(document.body.textContent).not.toContain("Desktop app");
   expect(
@@ -198,7 +203,7 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
     expectClickable(page.getByRole("button", { name: "Revoke" }).first().element(), "Revoke"),
   );
   await vi.waitFor(() =>
-    expectClickable(page.getByRole("button", { name: "Remove unused" }).element(), "Remove unused"),
+    expectClickable(page.getByRole("button", { name: "Revoke stale" }).element(), "Revoke stale"),
   );
   expectNoPageScroll();
   await at.screenshot();
@@ -217,7 +222,7 @@ it("removes unused pairings through the selected environment", async () => {
   machine(true, true);
   canRead.value = true;
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
-  await userEvent.click(page.getByRole("button", { name: "Remove unused" }));
+  await userEvent.click(page.getByRole("button", { name: "Revoke stale" }));
   await expect.element(page.getByText("Studio iPad")).not.toBeInTheDocument();
   await expect.element(page.getByText("Pixel 9")).toBeVisible();
   expect(respond).toHaveBeenCalledWith(
@@ -243,12 +248,10 @@ it("a device that is not confirmed itself is told how many wait, with no names o
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
   await expect.element(page.getByText("2 paired devices aren't confirmed.")).toBeVisible();
   await expect
-    .element(
-      page.getByText("Confirm them from a device that is already confirmed.", { exact: false }),
-    )
+    .element(page.getByText("Open Sharing & access from the local desktop app", { exact: false }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Pixel 9");
-  await expect.element(page.getByRole("button", { name: "Remove unused" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Revoke stale" })).not.toBeInTheDocument();
   expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
   expect(page.getByRole("button", { name: "Revoke" }).elements()).toHaveLength(0);
 });
@@ -392,4 +395,15 @@ it("shows the terminal hint in open Settings after the last confirmation expires
   } finally {
     deviceStatus.value = null;
   }
+});
+
+it("shows a terminal confirmation code even when another device already counts", async () => {
+  const local = machine(false);
+  local.firstDeviceCode = "708405";
+  canRead.value = true;
+  await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
+  await expect.element(page.getByText("708405")).toBeVisible();
+  await expect
+    .element(page.getByText(/Open Sharing & access from the local desktop app/))
+    .toBeVisible();
 });

@@ -16,8 +16,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
-import { HttpClient, HttpClientResponse, HttpServerRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse, HttpServerRequest } from "effect/http";
 import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -33,6 +35,7 @@ import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import { HandoffGit } from "../peer/handoff/HandoffGit.ts";
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
+import { PeerMcpClient as PeerMcpService } from "../peer/PeerMcpClient.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
@@ -43,6 +46,7 @@ import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import { classifyMcpRegistrations, holdWrite, sensitiveTools } from "./agents/mcp.ts";
 import { installSensitiveWsDispatch } from "./chat/recipeSetupWs.ts";
+import { reportUpstreamReply } from "./upstreamApprovalReply.ts";
 import {
   peerApprovalHeader,
   peerApprovalHandlers,
@@ -53,8 +57,20 @@ import {
 import { PeerMcpClient } from "./layers.ts";
 import { Features } from "./Features.ts";
 import { threadHandoffLayer } from "./handoffGuard.ts";
-import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
-import { approvalMatches, dispatchKind, knownDispatch, payloadHash } from "./sensitiveActions.ts";
+import {
+  makeSensitiveCompletion,
+  registerSensitiveCards,
+  requestSensitiveDispatch,
+  type SensitiveCard,
+} from "./sensitiveCards.ts";
+import {
+  approvalMatches,
+  dispatchKind,
+  knownDispatch,
+  payloadHash,
+  sensitiveAction,
+} from "./sensitiveActions.ts";
+import { mcpSensitive } from "./dispatchCatalog.ts";
 import {
   approveUpstreamCall,
   gatewayAction,
@@ -116,7 +132,7 @@ it.effect("classifies the live workflow forge operations", () =>
 
 const dispatchWs = (name: string, args: unknown, confirmed: boolean) => {
   const handlers = { [name]: (_input: unknown) => Effect.succeed("dispatched") };
-  installSensitiveWsDispatch(handlers, Effect.succeed(confirmed));
+  installSensitiveWsDispatch(handlers, Effect.succeed(confirmed), undefined, "Fixture Mac");
   return handlers[name]!(args);
 };
 
@@ -128,6 +144,9 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
     };
     expect(yield* Effect.flip(dispatchWs("banneretRelay.chat", post, false))).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
+      message: expect.stringMatching(
+        /Fixture Mac.*Settings → Sharing & access → Paired devices to confirm/,
+      ),
     });
     expect(yield* dispatchWs("banneretRelay.chat", post, true)).toBe("dispatched");
     expect(yield* dispatchWs("banneretRelay.chat", { action: { kind: "messages" } }, false)).toBe(
@@ -223,20 +242,143 @@ const here = EnvironmentId.make("fixture-local");
 const there = EnvironmentId.make("fixture-peer");
 const decodeProof = Schema.decodeUnknownSync(Schema.fromJsonString(PeerWriteProof));
 
-it.live("an outside project root change waits for a card showing the resolved call", () =>
+it("keeps the fixed fresh-approval MCP tools explicit", () => {
+  expect([...mcpSensitive].sort()).toEqual([
+    "banneret_chat_post",
+    "banneret_chat_reply",
+    "banneret_pause",
+    "banneret_sandbox_change_files",
+    "request_secret",
+    "t3_environment_preferences_update",
+    "t3_environment_unlink",
+    "t3_linked_organization",
+    "t3_mcp_server_update",
+    "t3_thread_handoff",
+    "t3_thread_import",
+  ]);
+  for (const [name, args, remote] of [
+    ["banneret_orchestrator", { action: "set" }, false],
+    ["banneret_orchestrator", { action: "clear" }, false],
+    ["banneret_recipe_approval", { action: "post" }, false],
+    ["banneret_thread_move", { action: "move" }, true],
+    ["t3_project_delete", {}, true],
+    ["t3_project_create", { scripts: [{ command: "build" }] }, false],
+    ["t3_project_update", { workspaceRoot: "/changed" }, false],
+  ] as const) {
+    expect(sensitiveAction({ name, args, remote }), name).toBe(true);
+  }
+  for (const name of ["cross-workspace.grant", "cross-workspace.revoke"])
+    expect(sensitiveAction({ name, args: {} }), name).toBe(true);
+});
+
+it.effect("an approval wait expires after ten minutes and a late click cannot run it", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
-    const args = { projectId: "designated", workspaceRoot: "/new/repo" };
+    const waiting = yield* requestSensitiveDispatch(here, {
+      surface: "mcp",
+      name: "banneret_chat_post",
+      title: "Post to company chat",
+      target: { text: "Waiting" },
+    }).pipe(Effect.forkScoped);
+    const card = yield* Queue.take(cards);
+    yield* TestClock.adjust(599_000);
+    expect(yield* card.stillCurrent!).toBe(true);
+    yield* TestClock.adjust("1 second");
+    const failure = yield* Effect.flip(Fiber.join(waiting));
+    expect(failure.message).toBe("Waiting for approval timed out after 10 minutes.");
+    expect(yield* card.approve).toBe(false);
+    expect(yield* card.waitEnded!).toBe(failure.message);
+  }),
+);
+
+it.live("ordinary own-link MCP calls skip the approval machine at the source", () =>
+  Effect.gen(function* () {
+    yield* registerSensitiveCards(here, () => Effect.die("Unexpected approval"));
+    for (const name of [
+      "t3_thread_send",
+      "t3_thread_read",
+      "t3_thread_wait",
+      "delegate_task",
+      "t3_thread_launch",
+    ]) {
+      const args =
+        name === "delegate_task" ? { target: { environmentId: there } } : { environmentId: there };
+      const result = new McpSchema.CallToolResult({ content: [{ type: "text", text: name }] });
+      const dispatch = holdWrite({
+        tool: new McpSchema.Tool({
+          name,
+          inputSchema: { type: "object" },
+          annotations: { destructiveHint: name === "delegate_task" },
+        }),
+        annotations: Context.empty(),
+        handle: (input) =>
+          Effect.sync(() => {
+            expect(input).toEqual(args);
+            return result;
+          }),
+      });
+      expect(
+        yield* dispatch(args).pipe(
+          Effect.provideService(McpSchema.McpRequestContext, {
+            clientId: 1,
+            clientCapabilities: {},
+            protocolVersion: "2025-06-18",
+          }),
+          Effect.provideService(McpInvocationContext, {
+            environmentId: here,
+            thread: {
+              threadId: ThreadId.make("fixture"),
+              providerInstanceId: liveThreadShell(ThreadId.make("fixture")).providerInstanceId,
+              providerSessionId: "fixture",
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"] as const),
+            issuedAt: 0,
+            requestNamespace: "fixture",
+          }),
+        ),
+      ).toEqual(result);
+    }
+  }),
+);
+
+it.live.each([
+  {
+    name: "t3_project_update",
+    args: { projectId: "designated", workspaceRoot: "/new/repo" },
+    failure: null,
+  },
+  {
+    name: "t3_project_delete",
+    args: { projectId: "designated" },
+    failure: "Project settings changed.",
+  },
+])("an outside $name card waits and records the result", ({ name, args, failure }) =>
+  Effect.gen(function* () {
+    const cards = yield* Queue.unbounded<SensitiveCard>();
+    yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
     let updated = false;
     const dispatch = holdWrite({
-      tool: new McpSchema.Tool({ name: "t3_project_update", inputSchema: { type: "object" } }),
+      tool: new McpSchema.Tool({ name, inputSchema: { type: "object" } }),
       annotations: Context.empty(),
       handle: (input) =>
         Effect.sync(() => {
           expect(input).toEqual(args);
           updated = true;
-          return new McpSchema.CallToolResult({ content: [] });
+          return new McpSchema.CallToolResult(
+            failure === null
+              ? { content: [] }
+              : {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({ code: "capability_denied", message: failure }),
+                    },
+                  ],
+                },
+          );
         }),
     });
     const call = yield* dispatch(args).pipe(
@@ -261,22 +403,141 @@ it.live("an outside project root change waits for a card showing the resolved ca
     yield* card.approve;
     yield* Fiber.join(call).pipe(approvalDeadline);
     expect(updated).toBe(true);
+    expect(yield* card.completion!.pipe(approvalDeadline)).toBe(failure);
   }),
 );
 
-it.live("scheduled sends and launches use the guarded peer client and a fresh approval", () =>
+it.effect(
+  "an upstream completion follows its matching JSON-RPC result without copying reply secrets",
+  () =>
+    Effect.gen(function* () {
+      const request = HttpClientRequest.post("https://mcp.example.test");
+      for (const { body, type, reason } of [
+        {
+          body: JSON.stringify({ id: 2, result: { content: [] } }),
+          type: "application/json",
+          reason: null,
+        },
+        {
+          body: JSON.stringify({
+            id: 2,
+            error: { code: -32602, message: "private upstream header" },
+          }),
+          type: "application/json",
+          reason: "The MCP server returned error -32602.",
+        },
+        {
+          body: 'data: {"id":1,"result":{}}\n\ndata: {"id":2,"result":{"isError":true}}\n\n',
+          type: "text/event-stream",
+          reason: "The MCP tool reported an error.",
+        },
+      ]) {
+        const outcome = yield* makeSensitiveCompletion;
+        const response = HttpClientResponse.fromWeb(
+          request,
+          new Response(body, {
+            headers: { "content-type": type },
+          }),
+        );
+        const observed = reportUpstreamReply(response, 2, outcome.finish);
+        const forwarded = yield* observed.stream.pipe(Stream.decodeText, Stream.runCollect);
+        expect(forwarded.join("")).toBe(body);
+        expect(yield* outcome.completion).toBe(reason);
+      }
+    }),
+);
+
+it.live("a linked machine's refusal reaches both the caller and the approved card", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
+    const peer = descriptorOf(there, "Fixture Mac");
+    const link = {
+      environmentId: there,
+      label: peer.label,
+      urls: ["https://peer.example"],
+      access: "auto" as const,
+      linkedAt: DateTime.makeUnsafe(0),
+      expiresAt: DateTime.makeUnsafe(1),
+      lastReachedAt: null,
+      lastError: null,
+    };
+    const raw = HttpClient.make((request) =>
+      Effect.sync(() => {
+        if (request.body._tag !== "Uint8Array") throw new Error("Expected a JSON body");
+        const { method, params } = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+          method: string;
+          params?: { name: string };
+        };
+        const response =
+          method === "initialize"
+            ? new Response(null, { headers: { "mcp-session-id": "fixture" } })
+            : method === "notifications/initialized"
+              ? new Response(null, { status: 202 })
+              : params?.name === peerPrepareTool
+                ? Response.json({
+                    result: { content: [{ type: "text", text: '{"proof":"fixture"}' }] },
+                  })
+                : Response.json({ code: "device_unconfirmed" }, { status: 403 });
+        return HttpClientResponse.fromWeb(request, response);
+      }),
+    );
+    const peerLayer = PeerMcpClient.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, raw),
+          Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
+          Layer.mock(PeerLinks)({
+            get: () => Effect.succeedSome(link),
+            resolve: () =>
+              Effect.succeed({
+                link,
+                url: "https://peer.example",
+                token: "fixture",
+                capabilities: peer.capabilities,
+              }),
+            recordOutcome: () => Effect.void,
+          }),
+        ),
+      ),
+    );
+    const call = yield* PeerMcpService.pipe(
+      Effect.flatMap((client) =>
+        client.call({
+          environmentId: there,
+          tool: "t3_project_delete",
+          arguments: { projectId: "fixture-project" },
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Schema.Struct({}),
+        }),
+      ),
+      Effect.provide(peerLayer),
+      Effect.forkScoped,
+    );
+    const card = yield* Queue.take(cards).pipe(approvalDeadline);
+    expect(yield* card.approve).toBe(true);
+    const refused = yield* Effect.flip(Fiber.join(call)).pipe(approvalDeadline);
+    expect(refused).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringMatching(
+        /Fixture Mac.*Settings → Sharing & access → Paired devices to confirm/,
+      ),
+    });
+    expect(yield* card.completion!).toBe(refused.message);
+  }),
+);
+
+it.live("scheduled sends and launches use an existing peer link without a fresh approval", () =>
+  Effect.gen(function* () {
+    yield* registerSensitiveCards(here, () => Effect.die("Unexpected approval"));
     const calls: string[] = [];
-    const prepared: string[] = [];
     const peer = descriptorOf(there, "Other Hub");
     const raw = HttpClient.make((request) =>
       Effect.sync(() => {
         if (request.body._tag !== "Uint8Array") throw new Error("Expected a JSON body");
         const { method, params } = JSON.parse(new TextDecoder().decode(request.body.body)) as {
           method: string;
-          params?: { name: string; arguments: { tool?: string } };
+          params?: { name: string; arguments: { message?: string } };
         };
         if (method === "initialize")
           return HttpClientResponse.fromWeb(
@@ -290,13 +551,8 @@ it.live("scheduled sends and launches use the guarded peer client and a fresh ap
         if (!params) throw new Error("Expected tool parameters");
         const { name, arguments: args } = params;
         const result = () => {
-          if (name === peerPrepareTool) {
-            expect(request.headers[peerApprovalHeader]).toBeUndefined();
-            if (!args.tool) throw new Error("The preparation needs a destination tool");
-            prepared.push(args.tool);
-            return { proof: `proof-${args.tool}` };
-          }
-          expect(request.headers[peerApprovalHeader]).toBe(`proof-${name}`);
+          expect(request.headers[peerApprovalHeader]).toBeUndefined();
+          expect(args.message).toBe("Scheduled text");
           calls.push(name);
           return {
             threadId: "receiver",
@@ -363,32 +619,24 @@ it.live("scheduled sends and launches use the guarded peer client and a fresh ap
       { thread: "receiver", project: undefined },
       { thread: undefined, project: "receiver" },
     ].entries()) {
-      const running = yield* workflows
+      yield* workflows
         .start({
           key: `scheduled/${position}`,
           origin: { runId: "scheduled", workflow: "test", step: "run" },
           title: "Scheduled test",
-          prompt: "Approved text",
+          prompt: "Scheduled text",
           model: undefined,
           outputSchema: undefined,
           environment: there,
           ...target,
         })
-        .pipe(Effect.forkScoped);
-      const card = yield* Queue.take(cards).pipe(approvalDeadline);
-      expect(calls).toHaveLength(position);
-      expect(prepared).toHaveLength(position);
-      expect(card.standalone).toBe(true);
-      expect(card.target.arguments).toMatchObject({ message: "Approved text" });
-      yield* card.approve;
-      yield* Fiber.join(running).pipe(approvalDeadline);
+        .pipe(approvalDeadline);
     }
-    expect(prepared).toEqual(["t3_thread_send", "t3_thread_launch"]);
-    expect(calls).toEqual(prepared);
+    expect(calls).toEqual(["t3_thread_send", "t3_thread_launch"]);
   }),
 );
 
-it.live("the live MCP dispatch refuses unsigned, modified and replayed linked writes", () =>
+it.live("the receiving MCP server admits ordinary sends and protects a linked thread move", () =>
   Effect.gen(function* () {
     const cards = yield* Queue.unbounded<SensitiveCard>();
     yield* registerSensitiveCards(here, (card) => Queue.offer(cards, card));
@@ -402,6 +650,9 @@ it.live("the live MCP dispatch refuses unsigned, modified and replayed linked wr
               Layer.provide(Layer.mock(ThreadManagementService)({})),
             ),
             directMcp("t3_thread_send", () =>
+              Effect.succeed(new McpSchema.CallToolResult({ content: [] })),
+            ),
+            directMcp("t3_thread_import", () =>
               Effect.sync(() => {
                 writes++;
                 return new McpSchema.CallToolResult({ content: [] });
@@ -421,12 +672,19 @@ it.live("the live MCP dispatch refuses unsigned, modified and replayed linked wr
       initializePayload: { capabilities: {}, clientInfo, protocolVersion: "2025-06-18" },
       getClient: Effect.die("unused"),
     });
-    const call = (message: string, proof?: string, sessionId = "link", prepare = false) =>
+    const call = (
+      message: string,
+      proof?: string,
+      sessionId = "link",
+      tool = "t3_thread_import",
+      prepare = false,
+      access: "full-access" | "read-only" = "full-access",
+    ) =>
       server
         .callTool({
-          name: prepare ? peerPrepareTool : "t3_thread_send",
+          name: prepare ? peerPrepareTool : tool,
           arguments: prepare
-            ? { tool: "t3_thread_send", arguments: { threadId: "thread", message } }
+            ? { tool, arguments: { threadId: "thread", message } }
             : { threadId: "thread", message },
         })
         .pipe(
@@ -434,7 +692,7 @@ it.live("the live MCP dispatch refuses unsigned, modified and replayed linked wr
           Effect.provideService(McpInvocationContext, {
             environmentId: here,
             thread: undefined,
-            client: { sessionId, label: "Linked fixture", access: "full-access", linked: true },
+            client: { sessionId, label: "Linked fixture", access, linked: true },
             capabilities: new Set(["orchestration"] as const),
             issuedAt: 0,
             requestNamespace: sessionId,
@@ -448,9 +706,15 @@ it.live("the live MCP dispatch refuses unsigned, modified and replayed linked wr
             ),
           ),
         );
+    expect((yield* call("message", undefined, "link", "t3_thread_send")).isError).not.toBe(true);
+    expect(
+      yield* Effect.flip(call("message", undefined, "link", "t3_thread_send", false, "read-only")),
+    ).toBeDefined();
     expect(yield* Effect.flip(call("approved").pipe(approvalDeadline))).toBeDefined();
     expect(writes).toBe(0);
-    const prepare = yield* call("approved", undefined, "link", true).pipe(Effect.forkScoped);
+    const prepare = yield* call("approved", undefined, "link", "t3_thread_import", true).pipe(
+      Effect.forkScoped,
+    );
     const card = yield* Queue.take(cards).pipe(approvalDeadline);
     expect(writes).toBe(0);
     yield* card.approve;
@@ -572,6 +836,7 @@ it.live("only a verified device can approve switching on Auto for a specific ups
     expect((yield* status).allowAuto).toBe(false);
     yield* settingCard.approve;
     expect((yield* Fiber.join(change).pipe(approvalDeadline)).allowAuto).toBe(true);
+    expect(yield* settingCard.completion!.pipe(approvalDeadline)).toBeNull();
     const auto = yield* makeUpstreamAutoLookup;
     const scope = {
       environmentId: here,

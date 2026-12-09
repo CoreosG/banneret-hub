@@ -24,8 +24,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -35,6 +37,8 @@ import { McpSchema, type McpServer } from "effect/ai";
 import { forward, type StoredTransport } from "./transport.ts";
 import { rpcResponse } from "./catalog.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { localMachineLabel } from "../deviceConfirmationRefusal.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewAgentActivity } from "../../preview/PreviewAgentActivity.ts";
@@ -86,6 +90,9 @@ import {
 } from "../sensitiveActions.ts";
 
 import {
+  approvalWaitLimitMs,
+  approvalWaitTimeoutMessage,
+  makeSensitiveCompletion,
   registerSensitiveCards,
   requestSensitiveDispatch,
   type SensitiveCard,
@@ -99,6 +106,7 @@ import {
 } from "../linkedRoleApproval.ts";
 
 const isApprovalError = Schema.is(McpSchema.InvalidParams);
+const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isToolResult = Schema.is(McpSchema.CallToolResult);
 const isMovePlan = Schema.is(ThreadMovePlan);
 const isLinkedMoveRolePlan = Schema.is(LinkedMoveRolePlan);
@@ -122,6 +130,17 @@ const ruleBlockedBy = new Set(["lock", "unavailable", "sensitive"]);
 const error = (message: string) => new McpSchema.InvalidParams({ message });
 const resultError = (text: string) =>
   new McpSchema.CallToolResult({ isError: true, content: [{ type: "text", text }] });
+const decodeToolFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ message: Schema.String })),
+);
+const toolFailure = (result: McpSchema.CallToolResult) => {
+  const text = result.content.find((part) => part.type === "text")?.text;
+  if (!text) return "The call returned an error without a reason.";
+  return Option.match(decodeToolFailure(text), {
+    onSome: (failure) => failure.message,
+    onNone: () => text,
+  });
+};
 const replay = Context.Reference<string | undefined>("banneret/ApprovedReplay", {
   defaultValue: () => undefined,
 });
@@ -169,6 +188,7 @@ interface Machine {
     roleChange?: boolean,
   ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.InvalidParams>;
   list: (threadId?: string) => Effect.Effect<Approval[], McpSchema.InvalidParams>;
+  awaitOutcome: (row: Approval) => Effect.Effect<Approval, McpSchema.InvalidParams>;
   decide: (
     id: string,
     choice: Choice,
@@ -279,7 +299,7 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         surface: "mcp",
         name: tool.name,
         args: approvedArgs,
-        remote,
+        remote: remote || scope?.client !== undefined,
         roleChange,
       });
       if (move && !fresh) return yield* handle(args);
@@ -294,22 +314,34 @@ export function holdWrite(registration: Registration): Registration["handle"] {
       )
         return yield* options.handle(args);
       if (scope && !scope.thread && fresh && scope.client) {
+        const session = scope.client.sessionId;
         const snapshot = structuredClone(args) as Readonly<Record<string, unknown>>;
-        if (
-          !(yield* requestSensitiveDispatch(scope.environmentId, {
+        const targetEnvironment = remoteEnvironment(snapshot, scope.environmentId);
+        const outcome = yield* makeSensitiveCompletion;
+        return yield* Effect.gen(function* () {
+          const approved = yield* requestSensitiveDispatch(scope.environmentId, {
             surface: "mcp",
             name: tool.name,
             title: `Agent · ${tool.name}`,
-            target: { session: scope.client.sessionId, arguments: snapshot },
-          }))
-        )
-          return yield* error(sensitiveApprovalRequired);
-        return yield* handle(snapshot).pipe(
-          Effect.provideService(SensitiveCallApproval, {
-            name: tool.name,
-            args: snapshot,
-            payloadHash: payloadHash(snapshot),
-          }),
+            target: {
+              session,
+              arguments: snapshot,
+              ...(targetEnvironment === undefined ? {} : { environmentId: targetEnvironment }),
+            },
+            completion: outcome.completion,
+          }).pipe(Effect.mapError((failure) => error(failure.message)));
+          if (!approved) return yield* error(sensitiveApprovalRequired);
+          return yield* handle(snapshot).pipe(
+            Effect.provideService(SensitiveCallApproval, {
+              name: tool.name,
+              args: snapshot,
+              payloadHash: payloadHash(snapshot),
+            }),
+          );
+        }).pipe(
+          outcome.observe((result: unknown) =>
+            isToolResult(result) && result.isError ? toolFailure(result) : null,
+          ),
         );
       }
       if (!scope?.thread) return yield* error("A Hub thread is required.");
@@ -329,7 +361,12 @@ export function holdWrite(registration: Registration): Registration["handle"] {
         const remote =
           scope !== undefined && remoteEnvironment(args, scope.environmentId) !== undefined;
         if (
-          sensitiveAction({ surface: "mcp", name: tool.name, args, remote }) &&
+          sensitiveAction({
+            surface: "mcp",
+            name: tool.name,
+            args,
+            remote: remote || scope?.client !== undefined,
+          }) &&
           !approvalMatches(yield* SensitiveCallApproval, tool.name, args)
         )
           return yield* error(sensitiveApprovalRequired);
@@ -339,14 +376,14 @@ export function holdWrite(registration: Registration): Registration["handle"] {
       return yield* move ? hold.pipe(Effect.repeat({ while: moveNeedsNewApproval })) : hold;
     });
     if (!isOrchestratorSet(tool.name, args)) return call;
-    return Effect.flatMap(orchestratorCallAccess, (allowed) =>
-      allowed ? call : Effect.fail(error("A Hub thread is required.")),
-    ).pipe(
-      Effect.timeoutOrElse({
-        duration: orchestratorSetTimeout,
-        orElse: () => Effect.succeed(resultError(orchestratorSetTimeoutMessage)),
-      }),
-    );
+    return Effect.gen(function* () {
+      const access = yield* (yield* orchestratorCallAccess).pipe(
+        Effect.timeoutOption(orchestratorSetTimeout),
+      );
+      if (Option.isNone(access)) return resultError(orchestratorSetTimeoutMessage);
+      if (!access.value) return yield* error("A Hub thread is required.");
+      return yield* call;
+    });
   };
 }
 
@@ -367,6 +404,10 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
         if (name === peerPrepareTool) return yield* effect;
         const peerKind = dispatchKind("peer", name, args);
         if (scope?.client?.linked && peerKind === "attested") return yield* effect;
+        if (scope?.client?.linked && peerKind === "safe") {
+          if (scope.client.access === "read-only") return yield* error("This link is read only.");
+          return yield* effect;
+        }
         if (scope?.client?.linked && peerKind !== "read") {
           yield* admitPeerWrite(
             scope.environmentId,
@@ -384,7 +425,10 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
             }),
           );
         }
-        if (sensitiveAction({ surface: "mcp", name, args }) && !guardedTools.has(name))
+        if (
+          sensitiveAction({ surface: "mcp", name, args, remote: scope?.client !== undefined }) &&
+          !guardedTools.has(name)
+        )
           return yield* error(sensitiveApprovalRequired);
         return yield* effect;
       });
@@ -412,6 +456,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         (db) => Effect.sync(() => db.close()),
       );
       const store = approvalStore(db, (yield* LocalSecretPolicy).scanners);
+      const peers = Option.getOrUndefined(yield* Effect.serviceOption(PeerLinks));
+      const localLabel = yield* localMachineLabel;
       const services = yield* Effect.context<
         | Effect.Services<ReturnType<typeof pluginsForThread> | ReturnType<typeof levelFor>>
         | SqlClient.SqlClient
@@ -525,7 +571,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               surface: row.source === toolkitSource ? "mcp" : "plugin",
               name: row.name,
               args,
-              remote: remote !== undefined || offHost(ctx.transport?.endpoint),
+              remote:
+                remote !== undefined ||
+                ctx.caller.client !== undefined ||
+                offHost(ctx.transport?.endpoint),
             });
           if (fresh && row.authorized !== "person") return yield* error(sensitiveApprovalRequired);
           if ((yield* destination(thread, ctx.transport?.endpoint, remote)).key !== row.destination)
@@ -692,50 +741,88 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         Effect.provideContext(services),
         Effect.match({
           onSuccess: (result) => result,
-          onFailure: (e) => resultError(isApprovalError(e) ? e.message : "The stored call failed."),
+          onFailure: (e) =>
+            resultError(
+              isApprovalError(e) || isMcpFailure(e) ? e.message : "The stored call failed.",
+            ),
         }),
       );
       const run = Effect.fn(function* (row: Approval) {
         const internal = internalCards.get(row.id);
         const execution = internal
           ? internal.approve.pipe(
-              Effect.map((ok) =>
-                ok
-                  ? new McpSchema.CallToolResult({ content: [{ type: "text", text: "Approved." }] })
-                  : resultError("The original action is no longer available."),
-              ),
+              Effect.flatMap((ok) => {
+                if (!ok)
+                  return Effect.succeed(resultError("The original action is no longer available."));
+                return (internal.completion ?? Effect.succeed(null)).pipe(
+                  Effect.map((failure) =>
+                    failure === null
+                      ? new McpSchema.CallToolResult({
+                          content: [{ type: "text", text: "Approved." }],
+                        })
+                      : resultError(failure),
+                  ),
+                );
+              }),
             )
           : execute(row);
-        const args =
-          row.name === "banneret_orchestrator"
-            ? yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined))
-            : undefined;
-        const result = yield* isOrchestratorSet(row.name, args)
-          ? execution.pipe(
-              Effect.timeoutOrElse({
-                duration: orchestratorSetTimeout,
-                orElse: () => Effect.succeed(resultError(orchestratorSetTimeoutMessage)),
-              }),
-              Effect.interruptible,
-            )
-          : execution;
+        const args = yield* decodeArgs(row.args).pipe(Effect.orElseSucceed(() => undefined));
+        const roleSet = isOrchestratorSet(row.name, args);
+        const outcome = yield* execution.pipe(
+          Effect.timeoutOrElse({
+            duration: roleSet ? orchestratorSetTimeout : "10 minutes",
+            orElse: () =>
+              Effect.succeed(
+                resultError(
+                  roleSet
+                    ? orchestratorSetTimeoutMessage
+                    : "The call did not return a result in time. Its outcome is unknown.",
+                ),
+              ),
+          }),
+          Effect.interruptible,
+          Effect.exit,
+        );
+        const result = Exit.isSuccess(outcome)
+          ? outcome.value
+          : resultError("The call ended without returning a result. Its outcome is unknown.");
+        let reason = result.isError ? toolFailure(result) : "";
+        if (result.isError && row.authorized === "person") {
+          const remote = remoteEnvironment(internal?.target ?? args, env);
+          const link =
+            remote && peers
+              ? yield* peers
+                  .get(EnvironmentId.make(remote))
+                  .pipe(Effect.catchCause(() => Effect.succeedNone))
+              : Option.none();
+          const endpoint = internal?.surface === "upstream" ? internal.target.endpoint : undefined;
+          const upstream = typeof endpoint === "string" ? URL.parse(endpoint)?.hostname : undefined;
+          const machine = Option.isSome(link)
+            ? link.value.label
+            : (remote ?? upstream ?? localLabel);
+          reason = `Approved, but ${machine} refused: ${reason}`;
+        }
         internalCards.delete(row.id);
-        store.finish(row.id, result.isError ? "failed" : "ran");
+        store.finish(row.id, result.isError ? "failed" : "ran", reason);
         yield* changed;
         yield* wake(row.id, result);
         return result;
+      }, Effect.uninterruptible);
+      const endPending = Effect.fnUntraced(function* (id: string, reason: string) {
+        if (!store.expire(id, reason)) return;
+        yield* internalCards.get(id)?.refuse ?? Effect.void;
+        internalCards.delete(id);
+        yield* wake(id, resultError(reason));
+        yield* changed;
       });
-      // A held call waits for a person until its turn ends; no clock expires it.
-      const expired = (_row: Approval) => resultError("The original turn has ended.");
       const expire = Effect.fn(function* (row: Approval) {
-        if (row.state === "pending" && !(yield* current(row))) store.expire(row.id);
-        const actual = store.get(row.id);
-        if (actual.state === "expired") {
-          yield* internalCards.get(row.id)?.refuse ?? Effect.void;
-          internalCards.delete(row.id);
-          yield* wake(row.id, expired(actual));
+        if (row.state === "pending") {
+          const live = yield* current(row);
+          if ((yield* Clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
+            yield* endPending(row.id, approvalWaitTimeoutMessage);
+          else if (!live) yield* endPending(row.id, "The original turn has ended.");
         }
-        return actual;
+        return store.get(row.id);
       });
       const machine: Machine = {
         answering: (thread) =>
@@ -746,6 +833,21 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             Effect.mapError((e) => error(e.message)),
           ),
         updates: SubscriptionRef.changes(revision),
+        awaitOutcome: (row) =>
+          row.state !== "running"
+            ? Effect.succeed(row)
+            : SubscriptionRef.changes(revision).pipe(
+                Stream.map(() => {
+                  try {
+                    return store.get(row.id);
+                  } catch {
+                    return { ...row, state: "unknown" as const };
+                  }
+                }),
+                Stream.filter((current) => current.state !== "running"),
+                Stream.runHead,
+                Effect.map(Option.getOrElse(() => row)),
+              ),
         submit: Effect.fn(
           function* (scope, source, name, args, sensitive, transport, roleChange) {
             if (!scope.thread) return yield* error("A Hub thread is required.");
@@ -784,7 +886,8 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
               surface: source === toolkitSource ? "mcp" : "plugin",
               name,
               args,
-              remote: remote !== undefined || offHost(transport?.endpoint),
+              remote:
+                remote !== undefined || scope.client !== undefined || offHost(transport?.endpoint),
               roleChange: roleChange === true,
             });
             const bound = yield* destination(thread, transport?.endpoint, remote);
@@ -844,6 +947,12 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             waiting.set(row.id, waiter);
             return yield* Effect.gen(function* () {
               if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);
+              if (row.state === "pending")
+                yield* Effect.forkChild(
+                  Effect.sleep(approvalWaitLimitMs).pipe(
+                    Effect.andThen(endPending(row.id, approvalWaitTimeoutMessage)),
+                  ),
+                );
               yield* changed;
               return yield* Deferred.await(waiter);
             }).pipe(
@@ -940,7 +1049,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 destination: card.key,
                 sensitive: true,
                 freshApproval: true,
-                turn: card.run ?? "",
+                turn: card.run ?? shell?.activeRunId ?? "",
                 source: card.standalone ? "banneret-background" : "banneret-local",
                 name: card.name,
                 args: safe.args,
@@ -950,6 +1059,11 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             );
             if (isHeldCallCapReached(held) || held.state !== "pending") return false;
             internalCards.set(held.id, card);
+            if (card.waitEnded)
+              yield* Effect.forkIn(
+                card.waitEnded.pipe(Effect.flatMap((reason) => endPending(held.id, reason))),
+                machineScope,
+              );
             yield* changed;
             return true;
           },

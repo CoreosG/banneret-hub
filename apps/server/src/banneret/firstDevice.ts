@@ -27,6 +27,19 @@ export const deviceFingerprint = (sessionId: string) =>
 const eligible = (row: AuthClientSession) =>
   isConfirmableDevice(row) && (row.permissions ?? row.scopes).includes(AuthAccessReadScope);
 
+export const terminalDevices = <E, R>(sessions: Sessions<E, R>) =>
+  updatePersonDevices((state) =>
+    Effect.map(sessions, (rows) => {
+      const confirmed = new Set(state.confirmed);
+      return {
+        value: rows.flatMap((row) => {
+          const counts = countsAsPerson(row, confirmed);
+          return counts || eligible(row) ? [{ row, counts }] : [];
+        }),
+      };
+    }),
+  );
+
 export const firstDeviceCandidates = <E, R>(sessions: Sessions<E, R>) =>
   updatePersonDevices((state) =>
     Effect.gen(function* () {
@@ -43,31 +56,57 @@ export const firstDeviceCandidates = <E, R>(sessions: Sessions<E, R>) =>
     }),
   );
 
-export const beginFirstDevice = <E, R>(sessions: Sessions<E, R>, target: string) =>
+const beginDeviceConfirmation = <E, R>(
+  sessions: Sessions<E, R>,
+  target: string,
+  mode: "first" | "additional",
+) =>
   updatePersonDevices((state) =>
     Effect.gen(function* () {
       const rows = yield* sessions;
       const confirmed = new Set(state.confirmed);
-      if (rows.some((row) => countsAsPerson(row, confirmed)))
+      if (mode === "first" && rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
       const now = yield* Clock.currentTimeMillis;
       if (state.first?.kind === "pending" && state.first.expiresAt > now)
         return yield* refuses(
           "A first-device confirmation is already open. Wait for it to expire.",
         );
-      if (!rows.some((row) => row.sessionId === target && eligible(row)))
-        return yield* refuses("The selected device is no longer paired.");
+      const matches = rows.filter(
+        (row) =>
+          eligible(row) &&
+          (mode === "first" ? row.sessionId : deviceFingerprint(row.sessionId)) === target,
+      );
+      const [pairing] = matches;
+      if (!pairing || matches.length !== 1)
+        return yield* refuses("The selected device is no longer paired or its ID is ambiguous.");
+      if (countsAsPerson(pairing, confirmed))
+        return yield* refuses("That device is already confirmed.");
       const first: FirstDeviceChallenge = {
         kind: "pending",
         id: NodeCrypto.randomUUID(),
-        sessionId: target,
+        sessionId: pairing.sessionId,
         code: NodeCrypto.randomInt(1_000_000).toString().padStart(6, "0"),
         expiresAt: now + FIRST_DEVICE_WINDOW_MS,
         failures: 0,
+        ...(mode === "additional" ? { additional: true } : {}),
       };
-      return { next: { ...state, first }, value: { id: first.id, expiresAt: first.expiresAt } };
+      return {
+        next: { ...state, first },
+        value: {
+          id: first.id,
+          expiresAt: first.expiresAt,
+          fingerprint: deviceFingerprint(pairing.sessionId),
+        },
+      };
     }),
   );
+
+export const beginFirstDevice = <E, R>(sessions: Sessions<E, R>, target: string) =>
+  beginDeviceConfirmation(sessions, target, "first");
+
+export const beginAdditionalDevice = <E, R>(sessions: Sessions<E, R>, fingerprint: string) =>
+  beginDeviceConfirmation(sessions, fingerprint, "additional");
 
 type Result = "confirmed" | "wrong" | "locked";
 
@@ -81,7 +120,7 @@ export const submitFirstDevice = <E, R>(sessions: Sessions<E, R>, id: string, co
       if (first.failures >= FIRST_DEVICE_MAX_ATTEMPTS) return { value: "locked" as Result };
       const rows = yield* sessions;
       const confirmed = new Set(state.confirmed);
-      if (rows.some((row) => countsAsPerson(row, confirmed)))
+      if (!first.additional && rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
       if (!rows.some((row) => row.sessionId === first.sessionId && eligible(row)))
         return yield* refuses("The selected device is no longer paired.");

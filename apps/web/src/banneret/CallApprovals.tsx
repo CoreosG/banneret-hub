@@ -1,6 +1,7 @@
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { readActiveWorkspaceId, useActiveWorkspaceId } from "./featuresStore";
 import { Atom } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
@@ -71,8 +72,9 @@ export function CallApprovalCard({
   useEffect(() => {
     if (focused) card.current?.scrollIntoView({ block: "center" });
   }, [focused]);
-  const shown = call.state === "pending" ? (answer ?? call) : call;
-  const expired = call.state === "expired";
+  const shown = call.state === "pending" || call.state === "running" ? (answer ?? call) : call;
+  const pending = shown.state === "pending";
+  const expired = shown.state === "expired";
   const title =
     inNeeds && environmentId ? (
       <Link
@@ -94,8 +96,8 @@ export function CallApprovalCard({
     setProblem("");
     try {
       setAnswer(await decide(choice, reason));
-    } catch {
-      setProblem("Could not save your decision.");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Could not save your decision.");
     }
     setBusy(false);
   }
@@ -107,38 +109,40 @@ export function CallApprovalCard({
       data-focused={focused || undefined}
       className={cn(
         "my-2 grid gap-2 rounded-lg border bg-card p-3 text-sm",
-        expired ? "border-border text-muted-foreground" : "border-warning/40",
+        pending ? "border-warning/40" : "border-border text-muted-foreground",
         focused && "ring-2 ring-primary ring-inset",
       )}
     >
       <header className="flex items-center gap-2">
         <KeyRoundIcon
-          className={cn("size-4", expired ? "text-muted-foreground" : "text-warning")}
+          className={cn("size-4", pending ? "text-warning" : "text-muted-foreground")}
         />
-        <strong>Approve this exact call?</strong>
+        <strong>{pending ? "Approve this exact call?" : "Call approval"}</strong>
         {!expired && <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>}
       </header>
-      <>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3">
-          <dt>Thread</dt>
-          <dd>{title}</dd>
-          <dt>Source</dt>
-          <dd>
-            {call.source === "banneret" ? "Banneret tools" : call.source.replace(/^plugin:/, "")}
-          </dd>
-          <dt>Tool</dt>
-          <dd>
-            <code>{call.name}</code>{" "}
-            <span className="text-xs text-warning">{call.sensitive ? "sensitive" : "write"}</span>
-          </dd>
-        </dl>
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">
-          {JSON.stringify(JSON.parse(call.args), null, 2)}
-        </pre>
-      </>
+      {pending && (
+        <>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3">
+            <dt>Thread</dt>
+            <dd>{title}</dd>
+            <dt>Source</dt>
+            <dd>
+              {call.source === "banneret" ? "Banneret tools" : call.source.replace(/^plugin:/, "")}
+            </dd>
+            <dt>Tool</dt>
+            <dd>
+              <code>{call.name}</code>{" "}
+              <span className="text-xs text-warning">{call.sensitive ? "sensitive" : "write"}</span>
+            </dd>
+          </dl>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">
+            {JSON.stringify(JSON.parse(call.args), null, 2)}
+          </pre>
+        </>
+      )}
       {expired ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="status">Expired, ask again</p>
+          <p role="status">{shown.reason || "Expired, ask again"}</p>
           <Button
             size="sm"
             variant="outline"
@@ -148,7 +152,7 @@ export function CallApprovalCard({
             Dismiss
           </Button>
         </div>
-      ) : shown.state === "pending" ? (
+      ) : pending ? (
         <>
           <p className="text-xs text-muted-foreground">
             Call <code>{call.id.slice(0, 8)}</code>. If you approve, the Hub runs this stored call.
@@ -195,15 +199,19 @@ export function CallApprovalCard({
       ) : (
         <>
           <p role="status">
-            {shown.state === "unknown"
-              ? "The call may or may not have run."
-              : shown.state === "refused"
-                ? "Denied"
-                : shown.actor && "Decision saved"}
-            {shown.actor && " by " + shown.actor}
-            {/* A call its Auto row let run has no actor: its reason stands alone. */}
-            {shown.reason &&
-              (shown.actor || !["ran", "failed"].includes(shown.state) ? ". " : "") + shown.reason}
+            {shown.state === "failed" && shown.reason ? (
+              shown.reason
+            ) : (
+              <>
+                {shown.state === "unknown"
+                  ? "The call may or may not have run."
+                  : shown.state === "refused"
+                    ? "Denied"
+                    : shown.actor && "Decision saved"}
+                {shown.actor && " by " + shown.actor}
+                {shown.reason && ". " + shown.reason}
+              </>
+            )}
           </p>
         </>
       )}
@@ -245,14 +253,20 @@ function approvalCards(
             environmentId,
             input: { id: call.id, choice, reason },
           });
-          if (reply._tag !== "Success") throw new Error("Decision failed.");
-          if (!threadId && choice !== "dismiss")
+          if (reply._tag !== "Success") {
+            const error = Cause.squash(reply.cause);
+            throw error instanceof Error ? error : new Error("Could not save your decision.");
+          }
+          if (choice !== "dismiss" && (!threadId || (!call.turn && reply.value.state === "failed")))
             toastManager.add({
-              type: "info",
-              title: reply.value.actor
-                ? "Decided by " + reply.value.actor
-                : "Call " + reply.value.state,
-              description: call.name,
+              type: reply.value.state === "failed" ? "error" : "info",
+              title:
+                reply.value.state === "failed"
+                  ? "Approved call failed"
+                  : reply.value.actor
+                    ? "Decided by " + reply.value.actor
+                    : "Call " + reply.value.state,
+              description: reply.value.reason || call.name,
             });
           return reply.value;
         }}

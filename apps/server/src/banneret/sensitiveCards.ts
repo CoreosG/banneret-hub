@@ -3,7 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
-import * as Ref from "effect/Ref";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type DispatchSurface, payloadHash, sensitiveAction } from "./sensitiveActions.ts";
 
@@ -11,6 +13,42 @@ const encodeKey = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
 );
 export const sensitiveCardKey = (...parts: readonly (string | number)[]) => encodeKey(parts);
+export const approvalWaitLimitMs = 10 * 60 * 1000;
+export const approvalWaitTimeoutMessage = "Waiting for approval timed out after 10 minutes.";
+
+export const makeSensitiveCompletion = Effect.gen(function* () {
+  const result = yield* Deferred.make<string | null>();
+  const finish = (failure: string | null) => Deferred.succeed(result, failure).pipe(Effect.asVoid);
+  return {
+    completion: Deferred.await(result),
+    finish,
+    observe:
+      <A>(failureOf: (value: A) => string | null) =>
+      <Value extends A, E, R>(execution: Effect.Effect<Value, E, R>) =>
+        execution.pipe(
+          Effect.onExit((exit) =>
+            finish(
+              Exit.isSuccess(exit)
+                ? failureOf(exit.value)
+                : Option.match(Cause.findErrorOption(exit.cause), {
+                    onSome: (failure) =>
+                      failure instanceof Error ? failure.message : "The approved call failed.",
+                    onNone: () => "The call ended before returning a result.",
+                  }),
+            ),
+          ),
+        ),
+  };
+});
+
+class ApprovalWaitTimedOut extends Schema.TaggedError<ApprovalWaitTimedOut>()(
+  "ApprovalWaitTimedOut",
+  {},
+) {
+  override get message() {
+    return approvalWaitTimeoutMessage;
+  }
+}
 
 export interface SensitiveCard {
   readonly key: string;
@@ -24,6 +62,8 @@ export interface SensitiveCard {
   readonly title?: string;
   readonly standalone?: true;
   readonly stillCurrent?: Effect.Effect<boolean>;
+  readonly completion?: Effect.Effect<string | null>;
+  readonly waitEnded?: Effect.Effect<string>;
 }
 
 type OpenCard = (card: SensitiveCard) => Effect.Effect<boolean>;
@@ -60,26 +100,40 @@ export const requestSensitiveDispatch = Effect.fn("Banneret.requestSensitiveDisp
     readonly threadId?: ThreadId;
     readonly title: string;
     readonly target: Readonly<Record<string, unknown>>;
+    readonly completion?: Effect.Effect<string | null>;
   },
 ) {
-  const decision = yield* Deferred.make<boolean>();
-  const current = yield* Ref.make(true);
+  const decision = yield* Deferred.make<boolean, ApprovalWaitTimedOut>();
+  const ended = yield* Deferred.make<string>();
+  const stillCurrent = Deferred.isDone(decision).pipe(Effect.map((done) => !done));
   const id = NodeCrypto.randomUUID();
   const hash = payloadHash(action.target);
   const open = machines.get(environmentId);
   if (!open) return false;
-  const pending = yield* open({
+  return yield* open({
     ...action,
     threadId: action.threadId ?? ThreadId.make("approval-background"),
     ...(action.threadId === undefined ? { standalone: true } : {}),
     key: sensitiveCardKey(action.surface, action.name, hash, id),
     target: { ...action.target, payloadHash: hash },
-    stillCurrent: Ref.get(current),
-    approve: Effect.flatMap(Ref.get(current), (live) =>
-      live ? Deferred.succeed(decision, true) : Effect.succeed(false),
-    ),
+    stillCurrent,
+    waitEnded: Deferred.await(ended),
+    approve: Deferred.succeed(decision, true),
     refuse: Deferred.succeed(decision, false).pipe(Effect.asVoid),
-  });
-  if (!pending) return false;
-  return yield* Deferred.await(decision).pipe(Effect.ensuring(Ref.set(current, false)));
+  }).pipe(
+    Effect.flatMap((pending) => (pending ? Deferred.await(decision) : Effect.succeed(false))),
+    Effect.timeoutOrElse({
+      duration: approvalWaitLimitMs,
+      orElse: () =>
+        Deferred.fail(decision, new ApprovalWaitTimedOut()).pipe(
+          Effect.andThen(Deferred.await(decision)),
+        ),
+    }),
+    Effect.tapError(() => Deferred.succeed(ended, approvalWaitTimeoutMessage)),
+    Effect.ensuring(
+      Deferred.succeed(decision, false).pipe(
+        Effect.andThen(Deferred.succeed(ended, "The original action is no longer available.")),
+      ),
+    ),
+  );
 });

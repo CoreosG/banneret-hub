@@ -23,6 +23,7 @@ import {
 import { inputAuthor, VerifiedInputAuthor } from "../messageProvenance.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { dispatchKind, runtimeQuestionTarget, sensitiveAction } from "../sensitiveActions.ts";
+import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -101,15 +102,19 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
   const threads = yield* ThreadManagementService;
-  installSensitiveWsDispatch(handlers, person, (threadId, requestId) =>
-    threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
-      Effect.map(({ runtimeRequests }) =>
-        runtimeRequests.some(
-          (request) => request.id === requestId && request.kind === "user_input",
+  installSensitiveWsDispatch(
+    handlers,
+    person,
+    (threadId, requestId) =>
+      threads.getThreadRecords(threadId, ["runtimeRequests"]).pipe(
+        Effect.map(({ runtimeRequests }) =>
+          runtimeRequests.some(
+            (request) => request.id === requestId && request.kind === "user_input",
+          ),
         ),
+        Effect.orElseSucceed(() => false),
       ),
-      Effect.orElseSucceed(() => false),
-    ),
+    yield* localMachineLabel,
   );
   const table = handlers as Record<string, Handler>;
   const author = person.pipe(Effect.map(inputAuthor));
@@ -146,6 +151,7 @@ export function installSensitiveWsDispatch(
     threadId: RuntimeQuestion["threadId"],
     requestId: RuntimeQuestion["requestId"],
   ) => Effect.Effect<boolean> = () => Effect.succeed(false),
+  machine = "this machine",
 ) {
   const table = handlers as Record<string, Handler>;
   for (const [name, handle] of Object.entries(table)) {
@@ -159,7 +165,7 @@ export function installSensitiveWsDispatch(
         if (yield* person) return;
         if (question && (yield* isRuntimeQuestion(question.threadId, question.requestId))) return;
         return yield* new EnvironmentAuthorizationError({
-          message: "Only a confirmed device can perform this action.",
+          message: deviceConfirmationRefusal(machine).message,
           requiredScope: AuthOrchestrationOperateScope,
         });
       });

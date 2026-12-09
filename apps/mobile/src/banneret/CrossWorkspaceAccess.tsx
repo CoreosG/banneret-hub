@@ -84,11 +84,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const canSeeDevices = useAtomValue(peerGrantCommands.devices.permissionAtom(environmentId));
   const [deviceState, setDeviceState] = useState<PersonDeviceStates | null>(null);
   const event = useAtomValue(firstDeviceChanges({ environmentId, input: {} }));
-  const challenge = AsyncResult.isSuccess(event) ? event.value.challenge : undefined;
-  const confirmedAt = AsyncResult.isSuccess(event) ? event.value.confirmedAt : undefined;
-  const firstDeviceAvailable = AsyncResult.isSuccess(event)
-    ? event.value.firstDeviceAvailable
-    : undefined;
+  const confirmation = AsyncResult.isSuccess(event) ? event.value : undefined;
+  const confirmedAt = confirmation?.confirmedAt;
   const waiting = deviceState?.unconfirmed ?? 0;
   const loaded: Loaded =
     loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
@@ -105,7 +102,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       // A count that cannot be read shows nothing: it is a hint, not a state.
       if (current && AsyncResult.isSuccess(reply))
         setDeviceState(
-          challenge === null || firstDeviceAvailable === false || confirmedAt != null
+          confirmation?.challenge === null
             ? { ...reply.value, firstDeviceCode: null }
             : reply.value,
         );
@@ -113,7 +110,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     return () => {
       current = false;
     };
-  }, [canSeeDevices, environmentId, challenge, confirmedAt, firstDeviceAvailable]);
+  }, [canSeeDevices, environmentId, confirmation]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine for its grants
   useEffect(() => {
     if (!canRead) return;
@@ -244,11 +241,6 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             label="Copy command"
             onPress={() => void copyTextWithHaptic("banneret device confirm-first")}
           />
-          {deviceState.firstDeviceCode === null ? null : (
-            <Text selectable className="text-base text-foreground">
-              First-device confirmation code {deviceState.firstDeviceCode}
-            </Text>
-          )}
         </View>
       ) : waiting === 0 ? null : (
         <View className="gap-1 p-4">
@@ -258,12 +250,19 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
               : `${waiting} paired devices aren't confirmed.`}
           </Text>
           <Text className="text-sm text-foreground-muted">
-            Until you confirm them in the web app, they can't approve or change settings.
+            {deviceState?.confirmFrom
+              ? `Open Sharing & access from ${deviceState.confirmFrom} for ${environmentLabel ?? "this machine"}.`
+              : "Confirm them in the web app or run banneret device confirm on the host."}
           </Text>
         </View>
       )}
+      {deviceState?.firstDeviceCode ? (
+        <Text selectable className="p-4 text-base text-foreground">
+          Device confirmation code {deviceState.firstDeviceCode}
+        </Text>
+      ) : null}
       {confirmedAt !== null && confirmedAt !== undefined ? (
-        <Text className="p-4 text-sm text-foreground-muted">First device confirmed.</Text>
+        <Text className="p-4 text-sm text-foreground-muted">Device confirmed.</Text>
       ) : null}
       {problem === null ? null : (
         <Text selectable className="p-4 text-sm text-danger-foreground">

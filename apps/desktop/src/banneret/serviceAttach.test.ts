@@ -529,6 +529,32 @@ const attachedToService = (harness: Harness) =>
   });
 
 describe("the desktop app and a running background service", () => {
+  it.effect(
+    "uses the running service's rotating desktop bootstrap instead of making a pairing",
+    () =>
+      withHarness({}, (harness) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* harness.serve({ port: 3793 });
+          const directory = `${harness.home}/userdata/desktop`;
+          yield* fs.makeDirectory(directory);
+          const secret = "d".repeat(64);
+          yield* fs.writeFileString(`${directory}/desktop-attach-${process.pid}`, secret);
+          assert.equal(yield* harness.attach.hook.beforeStart, "attached");
+          const config = Option.getOrThrow(yield* harness.attach.primary.currentConfig);
+          assert.match(config.bootstrap.desktopBootstrapToken, /^[a-f0-9]{64}$/);
+          assert.notEqual(config.bootstrap.desktopBootstrapToken, secret);
+          yield* TestClock.adjust("12 hours");
+          const next = Option.getOrThrow(yield* harness.attach.primary.currentConfig);
+          assert.notEqual(
+            next.bootstrap.desktopBootstrapToken,
+            config.bootstrap.desktopBootstrapToken,
+          );
+          assert.deepEqual(harness.cli.runs, []);
+        }),
+      ),
+  );
+
   it.effect("attaches at once, and never starts, stops or signals a server", () =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {

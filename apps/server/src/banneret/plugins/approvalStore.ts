@@ -116,7 +116,7 @@ export function approvalStore(
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
-    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source='banneret-local');
+    UPDATE calls SET state='expired' WHERE state='pending' AND (context='null' OR source IN ('banneret-local', 'banneret-background'));
     UPDATE calls SET state='expired'
       WHERE state='pending' AND source='banneret' AND name='banneret_orchestrator'
         AND CASE WHEN json_valid(args) THEN json_extract(args, '$.action') END='set' `);
@@ -287,8 +287,12 @@ export function approvalStore(
       db.prepare("DELETE FROM calls WHERE threadId=?").run(threadId);
       db.prepare("DELETE FROM rules WHERE threadId=?").run(threadId);
     },
-    expire(id: string) {
-      db.prepare("UPDATE calls SET state='expired' WHERE id=? AND state='pending'").run(id);
+    expire(id: string, reason = "") {
+      return (
+        db
+          .prepare("UPDATE calls SET state='expired',reason=? WHERE id=? AND state='pending'")
+          .run(reason, id).changes > 0
+      );
     },
   };
 }

@@ -38,9 +38,11 @@ $acl.AddAccessRule($rule)
 Set-Acl -LiteralPath $path -AclObject $acl
 `;
 
-export const privateWithdrawalReceiptDirectory = Effect.fn(
-  "Banneret.privateWithdrawalReceiptDirectory",
-)(function* (stateDir: string, create: boolean) {
+export const privateHostStateDirectory = Effect.fn("Banneret.privateHostStateDirectory")(function* (
+  stateDir: string,
+  create: boolean,
+  name: "receipts" | "desktop",
+) {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const home = yield* HostProcess.HomeDirectory;
@@ -79,7 +81,7 @@ export const privateWithdrawalReceiptDirectory = Effect.fn(
         }
         if (untrusted) throw new Error("The Hub state directory has an untrusted parent.");
       }
-      const directory = path.join(statePath, "receipts");
+      const directory = path.join(statePath, name);
       if (create) {
         try {
           await NodeFSP.mkdir(directory, { mode: 0o700 });
@@ -129,6 +131,9 @@ export const privateWithdrawalReceiptDirectory = Effect.fn(
 
   return directory;
 });
+
+export const privateWithdrawalReceiptDirectory = (stateDir: string, create: boolean) =>
+  privateHostStateDirectory(stateDir, create, "receipts");
 
 type FileIdentity = Pick<NodeFS.BigIntStats, "dev" | "ino">;
 type ReceiptSource = FileIdentity & { readonly path: string };
