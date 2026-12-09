@@ -2483,12 +2483,15 @@ it.effect("holds a confirmation back when the thread is gone or the link has end
     const missing = ThreadId.make("not-a-thread");
     const lost = yield* requests.ask("grant", missing);
     const ended = yield* requests.ask("grant", remoteOrchestrator, "no-such-link");
+    yield* seedLink("unverified-title", "Active link", laptop);
+    const unnamed = yield* requests.ask("grant", remoteOrchestrator, "unverified-title");
     const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
       Effect.provide(mocks),
     );
     for (const [id, threadId, linkId] of [
       [lost, missing, null],
       [ended, remoteOrchestrator, "no-such-link"],
+      [unnamed, remoteOrchestrator, "unverified-title"],
     ] as const) {
       const answer = yield* person[CROSS_WORKSPACE_WS_METHODS.act]({
         kind: "decide",

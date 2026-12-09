@@ -596,8 +596,9 @@ Cross-workspace thread access on this machine depends on who is calling:
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
-  Personal and company workspaces. Confirmation belongs to the exact incoming link. Confirming a desktop or
-  browser session does not also confirm that device's separate agent link. The Hub rechecks sends under the
+  Personal and company workspaces. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
+  confirmation of another incoming link with the same environment and signing key. Desktop and browser
+  confirmations apply only to matching device proof keys. The Hub rechecks sends under the
   thread write lock and waits before returning the result. Unassigned scratch and private setup threads stay hidden.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
@@ -608,8 +609,10 @@ the same database transaction that marks the request confirmed, so nothing is ha
 once apply it once. Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how
 many requests wait, not a grant, request, link, environment or thread name. A decision names the action, thread and
 link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
-read at the moment of the update, so a slow check cannot confirm it past its time. The request holds ids only: the thread's title and the link's name are read
-from the server when it is shown, never from the CLI. A confirmation is held back, and the request stays pending,
+read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
+The view reads the thread title and host from the server or its confirmed Full-access link, and retains the
+last known names for ended links. When a name cannot be recovered, the view names what is unavailable.
+A linked grant needs a verified title and a live link before it can be confirmed. Existing grants can still be revoked. A confirmation is held back, and the request stays pending,
 when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
 **Agent decision.** An agent that can read and write the server's database can still edit the grants table
 directly: this closes the CLI path, not raw access to the database.

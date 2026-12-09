@@ -223,14 +223,15 @@ describe("CrossWorkspaceAccess", () => {
     expect(mocks.devices).not.toHaveBeenCalled();
   });
 
-  it("lists each grant with its thread, link and environment", async () => {
+  it("lists each grant with its thread title and host", async () => {
     mocks.list.mockResolvedValue(
       AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     await render();
     expect(mocks.list).toHaveBeenCalledExactlyOnceWith({ environmentId, input: {} });
     expect(container.textContent).toContain("Fix the build");
-    expect(container.textContent).toContain("Laptop link · Laptop · link link-1 · thread-1");
+    expect(container.textContent).toContain("Laptop");
+    expect(container.textContent).not.toContain("thread-1");
     expect(revokeButton()).toBeTruthy();
   });
 

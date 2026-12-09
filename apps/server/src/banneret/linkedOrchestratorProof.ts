@@ -138,6 +138,10 @@ export const verifyLinkedOrganization = (
     claims.expiresAt > now + proofLifetime + clockSkew
   )
     return undefined;
+  return verifyHostPayload(proof.claims, proof.signature, key) ? claims : undefined;
+};
+
+const verifyHostPayload = (payload: string, signature: string, key: string) => {
   try {
     const publicKey = NodeCrypto.createPublicKey({
       key: Buffer.from(key, "base64url"),
@@ -146,18 +150,30 @@ export const verifyLinkedOrganization = (
     });
     if (
       publicKey.asymmetricKeyType === "ed25519" &&
-      NodeCrypto.verify(
-        null,
-        Buffer.from(proof.claims),
-        publicKey,
-        Buffer.from(proof.signature, "base64url"),
-      )
+      NodeCrypto.verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, "base64url"))
     )
-      return claims;
+      return true;
   } catch {
-    return undefined;
+    return false;
   }
+  return false;
 };
+
+const ownerConfirmationPayload = (payload: string) => `banneret-owner-confirmation-v1\n${payload}`;
+
+export const signOwnerConfirmation = Effect.fn("BanneretOwnerConfirmation.sign")(function* (
+  payload: string,
+) {
+  const seed = yield* signingSeed(yield* ServerSecretStore);
+  return NodeCrypto.sign(
+    null,
+    Buffer.from(ownerConfirmationPayload(payload)),
+    privateKey(seed),
+  ).toString("base64url");
+});
+
+export const verifyOwnerConfirmation = (payload: string, signature: string, key: string) =>
+  verifyHostPayload(ownerConfirmationPayload(payload), signature, key);
 
 /** A proof goes from unused to consumed before dispatch, including across simultaneous requests and restarts. */
 export const consumeLinkedOrganization = Effect.fn("BanneretLinkedOrganization.consume")(function* (

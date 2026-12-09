@@ -32,6 +32,8 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { pairingLifecycleOf } from "./pairingActivity.ts";
 import { beginAdditionalDevice, deviceFingerprint } from "./firstDevice.ts";
+import { applyDeviceRevocation, reviewDeviceRevocation } from "./deviceRevocation.ts";
+import { updatePersonDevices } from "./personDeviceStore.ts";
 import * as ServerConfig from "../config.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
@@ -808,4 +810,92 @@ it.effect("only a confirmed person can sign a connection proof for an outside sa
     });
     yield* test.pipe(Effect.provide(services));
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop re-registration removes only older, unused localhost attachments", () =>
+  Effect.gen(function* () {
+    const store = yield* SessionStore;
+    const create = (ipAddress: string) =>
+      store.issue({
+        subject: "one-time-token",
+        method: "bearer-access-token",
+        client: { label: "Desktop app on this computer", deviceType: "desktop", ipAddress },
+      });
+    const dead = yield* create("127.0.0.1");
+    const active = yield* create("127.0.0.1");
+    const remote = yield* create("192.0.2.3");
+    const confirmed = yield* create("127.0.0.1");
+    yield* updatePersonDevices((state) =>
+      Effect.succeed({ next: { ...state, confirmed: [confirmed.sessionId] }, value: undefined }),
+    );
+    yield* store.markConnected(active.sessionId);
+    const fresh = yield* store.issue({
+      subject: "desktop-bootstrap",
+      method: "bearer-access-token",
+      client: { deviceType: "desktop", ipAddress: "127.0.0.1" },
+    });
+    expect((yield* store.listActive()).map(({ sessionId }) => sessionId).toSorted()).toEqual(
+      [active.sessionId, remote.sessionId, confirmed.sessionId, fresh.sessionId].toSorted(),
+    );
+    expect((yield* store.verify(dead.token).pipe(Effect.result))._tag).toBe("Failure");
+  }).pipe(
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(Layer.provideMerge(layer), Layer.provide(NodeCrypto.layer)),
+    ),
+  ),
+);
+
+it.effect(
+  "terminal revocation reviews a single fingerprint and filters stale and duplicate pairings",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore;
+      const issue = (subject = "one-time-token", label?: string) =>
+        store.issue({
+          subject,
+          scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+          ttl: Duration.days(30),
+          method: "bearer-access-token",
+          client: { deviceType: "desktop", ipAddress: "127.0.0.1", ...(label && { label }) },
+        });
+      const root = yield* issue("administrative-bootstrap");
+      const stale = yield* issue();
+      const connected = yield* issue();
+      yield* store.markConnected(connected.sessionId);
+      yield* TestClock.adjust("8 days");
+      const fresh = yield* issue();
+      const older = yield* issue("one-time-token", "Desktop app on this computer");
+      yield* TestClock.adjust(1);
+      const newest = yield* issue("one-time-token", "Desktop app on this computer");
+      const staleTarget = { kind: "stale" as const };
+      const review = yield* reviewDeviceRevocation(staleTarget);
+      expect(review.map(({ sessionId }) => sessionId).toSorted()).toEqual(
+        [stale.sessionId, older.sessionId].toSorted(),
+      );
+      expect(
+        yield* applyDeviceRevocation(
+          staleTarget,
+          review.map(({ sessionId }) => sessionId),
+        ),
+      ).toBe(2);
+      const target = { kind: "device" as const, fingerprint: deviceFingerprint(fresh.sessionId) };
+      expect((yield* reviewDeviceRevocation(target))[0]?.sessionId).toBe(fresh.sessionId);
+      expect(yield* applyDeviceRevocation(target, [fresh.sessionId])).toBe(1);
+      expect(
+        (yield* applyDeviceRevocation(
+          { kind: "device", fingerprint: deviceFingerprint(root.sessionId) },
+          [root.sessionId],
+        ).pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      expect((yield* store.listActive()).map(({ sessionId }) => sessionId).toSorted()).toEqual(
+        [root.sessionId, newest.sessionId, connected.sessionId].toSorted(),
+      );
+    }).pipe(
+      Effect.provide(
+        EnvironmentAuth.layerRuntime.pipe(
+          Layer.provideMerge(layer),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
+    ),
 );

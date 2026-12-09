@@ -1,6 +1,8 @@
 // Banneret Hub: an environment's settings list the threads, calling through a peer link, that the
 // environment lets reach its threads by id in every workspace, each with Revoke. Only the CLI grants.
 // Under it, how many paired devices still wait to be confirmed; confirming is done in the web app.
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import * as Effect from "effect/Effect";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createEnvironmentRpcCommand,
@@ -13,6 +15,7 @@ import {
   CROSS_WORKSPACE_WS_METHODS,
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
+  personDeviceIdentityUrl,
   FIRST_DEVICE_CHANGES_WS_METHOD,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
@@ -76,7 +79,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const canRevoke = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loadedSnapshot, setLoadedSnapshot] = useState<{
     environmentId: EnvironmentId;
-    confirmedAt: number | null | undefined;
+    confirmationKey: string | number | null | undefined;
     value: Loaded;
   } | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -86,9 +89,11 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const event = useAtomValue(firstDeviceChanges({ environmentId, input: {} }));
   const confirmation = AsyncResult.isSuccess(event) ? event.value : undefined;
   const confirmedAt = confirmation?.confirmedAt;
+  const confirmationKey = confirmation?.confirmationRevision ?? confirmedAt;
   const waiting = deviceState?.unconfirmed ?? 0;
   const loaded: Loaded =
-    loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
+    loadedSnapshot?.environmentId === environmentId &&
+    loadedSnapshot.confirmationKey === confirmationKey
       ? loadedSnapshot.value
       : { kind: "loading" };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine how many paired devices wait
@@ -98,7 +103,24 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     void runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
       environmentId,
       input: { action: "list" },
-    }).then((reply) => {
+    }).then(async (reply) => {
+      if (current && AsyncResult.isSuccess(reply) && reply.value.identityChallenge) {
+        const url = personDeviceIdentityUrl(environmentId, reply.value.identityChallenge);
+        const { runtime } = await import("../lib/runtime");
+        const proof = await runtime.runPromise(
+          Effect.gen(function* () {
+            const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+            return yield* signer.createProof({ method: "POST", url });
+          }).pipe(Effect.orElseSucceed(() => undefined)),
+        );
+        if (proof && current) {
+          const bound = await runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
+            environmentId,
+            input: { action: "identify", proof },
+          });
+          if (AsyncResult.isSuccess(bound)) reply = bound;
+        }
+      }
       // A count that cannot be read shows nothing: it is a hint, not a state.
       if (current && AsyncResult.isSuccess(reply))
         setDeviceState(
@@ -120,7 +142,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       if (!current) return;
       setLoadedSnapshot({
         environmentId,
-        confirmedAt,
+        confirmationKey,
         value: AsyncResult.isFailure(reply)
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
           : {
@@ -134,7 +156,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     return () => {
       current = false;
     };
-  }, [canRead, environmentId, confirmedAt]);
+  }, [canRead, environmentId, confirmationKey]);
   if (!canRead) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
@@ -152,7 +174,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
     }
     setLoadedSnapshot((previous) =>
       previous?.environmentId === environmentId &&
-      previous.confirmedAt === confirmedAt &&
+      previous.confirmationKey === confirmationKey &&
       previous.value.kind === "ready"
         ? {
             ...previous,
@@ -163,6 +185,20 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           }
         : previous,
     );
+  };
+
+  const removeConfirmation = async (
+    sessionId: PersonDeviceStates["devices"][number]["sessionId"],
+  ) => {
+    setRevoking(sessionId);
+    setProblem(null);
+    const reply = await runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {
+      environmentId,
+      input: { action: "confirm", sessionId, confirmed: false },
+    });
+    if (AsyncResult.isSuccess(reply)) setDeviceState(reply.value);
+    else setProblem(failure(reply, "Could not remove confirmation."));
+    setRevoking(null);
   };
 
   return (
@@ -201,17 +237,10 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             <View key={key}>
               <View className="gap-1 px-4 pt-3">
                 <Text numberOfLines={1} className="text-base text-foreground">
-                  {grant.title ?? grant.threadId}
+                  {grant.title ?? "Thread title unavailable"}
                 </Text>
                 <Text numberOfLines={2} className="text-sm text-foreground-muted">
-                  {[
-                    grant.linkLabel ?? "Ended link",
-                    grant.environmentLabel ?? grant.environmentId,
-                    `link ${grant.linkId}`,
-                    grant.title && grant.threadId,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {grant.environmentLabel ?? grant.linkLabel ?? "Host unavailable"}
                 </Text>
               </View>
               {canRevoke ? (
@@ -256,6 +285,23 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           </Text>
         </View>
       )}
+      {deviceState?.devices
+        .filter((device) => device.confirmedOn)
+        .map((device) => (
+          <View className="gap-1 p-4" key={device.sessionId}>
+            <Text className="text-base text-foreground">{device.label}</Text>
+            <Text className="text-sm text-foreground-muted">
+              Confirmed on {device.confirmedOn}, applied here
+            </Text>
+            <ListActionRow
+              icon="xmark"
+              label="Remove confirmation here"
+              tone="danger"
+              disabled={revoking !== null}
+              onPress={() => void removeConfirmation(device.sessionId)}
+            />
+          </View>
+        ))}
       {deviceState?.firstDeviceCode ? (
         <Text selectable className="p-4 text-base text-foreground">
           Device confirmation code {deviceState.firstDeviceCode}

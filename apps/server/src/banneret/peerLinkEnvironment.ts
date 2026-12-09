@@ -2,7 +2,7 @@
 // in it. Nothing proves the peer owns that environment, so it is a label for finding a link, never
 // authority: grants name the link session a person approved. A session no handshake recorded is neither
 // listed nor granted.
-import { AuthMcpTokenError, EnvironmentId } from "@t3tools/contracts";
+import { AuthMcpTokenError, AuthSettingsWriteScope, EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -121,6 +121,7 @@ export interface LinkSession {
   readonly environmentId: EnvironmentId | null;
   /** When the pairing handshake issued it. */
   readonly pairedAt: string;
+  readonly publicKey?: string;
 }
 
 interface LinkRow {
@@ -128,6 +129,7 @@ interface LinkRow {
   readonly client_label: string | null;
   readonly environment_id: string | null;
   readonly paired_at: string;
+  readonly public_key?: string | null;
 }
 
 const toLinkSession = (row: LinkRow): LinkSession => ({
@@ -135,6 +137,7 @@ const toLinkSession = (row: LinkRow): LinkSession => ({
   label: row.client_label,
   environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
   pairedAt: row.paired_at,
+  ...(row.public_key && { publicKey: row.public_key }),
 });
 
 /**
@@ -177,11 +180,13 @@ export const linkSessions = Effect.gen(function* () {
     /** Labels for links named in grants, live or not. */
     labels: Effect.fn("Banneret.linkSessionLabels")(function* (linkIds: ReadonlyArray<string>) {
       yield* ready(sql);
+      yield* readyOrchestratorKeys(sql);
       if (linkIds.length === 0) return new Map<string, LinkSession>();
       const rows =
-        yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id, e.paired_at
+        yield* sql<LinkRow>`SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key
            FROM auth_sessions s
            JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
+           LEFT JOIN banneret_peer_link_orchestrator_keys k ON k.session_id = s.session_id
            WHERE ${sql.in("s.session_id", linkIds)}`;
       return new Map(rows.map((row) => [row.session_id, toLinkSession(row)]));
     }),
@@ -197,8 +202,10 @@ export const linkedOrchestratorDevices = Effect.fn("Banneret.linkedOrchestratorD
   yield* ready(sql);
   yield* readyOrchestratorKeys(sql);
   const now = DateTime.formatIso(yield* DateTime.now);
-  const rows = yield* sql<LinkRow & { readonly public_key: string | null }>`
-    SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key
+  const rows = yield* sql<
+    LinkRow & { readonly public_key: string | null; readonly scopes: string }
+  >`
+    SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key, s.scopes
     FROM auth_sessions s
     JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
     LEFT JOIN banneret_peer_link_orchestrator_keys k ON k.session_id = s.session_id
@@ -210,5 +217,6 @@ export const linkedOrchestratorDevices = Effect.fn("Banneret.linkedOrchestratorD
     label: row.client_label ?? "Linked device",
     environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
     publicKey: row.public_key,
+    fullAccess: row.scopes.includes(JSON.stringify(AuthSettingsWriteScope)),
   }));
 });

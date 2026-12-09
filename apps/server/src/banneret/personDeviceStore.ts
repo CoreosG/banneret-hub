@@ -24,20 +24,24 @@ const Done = Schema.Struct({
   at: Schema.Int,
   fingerprint: Schema.String,
 });
-const State = Schema.Struct({
+const PersonDeviceRecord = Schema.Struct({
   confirmed: Schema.Array(Schema.String),
   first: Schema.NullOr(Schema.Union([Pending, Done])),
+  applied: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  denied: Schema.optionalKey(Schema.Array(Schema.String)),
+  revision: Schema.optionalKey(Schema.String),
 });
-type State = typeof State.Type;
+export type PersonDeviceRecord = typeof PersonDeviceRecord.Type;
+type State = PersonDeviceRecord;
 export type FirstDeviceChallenge = typeof Pending.Type;
 
 export const openDeviceChallenge = (challenge: State["first"] | undefined, now: number) =>
   challenge?.kind === "pending" && challenge.expiresAt > now ? challenge : undefined;
 
 const decode = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Union([State, Schema.Array(Schema.String)])),
+  Schema.fromJsonString(Schema.Union([PersonDeviceRecord, Schema.Array(Schema.String)])),
 );
-const encode = Schema.encodeSync(Schema.fromJsonString(State));
+const encode = Schema.encodeSync(Schema.fromJsonString(PersonDeviceRecord));
 const fileAt = (stateDir: string) => NodePath.join(stateDir, "banneret", "confirmed-devices.json");
 const failure = () =>
   new PersonDeviceError({

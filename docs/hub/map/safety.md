@@ -221,7 +221,9 @@ that applies wins:
   directory. The service accepts the desktop credential only on direct loopback requests. A desktop-launched
   WSL backend can also accept direct requests over its private connection to the Windows host.
 - **Confirmed incoming links.** In Settings → Sharing & access, confirm the incoming link separately from the
-  desktop or browser session. A confirmed Full access link can list, read, message and wait on threads across
+  desktop or browser session. Reciprocal confirmed Full-access owner links can apply each other’s
+  direct confirmations to a matching device or incoming link. Each host keeps its own revocation.
+  A confirmed Full access link can list, read, message and wait on threads across
   workspaces. A confirmed link with a registered signing key can allow its active main orchestrator to organize
   threads and project slots. Person-only actions still require a person's session.
   See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
@@ -233,7 +235,8 @@ that applies wins:
   session for five minutes and locks the challenge on the fifth wrong entry. A terminal can resume a challenge
   for the same device with its original code, expiry and attempt count. A challenge for a different device waits
   until the open one expires. The terminal reports the remaining minutes. Success consumes the code and
-  confirms that one device. [apps/server/src/banneret/firstDevice.ts] [apps/server/src/banneret/deviceCli.ts]
+  confirms the device on that host and makes its proof-key identity available to the owner’s confirmed hosts.
+  [apps/server/src/banneret/firstDevice.ts] [apps/server/src/banneret/deviceCli.ts]
   Before it saves the confirmation, the Hub appends the authorization time and device fingerprint to
   `banneret/first-device-audit.jsonl` in the state directory. The machine publishes a confirmation notice.
   The command and its Settings hint become available again when no active session counts. To unconfirm the
@@ -242,8 +245,8 @@ that applies wins:
   write the local confirmation state directly.
 - **Unused pairings.** Settings → Sharing & access offers Revoke stale from a confirmed device with write
   access and asks for confirmation before removing entries. An hourly server sweep applies the same rule
-  automatically. Only unconfirmed pairings
-  without session activity for at least seven days are removed. A connected session, the current
+  automatically. A local desktop registration or the duplicate group can also remove older unconfirmed
+  localhost desktop attach pairings at any age. A connected session, the current
   session, and a device in an active terminal confirmation challenge are protected. The Hub logs each removal
   with its time, fingerprint and reason in `banneret/pairing-cleanup-audit.jsonl` in the state directory.
 

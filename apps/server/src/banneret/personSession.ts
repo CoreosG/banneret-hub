@@ -1,4 +1,6 @@
 // A paired session counts after confirmation by a counted device or the local first-device command.
+// @effect-diagnostics nodeBuiltinImport:off - Each confirmation change has a unique revision.
+import * as NodeCrypto from "node:crypto";
 import {
   AuthAccessWriteScope,
   type AuthSessionId,
@@ -15,19 +17,20 @@ import * as Stream from "effect/Stream";
 import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
+import { bindDeviceIdentity, deviceIdentityChallenge } from "./personDeviceIdentity.ts";
+import { confirmationIdentities } from "./ownerConfirmationState.ts";
 import { linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
 import {
   isConfirmableDevice,
   pairingActivity,
-  pairingInactivityCutoff,
   type PairingCleanup,
   pairingLifecycleOf,
   pairingSessionLayer,
   recordAuthenticatedPairingActivity,
 } from "./pairingActivity.ts";
+import { removablePairings, removeUnusedPairings } from "./unusedPairings.ts";
 import { localBootstrapGrants, requireLocalDesktopRequest } from "./desktopConfirmation.ts";
 import {
-  auditPairingRemoval,
   FIRST_DEVICE_MAX_ATTEMPTS,
   openDeviceChallenge,
   readPersonDevices,
@@ -58,20 +61,6 @@ export const authenticatedHttpSession = (
 
 type SessionAuth = Pick<EnvironmentAuth.EnvironmentAuth["Service"], "listClientSessions">;
 type Caller = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "scopes">;
-
-const isUnused = (
-  row: AuthClientSession,
-  confirmed: ReadonlySet<string>,
-  current: AuthSessionId | undefined,
-  cutoff: number,
-  challengeSessionId: string | undefined,
-) =>
-  row.sessionId !== current &&
-  row.sessionId !== challengeSessionId &&
-  !row.connected &&
-  isConfirmableDevice(row) &&
-  !confirmed.has(row.sessionId) &&
-  pairingActivity(row) <= cutoff;
 
 /**
  * Whether a listed session counts as the person's, given the sessions the person confirmed. The dev token is
@@ -150,8 +139,19 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
     (row.permissions ?? row.scopes)?.includes(AuthAccessWriteScope),
   );
   const confirmer = confirmers.find((row) => row.subject === "desktop-bootstrap") ?? confirmers[0];
+  const identityChallenge =
+    current && isConfirmableDevice(current)
+      ? yield* deviceIdentityChallenge(session.sessionId).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
   const links = yield* linkedOrchestratorDevices().pipe(Effect.orElseSucceed(() => []));
   const devices = new Map(links.map((link) => [link.sessionId, link]));
+  const duplicates = new Set(
+    removablePairings(rows, confirmed, "duplicates", now, session.sessionId, first?.sessionId).map(
+      ({ row }) => row.sessionId,
+    ),
+  );
   const listed = rows.map((row) => {
     const counts = countsAsPerson(row, confirmed);
     const { client } = row;
@@ -170,6 +170,8 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         .filter(Boolean)
         .join(" · "),
       counts,
+      ...(state?.applied?.[row.sessionId] && { confirmedOn: state.applied[row.sessionId] }),
+      ...(duplicates.has(row.sessionId) && { desktopDuplicate: true as const }),
       confirmable: linked ? !confirmed.has(row.sessionId) : !counts && isConfirmableDevice(row),
       ...(linked && {
         linkedDevice:
@@ -190,58 +192,20 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         }),
     firstDeviceAvailable: state !== null && counting.length === 0,
     firstDeviceCode,
+    ...(identityChallenge && { identityChallenge }),
     unconfirmed: listed.filter((device) => device.confirmable).length,
     unused:
       state !== null && canConfirm && session.scopes.includes(AuthAccessWriteScope)
-        ? rows.filter((row) =>
-            isUnused(
-              row,
-              confirmed,
-              session.sessionId,
-              pairingInactivityCutoff(now),
-              first?.sessionId,
-            ),
-          ).length
+        ? removablePairings(rows, confirmed, "expiry", now, session.sessionId, first?.sessionId)
+            .length
         : 0,
     devices: canConfirm ? listed : [],
   } satisfies PersonDeviceStates;
 });
 
-const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
-  auth: PairingCleanup,
-  current?: AuthSessionId,
-) {
-  // Hold the same lock as explicit and first-device confirmation across review and revocation.
-  yield* updatePersonDevices((state) =>
-    Effect.gen(function* () {
-      const rows = yield* auth.listActive();
-      const confirmed = new Set(state.confirmed);
-      if (
-        current !== undefined &&
-        !rows.some((row) => row.sessionId === current && countsAsPerson(row, confirmed))
-      )
-        return yield* refuse("not_person", "Only a confirmed device can remove unused pairings.");
-      const now = yield* Clock.currentTimeMillis;
-      const cutoff = pairingInactivityCutoff(now);
-      const challengeSessionId = openDeviceChallenge(state.first, now)?.sessionId;
-      for (const row of rows) {
-        if (!isUnused(row, confirmed, current, cutoff, challengeSessionId)) continue;
-        // The store rechecks activity at the write and leaves any newly active session intact.
-        if (yield* auth.revokeInactive(row.sessionId, cutoff)) {
-          yield* auditPairingRemoval(
-            row.sessionId,
-            now,
-            current === undefined ? "expiry" : "manual",
-          );
-        }
-      }
-      return { value: undefined };
-    }),
-  );
-});
-
 export const sweepUnusedPairings = (sessions: PairingCleanup) =>
-  removeUnused(sessions).pipe(
+  removeUnusedPairings(sessions, "expiry", () => true).pipe(
+    Effect.asVoid,
     Effect.catch((cause) => Effect.logWarning("Could not remove unused paired devices.", cause)),
   );
 
@@ -314,15 +278,33 @@ export const personDevicesHandler = (
 ) =>
   Effect.fn("BanneretPersonDevices.handle")(function* (input: PersonDeviceRequest) {
     if (input.action === "list") return yield* statesOf(session, auth);
+    if (input.action === "identify") {
+      const current = (yield* auth.listClientSessions(session.sessionId)).find(
+        (row) => row.current,
+      );
+      if (
+        !current ||
+        !isConfirmableDevice(current) ||
+        !(yield* bindDeviceIdentity(session.sessionId, input.proof))
+      )
+        return yield* refuse("not_confirmable", "Could not identify this paired device.");
+      return yield* statesOf(session, auth);
+    }
     if (
       !session.scopes.includes(AuthAccessWriteScope) ||
       !(yield* isVerifiedPersonSession(session, auth))
     )
       return yield* refuse("not_person", "Only a confirmed device can manage paired devices.");
-    if (input.action === "remove-unused") {
+    if (input.action === "remove-unused" || input.action === "remove-duplicates") {
       if (cleanup === undefined)
         return yield* refuse("unavailable", "Could not remove unused paired devices.");
-      yield* removeUnused(cleanup, session.sessionId);
+      yield* removeUnusedPairings(
+        cleanup,
+        input.action === "remove-duplicates" ? "duplicates" : "expiry",
+        (rows, confirmed) =>
+          rows.some((row) => row.sessionId === session.sessionId && countsAsPerson(row, confirmed)),
+        session.sessionId,
+      );
       return yield* statesOf(session, auth);
     }
     yield* updatePersonDevices((state) =>
@@ -339,7 +321,23 @@ export const personDevicesHandler = (
             .length === 1;
         if (!isConfirmableDevice(target) && !linked)
           return yield* refuse("not_confirmable", "Only a paired device can be confirmed.");
+        const identities = yield* confirmationIdentities();
+        const identity = identities.find((row) => row.sessionId === input.sessionId)?.identity;
+        const denied = new Set(state.denied);
+        const applied = { ...state.applied };
         const confirmed = new Set(state.confirmed);
+        if (identity) {
+          if (input.confirmed) denied.delete(identity);
+          else {
+            denied.add(identity);
+            for (const row of identities) {
+              if (row.identity !== identity) continue;
+              confirmed.delete(row.sessionId);
+              delete applied[row.sessionId];
+            }
+          }
+        }
+        delete applied[input.sessionId];
         if (input.confirmed) confirmed.add(input.sessionId);
         else {
           confirmed.delete(input.sessionId);
@@ -355,7 +353,17 @@ export const personDevicesHandler = (
           state.first.sessionId === input.sessionId
             ? null
             : state.first;
-        return { next: { confirmed: [...confirmed], first }, value: undefined };
+        return {
+          next: {
+            ...state,
+            confirmed: [...confirmed],
+            first,
+            applied,
+            denied: [...denied],
+            revision: NodeCrypto.randomUUID(),
+          },
+          value: undefined,
+        };
       }),
     );
     return yield* statesOf(session, auth);
@@ -375,6 +383,7 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
         const now = yield* Clock.currentTimeMillis;
         return {
           firstDeviceAvailable,
+          ...(state?.revision && { confirmationRevision: state.revision }),
           confirmedAt: first?.kind === "confirmed" && !firstDeviceAvailable ? first.at : null,
           challenge:
             first?.kind === "pending" &&
@@ -390,6 +399,7 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
     Stream.changesWith(
       (a, b) =>
         a.firstDeviceAvailable === b.firstDeviceAvailable &&
+        a.confirmationRevision === b.confirmationRevision &&
         a.confirmedAt === b.confirmedAt &&
         a.challenge === b.challenge,
     ),

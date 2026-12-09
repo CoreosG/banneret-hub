@@ -31,7 +31,12 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
     )`,
   );
   return {
-    ready,
+    ready: ready.pipe(
+      Effect.andThen(sql`CREATE TABLE IF NOT EXISTS banneret_cross_workspace_labels (
+      link_id TEXT NOT NULL, thread_id TEXT NOT NULL, title TEXT NOT NULL, host TEXT NOT NULL,
+      PRIMARY KEY (link_id, thread_id)
+    )`),
+    ),
     list: sql<{
       readonly thread_id: string;
     }>`SELECT thread_id FROM banneret_cross_workspace_grants ORDER BY thread_id`.pipe(
