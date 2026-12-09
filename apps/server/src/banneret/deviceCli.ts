@@ -224,8 +224,8 @@ const list = Command.make("list", authLocationFlags).pipe(
 const revoke = Command.make("revoke", {
   ...authLocationFlags,
   id: Argument.String("id").pipe(Argument.optional),
-  stale: Flag.Boolean("stale"),
-  yes: Flag.Boolean("yes"),
+  stale: Flag.Boolean("stale").pipe(Flag.withDefault(false)),
+  yes: Flag.Boolean("yes").pipe(Flag.withDefault(false)),
 }).pipe(
   Command.withDescription(
     "Revoke a paired device by ID, or remove stale and duplicate local desktop pairings.",
