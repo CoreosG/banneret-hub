@@ -12,6 +12,7 @@ import * as ScratchShellViews from "./scratchShellViews.ts";
 import * as ProjectShellViews from "./projectShellViews.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
 import * as WorkspaceFiles from "../workspace/WorkspaceFiles.ts";
 import * as BanneretRelayFeed from "./relay/RelayFeed.ts";
 import * as WorkflowDocument from "./relay/WorkflowDocument.ts";
@@ -35,11 +36,23 @@ import * as SetupSync from "./setupSync/Service.ts";
 
 export const httpRoutes = RecipeSetupHttp.layer.pipe(Layer.provideMerge(httpDispatchLayer));
 
+// Signed transfers recheck the token's path and owner using live host services outside an RPC session.
+const fileTransferRoutes = Layer.merge(
+  WorkspaceFiles.layerUploadRoute,
+  WorkspaceFiles.layerDownloadRoute,
+).pipe(
+  HttpRouter.provideRequest(
+    Layer.merge(
+      Layer.effect(DirectoryProjects.DirectoryProjects, DirectoryProjects.DirectoryProjects),
+      Layer.effect(Features.Features, Features.Features),
+    ),
+  ),
+);
+
 // The lifecycle sits above the feed: its memory work asks the feed who owns memory. Below it, the
 // feed reference would silently answer with its never-joined default.
 const services = Layer.mergeAll(
-  WorkspaceFiles.layerUploadRoute,
-  WorkspaceFiles.layerDownloadRoute,
+  fileTransferRoutes,
   Orchestrator.lifecycle,
   Layer.effectDiscard(Effect.sync(enableRevocationGuard)),
   pairingCleanupLayer,
@@ -55,11 +68,13 @@ const services = Layer.mergeAll(
   RecipeSetupSearch.layer,
   ScratchPromotionGuard.layer,
   HandoffGuard.layer,
-  DirectoryProjects.layer.pipe(
-    Layer.provide(ProjectStore.layer),
-    Layer.provide(GitVcsDriver.layer),
-  ),
 ).pipe(
+  Layer.provideMerge(
+    DirectoryProjects.layer.pipe(
+      Layer.provide(ProjectStore.layer),
+      Layer.provide(GitVcsDriver.layer),
+    ),
+  ),
   Layer.provideMerge(httpRoutes),
   Layer.provideMerge(BanneretRelayFeed.layer),
   Layer.provideMerge(LeaseService.layer),
