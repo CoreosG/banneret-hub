@@ -14,6 +14,7 @@ import {
 } from "../auth/SessionStore.ts";
 import { AuthSessionRepository } from "../persistence/AuthSessions.ts";
 import { requireLocalDesktopRequest } from "./desktopConfirmation.ts";
+import { preparePeerLinkRegistry, restorePeerLinkRegistration } from "./peerLinkEnvironment.ts";
 
 const confirmableSubjects = new Set(["one-time-token", "cloud-connect"]);
 const activityWriteInterval = Duration.toMillis(Duration.minutes(5));
@@ -72,6 +73,7 @@ export const pairingSessionLayer = Layer.effect(
     const sessions = yield* SessionStore;
     const repository = yield* AuthSessionRepository;
     const sql = yield* SqlClient.SqlClient;
+    yield* preparePeerLinkRegistry(sql).pipe(Effect.ignore({ log: true }));
     const gate = yield* Semaphore.make(1);
     const locked = gate.withPermits(1);
     const revokeInactive = Effect.fn("Banneret.revokeInactivePairing")(
@@ -85,6 +87,18 @@ export const pairingSessionLayer = Layer.effect(
     );
     return {
       ...sessions,
+      verify: (token) =>
+        sessions
+          .verify(token)
+          .pipe(
+            Effect.tap((session) =>
+              session.peerLink === true
+                ? restorePeerLinkRegistration(sql, session.sessionId).pipe(
+                    Effect.ignore({ log: true }),
+                  )
+                : Effect.void,
+            ),
+          ),
       verifyWebSocketToken: (ticket) =>
         sessions
           .verifyWebSocketToken(ticket)

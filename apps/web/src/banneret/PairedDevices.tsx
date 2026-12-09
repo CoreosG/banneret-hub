@@ -167,9 +167,9 @@ function PairedDeviceRow({
           </p>
           <p className="text-xs text-warning-foreground">
             {device.linkedDevice === "organization"
-              ? "Confirmation recognizes the threads it started and lets its main orchestrator organize this machine."
+              ? "Confirmation lets its main orchestrator organize this machine. With Full access, its agents can list, read and message threads across workspaces."
               : device.linkedDevice === "ownership"
-                ? "Confirmation recognizes the threads it started as yours."
+                ? "Confirmation recognizes the threads it started as yours. With Full access, its agents can list, read and message threads across workspaces."
                 : "Not confirmed: can't approve or change settings."}
           </p>
         </div>

@@ -85,7 +85,8 @@ test("the CLI tracks company membership", WEB, async ({ app, t3 }) => {
     expect(await list([])).toEqual([]);
     for (const command of [show, send]) {
       const refused = await runPromise(cli(command, [1]));
-      expect(refused.stderr).toMatch(/not found|no longer available/i);
+      expect(refused.stderr).toContain("could not verify membership in Local CLI Company");
+      expect(refused.stderr).toContain("Check its connection and enrolment in the Hub app");
     }
     const refusedLaunch = await runPromise(
       cli(

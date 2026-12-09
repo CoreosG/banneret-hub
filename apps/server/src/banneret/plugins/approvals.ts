@@ -61,6 +61,7 @@ import {
 import { pluginsForThread } from "./session.ts";
 import { withMemoryOption } from "../memory/creationOption.ts";
 import { withLocalThreadCliCall } from "../localThreadCli.ts";
+import { withPeerThreadCall } from "../peerThreadCall.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
 import { applyCredential, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
@@ -229,7 +230,7 @@ const moveOutsideAnswers = (handle: Registration["handle"]) =>
   refusedInAnswers(handle, "A thread cannot be moved while answering another agent's question.");
 const guardedTools = new Set<string>();
 export function holdWrite(registration: Registration): Registration["handle"] {
-  const options = withLocalThreadCliCall(withMemoryOption(registration));
+  const options = withPeerThreadCall(withLocalThreadCliCall(withMemoryOption(registration)));
   const tool = options.tool;
   if (tool.name === peerPrepareTool || dispatchKind("peer", tool.name, {}) === "attested")
     return options.handle;

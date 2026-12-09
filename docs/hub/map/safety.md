@@ -220,9 +220,11 @@ that applies wins:
   app attaches to the local service, it reads a private bootstrap credential from that server’s state
   directory. The service accepts the desktop credential only on direct loopback requests. A desktop-launched
   WSL backend can also accept direct requests over its private connection to the Windows host.
-- **Confirmed incoming links.** Confirm a linked device in Settings → Access to allow its active main
-  orchestrator to organize threads and project slots on this machine. The link still cannot perform any
-  person-only action. See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
+- **Confirmed incoming links.** In Settings → Sharing & access, confirm the incoming link separately from the
+  desktop or browser session. A confirmed Full access link can list, read, message and wait on threads across
+  workspaces. A confirmed link with a registered signing key can allow its active main orchestrator to organize
+  threads and project slots. Person-only actions still require a person's session.
+  See [Organization across linked environments](orchestrators.md#organization-across-linked-environments).
 - **Device confirmation from a terminal.** `banneret device list` lists the pairings and their IDs.
   `banneret device confirm <id>` selects one pairing. Settings → Sharing & access offers to copy
   `banneret device confirm-first` when no session there counts. All three commands require interactive input

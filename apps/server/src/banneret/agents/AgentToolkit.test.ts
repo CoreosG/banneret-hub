@@ -9,8 +9,14 @@ import { ExitCode } from "effect/process/ChildProcessSpawner";
 import { moveScratchOwner } from "../ScratchOwnership.ts";
 import { layer as peerMcpClientLayer, PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import { bindPeerLinkEnvironment } from "../peerLinkEnvironment.ts";
+import { scopedThreads } from "../agentWorkspaceThreads.ts";
 import { signLinkedOrganization } from "../linkedOrchestratorProof.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
+import { RemoteDelegation } from "../../peer/RemoteDelegation.ts";
+import { SecretRequests } from "../../secrets/SecretRequests.ts";
+import { GitVcsDriver } from "../../vcs/GitVcsDriver.ts";
+import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
+import * as ToolFailures from "../../mcp/ToolFailures.ts";
 import { personDevicesHandler, isVerifiedPersonSession } from "../personSession.ts";
 import { linkedOrganizationToolName } from "./linkedOrganization.ts";
 import { knownDispatch } from "../sensitiveActions.ts";
@@ -86,6 +92,9 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendResult,
   OrchestratorDesignations,
   ProjectId,
   RunId,
@@ -1354,6 +1363,229 @@ describe("agent toolkit listing", () => {
         expect(card).toMatchObject({ name: "banneret_thread_move", allowAlways: false });
         yield* approvals.decide(card.id, "once", "Owner", "");
         expect((yield* Fiber.join(copy).pipe(Effect.timeout("5 seconds"))).result).toBeDefined();
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.live("lists, reads and sends across workspaces on the confirmed linked environment", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const source = descriptorOf("env-source", "Source");
+        const target = descriptorOf(ENVIRONMENT, "Destination");
+        const baseDir = yield* tempDir;
+        const databaseContext = yield* Layer.build(Sqlite.layerMemory);
+        const database = Layer.succeedContext(databaseContext);
+        const sourceLinks = yield* Layer.build(layerLinkingEnvironment(source));
+        const peer = Context.get(sourceLinks, PeerMcpClient);
+        const entries = [
+          { ...liveThreadShell(COMPANY_THREAD), projectId: ProjectId.make("project-company") },
+          {
+            ...liveThreadShell(ThreadId.make("personal-thread")),
+            projectId: ProjectId.make("project-solo"),
+          },
+        ];
+        const recordedSends: Array<{ threadId: ThreadId; text: string }> = [];
+        const reads = {
+          getThreadShell: (id: ThreadId) =>
+            Effect.succeed(entries.find((thread) => thread.id === id) ?? null),
+          getThreadRecords: (id: ThreadId) =>
+            Effect.succeed(idleThreadProjection(entries.find((thread) => thread.id === id)!)),
+        };
+        const threads = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)(reads),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            ...reads,
+            listProjectThreads: ({ projectId }) =>
+              Effect.succeed(
+                entries.filter((thread) => !projectId || thread.projectId === projectId),
+              ),
+            getShellSnapshot: (options) =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: entries.filter(
+                  (thread) => options?.threadIds?.includes(thread.id) ?? true,
+                ),
+                archivedThreads: [],
+              }),
+            getProjectThreadRecords: ({ threadId }) => reads.getThreadRecords(threadId),
+            getRunCount: () => Effect.succeed(0),
+            getTimelinePage: () =>
+              Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+            sendToThread: ({ threadId, text }) =>
+              Effect.sync(() => {
+                recordedSends.push({ threadId, text });
+                return {
+                  run: { id: RunId.make("sent-run"), status: "queued" },
+                  delivery: "queued",
+                } as ThreadManagementService.ThreadManagementSendResult;
+              }),
+          }),
+        );
+        const local = localLayer(baseDir, Effect.void, threads, [...PROJECTS.values()], database);
+        yield* Workspaces.put({ workspaces: [workspace("team", "solo", "/work/company")] }).pipe(
+          Effect.provide(local),
+        );
+        const targetHttp = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+        const destination = yield* servePeer(
+          target,
+          Layer.mergeAll(McpHttpServer.layerOrchestratorToolkit, AgentMcp.sensitiveTools).pipe(
+            Layer.provide(scopedThreads),
+            Layer.provide(
+              Layer.mergeAll(
+                local,
+                enrolmentStub,
+                FeatureSettings.layer.pipe(Layer.provide(local), Layer.provide(enrolmentStub)),
+                ToolFailures.layer,
+                Layer.succeed(ServerEnvironment, {
+                  getEnvironmentId: Effect.succeed(target.environmentId),
+                  getDescriptor: Effect.succeed(target),
+                }),
+                Layer.mock(ThreadSearch)({}),
+                Layer.mock(GitVcsDriver)({}),
+                Layer.mock(RemoteDelegation)({}),
+                Layer.mock(SecretRequests)({}),
+                Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.provideContext(Context.merge(targetHttp, databaseContext)),
+          Effect.provideService(
+            PeerTestDatabase,
+            Context.get(databaseContext, SqlClient.SqlClient),
+          ),
+        );
+        const pairing = yield* destination.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        yield* Context.get(sourceLinks, PeerLinks).link({
+          url: destination.url,
+          pairingCode: pairing.credential,
+          access: "full-access",
+        });
+        const [incoming] = yield* destination.linkedSessions;
+        if (!incoming) throw new Error("Expected a paired incoming agent session");
+        const sql = Context.get(databaseContext, SqlClient.SqlClient);
+        yield* sql.withTransaction(
+          sql`DELETE FROM banneret_peer_link_orchestrator_keys WHERE session_id = ${incoming.sessionId}`.pipe(
+            Effect.andThen(
+              sql`DELETE FROM banneret_peer_link_sessions WHERE session_id = ${incoming.sessionId}`,
+            ),
+          ),
+        );
+        const rootId = AuthSessionId.make("person-on-destination");
+        const confirm = personDevicesHandler(
+          { sessionId: rootId, scopes: [AuthAccessWriteScope] },
+          {
+            listClientSessions: () =>
+              destination.auth.listClientSessions(rootId).pipe(
+                Effect.map((sessions) => [
+                  ...sessions,
+                  {
+                    ...incoming,
+                    sessionId: rootId,
+                    current: true,
+                    subject: "desktop-bootstrap",
+                    client: { deviceType: "desktop" },
+                    scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+                  },
+                ]),
+              ),
+          },
+        );
+        const desktopPairing = yield* destination.auth.issuePairingCredential();
+        yield* destination.auth.exchangeBootstrapCredentialForAccessToken(
+          desktopPairing.credential,
+          undefined,
+          { deviceType: "desktop", label: "Source desktop" },
+        );
+        const desktop = (yield* destination.auth.listSessions()).find(
+          (session) => session.client.label === "Source desktop",
+        );
+        if (!desktop) throw new Error("Expected a paired desktop session");
+        yield* confirm({ action: "confirm", sessionId: desktop.sessionId, confirmed: true }).pipe(
+          Effect.provide(local),
+        );
+        const call = {
+          environmentId: target.environmentId,
+          sender: {
+            environmentId: source.environmentId,
+            threadId: ThreadId.make("agent"),
+            title: "Agent",
+          },
+          limits: { runtimeMode: "full-access", interactionMode: "default" } as const,
+        };
+        const list = peer.call({
+          ...call,
+          tool: "t3_thread_list",
+          arguments: { allProjects: true },
+          success: OrchestratorMcpThreadListResult,
+        });
+        const read = peer.call({
+          ...call,
+          tool: "t3_thread_read",
+          arguments: { threadId: COMPANY_THREAD },
+          success: OrchestratorMcpThreadReadResult,
+        });
+        const send = peer.call({
+          ...call,
+          tool: "t3_thread_send",
+          arguments: { threadId: COMPANY_THREAD, message: "Wake the company thread" },
+          success: OrchestratorMcpThreadSendResult,
+        });
+        const refused = yield* Effect.all([
+          Effect.result(list),
+          Effect.result(read),
+          Effect.result(send),
+        ]);
+        expect(
+          yield* sql`SELECT environment_id FROM banneret_peer_link_sessions WHERE session_id = ${incoming.sessionId}`,
+        ).toEqual([{ environment_id: null }]);
+        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: true }).pipe(
+          Effect.provide(local),
+        );
+
+        const { sender: _sender, ...outsideCall } = call;
+        expect(
+          yield* Effect.flip(
+            peer.call({
+              ...outsideCall,
+              tool: "t3_thread_list",
+              arguments: { allProjects: true },
+              success: OrchestratorMcpThreadListResult,
+            }),
+          ),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining("Run this tool from an agent thread"),
+        });
+        const page = yield* list;
+        expect(page.total).toBe(2);
+        expect(page.threads.map((thread) => thread.threadId)).toEqual(
+          entries.map((thread) => thread.id),
+        );
+        expect((yield* read).thread).toMatchObject({
+          threadId: COMPANY_THREAD,
+          projectId: "project-company",
+        });
+        expect(yield* send).toMatchObject({ threadId: COMPANY_THREAD, delivery: "queued" });
+        expect(recordedSends).toEqual([
+          { threadId: COMPANY_THREAD, text: "Wake the company thread" },
+        ]);
+        for (const result of refused) {
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") {
+            expect(result.failure.code).toBe("capability_denied");
+            expect(result.failure.message).toContain("Destination");
+            expect(result.failure.message).toContain("Settings → Sharing & access");
+          }
+        }
+        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: false }).pipe(
+          Effect.provide(local),
+        );
+        expect(yield* Effect.flip(read)).toMatchObject({ code: "capability_denied" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
