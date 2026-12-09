@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Choose a real temporary path for the receipt fixture.
+import * as NodeOS from "node:os";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it } from "@effect/vitest";
@@ -1910,6 +1913,32 @@ it.effect("leaves out related thread ids the caller may not discover", () =>
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
+const makeReceiptFixtureHome = Effect.fnUntraced(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const prefix = "cross-workspace-cli-";
+  if (yield* HostProcess.isWindows) return yield* fs.makeTempDirectoryScoped({ prefix });
+
+  const path = yield* Path.Path;
+  const userId = yield* HostProcess.UserId;
+  const temp = yield* fs.realPath(NodeOS.tmpdir());
+  // A non-sticky shared ancestor can let another account replace the private fixture.
+  let safeBase = temp;
+  for (
+    let directory = temp;
+    directory !== path.dirname(directory);
+    directory = path.dirname(directory)
+  ) {
+    const { mode, uid } = yield* fs.stat(directory);
+    const owner = Option.getOrUndefined(uid);
+    if (owner === userId && (mode & 0o077) === 0) safeBase = temp;
+    else if ((owner !== 0 && owner !== userId) || ((mode & 0o022) !== 0 && (mode & 0o1000) === 0))
+      safeBase = path.dirname(directory);
+  }
+  const writable = yield* fs.access(safeBase, { writable: true }).pipe(Effect.isSuccess);
+  const directory = writable ? safeBase : yield* HostProcess.HomeDirectory;
+  return yield* fs.makeTempDirectoryScoped({ directory, prefix });
+});
+
 it.effect(
   "asks for grants and revokes through the CLI, and applies them only when a person confirms",
   () =>
@@ -1917,7 +1946,7 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const windows = yield* HostProcess.isWindows;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "cross-workspace-cli-" });
+      const home = yield* makeReceiptFixtureHome();
       const run = (...args: string[]) =>
         Command.runWith(crossWorkspaceCommand, { version: "0.0.0" })([
           ...args,
