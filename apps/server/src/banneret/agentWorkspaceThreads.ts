@@ -117,6 +117,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (owned.length === 0) return owned;
     const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, {
       requireKnownIdentity: true,
+      confirmRepositoryAbsence: true,
     }).pipe(Effect.option);
     const workspaceUnknown =
       "The Hub could not resolve the thread's workspace. Check the project's workspace and repository in the Hub app.";
