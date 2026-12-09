@@ -6,6 +6,7 @@ import {
   type BanneretFeedEntry,
   type BanneretFeedEntryPageRead,
   type BanneretFeedState,
+  type BanneretFeedTodayRead,
   type BanneretGraveyardEntry,
   type BanneretGraveyardPageRead,
   type BanneretGraveyardRead,
@@ -150,7 +151,7 @@ const state = (
   team: null,
 });
 
-function setup() {
+function setup(today?: BanneretFeedTodayRead) {
   useWorkspacesStore.setState({
     byEnvironment: {},
     local: [enterprise],
@@ -165,7 +166,7 @@ function setup() {
   vi.mocked(usePrimaryEnvironmentId).mockReturnValue(LOCAL);
   const listeners = new Set<(event: BanneretFeedState) => void>();
   const nothing = { joined: true, value: null, fetchedAt: null };
-  vi.spyOn(feedRpc, "today").mockResolvedValue(nothing);
+  vi.spyOn(feedRpc, "today").mockResolvedValue(today ?? nothing);
   vi.spyOn(feedRpc, "needs").mockResolvedValue(nothing);
   const feedPage = vi
     .spyOn(feedRpc, "feedPage")
@@ -208,13 +209,13 @@ function createFeedRouter(path: string) {
   });
 }
 
-async function openFeed(stack: DisposableStack, path = "/feed") {
+async function openFeed(stack: DisposableStack, path = "/feed", today?: BanneretFeedTodayRead) {
   await page.viewport(1400, 900);
   const style = document.createElement("style");
   style.textContent = appCss;
   document.head.append(style);
   stack.defer(() => style.remove());
-  const harness = setup();
+  const harness = setup(today);
   const router = createFeedRouter(path);
   const screen = await render(<RouterProvider router={router} />, { router: false });
   await vi.waitFor(() => expect(harness.subscribe).toHaveBeenCalled());
@@ -229,6 +230,46 @@ const entryIds = () =>
   );
 
 describe("Enterprise feed", () => {
+  it("shows a retry for an empty feed during a source failure and keeps real activity visible", async () => {
+    using stack = new DisposableStack();
+    const block = { state: "ok", items: [], notMeasured: [] };
+    const { emit, screen } = await openFeed(stack, "/feed", {
+      joined: true,
+      fetchedAt: at(1),
+      value: {
+        generatedAt: at(1),
+        needsYou: { ...block, nextCursor: null },
+        working: block,
+        stuck: block,
+        shipped: {
+          ...block,
+          state: "not_measured",
+          notMeasured: [{ source: "work_tracker", reason: "unreachable", since: at(1) }],
+        },
+      },
+    });
+    await using _screen = screen;
+    using retry = vi.spyOn(feedRpc, "retrySnapshot").mockResolvedValue(null);
+    await emit(state(["today", "feed"], feedRead([])));
+    await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    expect(page.getByText("No activity yet").elements()).toHaveLength(0);
+    await page.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledWith(RELAY);
+
+    await emit(
+      state(
+        ["today", "feed"],
+        feedRead([
+          entry("merge", 1, { type: "pr_merged", summary: "Merged a pull request." }),
+          entry("release", 2, { type: "release_published", summary: "Published a release." }),
+          entry("agent", 3, { type: "agent_started", summary: "An agent started work." }),
+        ]),
+      ),
+    );
+    await vi.waitFor(() => expect(entryIds()).toEqual(["merge", "release", "agent"]));
+    expect(page.getByRole("button", { name: "Retry" }).elements()).toHaveLength(0);
+  });
+
   it("narrows the loaded entries to a text filter, kept in the URL", async () => {
     using stack = new DisposableStack();
     const { emit, router, screen } = await openFeed(stack, "/feed?q=bo-example");

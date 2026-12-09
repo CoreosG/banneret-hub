@@ -32,6 +32,7 @@ import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { relayKey, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { EnterpriseSidebarRows } from "./EnterpriseSidebarRows";
+import { useHeldCallCount } from "./CallApprovals";
 import { getClientSettings, __setClientSettingsForTests } from "../hooks/useSettings";
 import { NeedsPage } from "./NeedsPage";
 import { useOrchestrators } from "./orchestratorStore";
@@ -60,6 +61,7 @@ vi.mock("./orchestratorSurface/inWorkspace", () => ({
 }));
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("./CallApprovals", { spy: true });
 
 const LOCAL = EnvironmentId.make("local");
 const WORKSPACE_ID = "ent-0123456789abcdef";
@@ -638,6 +640,21 @@ describe("Enterprise Today and Needs you", () => {
               state: "good",
               observedAt: null,
             },
+            {
+              id: "host_read",
+              source: "host_snapshot",
+              kind: "relay",
+              label: "Host snapshot",
+              state: "not_measured",
+              observedAt: null,
+            },
+          ],
+          notMeasured: [
+            {
+              source: "host_snapshot",
+              reason: "unreachable",
+              since: "2026-11-26T08:00:00.000Z",
+            },
           ],
           alarms: TODAY.health.alarms.map((alarm) => ({ ...alarm, sourceId: "host_snapshot" })),
         },
@@ -653,6 +670,8 @@ describe("Enterprise Today and Needs you", () => {
     await expect.element(screen.getByText("Critical", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("Host snapshot ·", { exact: false })).toBeVisible();
     await expect.element(screen.getByText("Host snapshot", { exact: true })).toBeVisible();
+    expect(document.querySelectorAll('[data-slot="health-tile"]')).toHaveLength(1);
+    expect(screen.getByText("Not checked yet").elements()).toHaveLength(0);
     await expect.element(screen.getByRole("button", { name: "Metrics" })).toBeVisible();
     await emit(snapshot(["today"]));
     expect(screen.getByText("Queue over capacity").elements()).toHaveLength(0);
@@ -889,11 +908,11 @@ describe("Enterprise Today and Needs you", () => {
         (chip) => chip.textContent,
       ),
     ).toEqual(["Checks failing", "Not reviewed"]);
-    // A block with no rows but a source that is not measured says so, never "nothing here".
-    await expect.element(page.getByText("Shipped is not measured.")).toBeVisible();
-    await expect
-      .element(page.getByText("Work tracker: not set up on this relay for", { exact: false }))
-      .toBeVisible();
+    // Missing data gets one retry and no fabricated empty or zero state.
+    await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect.element(page.getByText("Work tracker · not set up on this relay.")).toBeVisible();
+    expect(page.getByText("Nothing shipped yet.").elements()).toHaveLength(0);
+    expect(page.getByText("0 shipped", { exact: false }).elements()).toHaveLength(0);
     // Empty blocks collapse into one quiet line each.
     await expect.element(page.getByText("No agent is working right now.")).toBeVisible();
     expect(page.getByRole("region", { name: "Working now" }).elements()).toHaveLength(0);
@@ -914,6 +933,40 @@ describe("Enterprise Today and Needs you", () => {
     await userEvent.click(open);
     await expect.element(page.getByText("Thread page")).toBeVisible();
     expect(router.state.location.pathname).toBe("/local/th_1");
+  });
+
+  it("uses the same count in the sidebar and Today when only held calls need attention", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const savedChoices = useFeatureChoices.getState();
+    stack.defer(() => useFeatureChoices.setState(savedChoices, true));
+    useFeatureChoices.setState({ [LOCAL]: [] });
+    vi.mocked(useHeldCallCount).mockReturnValue(20);
+    stack.defer(() => vi.mocked(useHeldCallCount).mockRestore());
+    const { emit, server } = setup();
+    server.today = {
+      ...server.today!,
+      value: { ...TODAY, needsYou: { ...TODAY.needsYou, items: [] } },
+    };
+    server.needs = { ...server.needs!, value: { items: [], nextCursor: null } };
+
+    await using screen = await render(<RouterProvider router={createFeedRouter("/today")} />, {
+      router: false,
+    });
+    await emit(snapshot(["today", "needs"], 0));
+    await expect.element(screen.getByTestId("needs-count")).toHaveTextContent("20");
+    await expect.element(screen.getByText("20 need you", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "See all" })).toBeVisible();
+    expect(screen.getByText("Nobody needs you right now.").elements()).toHaveLength(0);
+
+    await act(() =>
+      useFeatureChoices.setState({
+        [LOCAL]: [{ workspaceId: WORKSPACE_ID, feature: "needsYou", enabled: false }],
+      }),
+    );
+    expect(screen.getByTestId("needs-count").elements()).toHaveLength(0);
+    expect(screen.getByText("20 need you", { exact: true }).elements()).toHaveLength(0);
+    expect(screen.getByRole("link", { name: "See all" }).elements()).toHaveLength(0);
   });
 
   it("shows a shipped row's repo and pull request once, and names a stuck row's missing subject", async () => {

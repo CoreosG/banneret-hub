@@ -272,6 +272,107 @@ const onFreshHub =
     Effect.flatMap(makeBaseDir, (baseDir) => Effect.provide(effect, hubLayer(baseDir, world)));
 
 describe("BanneretFacts heartbeat", () => {
+  it.effect("keeps fallback activity and session identity scoped to each relay", () => {
+    const companyOrigin = "https://example.com";
+    const sideOrigin = "https://another.example.com";
+    const workspaces: BanneretWorkspace[] = [ENTERPRISE, SOLO].map((project, index) => {
+      const origin = index === 0 ? companyOrigin : sideOrigin;
+      return {
+        id: `company-${index}`,
+        name: `Company ${index}`,
+        kind: "enterprise",
+        relay: { origin, displayName: "Example" },
+        projectKeys: [`repo:${project.repositoryIdentity!.canonicalKey}`],
+        updatedAt: "2026-11-26T10:00:00Z",
+      };
+    });
+    const companyThread = thread("th-company", ENTERPRISE);
+    const sideThread = thread("th-side", SOLO);
+    let failSideReads = false;
+    return Effect.gen(function* () {
+      const { collect } = yield* Facts.BanneretFacts;
+      const company = yield* collect(companyOrigin);
+      expect(company.activity.map((fact) => fact.threadId)).toEqual([companyThread.id]);
+      const side = yield* collect(sideOrigin);
+      expect(side.activity.map((fact) => fact.threadId)).toEqual([sideThread.id]);
+      failSideReads = true;
+      expect((yield* collect(companyOrigin)).activity).toEqual(company.activity);
+      expect((yield* collect(sideOrigin)).activity).toEqual(side.activity);
+    }).pipe(
+      Effect.provide(
+        Facts.layerFromInputs({
+          environmentId: ENVIRONMENT,
+          workspaces: Effect.succeed(workspaces),
+          projects: Effect.succeed([ENTERPRISE, SOLO]),
+          threads: (ids) =>
+            Effect.suspend(() =>
+              failSideReads && ids.has(SOLO.id)
+                ? Effect.fail(new Facts.FactsReadError({ cause: "threads unavailable" }))
+                : Effect.succeed([companyThread, sideThread]),
+            ),
+          providers: Effect.succeed([claude()]),
+          policyFingerprint: Effect.succeed(null),
+        }),
+      ),
+    );
+  });
+
+  it.effect("revalidates project ownership before falling back to cached activity", () => {
+    const origin = "https://example.com";
+    const moved = thread("th-moved", ENTERPRISE);
+    const retained = thread("th-retained", SOLO);
+    const movedKey = `repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`;
+    const retainedKey = `repo:${SOLO.repositoryIdentity!.canonicalKey}`;
+    const workspace: BanneretWorkspace = {
+      id: "company",
+      name: "Company",
+      kind: "enterprise",
+      relay: { origin, displayName: "Example" },
+      projectKeys: [movedKey, retainedKey],
+      updatedAt: "2026-11-26T10:00:00Z",
+    };
+    const readFailure = new Facts.FactsReadError({ cause: "fixture read unavailable" });
+    let workspaces = [workspace];
+    let failThreads = false;
+    let failOwnership = false;
+    return Effect.gen(function* () {
+      const { collect } = yield* Facts.BanneretFacts;
+      const initial = yield* collect(origin);
+      expect(initial.activity.map((fact) => fact.threadId)).toEqual([moved.id, retained.id]);
+
+      workspaces = [
+        { ...workspace, projectKeys: [retainedKey] },
+        {
+          ...workspace,
+          id: "another-company",
+          relay: { origin: "https://another.example.com", displayName: "Another company" },
+          projectKeys: [movedKey],
+        },
+      ];
+      failThreads = true;
+      expect((yield* collect(origin)).activity.map((fact) => fact.threadId)).toEqual([retained.id]);
+
+      failOwnership = true;
+      expect((yield* collect(origin)).activity).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        Facts.layerFromInputs({
+          environmentId: ENVIRONMENT,
+          workspaces: Effect.suspend(() =>
+            failOwnership ? Effect.fail(readFailure) : Effect.succeed(workspaces),
+          ),
+          projects: Effect.succeed([ENTERPRISE, SOLO]),
+          threads: () =>
+            Effect.suspend(() =>
+              failThreads ? Effect.fail(readFailure) : Effect.succeed([moved, retained]),
+            ),
+          providers: Effect.succeed([claude()]),
+          policyFingerprint: Effect.succeed(null),
+        }),
+      ),
+    );
+  });
+
   it.live("an environment that is not enrolled makes no relay call", () => {
     const world = emptyWorld();
     world.threads = [thread("th-enterprise", ENTERPRISE)];

@@ -307,6 +307,10 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
 - **Events:** `staff.removed`, `capabilities.changed` (see [relay.md](relay.md)).
 - **What leaves the machine** after joining: machine facts, activity facts for Enterprise projects only, usage
   percentages, sharing choice [docs/banneret/enterprise.md:310-320; Facts.ts:3]. Solo projects send nothing.
+  The activity reader uses the heartbeat’s relay to resolve project ownership without an interactive session.
+  Session IDs and the last successful activity read belong to that relay. A failed thread or provider read
+  reuses only previous activity for projects still owned by that workspace. If project ownership cannot be
+  read, the machine sends no activity facts.
 
 ## Mechanism and shipped defaults
 

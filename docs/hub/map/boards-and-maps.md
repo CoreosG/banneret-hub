@@ -260,6 +260,14 @@ Source: [docs/banneret/relay-v1/README.md:684-703], [relay internal/hub/enrolmen
 - A relay without the map section shows "<company> does not offer a build map."; a valid empty plan shows "This
   relay has no build plan yet."
 
+### Snapshot reads
+
+The Hub reads the board, build map and activity from the active workspace’s signed snapshot. A failed
+file affects only the surface that needs it. The optional live-work file adds activity markers to cards and
+map items. When that file is unavailable, the board and map keep their published status and omit the markers.
+**Retry** wakes the active workspace’s snapshot reader immediately. It rereads the head and fetches any
+changed or unread files. The reader also retries on the next regular poll.
+
 ## Interactions
 
 | Contract                                                | Where                                                                                        |

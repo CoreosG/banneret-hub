@@ -1,6 +1,6 @@
 // Banneret Hub: Today for an Enterprise workspace, drawn from the relay's GET /today. Needs you and
 // Stuck on the left, Working now and Shipped on the right, Health tiles below. An empty block
-// collapses into one quiet line; a block that is not measured says why.
+// collapses into one quiet line. A shared notice covers missing source data.
 import type {
   BanneretBoards,
   BanneretFeedNotMeasured,
@@ -13,7 +13,6 @@ import {
   HeartPulseIcon,
   InboxIcon,
   type LucideIcon,
-  RefreshCwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -21,19 +20,20 @@ import { useEffect, useState, type ReactNode } from "react";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
-import { Button } from "../components/ui/button";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useActiveFeature } from "./featuresStore";
-import { FeedStatus } from "./FeedParts";
-import { notMeasuredReason, offersSection } from "./relayFeed.logic";
-import { refreshToday } from "./relayFeedStore";
+import { useHeldCallCount } from "./CallApprovals";
+import { FeedStatus, ReloadButton, SourceFailureDetails } from "./FeedParts";
+import { offersSection } from "./relayFeed.logic";
+import { refreshApprovalFeeds, refreshToday, retrySnapshot } from "./relayFeedStore";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import {
   blockView,
   healthSummary,
+  needsFigure,
   sourceName,
   splitStuck,
   stuckBoards,
@@ -42,22 +42,13 @@ import {
   workingNow,
   type TodayCounts,
 } from "./today.logic";
-import {
-  AlarmRow,
-  FeedFrame,
-  NeedsRow,
-  NotMeasuredLines,
-  ShippedRow,
-  StuckRow,
-  WorkingRow,
-} from "./TodayRows";
+import { AlarmRow, FeedFrame, NeedsRow, ShippedRow, StuckRow, WorkingRow } from "./TodayRows";
 import { readLocalApi } from "../localApi";
 import { HealthTile } from "./ui/HealthTile";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
 import { useNowMs } from "./ui/RelativeTime";
 import { Section, SectionRow } from "./ui/Section";
-import { humanizeWord } from "./ui/status";
 import { LAYOUT_HEALTH_TILES, LAYOUT_TODAY_COLUMNS, TYPE } from "./ui/tokens";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
 
@@ -86,34 +77,40 @@ export function NotJoinedNote() {
 /** "2 need you · 3 stuck · 4 shipped since your last visit". */
 function Summary(props: { readonly counts: TodayCounts }) {
   const { needs, stuck, shipped, sinceVisit } = props.counts;
+  const work = [
+    stuck === null ? null : `${stuck} stuck`,
+    shipped === null ? null : `${shipped} shipped${sinceVisit ? " since your last visit" : ""}`,
+  ].filter((part) => part !== null);
   return (
     <>
-      <SummaryFigure>
-        {needs} {needs === "1" ? "needs" : "need"} you
-      </SummaryFigure>
-      {` · ${stuck} stuck · ${shipped} shipped`}
-      {sinceVisit ? " since your last visit" : null}
+      {needs === null ? null : (
+        <SummaryFigure>
+          {needs} {needs === "1" ? "needs" : "need"} you
+        </SummaryFigure>
+      )}
+      {needs !== null && work.length > 0 ? " · " : null}
+      {work.join(" · ")}
     </>
   );
 }
 
 /**
- * One Today block: its rows in a section, or a quiet line. Not measured is never shown as empty:
- * the line names each source and why.
+ * One Today block: its rows in a section, or a quiet line when the sources have answered.
  */
 function Block(props: {
   readonly title: string;
   readonly icon: LucideIcon;
   readonly items: ReadonlyArray<unknown>;
   /** The figure beside the title when it differs from the rows shown. */
-  readonly count?: number;
+  readonly count?: number | string | null;
+  readonly state: string;
   readonly notMeasured: ReadonlyArray<BanneretFeedNotMeasured>;
   readonly empty: { readonly fact: string; readonly hint: string };
   readonly attention?: boolean;
   readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
-  const view = blockView(props);
+  const view = props.count ? "rows" : blockView(props);
   if (view === "empty") {
     return (
       <QuietLine
@@ -124,30 +121,16 @@ function Block(props: {
       />
     );
   }
-  if (view === "not_measured") {
-    return (
-      <QuietLine
-        icon={props.icon}
-        fact={`${props.title} is not measured.`}
-        hint={<NotMeasuredLines lines={props.notMeasured} />}
-        action={props.action}
-      />
-    );
-  }
+  if (view === "not_measured") return null;
   return (
     <Section
       title={props.title}
       icon={props.icon}
-      count={props.count ?? props.items.length}
+      count={props.count === undefined ? props.items.length : props.count || undefined}
       attention={props.attention ?? false}
       action={props.action}
     >
       {props.children}
-      {props.notMeasured.length === 0 ? null : (
-        <p className={`${TYPE.meta} px-2.5 pt-1 pb-2`}>
-          <NotMeasuredLines lines={props.notMeasured} />
-        </p>
-      )}
     </Section>
   );
 }
@@ -179,6 +162,7 @@ function StuckBlock(props: {
       attention
       items={props.stuck.items}
       count={shown.length}
+      state={props.stuck.state}
       notMeasured={props.stuck.notMeasured}
       empty={{
         fact: "Nothing is stuck.",
@@ -239,28 +223,10 @@ function StuckBlock(props: {
   );
 }
 
-function RefreshButton(props: { readonly target: Parameters<typeof refreshToday>[0] }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        // Not a visit: only opening Today moves "since your last visit".
-        void refreshToday(props.target, false).finally(() => setBusy(false));
-      }}
-    >
-      <RefreshCwIcon aria-hidden />
-      Refresh
-    </Button>
-  );
-}
-
 export function TodayPage() {
   const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
+  const held = useHeldCallCount();
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
 
@@ -307,37 +273,44 @@ export function TodayPage() {
     );
   }
 
+  const needs = needsFigure(feed, held);
+  const counts = todayCounts(today, needs, feed.sinceVisit);
+  const health = feed.sections.includes("health") ? today?.health : undefined;
+  const healthItems = health?.items.filter(({ state }) => state !== "not_measured") ?? [];
+  const unchecked =
+    health?.items
+      .filter(({ state }) => state === "not_measured")
+      .map((item) => ({
+        source: item.source,
+        label: item.label,
+        reason: "never_read",
+        since: item.observedAt ?? "",
+      })) ?? [];
+  const blocks = today ? [today.needsYou, today.stuck, today.working, today.shipped, health] : [];
+  const unread = [...blocks.flatMap((block) => block?.notMeasured ?? []), ...unchecked];
+  const incomplete = unread.length > 0 || blocks.some((block) => block?.state === "not_measured");
+  const refresh = async () => {
+    await Promise.all([refreshApprovalFeeds(enterprise.target), retrySnapshot(enterprise.target)]);
+  };
   let body: ReactNode = null;
   if (today === null) {
     if (feed.todayProblem === null && !feed.unreachable) body = <QuietLine fact="Loading…" />;
   } else {
     const working = workingNow(today.working.items);
-    const health = feed.sections.includes("health") ? today.health : undefined;
+    const healthWarnings = healthSummary(healthItems);
     const healthTiles = !health
       ? []
       : [
           ...health.alarms.map((alarm) => (
             <AlarmRow key={JSON.stringify([alarm.sourceId, alarm.id])} alarm={alarm} />
           )),
-          ...health.items.map((item) => (
+          ...healthItems.map((item) => (
             <li key={JSON.stringify(["item", item.source, item.id])} className="min-w-0">
               <HealthTile
                 label={sourceName(item.label, item.source, item.id)}
                 state={item.state}
                 summary={item.summary}
-                observedAt={item.observedAt}
-              />
-            </li>
-          )),
-          ...health.notMeasured.map((line) => (
-            <li key={`nm:${line.source}:${line.since}`} className="min-w-0" data-not-measured="">
-              <HealthTile
-                label={sourceName(line.label, line.source)}
-                state="not_measured"
-                summary={line.detail ?? `${humanizeWord(notMeasuredReason(line.reason))}.`}
-                observedAt={line.since}
-                timePrefix="Off"
-                timeKind="duration"
+                observedAt={item.observedAt ?? undefined}
               />
             </li>
           )),
@@ -347,38 +320,51 @@ export function TodayPage() {
       <>
         <div {...LAYOUT_TODAY_COLUMNS}>
           <div>
-            <Block
-              title="Needs you"
-              icon={InboxIcon}
-              items={[...today.needsYou.items, ...receipts]}
-              count={today.needsYou.items.length}
-              notMeasured={today.needsYou.notMeasured}
-              empty={{
-                fact: "Nobody needs you right now.",
-                hint: "Questions, reviews and approvals show here.",
-              }}
-              action={
-                today.needsYou.items.length > 0 && offersSection(feed, "needs") ? (
-                  <Link to="/needs" className="text-muted-foreground text-xs hover:text-foreground">
-                    See all
-                  </Link>
-                ) : undefined
-              }
-            >
-              <ul aria-label="Needs you items">
-                {today.needsYou.items.map((item) => (
-                  <NeedsRow
-                    asks={enterprise.feed.chatFlags?.includes("asks")}
-                    target={enterprise.target}
-                    key={item.id}
-                    item={item}
-                  />
-                ))}
-                {receipts.map((item) => (
-                  <NeedsRow target={enterprise.target} key={item.id} item={item} receiptOnly />
-                ))}
-              </ul>
-            </Block>
+            {today.needsYou.state !== "off" || counts.needs !== null ? (
+              <Block
+                title="Needs you"
+                icon={InboxIcon}
+                items={[...today.needsYou.items, ...receipts]}
+                count={counts.needs}
+                state={today.needsYou.state}
+                notMeasured={today.needsYou.notMeasured}
+                empty={{
+                  fact: "Nobody needs you right now.",
+                  hint: "Questions, reviews and approvals show here.",
+                }}
+                action={
+                  counts.needs !== null ? (
+                    <Link
+                      to="/needs"
+                      className="text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      See all
+                    </Link>
+                  ) : undefined
+                }
+              >
+                <ul aria-label="Needs you items" className="empty:hidden">
+                  {today.needsYou.items.map((item) => (
+                    <NeedsRow
+                      asks={enterprise.feed.chatFlags?.includes("asks")}
+                      target={enterprise.target}
+                      key={item.id}
+                      item={item}
+                    />
+                  ))}
+                  {receipts.map((item) => (
+                    <NeedsRow target={enterprise.target} key={item.id} item={item} receiptOnly />
+                  ))}
+                </ul>
+                {held > 0 ? (
+                  <p className={`${TYPE.meta} px-2.5 py-2`}>
+                    {held === 1
+                      ? "1 tool call needs your approval."
+                      : `${held} tool calls need your approval.`}
+                  </p>
+                ) : null}
+              </Block>
+            ) : null}
             <StuckBlock stuck={today.stuck} boards={feed.board?.value ?? null} />
           </div>
           <div>
@@ -386,6 +372,7 @@ export function TodayPage() {
               title="Working now"
               icon={ActivityIcon}
               items={working}
+              state={today.working.state}
               notMeasured={today.working.notMeasured}
               empty={{
                 fact: "No agent is working right now.",
@@ -405,6 +392,7 @@ export function TodayPage() {
               title="Shipped"
               icon={PullRequestGlyph.merged}
               items={today.shipped.items}
+              state={today.shipped.state}
               notMeasured={today.shipped.notMeasured}
               empty={
                 !feed.sinceVisit
@@ -425,7 +413,10 @@ export function TodayPage() {
         </div>
         {!health ? (
           <OwnedElsewhere capabilities={["health"]} />
-        ) : healthTiles.length === 0 ? (
+        ) : healthTiles.length === 0 &&
+          (health.notMeasured.length > 0 ||
+            unchecked.length > 0 ||
+            health.state === "not_measured") ? null : healthTiles.length === 0 ? (
           <QuietLine
             icon={HeartPulseIcon}
             fact="Health has nothing to show yet."
@@ -437,8 +428,8 @@ export function TodayPage() {
             icon={HeartPulseIcon}
             count={healthTiles.length}
             action={
-              healthSummary(health.items) === null ? undefined : (
-                <span className={TYPE.meta}>{healthSummary(health.items)}</span>
+              healthWarnings === null ? undefined : (
+                <span className={TYPE.meta}>{healthWarnings}</span>
               )
             }
           >
@@ -456,18 +447,28 @@ export function TodayPage() {
       <PageHeader
         title="Today"
         summary={
-          today === null ? undefined : (
-            <Summary counts={todayCounts(today, feed, feed.sinceVisit)} />
+          counts.needs === null && counts.stuck === null && counts.shipped === null ? undefined : (
+            <Summary counts={counts} />
           )
         }
       >
-        <RefreshButton target={enterprise.target} />
+        {incomplete || feed.todayProblem !== null || feed.unreachable ? null : (
+          <ReloadButton label="Refresh" reload={refresh} />
+        )}
       </PageHeader>
       <FeedStatus
         feed={feed}
         company={workspace.name}
         fetchedAt={feed.todayFetchedAt}
         problem={feed.todayProblem}
+        sourceFailure={
+          incomplete ? (
+            <>
+              Some sources on Today could not be read. <SourceFailureDetails lines={unread} />
+            </>
+          ) : undefined
+        }
+        retry={refresh}
       />
       {feed.dashboards?.length ? (
         <nav aria-label="Dashboards" className="flex flex-wrap gap-3">

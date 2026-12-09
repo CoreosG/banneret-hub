@@ -155,6 +155,7 @@ interface RelayFeedInstance {
   readonly chat: (action: ChannelAction) => Effect.Effect<ChannelResult>;
   readonly today: (since?: string) => Effect.Effect<BanneretFeedTodayRead>;
   readonly needs: (cursor: string | undefined) => Effect.Effect<BanneretFeedNeedsRead>;
+  readonly retrySnapshot: Effect.Effect<void>;
   /** An older feed page, from a `nextCursor`. */
   readonly feedPage: (cursor: string) => Effect.Effect<BanneretFeedEntryPageRead>;
   /** An older graveyard page, from a `nextCursor`. */
@@ -199,6 +200,7 @@ interface FeedService {
     relayOrigin: string,
     cursor: string | undefined,
   ) => Effect.Effect<BanneretFeedNeedsRead>;
+  readonly retrySnapshot: (relayOrigin: string) => Effect.Effect<void>;
   readonly feedPage: (
     relayOrigin: string,
     cursor: string,
@@ -284,6 +286,7 @@ export class BanneretRelayFeed extends Context.Reference<FeedService>(
       chat: () => Effect.succeed(chatUnavailable),
       today: () => Effect.succeed(NOT_JOINED),
       needs: () => Effect.succeed(NOT_JOINED),
+      retrySnapshot: () => Effect.void,
       feedPage: () => Effect.succeed(NOT_JOINED),
       graveyardPage: () => Effect.succeed(NOT_JOINED),
       task: () => Effect.succeed(NOT_JOINED),
@@ -668,6 +671,7 @@ const sectionFlags = (body: unknown, kind: string): ReadonlyArray<string> | null
 const problemMessage = (error: RelayCallError, relay: string): string => {
   if (error.status === 0) return `Cannot reach ${relay}.`;
   if (error.code === "bad_response") return `${relay}'s answer did not match relay v1.`;
+  if (error.code === "too_large_response") return `${relay}'s answer was too large.`;
   if (error.status === 401) return `${relay} refused this machine.`;
   if (error.status === 403) return `${relay} does not allow this.`;
   if (error.retryable) return `${relay} is unavailable.`;
@@ -1621,7 +1625,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       graveyardProblem(notPublished("graveyard"));
       teamProblem(notPublished("team"));
     } else if (wantsAny) {
-      const outcome = yield* reader.read(wanted).pipe(Effect.result);
+      const outcome = yield* reader.read(wanted, true).pipe(Effect.result);
       if (!stillJoined(key)) return;
       if (Result.isFailure(outcome)) {
         if (outcome.failure.code === "not_configured") return;
@@ -1632,14 +1636,23 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         graveyardProblem(message);
         teamProblem(message);
       } else {
-        const { refs, files } = outcome.success;
+        const { refs, files, errors } = outcome.success;
+        const fileProblem = (...keys: ReadonlyArray<string>) => {
+          for (const key of keys) {
+            const error = errors.get(key);
+            if (error) return problemMessage(error, current.displayName);
+          }
+          return undefined;
+        };
         if (boardFlags !== null) {
           const statusColumns = boardFlags.includes(BANNERET_STATUS_COLUMNS_FLAG);
           const value =
             refs.boards === undefined
               ? undefined
               : reshapeBoards(files.boards, files, statusColumns);
-          if (refs.boards === undefined) boardProblem(notPublished("boards"));
+          const failed = fileProblem(...boardHeadKeys(Object.keys(refs)));
+          if (failed !== undefined) boardProblem(failed);
+          else if (refs.boards === undefined) boardProblem(notPublished("boards"));
           else if (value === undefined) boardProblem(unreadable);
           else {
             const atWork = files.work === undefined ? [] : liveTaskIds(files.work);
@@ -1664,7 +1677,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           const indexKey = multiMap ? "maps" : "map";
           const maps = multiMap ? reshapeMaps(files.maps, files) : undefined;
           const value = multiMap ? null : (reshapeMap(files.map) ?? null);
-          if (refs[indexKey] === undefined) mapProblem(notPublished("build map"));
+          const failed = fileProblem(indexKey);
+          if (failed !== undefined) mapProblem(failed);
+          else if (refs[indexKey] === undefined) mapProblem(notPublished("build map"));
           else if (maps === undefined && value === null) mapProblem(unreadable);
           else {
             const items = maps?.flatMap((entry) => entry.map?.items ?? []) ?? value?.items ?? [];
@@ -1693,7 +1708,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         }
         if (feedFlags !== null) {
           const value = refs.feed === undefined ? undefined : reshapeFeedPage(files.feed);
-          if (refs.feed === undefined) feedProblem(notPublished("feed"));
+          const failed = fileProblem("feed");
+          if (failed !== undefined) feedProblem(failed);
+          else if (refs.feed === undefined) feedProblem(notPublished("feed"));
           else if (value === undefined) feedProblem(unreadable);
           else if (refs.feed === feedSignature && feedRead?.problem === undefined && feedRead) {
             feedRead = { ...feedRead, fetchedAt: at };
@@ -1706,7 +1723,9 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         if (graveyardOffered) {
           const value =
             refs.graveyard === undefined ? undefined : reshapeGraveyardPage(files.graveyard);
-          if (refs.graveyard === undefined) graveyardProblem(notPublished("graveyard"));
+          const failed = fileProblem("graveyard");
+          if (failed !== undefined) graveyardProblem(failed);
+          else if (refs.graveyard === undefined) graveyardProblem(notPublished("graveyard"));
           else if (value === undefined) graveyardProblem(unreadable);
           else if (
             refs.graveyard === graveyardSignature &&
@@ -1732,7 +1751,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             teamPreset,
             ...(office ?? []),
           ].join(" ");
-          if (!refs["team.people"] || (office && !refs.team)) teamProblem(notPublished("team"));
+          const failed = office
+            ? fileProblem("team.people", "team", "machines")
+            : fileProblem("team.people");
+          if (failed !== undefined) teamProblem(failed);
+          else if (!refs["team.people"] || (office && !refs.team))
+            teamProblem(notPublished("team"));
           else if (signature === teamSignature && teamRead && !teamRead.problem)
             teamRead = { ...teamRead, fetchedAt: at };
           else {
@@ -2185,6 +2209,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       ),
     today: readToday,
     needs: readNeeds,
+    retrySnapshot: Effect.sync(wakeSnapshot),
     agents: (cursor) =>
       Effect.suspend(() =>
         !teamFlags
@@ -2332,6 +2357,8 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
       ),
     today: (relayOrigin, since) => notJoined(relayOrigin, (feed) => feed.today(since)),
     needs: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.needs(cursor)),
+    retrySnapshot: (relayOrigin) =>
+      Effect.flatMap(feedFor(relayOrigin), (feed) => feed?.retrySnapshot ?? Effect.void),
     feedPage: (relayOrigin, cursor) => notJoined(relayOrigin, (feed) => feed.feedPage(cursor)),
     graveyardPage: (relayOrigin, cursor) =>
       notJoined(relayOrigin, (feed) => feed.graveyardPage(cursor)),
@@ -2426,6 +2453,8 @@ export const rpcHandlers = {
   }) => Effect.flatMap(BanneretRelayFeed, (feed) => feed.needs(input.relayOrigin, input.cursor)),
   [BANNERET_RELAY_FEED_WS_METHODS.feed]: (input: { readonly relayOrigin: string }) =>
     Stream.unwrap(Effect.map(BanneretRelayFeed, (feed) => feed.events(input.relayOrigin))),
+  [BANNERET_RELAY_FEED_WS_METHODS.retrySnapshot]: (input: { readonly relayOrigin: string }) =>
+    Effect.flatMap(BanneretRelayFeed, (feed) => feed.retrySnapshot(input.relayOrigin)),
   [BANNERET_RELAY_FEED_WS_METHODS.room]: (input: {
     relayOrigin: string;
     board: string | null;

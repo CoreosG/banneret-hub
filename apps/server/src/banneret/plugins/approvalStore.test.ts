@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import { destinationKeyParts } from "../linkedRoleApproval.ts";
+import { approvalWaitLimitMs, approvalWaitTimeoutMessage } from "../sensitiveCards.ts";
 import {
   approvalStore,
   deniedWithoutReason,
@@ -182,20 +183,17 @@ test("Needs you lists every thread's held calls until each is decided or expires
   expect(store.list("a")).toMatchObject([{ id: move.id, state: "running", actor: "Needs you" }]);
 });
 
-test("a held call has no clock: only the end of its turn expires it, and then only its thread lists it", () => {
+test("an expired call leaves Needs you and can be dismissed from its thread", () => {
   using db = new NodeSqlite.DatabaseSync(":memory:");
   const store = approvalStore(db);
   const held = store.hold(call);
   expect(held).not.toHaveProperty("expiresAt");
   expect(() => store.decide(held.id, "dismiss", "Ana", "")).toThrow();
 
-  // A turn that ended expires the call; it never waits in Needs you.
   const ended = store.hold({ ...call, name: "ended" });
   store.expire(ended.id);
   expect(store.get(ended.id)).toMatchObject({ state: "expired", reason: "" });
 
-  // Held a year ago and still pending: no age expires it.
-  db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(365 * 86_400_000, held.id);
   expect(store.get(held.id)).toMatchObject({ state: "pending", reason: "" });
   expect(store.list().map((row) => row.id)).toEqual([held.id]);
   expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id, ended.id]);
@@ -203,6 +201,30 @@ test("a held call has no clock: only the end of its turn expires it, and then on
   expect(store.decide(ended.id, "dismiss", "Ana", "").call.state).toBe("expired");
   expect(store.list(call.threadId).map((row) => row.id)).toEqual([held.id]);
   expect(store.decide(held.id, "once", "Ana", "").won).toBe(true);
+});
+
+test("a decision reaching the store at the deadline expires the call without creating a rule", () => {
+  using db = new NodeSqlite.DatabaseSync(":memory:");
+  let now = 1_000;
+  const store = approvalStore(db, undefined, () => now);
+  const held = store.hold(call);
+  const beforeDeadline = store.hold({ ...call, name: "other" });
+  now += approvalWaitLimitMs - 1;
+  expect(store.decide(beforeDeadline.id, "once", "Ana", "").call.state).toBe("running");
+
+  now += 1;
+  const attempt = store.decide(held.id, "always", "Ana", "");
+  expect(attempt).toMatchObject({
+    won: false,
+    timedOut: true,
+    call: { state: "expired", reason: approvalWaitTimeoutMessage, actor: "", decided: 0 },
+  });
+  expect(store.decide(held.id, "once", "Ana", "")).toMatchObject({
+    won: false,
+    timedOut: false,
+    call: attempt.call,
+  });
+  expect(store.hold(call, undefined, false, true).state).toBe("pending");
 });
 
 test("a Deny covers one call: the same call in a later turn is held again", () => {

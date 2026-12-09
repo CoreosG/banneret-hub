@@ -43,6 +43,10 @@ const needsCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-relay:needs",
   tag: BANNERET_RELAY_FEED_WS_METHODS.needs,
 });
+const retrySnapshotCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:banneret-relay:retry-snapshot",
+  tag: BANNERET_RELAY_FEED_WS_METHODS.retrySnapshot,
+});
 const feedPageCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret-relay:feed-page",
   tag: BANNERET_RELAY_FEED_WS_METHODS.feedPage,
@@ -107,6 +111,13 @@ export const feedRpc = {
       runAtomCommand(appAtomRegistry, needsCommand, {
         environmentId,
         input: cursor === undefined ? { relayOrigin } : { relayOrigin, cursor },
+      }),
+    ),
+  retrySnapshot: ({ environmentId, relayOrigin }: RelayTarget) =>
+    settled(
+      runAtomCommand(appAtomRegistry, retrySnapshotCommand, {
+        environmentId,
+        input: { relayOrigin },
       }),
     ),
   feedPage: (
@@ -304,6 +315,10 @@ export async function refreshToday(target: RelayTarget, visit = false) {
       ? {}
       : { today: read.value, sinceVisit: since !== undefined, todayFetchedAt: read.fetchedAt }),
   });
+}
+
+export async function retrySnapshot(target: RelayTarget) {
+  await feedRpc.retrySnapshot(target);
 }
 
 /** Reads the first page of Needs you, replacing any pages loaded before. */

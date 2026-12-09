@@ -15,7 +15,7 @@ import { HandoffCards } from "./chat/HandoffCards";
 import { JoinRequests } from "./chat/JoinRequests";
 // Banneret Hub: Needs you for an Enterprise workspace, from the relay's GET /needs in the order the
 // relay returns it (most urgent first). Pages load on request.
-import { LocalCallApprovals } from "./CallApprovals";
+import { LocalCallApprovals, useHeldCallCount } from "./CallApprovals";
 import { LocalWorktreeNeeds } from "./WorktreeNeeds";
 import { RecipeRunNeeds } from "./RecipeRunNeeds";
 import { relayKey } from "./enrolmentStore";
@@ -75,6 +75,8 @@ const filters = ["All", "Questions", "Mentions", "Reviews", "Approvals"] as cons
 export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
+  const held = useHeldCallCount();
+  const count = needsFigure(enterprise?.feed ?? null, held);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
   const setup =
@@ -169,7 +171,6 @@ export function NeedsPage() {
   const receipts =
     items === null ? [] : approvalReceiptItems(feed.needs ?? [], feed).filter(matches);
   const visibleCount = items?.length ?? 0;
-  const count = items === null && feed.needsCount === null ? null : needsFigure(feed, null);
   return (
     <FeedFrame title="Needs you" company={workspace.name}>
       <PageHeader
@@ -227,7 +228,8 @@ export function NeedsPage() {
         ) : null
       ) : items.length === 0 &&
         receipts.length === 0 &&
-        ((pendingCards.length > 0 && filter === "All") ||
+        ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
+          (pendingCards.length > 0 && filter === "All") ||
           (personaApprovals.lists.length > 0 &&
             (filter === "All" || filter === "Approvals"))) ? null : (
         <Section

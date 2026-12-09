@@ -18,7 +18,7 @@ import { mapItemText, matchesText, queryFromUrl } from "./boards.logic";
 import { BuildPlanPicker } from "./BuildPlanPicker";
 import { BuildPlanSetup } from "./BuildPlanSetup";
 import { chooseMap, crossPlanTarget, rememberMap } from "./mapChoice";
-import { FeedStatus } from "./FeedParts";
+import { FeedStatus, SourceFailureDetails } from "./FeedParts";
 import {
   blockedByLabel,
   mapNotMeasured,
@@ -32,10 +32,10 @@ import { mapViewFromUrl, mapViewPatch, type MapView, type MapViewState } from ".
 import { defaultCentre, NeighbourhoodView } from "./MapNeighbourhoodView";
 import { StageBubbles } from "./MapStagesView";
 import { notMeasuredReason, offersSection } from "./relayFeed.logic";
+import { retrySnapshot } from "./relayFeedStore";
 import { MapItemCard } from "./ui/MapItemCard";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
-import { RelativeTime } from "./ui/RelativeTime";
 import { legendStatuses } from "./ui/status";
 import { StatusLegend } from "./ui/StatusLegend";
 import {
@@ -257,30 +257,37 @@ function StagePanel(props: {
   );
 }
 
-/** Why the plan could not be used: the relay's reason and its sentence, as plain text. */
-function NotMeasuredNote(props: { readonly map: BanneretMap }) {
+function MapSourceFailure(props: { readonly map: BanneretMap }) {
+  const { map } = props;
+  if (map.state === "partial") {
+    return (
+      <>
+        <span>
+          {map.notMeasured.some(({ source }) => source === "stage_plan")
+            ? "Some build plan dependencies could not be read."
+            : "Some build plan tasks could not be read."}
+        </span>{" "}
+        <SourceFailureDetails lines={map.notMeasured} />
+      </>
+    );
+  }
+  const [line] = map.notMeasured;
   return (
-    <div
-      role="note"
-      data-testid="map-not-measured"
-      className="rounded-lg border border-dashed px-3 py-2 text-muted-foreground text-xs"
-    >
-      <p className="font-semibold text-foreground">
-        The build plan could not be used, so the map is not measured.
-      </p>
-      <ul>
-        {props.map.notMeasured.map((line) => (
-          <li key={`${line.source}:${line.reason}:${line.since}`}>
-            <span>{planReason(line.reason)}</span> <RelativeTime at={line.since} kind="duration" />
-            {line.detail === undefined ? null : (
-              <>
-                : <span data-detail>{line.detail}</span>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <span data-testid="map-not-measured">
+      The build plan could not be read.
+      {line === undefined ? null : (
+        <>
+          {" "}
+          {planReason(line.reason)}.
+          {line.detail === undefined ? null : (
+            <>
+              {" "}
+              <span data-detail>{line.detail}</span>
+            </>
+          )}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -319,11 +326,13 @@ function mapSummary(map: BanneretMap, stageCount: number): ReactNode {
   const counts = map.counters.byStatus;
   const built = (counts.built ?? 0) + (counts.checked ?? 0);
   const blocked = counts.blocked ?? 0;
+  const complete = !mapNotMeasured(map);
   return (
     <>
       <SummaryFigure>{plural(map.items.length, "item", "items")}</SummaryFigure> in{" "}
-      {plural(stageCount, "stage", "stages")} · {built} built
-      {blocked > 0 ? ` · ${blocked} blocked` : null}
+      {plural(stageCount, "stage", "stages")}
+      {complete || built > 0 ? ` · ${built} built` : null}
+      {complete && blocked > 0 ? ` · ${blocked} blocked` : null}
     </>
   );
 }
@@ -359,7 +368,7 @@ export function MapPage() {
       </MapFrame>
     );
   }
-  const { feed, workspace } = enterprise;
+  const { feed, target, workspace } = enterprise;
   if (!offersSection(feed, "map")) {
     return (
       <MapFrame company={workspace.name}>
@@ -373,6 +382,8 @@ export function MapPage() {
   const selected = chooseMap(plans, workspace.id, rawSearch.plan);
   const showPlanPicker = selected !== undefined && plans.length > 1;
   const map = selected === undefined ? (read?.value ?? null) : selected.map;
+  const readFailed = read?.problem !== undefined || feed.unreachable;
+  const planUnreadable = selected !== undefined && map === null;
   const crossTarget = (reference: string) => crossPlanTarget(plans, selected, reference);
   const blockerLabel: BlockerLabel = (item) => {
     if (item.status !== "blocked") return null;
@@ -431,28 +442,18 @@ export function MapPage() {
     ) : null;
 
   let body: ReactNode;
-  if (read?.maps?.length === 0) {
+  if (read?.maps?.length === 0 && !readFailed) {
     body = <BuildPlanSetup />;
-  } else if (selected !== undefined && map === null) {
-    body = (
-      <p role="note" className={TYPE.meta}>
-        This build plan could not be read.
-      </p>
-    );
   } else if (map === null) {
-    body = read?.problem === undefined && !feed.unreachable ? <QuietLine fact="Loading…" /> : null;
+    body = readFailed || planUnreadable ? null : <QuietLine fact="Loading…" />;
   } else if (!hasItems) {
-    if (!mapNotMeasured(map)) {
-      body = (
+    body =
+      readFailed || mapNotMeasured(map) ? null : (
         <QuietLine
           fact="This relay has no build plan yet."
           hint="Its stages appear here once the company adds a stage plan."
         />
       );
-    } else {
-      body =
-        selected !== undefined && map.state === "partial" ? null : <NotMeasuredNote map={map} />;
-    }
   } else {
     const statuses = legendStatuses(map.counters.byStatus).filter(
       (status) => read?.checked === true || status !== "checked",
@@ -543,7 +544,6 @@ export function MapPage() {
     );
     body = (
       <>
-        {selected === undefined && mapNotMeasured(map) ? <NotMeasuredNote map={map} /> : null}
         {plans.length > 1 && filter !== null ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             {legend}
@@ -599,14 +599,15 @@ export function MapPage() {
         company={workspace.name}
         fetchedAt={read?.fetchedAt ?? null}
         problem={read?.problem ?? null}
+        sourceFailure={
+          planUnreadable ? (
+            "This build plan could not be read."
+          ) : map !== null && mapNotMeasured(map) ? (
+            <MapSourceFailure map={map} />
+          ) : undefined
+        }
+        retry={() => retrySnapshot(target)}
       />
-      {selected && map?.state === "partial" ? (
-        <p role="note" className={TYPE.meta}>
-          {map.notMeasured.some(({ source }) => source === "stage_plan")
-            ? "Some dependencies could not be read. The plan is still visible."
-            : "Some tasks could not be read. The plan is still visible."}
-        </p>
-      ) : null}
       {body}
     </MapFrame>
   );

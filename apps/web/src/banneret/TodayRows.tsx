@@ -10,7 +10,6 @@ import {
   ThreadId,
   type BanneretFeedDeepLink,
   type BanneretFeedNeedsItem,
-  type BanneretFeedNotMeasured,
   type BanneretFeedToday,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -47,7 +46,6 @@ import { loginOrUnknown, loginSuffix } from "./enterprise.logic";
 import {
   deepLinkTarget,
   needsKindLabel,
-  notMeasuredReason,
   safeLinkOut,
   shippedLabel,
   shippedRefLabel,
@@ -465,24 +463,6 @@ export function ShippedRow(props: { readonly item: ShippedItem }) {
         </div>
       </SectionRow>
     </li>
-  );
-}
-
-/** "Work tracker: not set up on this relay, since 6 d ago", one line per source. */
-export function NotMeasuredLines(props: {
-  readonly lines: ReadonlyArray<BanneretFeedNotMeasured>;
-  readonly className?: string;
-}) {
-  return (
-    <>
-      {props.lines.map((line) => (
-        <span key={`${line.source}:${line.since}`} className={cn("block", props.className)}>
-          {sourceName(line.label, line.source)}: {notMeasuredReason(line.reason)}
-          {line.detail === undefined ? "" : ` (${line.detail})`}{" "}
-          <RelativeTime at={line.since} kind="duration" />.
-        </span>
-      ))}
-    </>
   );
 }
 

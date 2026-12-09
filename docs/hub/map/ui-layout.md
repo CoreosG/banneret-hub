@@ -151,9 +151,7 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/sidebarOrchestrators.ts]. _Agent decision:_ a project orchestrator stays listed once,
   in its project's threads, because the project header has no fork seam for a row. Basis: line budget.
 - **Company rows, in order:** Orchestrator (not for outside collaborators; it reads **Set up orchestrator**,
-  quiet, after "Not now" or "I don't want one"), Today, Needs you with its count (the relay's count plus this
-  window's held calls),
-  Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
+  quiet, after "Not now" or "I don't want one"), Today, Needs you with the same count as Today, Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
   this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].

@@ -3,6 +3,7 @@ import { readActiveWorkspaceId, useActiveWorkspaceId } from "./featuresStore";
 import { Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -18,13 +19,16 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { KeyRoundIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
+import { approvalDisplay } from "./approvalDisplay";
 import { heldCallHash } from "./heldCallHash";
 import { Button } from "../components/ui/button";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useQuietThreadShell } from "../state/entities";
 import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
-import { useConnectedEnvironmentIds } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironment } from "../state/environments";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { useEnvironmentsWithScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 
@@ -75,6 +79,33 @@ export function CallApprovalCard({
   const shown = call.state === "pending" || call.state === "running" ? (answer ?? call) : call;
   const pending = shown.state === "pending";
   const expired = shown.state === "expired";
+  const display = approvalDisplay(call);
+  const workspaceId = useActiveWorkspaceId();
+  const targetEnvironmentId = display.environmentId ?? environmentId ?? null;
+  const remote = display.environmentId !== undefined && display.environmentId !== environmentId;
+  const targetEnvironment = useEnvironment(targetEnvironmentId);
+  const linkedEnvironments = useLinkedEnvironments(
+    remote ? (environmentId ?? null) : null,
+    targetEnvironment === null ? display.environmentId : undefined,
+  );
+  const targetThread = useQuietThreadShell(
+    targetEnvironmentId === null || display.threadId === undefined
+      ? null
+      : scopeThreadRef(targetEnvironmentId, display.threadId),
+  );
+  const targetTitle =
+    !remote && display.threadId === call.threadId
+      ? call.threadTitle
+      : targetEnvironmentId !== null &&
+          display.threadId !== undefined &&
+          threadPlace(targetEnvironmentId, display.threadId, workspaceId) === "here"
+        ? targetThread?.title
+        : undefined;
+  const machine =
+    targetEnvironment?.label ??
+    (remote && display.environmentId !== undefined
+      ? (linkedEnvironments.get(display.environmentId) ?? "a linked machine")
+      : "this machine");
   const title =
     inNeeds && environmentId ? (
       <Link
@@ -113,33 +144,48 @@ export function CallApprovalCard({
         focused && "ring-2 ring-primary ring-inset",
       )}
     >
-      <header className="flex items-center gap-2">
+      <header className="flex min-w-0 items-center gap-2">
         <KeyRoundIcon
-          className={cn("size-4", pending ? "text-warning" : "text-muted-foreground")}
+          aria-hidden
+          className={cn("size-4 shrink-0", pending ? "text-warning" : "text-muted-foreground")}
         />
-        <strong className="min-w-0 break-words">
-          {pending ? "Approve this exact call?" : shown.name}
+        <strong className="min-w-0 [overflow-wrap:anywhere]">
+          {display.summary(targetTitle, machine)}
         </strong>
-        {!expired && <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>}
+        {!expired && <span className="ml-auto shrink-0 text-xs">{stateLabel[shown.state]}</span>}
       </header>
       {pending && (
         <>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3">
-            <dt>Thread</dt>
-            <dd>{title}</dd>
-            <dt>Source</dt>
-            <dd>
-              {call.source === "banneret" ? "Banneret tools" : call.source.replace(/^plugin:/, "")}
-            </dd>
-            <dt>Tool</dt>
-            <dd>
-              <code>{call.name}</code>{" "}
-              <span className="text-xs text-warning">{call.sensitive ? "sensitive" : "write"}</span>
-            </dd>
-          </dl>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">
-            {JSON.stringify(JSON.parse(call.args), null, 2)}
-          </pre>
+          {inNeeds && call.threadId !== "approval-background" && (
+            <p className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              Requested by {title}
+            </p>
+          )}
+          <details className="min-w-0 text-xs">
+            <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+              Details
+            </summary>
+            <dl className="my-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 [overflow-wrap:anywhere]">
+              <dt>Source</dt>
+              <dd>
+                {call.source.startsWith("banneret")
+                  ? "Banneret tools"
+                  : call.source.replace(/^plugin:/, "")}
+              </dd>
+              <dt>Tool</dt>
+              <dd>
+                <code>{call.name}</code>{" "}
+                <span className="text-warning">{call.sensitive ? "sensitive" : "write"}</span>
+              </dd>
+              <dt>Call</dt>
+              <dd>
+                <code>{call.id.slice(0, 8)}</code>
+              </dd>
+            </dl>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2">
+              {display.details}
+            </pre>
+          </details>
         </>
       )}
       {expired ? (
@@ -156,9 +202,6 @@ export function CallApprovalCard({
         </div>
       ) : pending ? (
         <>
-          <p className="text-xs text-muted-foreground">
-            Call <code>{call.id.slice(0, 8)}</code>. If you approve, the Hub runs this stored call.
-          </p>
           {!call.allowAlways && (
             <p className="text-xs">
               {call.sensitive

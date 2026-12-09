@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 import * as Schema from "effect/Schema";
 import { sensitiveAction } from "../sensitiveActions.ts";
+import { approvalWaitLimitMs, approvalWaitTimeoutMessage } from "../sensitiveCards.ts";
 import {
   REDACTED,
   REDACTED_JSON,
@@ -24,7 +25,7 @@ export interface HeldCall {
   allowAlways: boolean;
   freshApproval?: boolean;
 }
-/** `dismiss` hides an expired call (its turn ended) from its thread; it decides nothing. */
+/** `dismiss` removes an expired call from its thread; it decides nothing. */
 export type Choice = "once" | "always" | "refuse" | "dismiss";
 /**
  * What let a call run: a person's decision on its card, an always rule, or its row set to Auto.
@@ -73,6 +74,7 @@ function canonical(value: unknown): string {
 export function approvalStore(
   db: NodeSqlite.DatabaseSync,
   scanners: () => readonly SecretScanner[] | undefined = () => [builtInSecrets],
+  now: () => number = Date.now,
 ) {
   function maskRow<T extends object>(row: T): T {
     const policy = scanners();
@@ -113,6 +115,7 @@ export function approvalStore(
     allowAlways INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL,
     actor TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS repeats ON calls(threadId,source,name,hash,state);
+    CREATE INDEX IF NOT EXISTS pending_deadline ON calls(created) WHERE state='pending';
     CREATE TABLE IF NOT EXISTS rules(threadId TEXT,source TEXT,name TEXT,destination TEXT,actor TEXT, PRIMARY KEY(threadId,source,name,destination));
     UPDATE calls SET state='unknown' WHERE state='running';
     UPDATE calls SET state='failed' WHERE state='scheduled';
@@ -145,8 +148,25 @@ export function approvalStore(
     return row;
   }
   const get = (id: string) => unpack(getRow(id));
+  const expire = (id: string, reason = "") =>
+    db
+      .prepare("UPDATE calls SET state='expired',reason=? WHERE id=? AND state='pending'")
+      .run(reason, id).changes > 0;
   return {
     get,
+    expire,
+    oldestPendingCreated() {
+      const created = db
+        .prepare("SELECT created FROM calls WHERE state='pending' ORDER BY created LIMIT 1")
+        .get()?.created;
+      return typeof created === "number" ? created : undefined;
+    },
+    pendingThrough(cutoff: number) {
+      return db
+        .prepare("SELECT id FROM calls WHERE state='pending' AND created<=?")
+        .all(cutoff)
+        .map((row) => String(row.id));
+    },
     sensitiveCardShown(key: string) {
       return !!db
         .prepare(
@@ -208,7 +228,7 @@ export function approvalStore(
         throw new HeldCallCapReached();
       const id = NodeCrypto.randomUUID();
       db.prepare(
-        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,unixepoch('subsec')*1000,?,?,${authorized ? nextDecision : "0"})`,
+        `INSERT INTO calls (id,threadId,threadTitle,destination,sensitive,turn,source,name,args,context,hash,allowAlways,created,state,authorized,decided) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${authorized ? nextDecision : "0"})`,
       ).run(
         id,
         threadId,
@@ -222,6 +242,7 @@ export function approvalStore(
         context,
         hash,
         Number(allowAlways),
+        now(),
         authorized ? "running" : "pending",
         authorized,
       );
@@ -234,25 +255,36 @@ export function approvalStore(
         // A dismissed call is deleted: nothing keeps it.
         const call = get(id);
         db.prepare("DELETE FROM calls WHERE id=?").run(id);
-        return { call, won: true };
+        return { call, won: true, timedOut: false };
       }
       let won = false;
+      let timedOut = false;
       db.exec("BEGIN IMMEDIATE");
       try {
         const row = getRow(id);
         if (row.state === "pending") {
           const call = unpack(row);
-          won = true;
           if (choice === "always" && !call.allowAlways)
             throw new Error("This call needs approval each time.");
           const decision = maskRow({
             actor: actor.trim() || "Unknown client",
             reason: choice === "refuse" ? reason.trim() || deniedWithoutReason : "",
           });
-          db.prepare(
-            `UPDATE calls SET state=?, actor=?, reason=?, authorized='person', decided=${nextDecision} WHERE id=?`,
-          ).run(choice === "refuse" ? "refused" : "running", decision.actor, decision.reason, id);
-          if (choice === "always")
+          won =
+            db
+              .prepare(
+                `UPDATE calls SET state=?, actor=?, reason=?, authorized='person', decided=${nextDecision}
+                 WHERE id=? AND created>?`,
+              )
+              .run(
+                choice === "refuse" ? "refused" : "running",
+                decision.actor,
+                decision.reason,
+                id,
+                now() - approvalWaitLimitMs,
+              ).changes > 0;
+          if (!won) timedOut = expire(id, approvalWaitTimeoutMessage);
+          if (won && choice === "always")
             db.prepare("INSERT OR REPLACE INTO rules VALUES(?,?,?,?,?)").run(
               call.threadId,
               call.source,
@@ -266,7 +298,7 @@ export function approvalStore(
         db.exec("ROLLBACK");
         throw error;
       }
-      return { call: get(id), won };
+      return { call: get(id), won, timedOut };
     },
     finish(id: string, state: "ran" | "failed", reason = "") {
       db.prepare("UPDATE calls SET state=?,reason=? WHERE id=? AND state='running'").run(
@@ -286,13 +318,6 @@ export function approvalStore(
     deleteThread(threadId: string) {
       db.prepare("DELETE FROM calls WHERE threadId=?").run(threadId);
       db.prepare("DELETE FROM rules WHERE threadId=?").run(threadId);
-    },
-    expire(id: string, reason = "") {
-      return (
-        db
-          .prepare("UPDATE calls SET state='expired',reason=? WHERE id=? AND state='pending'")
-          .run(reason, id).changes > 0
-      );
     },
   };
 }
