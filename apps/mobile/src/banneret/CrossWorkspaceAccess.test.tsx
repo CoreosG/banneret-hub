@@ -39,6 +39,7 @@ vi.mock("../features/settings/components/SettingsSection", () => ({
   ),
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 // The environment screen around the section, for where it sits.
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
@@ -92,6 +93,7 @@ vi.mock("../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  createEnvironmentRpcSubscriptionAtomFamily: () => () => Atom.make(AsyncResult.initial()),
   createEnvironmentRpcCommand: (_runtime: unknown, options: { tag: string }) => ({
     tag: options.tag,
     permissionAtom: () =>
@@ -168,7 +170,14 @@ describe("CrossWorkspaceAccess", () => {
       AsyncResult.success({ person: true, grants: [grant], requests: [], waiting: 0 }),
     );
     mocks.devices.mockResolvedValue(
-      AsyncResult.success({ canConfirm: false, unconfirmed: 2, devices: [] }),
+      AsyncResult.success({
+        canConfirm: false,
+        confirmFrom: "the local desktop app",
+        firstDeviceAvailable: false,
+        firstDeviceCode: "708405",
+        unconfirmed: 2,
+        devices: [],
+      }),
     );
     await render();
     expect(mocks.devices).toHaveBeenCalledExactlyOnceWith({
@@ -176,7 +185,10 @@ describe("CrossWorkspaceAccess", () => {
       input: { action: "list" },
     });
     expect(container.textContent).toContain("2 paired devices aren't confirmed.");
-    expect(container.textContent).toContain("confirm them in the web app");
+    expect(container.textContent).toContain(
+      "Open Sharing & access from the local desktop app for Desk.",
+    );
+    expect(container.textContent).toContain("Device confirmation code 708405");
     // Read-only: the only button is the grant's Revoke, never a Confirm.
     expect(Array.from(container.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "Revoke",

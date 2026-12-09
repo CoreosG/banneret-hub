@@ -68,6 +68,9 @@ const row = (sessionId: string, subject: string, deviceType: string, current = f
     sessionId: AuthSessionId.make(sessionId),
     current,
     subject,
+    scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+    method: "bearer-access-token",
+    expiresAt: DateTime.makeUnsafe(86_400_000),
     client: { deviceType },
     issuedAt: DateTime.makeUnsafe(0),
     lastConnectedAt: null,
@@ -385,6 +388,7 @@ it.effect("a session that does not count gets the number of waiting devices, not
     const seen = yield* call(devices("agent", rows), { action: "list" });
     expect(seen).toEqual({
       canConfirm: false,
+      confirmFrom: "the local desktop app",
       firstDeviceAvailable: false,
       firstDeviceCode: null,
       unconfirmed: 2,

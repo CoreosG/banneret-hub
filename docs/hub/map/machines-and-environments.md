@@ -163,10 +163,12 @@ from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
 ### Confirmed devices
 
-Open **Settings → Access** and select a connected machine to see its paired devices. A device that already counts
-as the person can confirm another device. Keep at least one confirmed device active. On a headless machine with
-none, use [the local first-device command](desktop-service-cli.md#cli). Mobile shows how many devices are waiting
-for confirmation.
+Open **Settings → Sharing & access** and select a connected machine. The machine’s own desktop app can
+confirm or revoke unconfirmed pairings, including when it attaches to the local background service. The
+list shows each device’s name, OS, IP address and last activity when available. **Revoke stale** removes
+inactive, unconfirmed pairings after seven days. A device without confirmation authority sees where to
+confirm. The host owner can also [confirm a device from a terminal](desktop-service-cli.md#cli). Mobile
+shows how many pairings are waiting and displays the selected device’s terminal confirmation code.
 
 ### Worktrees
 

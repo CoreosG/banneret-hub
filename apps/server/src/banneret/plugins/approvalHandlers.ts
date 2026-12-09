@@ -7,6 +7,7 @@ import { scopedNeedsThreads } from "../NeedsWorkspace.ts";
 import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import { approvalMachine } from "./approvals.ts";
 import { callApprovalLocator } from "../NeedsLocatorOf.ts";
+import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
 import type { Choice } from "./approvalStore.ts";
 const machine = Effect.gen(function* () {
   return yield* approvalMachine(yield* (yield* ServerEnvironment).getEnvironmentId);
@@ -110,11 +111,10 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
     if (!(yield* person))
       return yield* new TaskLeaseError({
         reason: "refused",
-        detail: "Only a confirmed device of the person can decide an approval.",
+        detail: deviceConfirmationRefusal(yield* localMachineLabel).message,
       });
-    return card(
-      yield* (yield* machine).decide(id, choice, yield* actor, reason),
-      yield* environmentId,
-    );
+    const m = yield* machine;
+    const row = yield* m.decide(id, choice, yield* actor, reason);
+    return card(yield* m.awaitOutcome(row), yield* environmentId);
   }, Effect.mapError(failure)),
 });

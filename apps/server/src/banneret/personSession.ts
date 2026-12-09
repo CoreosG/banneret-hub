@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
@@ -21,7 +22,10 @@ import {
   pairingInactivityCutoff,
   type PairingCleanup,
   pairingLifecycleOf,
+  pairingSessionLayer,
+  recordAuthenticatedPairingActivity,
 } from "./pairingActivity.ts";
+import { localBootstrapGrants, requireLocalDesktopRequest } from "./desktopConfirmation.ts";
 import {
   auditPairingRemoval,
   FIRST_DEVICE_MAX_ATTEMPTS,
@@ -39,11 +43,17 @@ const DEV_TOKEN_SUBJECTS = new Set(["reusable-dev-token", "reusable-dev-token-ch
 /** True when the server runs from source, as dev and test stacks do; a built or packaged server never does. */
 const runsFromSource = import.meta.url.endsWith(".ts");
 
-export {
-  isConfirmableDevice,
-  pairingSessionLayer,
-  recordAuthenticatedPairingActivity,
-} from "./pairingActivity.ts";
+export { isConfirmableDevice } from "./pairingActivity.ts";
+export const environmentAuthStores = Layer.merge(pairingSessionLayer, localBootstrapGrants);
+
+export const authenticatedHttpSession = (
+  session: Pick<AuthClientSession, "subject" | "sessionId">,
+  sessions: SessionStore["Service"],
+  request: HttpServerRequest,
+) =>
+  requireLocalDesktopRequest(session.subject, request).pipe(
+    Effect.andThen(recordAuthenticatedPairingActivity(session, sessions)),
+  );
 
 type SessionAuth = Pick<EnvironmentAuth.EnvironmentAuth["Service"], "listClientSessions">;
 type Caller = Pick<EnvironmentAuth.AuthenticatedSession, "sessionId" | "scopes">;
@@ -108,6 +118,9 @@ export const confirmedIncomingDevice = Effect.fn("BanneretPersonDevices.confirme
 const refuse = (code: PersonDeviceError["code"], message: string) =>
   new PersonDeviceError({ code, message });
 
+const deviceLabel = ({ client, subject }: AuthClientSession) =>
+  client.label ?? ([client.os, client.browser].filter(Boolean).join(" · ") || subject);
+
 const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   session: Caller,
   auth: SessionAuth,
@@ -115,21 +128,26 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   const rows = yield* auth.listClientSessions(session.sessionId);
   const state = yield* readPersonDevices;
   const confirmed = new Set(state?.confirmed);
-  const counting = rows.filter((row) => countsAsPerson(row, confirmed)).length;
+  const counting = rows.filter((row) => countsAsPerson(row, confirmed));
   const first = state?.first;
   const current = rows.find((row) => row.current);
   const now = yield* Clock.currentTimeMillis;
   const firstDeviceCode =
-    counting === 0 &&
     current !== undefined &&
     isConfirmableDevice(current) &&
     first?.kind === "pending" &&
+    (first.additional === true || counting.length === 0) &&
     first.sessionId === session.sessionId &&
     first.expiresAt > now &&
     first.failures < FIRST_DEVICE_MAX_ATTEMPTS
       ? first.code
       : null;
-  const canConfirm = current !== undefined && countsAsPerson(current, confirmed);
+  const canConfirm =
+    session.scopes.includes(AuthAccessWriteScope) && counting.some((row) => row.current);
+  const confirmers = counting.filter((row) =>
+    (row.permissions ?? row.scopes)?.includes(AuthAccessWriteScope),
+  );
+  const confirmer = confirmers.find((row) => row.subject === "desktop-bootstrap") ?? confirmers[0];
   const links = yield* linkedOrchestratorDevices().pipe(Effect.orElseSucceed(() => []));
   const devices = new Map(links.map((link) => [link.sessionId, link]));
   const listed = rows.map((row) => {
@@ -139,8 +157,8 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
     return {
       sessionId: row.sessionId,
       current: row.current,
-      label:
-        client.label ?? ([client.os, client.browser].filter(Boolean).join(" · ") || row.subject),
+      label: deviceLabel(row),
+      lastSeen: pairingActivity(row),
       detail: [
         client.deviceType === "unknown" ? undefined : client.deviceType,
         client.os,
@@ -157,10 +175,18 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
       }),
     };
   });
-  // Names, addresses and session ids are the person's: a session that does not count gets the count alone.
+  // An unconfirmed device sees only the confirmation route, not other pairings' details.
   return {
     canConfirm,
-    firstDeviceAvailable: state !== null && counting === 0,
+    ...(canConfirm || !confirmer
+      ? {}
+      : {
+          confirmFrom:
+            confirmer.subject === "desktop-bootstrap"
+              ? "the local desktop app"
+              : deviceLabel(confirmer),
+        }),
+    firstDeviceAvailable: state !== null && counting.length === 0,
     firstDeviceCode,
     unconfirmed: listed.filter((device) => device.confirmable).length,
     unused:
@@ -320,7 +346,13 @@ export const personDevicesHandler = (
               "Confirm another device before unconfirming the last confirmed device.",
             );
         }
-        return { next: { ...state, confirmed: [...confirmed] }, value: undefined };
+        const first =
+          input.confirmed &&
+          state.first?.kind === "pending" &&
+          state.first.sessionId === input.sessionId
+            ? null
+            : state.first;
+        return { next: { confirmed: [...confirmed], first }, value: undefined };
       }),
     );
     return yield* statesOf(session, auth);
@@ -342,8 +374,8 @@ export const firstDeviceChanges = (session: Caller, auth: SessionAuth) =>
           firstDeviceAvailable,
           confirmedAt: first?.kind === "confirmed" && !firstDeviceAvailable ? first.at : null,
           challenge:
-            firstDeviceAvailable &&
             first?.kind === "pending" &&
+            (first.additional === true || firstDeviceAvailable) &&
             first.sessionId === session.sessionId &&
             first.expiresAt > now &&
             first.failures < FIRST_DEVICE_MAX_ATTEMPTS

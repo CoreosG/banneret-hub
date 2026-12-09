@@ -29,6 +29,8 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 
@@ -45,6 +47,8 @@ import { put } from "../Workspaces.ts";
 import { pluginHandlers } from "./registry.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
+import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { raiseSensitiveCard } from "../sensitiveCards.ts";
 
 const templateEndpoint = process.env.BANNERET_TEMPLATE_MCP;
 const templateManifest = process.env.BANNERET_TEMPLATE_MANIFEST;
@@ -56,6 +60,7 @@ const manifest = {
   atomicClaim: true,
 };
 const environmentId = EnvironmentId.make("plugin-test");
+const peerId = EnvironmentId.make("plugin-peer");
 const threadId = ThreadId.make("test-chat");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const thread = {
@@ -68,6 +73,19 @@ const layers = Layer.mergeAll(
   layerMemory,
   Activity.layer,
   Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
+  Layer.mock(PeerLinks)({
+    get: (environmentId) =>
+      Effect.succeedSome({
+        environmentId,
+        label: "Fixture Mac",
+        urls: [],
+        access: "auto",
+        linkedAt: DateTime.makeUnsafe(0),
+        expiresAt: DateTime.makeUnsafe(86_400_000),
+        lastReachedAt: null,
+        lastError: null,
+      }),
+  }),
   Layer.mock(ProjectionStoreV2)({
     getThreadShell: () => Effect.succeed(thread),
     getThread: () => Effect.succeed(idleThreadProjection(thread).thread),
@@ -368,6 +386,29 @@ it.live(
         expect(failed.find((row) => row.id === maskedCard.id)?.state).toBe("failed");
         expect(JSON.stringify(failed)).not.toContain(token);
 
+        const peerCompletion = yield* Deferred.make<string | null>();
+        expect(
+          yield* raiseSensitiveCard(environmentId, {
+            key: "peer-delete-test",
+            name: "t3_project_delete",
+            surface: "peer",
+            threadId,
+            target: { environmentId: peerId },
+            approve: Effect.succeed(true),
+            completion: Deferred.await(peerCompletion),
+          }),
+        ).toBe(true);
+        const peerCard = yield* nextCard;
+        expect(peerCard.turn).toBe(thread.activeRunId);
+        const accepted = yield* approvals.decide(peerCard.id, "once", "Ana", "");
+        expect(accepted.state).toBe("running");
+        expect(yield* approvals.list()).toEqual([]);
+        yield* Deferred.succeed(peerCompletion, "Confirm the calling device in Settings.");
+        expect(yield* approvals.awaitOutcome(accepted)).toMatchObject({
+          state: "failed",
+          reason: "Approved, but Fixture Mac refused: Confirm the calling device in Settings.",
+        });
+
         const held = yield* submit(request).pipe(Effect.forkChild);
         const first = yield* nextCard;
         expect(writes).toEqual([]);
@@ -394,7 +435,7 @@ it.live(
         expect(yield* Fiber.join(denied)).toMatchObject({ result: { isError: true } });
         expect(writes).toEqual([changed]);
 
-        // Nobody decides for a long while: the call stays held, in Needs you, until someone answers.
+        // A held call past the approval deadline leaves Needs you and releases its caller.
         yield* setLevel(threadId, pluginSource("starter"), "read_write");
         const waiting = yield* submit({
           ...request,
@@ -410,12 +451,14 @@ it.live(
             fourth.id,
           );
         }
-        expect((yield* approvals.list()).map((row) => [row.id, row.state])).toEqual([
-          [fourth.id, "pending"],
-        ]);
-        yield* approvals.decide(fourth.id, "refuse", "Ana", "Not this one.");
-        expect(JSON.stringify(yield* Fiber.join(waiting))).toContain("Not this one.");
         expect(yield* approvals.list()).toEqual([]);
+        expect(yield* approvals.decide(fourth.id, "once", "Ana", "")).toMatchObject({
+          state: "expired",
+          reason: "Waiting for approval timed out after 10 minutes.",
+        });
+        expect(JSON.stringify(yield* Fiber.join(waiting))).toContain(
+          "Waiting for approval timed out",
+        );
 
         // A thread holds at most 20 calls waiting for a person; the next is refused with the reason, and a
         // decision makes room. Twenty rows are made through a second handle on the same file.

@@ -110,12 +110,13 @@ const projectUpdate = (args: unknown): DispatchKind =>
   )
     ? "sensitive"
     : "safe";
+const projectCreate = (args: unknown): DispatchKind => {
+  const scripts = field(args, "scripts");
+  return Array.isArray(scripts) && scripts.length > 0 ? "sensitive" : "safe";
+};
 const projectMutation = (args: unknown): DispatchKind => {
   const type = field(args, "type");
-  if (type === "project.create") {
-    const scripts = field(args, "scripts");
-    return Array.isArray(scripts) && scripts.length > 0 ? "sensitive" : "safe";
-  }
+  if (type === "project.create") return projectCreate(args);
   return type === "project.update" ? projectUpdate(args) : "sensitive";
 };
 
@@ -166,7 +167,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ...from("safe", mcpSafe),
     ...from("sensitive", mcpSensitive),
     // This tool only creates a local card. The link needs the person's answer over WS.
-    ...from("request", ["t3_environment_link"]),
+    ...from("request", ["t3_environment_link", "banneret_peer_prepare_write"]),
     [
       "banneret_orchestrator",
       safeMcpActions(["read", "get", "list", "status", "options", "resolve"]),
@@ -174,9 +175,25 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
     ["banneret_recipe_approval", safeMcpActions(["list", "edit", "pass", "discard"])],
     ["banneret_thread_move", safeMcpActions(["plan", "move"])],
     ["banneret_usage_switch", safeMcpActions(["preview"])],
+    ["t3_project_create", projectCreate],
     ["t3_project_update", projectUpdate],
     ["t3_thread_transfer", safeMcpActions(["fork", "merge_back", "options", "status"])],
-    ["t3_workflow", safeMcpActions(["list", "get", "status", "about", "definition"])],
+    [
+      "t3_workflow",
+      safeMcpActions([
+        "list",
+        "read",
+        "questions",
+        "store",
+        "hooks",
+        "start",
+        "resume",
+        "cancel",
+        "withdraw",
+        "store_set",
+        "store_delete",
+      ]),
+    ],
   ]),
   plugin: new Map(
     from("sensitive", ["* /banneret/plugins/:source", "GET /banneret/sources/oauth/callback"]),
@@ -190,22 +207,43 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
       `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
       `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,
       `GET ${PEER_LINK_THREAD_ITEM_ROUTE}`,
+      "ci_logs",
+      "list_thread_pull_requests",
+      "pull_request_list",
+      "pull_request_read",
+      "read_pull_request_guide",
       "t3_thread_list",
       "t3_thread_show",
       "t3_thread_read",
       "t3_thread_wait",
       "t3_project_list",
+      "t3_project_read",
+      "t3_environment_read",
+      "t3_mcp_servers_read",
+      "t3_thread_search",
+      "t3_worktree_list",
+      "t3_worktree_status",
+      "orchestrator_capabilities",
       "task_status",
     ]),
-    ...from("sensitive", [
-      peerPairingDispatch,
+    ...from("safe", [
+      "ci_rerun",
       "task_cancel",
+      "t3_pending_request",
+      "t3_project_clone",
+      "t3_queue",
+      "t3_thread_configure",
       "t3_thread_interrupt",
       "t3_thread_send",
+      "t3_thread_send_attachments",
       "t3_thread_launch",
-      "t3_thread_import",
-      "t3_project_create",
+      "t3_thread_organize",
+      "t3_thread_update",
     ]),
+    ...from("sensitive", [peerPairingDispatch, "t3_thread_import", "t3_project_delete"]),
+    ["t3_project_create", projectCreate],
+    ["t3_project_update", projectUpdate],
+    ["t3_thread_transfer", safeMcpActions(["fork", "merge_back", "status"])],
   ]),
   workflow: new Map([
     ...from("read", [
@@ -266,7 +304,9 @@ export const sensitiveAction = (input: {
     kind === "proof" ||
     kind === "attested" ||
     kind === "runtime-question" ||
-    (input.remote === true && kind !== "read" && kind !== "request")
+    (input.remote === true &&
+      (name === "t3_project_delete" ||
+        (name === "banneret_thread_move" && field(args, "action") === "move")))
   );
 };
 

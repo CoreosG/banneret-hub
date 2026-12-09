@@ -25,6 +25,7 @@ import { HttpDispatchSession, reuseAuthenticatedRequest } from "./httpDispatchSe
 import { admitPeerPairing, peerPairingApprovalRoute } from "./peerPairingDispatch.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
 import { dispatchKind, dispatchUsesPayload, knownDispatch } from "./sensitiveActions.ts";
+import { deviceConfirmationRefusal, localMachineLabel } from "./deviceConfirmationRefusal.ts";
 
 const forbidden = HttpServerResponse.jsonUnsafe(
   { message: "Only a confirmed device can perform this action." },
@@ -91,6 +92,10 @@ const dispatchRouter = Layer.effect(
     const auth = yield* EnvironmentAuth;
     const registered = yield* HttpDispatchRoutes;
     const here = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const unconfirmed = HttpServerResponse.jsonUnsafe(
+      deviceConfirmationRefusal(yield* localMachineLabel),
+      { status: 403 },
+    );
     const personServices =
       yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
 
@@ -143,7 +148,7 @@ const dispatchRouter = Layer.effect(
               Effect.provideContext(personServices),
             ))
           )
-            return forbidden;
+            return unconfirmed;
           return yield* route.handler.pipe(
             Effect.provideService(EnvironmentAuth, auth),
             Effect.provideService(HttpDispatchSession, { request, session, transport }),

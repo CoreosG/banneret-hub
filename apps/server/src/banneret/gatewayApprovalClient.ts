@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - A retry must match the approved HTTP body byte for byte.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import {
   FetchHttpClient,
   HttpClient,
@@ -24,12 +26,19 @@ import {
   makeUpstreamAutoLookup,
 } from "./upstreamMcpApproval.ts";
 import { payloadHash, sensitiveApprovalRequired } from "./sensitiveActions.ts";
+import { makeSensitiveCompletion } from "./sensitiveCards.ts";
+import { reportUpstreamReply, upstreamReplyMissing } from "./upstreamApprovalReply.ts";
 
 export { RequestInit } from "effect/http/FetchHttpClient";
 
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const decodeBody = Schema.decodeUnknownOption(JsonText);
 const encodeBody = Schema.encodeSync(JsonText);
+
+type UpstreamApproval = Effect.Success<typeof makeSensitiveCompletion> & {
+  readonly fingerprint: string;
+  fallback: string;
+};
 
 /** Forward the JSON the approval parser sees, even when an input repeats an object field. */
 const normalizeBody = (request: HttpClientRequest.HttpClientRequest) => {
@@ -49,7 +58,7 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettingsService;
     const projections = yield* ProjectionStoreV2;
     const allowsAuto = yield* makeUpstreamAutoLookup;
-    const approvedHere = new WeakMap<HttpServerRequest.HttpServerRequest, string>();
+    const approvedHere = new WeakMap<HttpServerRequest.HttpServerRequest, UpstreamApproval>();
 
     return HttpClient.transform(fetch, (send, outgoing) =>
       Effect.gen(function* () {
@@ -83,26 +92,79 @@ export const layer = Layer.effect(
           upstream: route.upstream,
           body: NodeCrypto.createHash("sha256").update(body).digest("hex"),
         });
-        if (approvedHere.get(incoming) !== fingerprint) {
-          const approval = yield* approveUpstreamCall(scope, route.upstream, body, allowsAuto);
-          if (approval === "refused") return refusal;
-          if (approval === "approved") approvedHere.set(incoming, fingerprint);
-        }
-        const current = yield* sessions.resolve(token);
-        const allowed = yield* Effect.gen(function* () {
-          return gatewayStillAllows(
-            yield* settings.getSettings,
-            yield* projections.getThreadShell(scope.thread.threadId),
+        let receipt = approvedHere.get(incoming);
+        if (receipt?.fingerprint !== fingerprint) {
+          const outcome = {
+            ...(yield* makeSensitiveCompletion),
+            fingerprint,
+            fallback: upstreamReplyMissing,
+          };
+          const requestScope = yield* Effect.serviceOption(Scope.Scope);
+          if (Option.isSome(requestScope))
+            yield* Scope.addFinalizer(
+              requestScope.value,
+              Effect.suspend(() => outcome.finish(outcome.fallback)),
+            );
+          const approval = yield* approveUpstreamCall(
+            scope,
             route.upstream,
+            body,
+            allowsAuto,
+            outcome.completion,
+          ).pipe(
+            Effect.catchTags({
+              ApprovalWaitTimedOut: (error) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    outgoing,
+                    Response.json({ message: error.message }, { status: 408 }),
+                  ),
+                ),
+            }),
           );
-        }).pipe(Effect.orElseSucceed(() => false));
-        if (
-          current?.thread.providerSessionId !== scope.thread.providerSessionId ||
-          !(yield* route.active) ||
-          !allowed
-        )
-          return HttpClientResponse.fromWeb(outgoing, new Response(null, { status: 404 }));
-        return yield* send;
+          if (typeof approval !== "string") return approval;
+          if (approval === "refused") return refusal;
+          receipt = approval === "approved" ? outcome : undefined;
+          if (receipt) approvedHere.set(incoming, receipt);
+        }
+        return yield* Effect.gen(function* () {
+          const current = yield* sessions.resolve(token);
+          const allowed = yield* Effect.gen(function* () {
+            return gatewayStillAllows(
+              yield* settings.getSettings,
+              yield* projections.getThreadShell(scope.thread.threadId),
+              route.upstream,
+            );
+          }).pipe(Effect.orElseSucceed(() => false));
+          if (
+            current?.thread.providerSessionId !== scope.thread.providerSessionId ||
+            !(yield* route.active) ||
+            !allowed
+          ) {
+            if (receipt)
+              yield* receipt.finish("The MCP server is no longer available to this thread.");
+            return HttpClientResponse.fromWeb(outgoing, new Response(null, { status: 404 }));
+          }
+          const response = yield* send;
+          if (!receipt) return response;
+          if (response.status === 401) {
+            // The same incoming request may retry with a refreshed token.
+            receipt.fallback = "The MCP server requires sign-in.";
+            return response;
+          }
+          if (response.status < 200 || response.status >= 300) {
+            yield* receipt.finish(`The MCP server returned HTTP ${response.status}.`);
+            return response;
+          }
+          receipt.fallback = upstreamReplyMissing;
+          return reportUpstreamReply(response, action.id, receipt.finish);
+        }).pipe(
+          Effect.onExit((exit) =>
+            receipt && Exit.isFailure(exit)
+              ? receipt.finish("The connection to the MCP server ended before a result arrived.")
+              : Effect.void,
+          ),
+        );
       }),
     );
   }),

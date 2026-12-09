@@ -2,6 +2,8 @@
 // server instead of starting a second one, and never stops it. `layer` is the backend pool with
 // a primary that either runs the app's own server or stands for that other one.
 // @effect-diagnostics nodeBuiltinImport:off - Reads the server's native SQLite ownership lock.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import * as NodeSqlite from "node:sqlite";
 
 import { fetchRemoteSessionState } from "@t3tools/client-runtime/authorization";
@@ -118,10 +120,13 @@ const decodeCredential = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
 );
 
+type AttachCredential =
+  | { readonly desktopBootstrapSecret: string }
+  | { readonly desktopBootstrapToken: string };
+
 interface Attachment {
   readonly target: AttachTarget;
-  /** A one-time local pairing credential. Never logged or stored. */
-  readonly credential: string;
+  readonly credential: AttachCredential;
   readonly watch: ServiceWatch.Watch;
 }
 
@@ -306,7 +311,12 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
    */
   const mintCredential = Effect.fn("banneret.serviceAttach.mintCredential")(function* (
     target: AttachTarget,
-  ) {
+  ): Effect.fn.Return<AttachCredential, ServiceAttachError> {
+    const desktop = yield* fs
+      .readFileString(path.join(environment.stateDir, "desktop", `desktop-attach-${target.pid}`))
+      .pipe(Effect.option);
+    if (Option.isSome(desktop) && /^[a-f0-9]{64}$/.test(desktop.value))
+      return { desktopBootstrapSecret: desktop.value };
     const args = [
       "auth",
       "pairing",
@@ -343,7 +353,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
         () => new ServiceAttachError({ reason: "The server's sign-in answer was not readable." }),
       ),
     );
-    return decoded.credential;
+    return { desktopBootstrapToken: decoded.credential };
   });
 
   /** Retries while the recorded server is still starting. */
@@ -634,7 +644,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     const credential =
       cameBack && !(yield* isSignedIn(next))
         ? yield* mintCredential(next).pipe(Effect.option)
-        : Option.none<string>();
+        : Option.none<AttachCredential>();
     const now = yield* Clock.currentTimeMillis;
     // One atomic step: a choice made while the home was being read is not overwritten.
     const step = yield* SubscriptionRef.modify(attachment, (latest) => {
@@ -684,28 +694,38 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     );
   });
 
-  const attachedConfig = (value: Attachment): DesktopBackendManager.DesktopBackendStartConfig => ({
-    executablePath,
-    entryPath: environment.backendEntryPath,
-    cwd: environment.backendCwd,
-    // Nothing is ever spawned from this.
-    args: [],
-    env: {},
-    extendEnv: true,
-    bootstrap: {
-      mode: "desktop",
-      noBrowser: true,
-      port: value.target.port,
-      t3Home: environment.baseDir,
-      host: "127.0.0.1",
-      desktopBootstrapToken: value.credential,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    },
-    bootstrapDelivery: "fd3",
-    httpBaseUrl: value.target.httpBaseUrl,
-    captureOutput: false,
-    preflightFailure: Option.none(),
+  const attachedConfig = Effect.fnUntraced(function* (value: Attachment) {
+    const credential = value.credential;
+    const token =
+      "desktopBootstrapSecret" in credential
+        ? yield* currentDesktopBootstrapToken(
+            credential.desktopBootstrapSecret,
+            yield* Clock.currentTimeMillis,
+          ).pipe(Effect.provide(NodeCrypto.layer))
+        : credential.desktopBootstrapToken;
+    return {
+      executablePath,
+      entryPath: environment.backendEntryPath,
+      cwd: environment.backendCwd,
+      // Nothing is ever spawned from this.
+      args: [],
+      env: {},
+      extendEnv: true,
+      bootstrap: {
+        mode: "desktop",
+        noBrowser: true,
+        port: value.target.port,
+        t3Home: environment.baseDir,
+        host: "127.0.0.1",
+        desktopBootstrapToken: token,
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+      },
+      bootstrapDelivery: "fd3",
+      httpBaseUrl: value.target.httpBaseUrl,
+      captureOutput: false,
+      preflightFailure: Option.none(),
+    } satisfies DesktopBackendManager.DesktopBackendStartConfig;
   });
 
   const whenAttached = <A, E, R>(
@@ -727,7 +747,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     // The server is not the app's to stop: quitting, updating and restarting leave it running.
     stop: (options) => whenAttached(() => Effect.void, own.stop(options)),
     currentConfig: whenAttached(
-      (value) => Effect.succeedSome(attachedConfig(value)),
+      (value) => attachedConfig(value).pipe(Effect.asSome),
       own.currentConfig,
     ),
     snapshot: whenAttached(

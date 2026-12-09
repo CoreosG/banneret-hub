@@ -21,14 +21,27 @@ const freePort = () =>
   });
 
 /** Boots `bin.ts start` on a fresh home and a free loopback port, as the desktop app does. */
-export async function bootServer(prepare?: (home: string) => void, bin = BIN) {
+export async function bootServer(prepare?: (home: string) => void, bin = BIN, attach = false) {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "bh-wiring-"));
   prepare?.(home);
   const port = await freePort();
-  const bootstrap = NodeCrypto.randomUUID();
+  const bootstrap: string = NodeCrypto.randomUUID();
   const child = NodeChildProcess.spawn(
     process.execPath,
-    [bin, "start", "--bootstrap-fd", "3", "--log-level", "debug"],
+    attach
+      ? [
+          bin,
+          "serve",
+          "--base-dir",
+          home,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--log-level",
+          "debug",
+        ]
+      : [bin, "start", "--bootstrap-fd", "3", "--log-level", "debug"],
     {
       env: {
         ...process.env,
@@ -37,25 +50,27 @@ export async function bootServer(prepare?: (home: string) => void, bin = BIN) {
         BANNERET_HOME: home,
         T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
       },
-      stdio: ["ignore", "pipe", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe", attach ? "ignore" : "pipe"],
     },
   );
-  const bootstrapPipe = child.stdio[3];
-  if (bootstrapPipe === null || bootstrapPipe === undefined || !("write" in bootstrapPipe)) {
-    throw new Error("no bootstrap pipe");
+  if (!attach) {
+    const bootstrapPipe = child.stdio[3];
+    if (bootstrapPipe === null || bootstrapPipe === undefined || !("write" in bootstrapPipe)) {
+      throw new Error("no bootstrap pipe");
+    }
+    bootstrapPipe.end(
+      JSON.stringify({
+        mode: "desktop",
+        noBrowser: true,
+        port,
+        t3Home: home,
+        host: "127.0.0.1",
+        desktopBootstrapToken: bootstrap,
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+      }),
+    );
   }
-  bootstrapPipe.end(
-    JSON.stringify({
-      mode: "desktop",
-      noBrowser: true,
-      port,
-      t3Home: home,
-      host: "127.0.0.1",
-      desktopBootstrapToken: bootstrap,
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-    }),
-  );
   let output = "";
   const ready = new Promise<void>((resolve, reject) => {
     for (const pipe of [child.stdout, child.stderr]) {

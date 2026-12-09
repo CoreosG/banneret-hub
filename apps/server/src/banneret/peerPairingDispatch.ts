@@ -117,7 +117,15 @@ export const peerPairingApprovalRoute = HttpRouter.add("POST", peerPairingApprov
     const fresh = yield* peerCaller(auth, request);
     if (Option.isNone(fresh) || fresh.value.sessionId !== caller.value.sessionId) return refused;
     return HttpServerResponse.jsonUnsafe(yield* issuePeerWriteProof(binding), { headers });
-  }).pipe(Effect.orElseSucceed(() => refused)),
+  }).pipe(
+    Effect.catchTags({
+      ApprovalWaitTimedOut: (error) =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe({ message: error.message }, { status: 408, headers }),
+        ),
+    }),
+    Effect.orElseSucceed(() => refused),
+  ),
 );
 
 export const pairingTransport = Layer.effect(

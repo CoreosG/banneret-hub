@@ -27,6 +27,7 @@ export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
 export const PersonDeviceStates = Schema.Struct({
   /** This session counts, so it may confirm another. */
   canConfirm: Schema.Boolean,
+  confirmFrom: Schema.optionalKey(Schema.String),
   firstDeviceAvailable: Schema.Boolean,
   firstDeviceCode: Schema.NullOr(Schema.String),
   /** How many paired devices wait for a confirmation. */
@@ -46,6 +47,7 @@ export const PersonDeviceStates = Schema.Struct({
       /** What the device calls itself, and what it is: shown to the person only. */
       label: Schema.String,
       detail: Schema.String,
+      lastSeen: Schema.optionalKey(Schema.Int),
     }),
   ),
 });

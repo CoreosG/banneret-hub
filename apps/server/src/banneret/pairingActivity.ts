@@ -7,8 +7,13 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
-import { SessionStore, type SessionCredentialInternalError } from "../auth/SessionStore.ts";
+import {
+  MalformedWebSocketTokenError,
+  SessionStore,
+  type SessionCredentialInternalError,
+} from "../auth/SessionStore.ts";
 import { AuthSessionRepository } from "../persistence/AuthSessions.ts";
+import { requireLocalDesktopRequest } from "./desktopConfirmation.ts";
 
 const confirmableSubjects = new Set(["one-time-token", "cloud-connect"]);
 const activityWriteInterval = Duration.toMillis(Duration.minutes(5));
@@ -80,6 +85,16 @@ export const pairingSessionLayer = Layer.effect(
     );
     return {
       ...sessions,
+      verifyWebSocketToken: (ticket) =>
+        sessions
+          .verifyWebSocketToken(ticket)
+          .pipe(
+            Effect.tap(({ subject }) =>
+              requireLocalDesktopRequest(subject).pipe(
+                Effect.mapError(() => new MalformedWebSocketTokenError({})),
+              ),
+            ),
+          ),
       markConnected: (sessionId) => locked(sessions.markConnected(sessionId)),
       markDisconnected: (sessionId) =>
         locked(

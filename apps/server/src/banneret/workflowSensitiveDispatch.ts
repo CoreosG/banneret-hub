@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import { dispatchKind, sensitiveApprovalRequired } from "./sensitiveActions.ts";
-import { requestSensitiveDispatch } from "./sensitiveCards.ts";
+import { makeSensitiveCompletion, requestSensitiveDispatch } from "./sensitiveCards.ts";
 
 type Operation = (
   ...args: readonly unknown[]
@@ -18,18 +18,25 @@ const guarded = <Group extends object>(here: EnvironmentId, group: string, servi
       if (dispatchKind("workflow", name, {}) === "read") return [method, call];
       const dispatch: Operation = Effect.fn("Workflow.sensitiveDispatch")(function* (...args) {
         const snapshot = structuredClone(args);
-        if (
-          !(yield* requestSensitiveDispatch(here, {
+        const outcome = yield* makeSensitiveCompletion;
+        return yield* Effect.gen(function* () {
+          const approved = yield* requestSensitiveDispatch(here, {
             surface: "workflow",
             name,
             title: `Workflow · ${name}`,
             target: { arguments: snapshot },
-          }))
-        )
-          return yield* new WorkflowForge.WorkflowForgeError({
-            reason: sensitiveApprovalRequired,
-          });
-        return yield* call(...snapshot);
+            completion: outcome.completion,
+          }).pipe(
+            Effect.mapError(
+              (error) => new WorkflowForge.WorkflowForgeError({ reason: error.message }),
+            ),
+          );
+          if (!approved)
+            return yield* new WorkflowForge.WorkflowForgeError({
+              reason: sensitiveApprovalRequired,
+            });
+          return yield* call(...snapshot);
+        }).pipe(outcome.observe(() => null));
       });
       return [method, dispatch];
     }),

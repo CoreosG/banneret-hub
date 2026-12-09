@@ -64,6 +64,7 @@ import {
 import { PeerToolSendGuard } from "../peerSenderIdentity.ts";
 import { SensitiveCallApproval, sensitiveApprovalRequired } from "../sensitiveActions.ts";
 import { currentWorkAuthority } from "../workAuthority.ts";
+import { localMachineLabel, unconfirmedPeer } from "../deviceConfirmationRefusal.ts";
 import { isForeignOrganizationTarget, someoneElses } from "./threadHandlers.ts";
 
 const isOrganizationFailure = Schema.is(OrchestratorMcpFailure);
@@ -284,8 +285,9 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   const client = scope.client;
   if (scope.thread || !client?.linked || scope.linkedEnvironments !== true)
     return yield* linkDenied;
+  const unconfirmed = unconfirmedPeer(yield* localMachineLabel);
   const link = yield* confirmedIncomingDevice(client.sessionId);
-  if (!link) return yield* linkDenied;
+  if (!link) return yield* unconfirmed;
   if (!link.publicKey || !link.environmentId)
     return yield* refuse(
       "Pair this link again to let its main orchestrator organize the destination.",
@@ -301,12 +303,12 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
           current.publicKey !== link.publicKey ||
           current.environmentId !== link.environmentId
         )
-          return yield* linkDenied;
+          return yield* unconfirmed;
         return { value: yield* write };
       }),
     ).pipe(
       Effect.provideService(ServerConfig, config),
-      Effect.mapError((error) => (isPersonDeviceError(error) ? linkDenied : error)),
+      Effect.mapError((error) => (isPersonDeviceError(error) ? unconfirmed : error)),
     );
   const now = yield* Clock.currentTimeMillis;
   const claims = verifyLinkedOrganization(

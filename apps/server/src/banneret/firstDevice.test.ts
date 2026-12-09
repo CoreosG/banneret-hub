@@ -11,13 +11,18 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import { ServerConfig } from "../config.ts";
+import { ServerActivation } from "../serverActivation.ts";
+import { requireLocalDesktopRequest } from "./desktopConfirmation.ts";
 import { ownsDeviceTerminal } from "./deviceCli.ts";
 import {
+  beginAdditionalDevice,
   beginFirstDevice,
   deviceFingerprint,
   firstDeviceCandidates,
   submitFirstDevice,
+  terminalDevices,
 } from "./firstDevice.ts";
 import { readPersonDevices } from "./personDeviceStore.ts";
 import {
@@ -71,6 +76,65 @@ it("needs both terminal streams and a matching OS account", () => {
   for (const change of [{ stdin: false }, { stdout: false }, { uid: undefined }, { owner: 0 }])
     expect(ownsDeviceTerminal({ ...input, ...change })).toBe(false);
 });
+
+it.effect("preserves a desktop-launched WSL connection without accepting remote bootstrap", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    const request = (remoteAddress: string, headers = {}) =>
+      ({ source: { socket: { remoteAddress } }, headers }) as HttpServerRequest;
+    const guard = (remote: HttpServerRequest) =>
+      requireLocalDesktopRequest("desktop-bootstrap", remote);
+    yield* guard(request("::ffff:127.0.0.1"));
+    expect(yield* Effect.flip(guard(request("172.28.32.1")))).toMatchObject({
+      _tag: "ServerAuthInvalidCredentialError",
+    });
+    yield* guard(request("172.28.32.1")).pipe(
+      Effect.provideService(ServerConfig, {
+        ...config,
+        desktopReadinessSecret: "readiness-secret-from-the-desktop-launcher",
+      }),
+    );
+    expect(
+      yield* Effect.flip(guard(request("127.0.0.1", { forwarded: "for=198.51.100.27" }))),
+    ).toMatchObject({
+      _tag: "ServerAuthInvalidCredentialError",
+    });
+  }).pipe(Effect.provideService(ServerActivation, Effect.void), Effect.provide(layers)),
+);
+
+it.effect("an owner can confirm a second pairing by its listed ID and the target's code", () =>
+  Effect.gen(function* () {
+    const root = row("desktop", "desktop-bootstrap");
+    const active = Effect.succeed([root, paired, other, row("cli", "desktop-bootstrap", "bot")]);
+    const listing = yield* terminalDevices(active);
+    expect(listing.map(({ row, counts }) => [row.sessionId, counts])).toEqual([
+      [root.sessionId, true],
+      [paired.sessionId, false],
+      [other.sessionId, false],
+    ]);
+    const challenge = yield* beginAdditionalDevice(active, deviceFingerprint(paired.sessionId));
+    const target = session(paired.sessionId, active);
+    const otherDevice = session(other.sessionId, active);
+    const deviceStatus = yield* personDevicesHandler(
+      target.caller,
+      target.auth,
+    )({ action: "list" });
+    expect(deviceStatus.firstDeviceAvailable).toBe(false);
+    expect(deviceStatus.firstDeviceCode).toMatch(/^\d{6}$/);
+    expect(
+      (yield* personDevicesHandler(otherDevice.caller, otherDevice.auth)({ action: "list" }))
+        .firstDeviceCode,
+    ).toBeNull();
+    expect(yield* Stream.runHead(firstDeviceChanges(target.caller, target.auth))).toMatchObject({
+      value: { challenge: challenge.id },
+    });
+    expect(yield* submitFirstDevice(active, challenge.id, "invalid")).toBe("wrong");
+    expect(yield* submitFirstDevice(active, challenge.id, deviceStatus.firstDeviceCode!)).toBe(
+      "confirmed",
+    );
+    expect(yield* isVerifiedPersonSession(target.caller, target.auth)).toBe(true);
+  }).pipe(Effect.provide(layers)),
+);
 
 it.effect("only the chosen session sees the code and only it counts, with a durable notice", () =>
   Effect.gen(function* () {

@@ -23,6 +23,8 @@ import { namedClipboardTarget, useCopyToClipboard } from "../hooks/useCopyToClip
 import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus";
 import { PeerGrantsSection } from "./CrossWorkspaceAccess";
 
+const deviceTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:person-devices",
   tag: PERSON_DEVICE_WS_METHOD,
@@ -44,7 +46,9 @@ const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
 
 /** The Access page's list of devices to confirm, for the environment the page shows. */
 export function PairedDevices({ environmentId }: { readonly environmentId: EnvironmentId | null }) {
-  return environmentId === null ? null : <PairedDevicesSection environmentId={environmentId} />;
+  return environmentId === null ? null : (
+    <PairedDevicesSection key={environmentId} environmentId={environmentId} />
+  );
 }
 
 export function AccessDevices({
@@ -67,9 +71,6 @@ export function AccessDevices({
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const canRead = useAtomValue(devices.permissionAtom(environmentId));
   const status = useFirstDeviceStatus(environmentId);
-  const challenge = status?.challenge;
-  const confirmedAt = status?.confirmedAt;
-  const firstDeviceAvailable = status?.firstDeviceAvailable;
   const { label } = useAccessEnvironment(environmentId);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget("confirm-first command"),
@@ -84,15 +85,13 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     void askDevices(environmentId, { action: "list" }).then((reply) => {
       if (current)
         setStates(
-          reply && (challenge === null || firstDeviceAvailable === false || confirmedAt != null)
-            ? { ...reply, firstDeviceCode: null }
-            : reply,
+          reply && status?.challenge === null ? { ...reply, firstDeviceCode: null } : reply,
         );
     });
     return () => {
       current = false;
     };
-  }, [canRead, environmentId, challenge, confirmedAt, firstDeviceAvailable]);
+  }, [canRead, environmentId, status]);
   const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
   if (!canRead || states === null) return null;
   if (states.firstDeviceAvailable)
@@ -107,15 +106,11 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
           </Button>
         </SettingsRow>
         {states.firstDeviceCode === null ? null : (
-          <SettingsRow
-            title="First-device confirmation code"
-            description={states.firstDeviceCode}
-          />
+          <SettingsRow title="Device confirmation code" description={states.firstDeviceCode} />
         )}
       </SettingsSection>
     );
   if (states.unconfirmed === 0) return null;
-  // A device that does not count itself is told how many wait, not who they are.
   if (!states.canConfirm)
     return (
       <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
@@ -125,8 +120,15 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
               ? "1 paired device isn't confirmed."
               : `${states.unconfirmed} paired devices aren't confirmed.`
           }
-          description="Confirm them from a device that is already confirmed. Until then they can't approve or change settings."
+          description={
+            states.confirmFrom
+              ? `Open Sharing & access from ${states.confirmFrom} for ${label ?? "this machine"}.`
+              : `On ${label ?? "this machine"}, open the desktop app or run \`banneret device list\` and \`banneret device confirm <id>\` in a terminal.`
+          }
         />
+        {states.firstDeviceCode === null ? null : (
+          <SettingsRow title="Device confirmation code" description={states.firstDeviceCode} />
+        )}
       </SettingsSection>
     );
 
@@ -175,7 +177,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
         title="Confirm a device only if it is yours."
         description={
           states.unused > 0
-            ? "Each device lists what confirmation allows. Remove unused clears pairings inactive for at least 7 days."
+            ? "Revoke stale removes unconfirmed pairings that haven't been seen in at least 7 days."
             : "Each device lists what confirmation allows."
         }
       >
@@ -186,7 +188,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
             disabled={busy !== null}
             onClick={() => void removeUnused()}
           >
-            {busy === "remove-unused" ? "Removing…" : "Remove unused"}
+            {busy === "remove-unused" ? "Revoking…" : "Revoke stale"}
           </Button>
         ) : null}
       </SettingsRow>
@@ -198,9 +200,16 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
                 {device.label}
                 {device.current ? " (this device)" : ""}
               </h3>
-              {device.detail === "" ? null : (
-                <p className="truncate text-xs text-muted-foreground">{device.detail}</p>
-              )}
+              <p className="break-words text-xs text-muted-foreground">
+                {[
+                  device.detail,
+                  device.lastSeen === undefined
+                    ? ""
+                    : `Last seen ${deviceTime.format(device.lastSeen)}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
               <p className="text-xs text-warning-foreground">
                 {device.linkedDevice === "organization"
                   ? "Confirmation recognizes the threads it started and lets its main orchestrator organize this machine."

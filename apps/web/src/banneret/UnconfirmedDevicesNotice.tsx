@@ -44,7 +44,7 @@ function FirstDeviceNotice({
     const event = `${environmentId}:${confirmedAt}`;
     if (notified.has(event)) return;
     notified.add(event);
-    toastManager.add({ type: "success", title: `First device confirmed on ${label}` });
+    toastManager.add({ type: "success", title: `Device confirmed on ${label}` });
   }, [confirmedAt, environmentId, label]);
   return null;
 }
