@@ -6,6 +6,7 @@ import { handoffRecovery } from "./sources/providerLeases.ts";
 import * as ScratchPromotionGuard from "./scratchPromotionGuard.ts";
 import * as HandoffGuard from "./handoffGuard.ts";
 import { httpDispatchLayer } from "./httpDispatch.ts";
+import { ownerConfirmationLayer } from "./ownerConfirmations.ts";
 import { pairingTransport } from "./peerPairingDispatch.ts";
 import * as PeerDispatch from "./peerSensitiveDispatch.ts";
 import * as ScratchShellViews from "./scratchShellViews.ts";
@@ -56,6 +57,7 @@ const services = Layer.mergeAll(
   Orchestrator.lifecycle,
   Layer.effectDiscard(Effect.sync(enableRevocationGuard)),
   pairingCleanupLayer,
+  ownerConfirmationLayer,
   OrchestratorWatch.layer,
   handoffRecovery,
   Pause.layer,

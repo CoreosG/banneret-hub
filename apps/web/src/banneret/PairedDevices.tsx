@@ -2,10 +2,14 @@
 // person's yet, each with Confirm (from a device that does) and Revoke. Until confirmed, a device cannot
 // approve or change settings. The server decides what counts; this only shows it.
 import { useAtomValue } from "@effect/atom-react";
+import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import * as Effect from "effect/Effect";
+import { runtime } from "../lib/runtime";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
+  personDeviceIdentityUrl,
   type PersonDeviceRequest,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
@@ -48,7 +52,24 @@ export async function askDevices(
   input: PersonDeviceRequest,
 ): Promise<PersonDeviceStates | null> {
   const reply = await runAtomCommand(appAtomRegistry, devices, { environmentId, input });
-  return reply._tag === "Success" ? reply.value : null;
+  if (reply._tag !== "Success") return null;
+  const challenge = reply.value.identityChallenge;
+  if (input.action !== "list" || !challenge) return reply.value;
+  const proof = await runtime.runPromise(
+    Effect.gen(function* () {
+      const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+      return yield* signer.createProof({
+        method: "POST",
+        url: personDeviceIdentityUrl(environmentId, challenge),
+      });
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+  );
+  if (!proof) return reply.value;
+  const bound = await runAtomCommand(appAtomRegistry, devices, {
+    environmentId,
+    input: { action: "identify", proof },
+  });
+  return bound._tag === "Success" ? bound.value : reply.value;
 }
 
 const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
@@ -203,7 +224,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
   const [states, setStates] = useState<PersonDeviceStates | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [revokeStaleOpen, setRevokeStaleOpen] = useState(false);
+  const [cleanup, setCleanup] = useState<"remove-unused" | "remove-duplicates" | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine which devices count
   useEffect(() => {
     if (!canRead) return;
@@ -238,7 +259,8 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
         {code}
       </SettingsSection>
     );
-  if (states.unconfirmed === 0 && code === null) return null;
+  const applied = states.devices.filter((device) => device.confirmedOn !== undefined);
+  if (states.unconfirmed === 0 && code === null && applied.length === 0) return null;
   if (!states.canConfirm)
     return (
       <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
@@ -258,17 +280,20 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
       </SettingsSection>
     );
 
-  const confirm = async ({ sessionId, label }: PairedDevice) => {
+  const confirm = async ({ sessionId, label }: PairedDevice, confirmed = true) => {
     setBusy(sessionId);
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, devices, {
       environmentId,
-      input: { action: "confirm", sessionId, confirmed: true },
+      input: { action: "confirm", sessionId, confirmed },
     });
     setBusy(null);
     if (reply._tag === "Success") {
       setStates(reply.value);
-      toastManager.add({ type: "success", title: `${label} confirmed` });
+      toastManager.add({
+        type: "success",
+        title: confirmed ? `${label} confirmed` : `Confirmation removed for ${label}`,
+      });
     } else setProblem(failure(reply.cause, "Could not confirm this device."));
   };
   const revoke = async (sessionId: PairedDevice["sessionId"]) => {
@@ -287,13 +312,13 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     setBusy(null);
   };
 
-  const removeUnused = async () => {
-    setRevokeStaleOpen(false);
-    setBusy("remove-unused");
+  const removeUnused = async (action: "remove-unused" | "remove-duplicates") => {
+    setCleanup(null);
+    setBusy(action);
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, devices, {
       environmentId,
-      input: { action: "remove-unused" },
+      input: { action },
     });
     setBusy(null);
     if (reply._tag === "Success") setStates(reply.value);
@@ -308,31 +333,52 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
   }
 
   return (
-    <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+    <SettingsSection
+      id="paired-devices-to-confirm"
+      title={states.unconfirmed > 0 ? "Paired devices to confirm" : "Paired devices"}
+    >
       {code}
-      <SettingsRow
-        title="Confirm a device only if it is yours."
-        description={
-          states.unused > 0
-            ? "Revoke stale removes unconfirmed pairings that haven't been seen in at least 7 days."
-            : "Each device lists what confirmation allows."
-        }
-      >
-        {states.unused > 0 ? (
+      {states.unconfirmed > 0 ? (
+        <SettingsRow
+          title="Confirm a device only if it is yours."
+          description={
+            states.unused > 0
+              ? "Revoke stale removes unconfirmed pairings that haven't been seen in at least 7 days."
+              : "Each device lists what confirmation allows."
+          }
+        >
+          {states.unused > 0 ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => setCleanup("remove-unused")}
+            >
+              {busy === "remove-unused" ? "Revoking…" : "Revoke stale"}
+            </Button>
+          ) : null}
+        </SettingsRow>
+      ) : null}
+      {applied.map((device) => (
+        <SettingsRow
+          key={device.sessionId}
+          title={device.label}
+          description={`Confirmed on ${device.confirmedOn}, applied here`}
+        >
           <Button
             size="xs"
             variant="outline"
             disabled={busy !== null}
-            onClick={() => setRevokeStaleOpen(true)}
+            onClick={() => void confirm(device, false)}
           >
-            {busy === "remove-unused" ? "Revoking…" : "Revoke stale"}
+            Remove confirmation here
           </Button>
-        ) : null}
-      </SettingsRow>
+        </SettingsRow>
+      ))}
       {Array.from(waiting, ([name, group]) => {
         const [device, ...duplicates] = group;
         if (!device) return null;
-        return duplicates.length === 0 ? (
+        return duplicates.length === 0 && !device.desktopDuplicate ? (
           <PairedDeviceRow
             key={name}
             device={device}
@@ -341,40 +387,78 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
             revoke={revoke}
           />
         ) : (
-          <details key={name}>
-            <summary className="cursor-pointer break-words px-3 py-3 text-sm font-medium sm:px-4">
-              {name} <span className="text-muted-foreground">({group.length} pairings)</span>
-            </summary>
-            <div className="ml-3 border-l border-border sm:ml-4">
-              {group.map((entry) => (
-                <PairedDeviceRow
-                  key={entry.sessionId}
-                  device={entry}
-                  grouped
-                  busy={busy}
-                  confirm={confirm}
-                  revoke={revoke}
-                />
-              ))}
-            </div>
-          </details>
+          <div key={name}>
+            {group.some((entry) => entry.desktopDuplicate) ? (
+              <SettingsRow
+                title={name}
+                description={`${group.length} unconfirmed ${group.length === 1 ? "pairing" : "pairings"}`}
+              >
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy !== null}
+                  onClick={() => setCleanup("remove-duplicates")}
+                >
+                  Revoke all unconfirmed duplicates
+                </Button>
+              </SettingsRow>
+            ) : null}
+            <details>
+              <summary className="cursor-pointer break-words px-3 py-3 text-sm font-medium sm:px-4">
+                {group.some((entry) => entry.desktopDuplicate) ? (
+                  "View pairings"
+                ) : (
+                  <>
+                    {name} <span className="text-muted-foreground">({group.length} pairings)</span>
+                  </>
+                )}
+              </summary>
+              <div className="ml-3 border-l border-border sm:ml-4">
+                {group.map((entry) => (
+                  <PairedDeviceRow
+                    key={entry.sessionId}
+                    device={entry}
+                    grouped
+                    busy={busy}
+                    confirm={confirm}
+                    revoke={revoke}
+                  />
+                ))}
+              </div>
+            </details>
+          </div>
         );
       })}
       {problem === null ? null : (
         <SettingsRow title="That did not work" description={problem} role="alert" />
       )}
-      <AlertDialog open={revokeStaleOpen} onOpenChange={setRevokeStaleOpen}>
+      <AlertDialog
+        open={cleanup !== null}
+        onOpenChange={(open) => {
+          if (!open) setCleanup(null);
+        }}
+      >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Revoke stale pairings?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {cleanup === "remove-duplicates"
+                ? "Revoke duplicate desktop pairings?"
+                : "Revoke stale pairings?"}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Unconfirmed devices on {machine} that have been inactive for at least 7 days will need
-              to pair again.
+              {cleanup === "remove-duplicates"
+                ? `Older unconfirmed desktop pairings on ${machine} will be revoked.`
+                : `Unconfirmed devices on ${machine} that have been inactive for at least 7 days will need to pair again.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-            <Button variant="destructive" onClick={() => void removeUnused()}>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (cleanup) void removeUnused(cleanup);
+              }}
+            >
               Revoke pairings
             </Button>
           </AlertDialogFooter>

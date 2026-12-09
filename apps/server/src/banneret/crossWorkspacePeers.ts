@@ -12,11 +12,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 
 import type { McpClientCaller } from "../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
+import { crossWorkspaceLabels } from "./crossWorkspaceLabels.ts";
+import { localMachineLabel } from "./deviceConfirmationRefusal.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import { linkSessions } from "./peerLinkEnvironment.ts";
@@ -93,11 +96,23 @@ const isoOf = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis)
 export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHandlers")(function* (
   personSession: Effect.Effect<boolean>,
 ) {
+  const sql = yield* SqlClient.SqlClient;
+  const links = yield* Effect.serviceOption(PeerLinks);
+  const labelsFor = (targets: Parameters<typeof crossWorkspaceLabels>[0]) =>
+    crossWorkspaceLabels(targets).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Option.isSome(links) ? Effect.provideService(PeerLinks, links.value) : (effect) => effect,
+      Effect.orElseSucceed(() => new Map()),
+    );
   const grants = yield* crossWorkspaceGrants;
+  const savedTitles = (threadId: string, linkId: string) =>
+    sql<{ title: string | null }>`
+    SELECT title FROM banneret_cross_workspace_labels WHERE thread_id = ${threadId} AND link_id = ${linkId}
+    UNION ALL SELECT title FROM banneret_cross_workspace_link_grants WHERE thread_id = ${threadId} AND link_id = ${linkId}
+  `.pipe(Effect.orElseSucceed(() => []));
   const requests = yield* personRequests;
   const sessions = yield* linkSessions;
   const threads = yield* Effect.serviceOption(ThreadManagementService);
-  const links = yield* Effect.serviceOption(PeerLinks);
   const environmentNames = Option.match(links, {
     onNone: () => Effect.succeed(new Map<string, string>()),
     onSome: (peers) =>
@@ -120,20 +135,45 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           Effect.orElseSucceed(() => undefined),
         ),
     });
+  const labelTarget = (session: Effect.Success<typeof sessions.all>[number] | undefined) => ({
+    environmentId: session?.environmentId ?? null,
+    ...(session?.publicKey && { publicKey: session.publicKey }),
+  });
   /** What a request shows, from the ids it holds and what the server knows of them: never CLI text. */
   const described = Effect.fn("Banneret.describePersonRequests")(function* (
     all: ReadonlyArray<PersonRequest>,
   ) {
     const linked = yield* sessions.labels(all.flatMap((row) => row.linkId ?? []));
+    const names = yield* environmentNames;
+    const host = yield* localMachineLabel;
+    const labels = yield* labelsFor(
+      all.flatMap(({ linkId, threadId }) =>
+        linkId === null ? [] : [{ linkId, threadId, ...labelTarget(linked.get(linkId)) }],
+      ),
+    );
     return yield* Effect.forEach(all, (row) =>
       Effect.gen(function* () {
         const shell = row.linkId === null ? yield* localThread(row.threadId) : null;
         const session = row.linkId === null ? undefined : linked.get(row.linkId);
+        const saved = row.linkId === null ? undefined : labels.get(`${row.linkId}/${row.threadId}`);
+        const environmentId = session?.environmentId ?? null;
+        const lastTitle =
+          row.linkId === null
+            ? undefined
+            : (yield* savedTitles(row.threadId, row.linkId)).find((candidate) => candidate.title)
+                ?.title;
         return {
           id: row.id,
           action: row.action,
           threadId: row.threadId,
-          threadTitle: shell?.title ?? null,
+          threadTitle: shell?.title ?? saved?.title ?? lastTitle ?? null,
+          environmentLabel:
+            row.linkId === null
+              ? host
+              : ((environmentId ? names.get(environmentId) : undefined) ??
+                saved?.host ??
+                session?.label ??
+                null),
           linkId: row.linkId,
           linkLabel: session?.label ?? null,
           environmentId: session?.environmentId ?? null,
@@ -151,10 +191,13 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
     row: PersonRequest,
   ) {
     if (row.action === "revoke") return undefined;
-    if (row.linkId !== null)
-      return (yield* sessions.live(row.linkId)) === undefined
-        ? "That link session has ended, so the grant would reach nothing. Decline this request."
-        : undefined;
+    if (row.linkId !== null) {
+      if ((yield* sessions.live(row.linkId)) === undefined)
+        return "That link session has ended, so the grant would reach nothing. Decline this request.";
+      if (!(yield* savedTitles(row.threadId, row.linkId)).some((candidate) => candidate.title))
+        return "The Hub could not verify the thread title on its host. Check the link and reload before confirming.";
+      return undefined;
+    }
     if (Option.isNone(threads)) return UNCHECKED;
     const shell = yield* threads.value.getThreadShell(row.threadId);
     return shell === null || shell === undefined || shell.deletedAt
@@ -175,16 +218,29 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const rows = yield* grants.listLinks;
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
+        const labels = yield* labelsFor(
+          rows
+            .filter((row) => row.title === null)
+            .map((row) => ({
+              ...row,
+              ...labelTarget(linked.get(row.linkId)),
+            })),
+        );
         return {
           person: true,
           grants: rows.map((row): BanneretPeerGrant => {
             const session = linked.get(row.linkId);
             const environmentId = session?.environmentId ?? null;
+            const saved = labels.get(`${row.linkId}/${row.threadId}`);
             return {
               ...row,
+              title: row.title ?? saved?.title ?? null,
               linkLabel: session?.label ?? null,
               environmentId,
-              environmentLabel: environmentId === null ? null : (names.get(environmentId) ?? null),
+              environmentLabel:
+                (environmentId === null ? undefined : names.get(environmentId)) ??
+                saved?.host ??
+                null,
             };
           }),
           requests: yield* described(open),

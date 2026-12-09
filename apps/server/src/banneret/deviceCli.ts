@@ -10,11 +10,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { Argument, Command, GlobalFlag, Prompt } from "effect/cli";
+import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
   authLocationFlags,
@@ -31,6 +30,7 @@ import {
   submitFirstDevice,
   terminalDevices,
 } from "./firstDevice.ts";
+import { revokeFromTerminal } from "./deviceRevocationCliTransport.ts";
 import { pairingActivity } from "./pairingActivity.ts";
 
 const isUserError = Schema.is(CliError.UserError);
@@ -86,11 +86,11 @@ const windowsOwnsState = Effect.fn("Banneret.deviceWindowsOwner")(function* (
 });
 
 const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
-  function* <A, E, R>(flags: CliAuthLocationFlags, run: Effect.Effect<A, E, R>) {
+  function* <A, E, R>(flags: CliAuthLocationFlags, run: Effect.Effect<A, E, R>, yes = false) {
     const stdin = process.stdin.isTTY === true;
     const stdout = process.stdout.isTTY === true;
     const uid = process.getuid?.();
-    if (!stdin || !stdout || process.send !== undefined)
+    if (!yes && (!stdin || !stdout || process.send !== undefined))
       return yield* userError("Run this command in an interactive terminal on this machine.");
     const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
       prepareDirectories: false,
@@ -116,7 +116,7 @@ const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
     const ownsState =
       (yield* HostProcess.Platform) === "win32"
         ? yield* windowsOwnsState(config)
-        : ownsDeviceTerminal({ stdin, stdout, uid, owner });
+        : ownsDeviceTerminal({ stdin: yes || stdin, stdout: yes || stdout, uid, owner });
     if (!ownsState)
       return yield* userError("Run this as the OS account that owns the Hub data directory.");
     return yield* run.pipe(
@@ -134,7 +134,6 @@ const withOwnerTerminal = Effect.fn("Banneret.deviceTerminal")(
 
 const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint?: string) {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  const sql = yield* SqlClient.SqlClient;
   const sessions = auth.listSessions();
   let challenge;
   if (fingerprint === undefined) {
@@ -151,9 +150,9 @@ const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint
         })),
       }),
     );
-    challenge = yield* sql.withTransaction(beginFirstDevice(sessions, device));
+    challenge = yield* beginFirstDevice(sessions, device);
   } else {
-    challenge = yield* sql.withTransaction(beginAdditionalDevice(sessions, fingerprint));
+    challenge = yield* beginAdditionalDevice(sessions, fingerprint);
   }
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
@@ -164,9 +163,7 @@ const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint
       }),
     ).pipe(Effect.timeoutOption(Math.max(0, challenge.expiresAt - now)));
     if (Option.isNone(answer)) return yield* userError("The confirmation code expired.");
-    const result = yield* sql.withTransaction(
-      submitFirstDevice(sessions, challenge.id, Redacted.value(answer.value)),
-    );
+    const result = yield* submitFirstDevice(sessions, challenge.id, Redacted.value(answer.value));
     if (result === "confirmed") {
       yield* Console.log(`Device confirmed (${challenge.fingerprint}).`);
       return;
@@ -224,6 +221,46 @@ const list = Command.make("list", authLocationFlags).pipe(
   ),
 );
 
+const revoke = Command.make("revoke", {
+  ...authLocationFlags,
+  id: Argument.String("id").pipe(Argument.optional),
+  stale: Flag.Boolean("stale").pipe(Flag.withDefault(false)),
+  yes: Flag.Boolean("yes").pipe(Flag.withDefault(false)),
+}).pipe(
+  Command.withDescription(
+    "Revoke a paired device by ID, or remove stale and duplicate local desktop pairings.",
+  ),
+  Command.withHandler((flags) =>
+    withOwnerTerminal(
+      flags,
+      Effect.gen(function* () {
+        const id = Option.getOrUndefined(flags.id);
+        if (flags.stale === (id !== undefined))
+          return yield* userError("Choose one device ID or use --stale.");
+        const target =
+          id === undefined
+            ? { kind: "stale" as const }
+            : { kind: "device" as const, fingerprint: id };
+        const removed = yield* revokeFromTerminal(target, (rows) =>
+          flags.yes
+            ? Effect.succeed(true)
+            : Prompt.run(
+                Prompt.Confirm({
+                  message:
+                    id === undefined
+                      ? `Revoke ${rows.length} stale or duplicate ${rows.length === 1 ? "pairing" : "pairings"}?`
+                      : `Revoke ${terminalText(rows[0]?.label ?? "this paired device")} (${id})?`,
+                  initial: false,
+                }),
+              ),
+        );
+        yield* Console.log(`Revoked ${removed} ${removed === 1 ? "pairing" : "pairings"}.`);
+      }),
+      flags.yes,
+    ),
+  ),
+);
+
 export const deviceCommand = Command.make("device").pipe(
-  Command.withSubcommands([list, confirm, confirmFirst]),
+  Command.withSubcommands([list, confirm, confirmFirst, revoke]),
 );

@@ -14,6 +14,7 @@ import {
   httpPerson,
   httpRead,
   httpSafe,
+  ownerConfirmationsPath,
   peerPairingApprovalPath,
   peerPairingDispatch,
 } from "./httpDispatchCatalog.ts";
@@ -202,7 +203,7 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
   peer: new Map([
     ...from("request", [`POST ${peerPairingApprovalPath}`]),
     // Its receiver verifies a signed operation and the source person's approval itself.
-    ...from("attested", ["t3_linked_organization"]),
+    ...from("attested", ["t3_linked_organization", `POST ${ownerConfirmationsPath}`]),
     ...from("read", [
       `GET ${PEER_LINK_THREAD_STREAM_ROUTE}`,
       `GET ${PEER_LINK_THREAD_HISTORY_ROUTE}`,

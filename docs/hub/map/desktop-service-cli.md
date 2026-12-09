@@ -316,6 +316,14 @@ project slot when the thread holds it. These commands use the active agent’s M
 applies the destination’s link and workspace rules. Running a command from a shell grants no authority.
 [apps/server/src/banneret/linkedOrganizationCli.ts]
 
+`banneret device revoke <id>` revokes the pairing shown by `banneret device list`.
+`banneret device revoke --stale` removes unconfirmed pairings inactive for at least seven days and older
+unconfirmed localhost desktop attach duplicates. The OS account that owns the Hub data runs either command.
+The terminal asks before revoking unless `--yes` is present. If the Hub is running, it checks the live
+connections before writing. Without a running Hub, the command takes the server’s ownership lock before
+applying the change. The last confirmed device can be revoked after another device is confirmed.
+[apps/server/src/banneret/deviceCli.ts] [apps/server/src/banneret/deviceRevocationCliTransport.ts]
+
 The `banneret thread cross-workspace` commands ask to add or remove access. A device recognized as the person must
 approve the request in **Settings → Access** on the machine that received it. Requests expire after 24 hours.
 `banneret thread cross-workspace list` reads the existing access and lists both link directions. To withdraw

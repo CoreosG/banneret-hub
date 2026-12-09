@@ -149,12 +149,19 @@ function machine(canConfirm: boolean, stale = false) {
       const request = input as PersonDeviceRequest;
       if (request.action === "confirm") {
         const target = state.devices.find((row) => row.sessionId === request.sessionId);
-        if (target) Object.assign(target, { counts: true, confirmable: false });
+        if (target)
+          Object.assign(target, {
+            counts: request.confirmed,
+            confirmable: !request.confirmed,
+            ...(request.confirmed ? {} : { confirmedOn: undefined }),
+          });
       }
       if (request.action === "remove-unused") {
         state.devices = state.devices.filter((row) => row.sessionId !== id("tablet"));
         state.unused = 0;
       }
+      if (request.action === "remove-duplicates")
+        state.devices = state.devices.filter((row) => !row.desktopDuplicate);
       const waiting = state.devices.filter((row) => row.confirmable).length;
       // A device that does not count is told how many wait, not who.
       return {
@@ -391,8 +398,12 @@ it("raises no notice again once seen, and none when every device counts", async 
   globalThis.localStorage.setItem(UNCONFIRMED_NOTICE_KEY, "1");
   {
     await using _screen = await render(appWithNotice().view);
-    // Seen once, so the machine is not even asked.
-    expect(respond).not.toHaveBeenCalled();
+    // Reconnect can identify an existing pairing without showing another notice.
+    expect(respond).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
+      { environmentId, input: { action: "list" } },
+    );
     expect(document.body.textContent).not.toContain("Some paired devices aren't confirmed");
   }
   globalThis.localStorage.removeItem(UNCONFIRMED_NOTICE_KEY);
@@ -487,3 +498,46 @@ it("shows an open code for a connected host while another machine's access is se
     deviceStatus.byEnvironment.delete(remote);
   }
 });
+
+forEachViewport(
+  "imported confirmations and duplicate desktop pairings have a local action",
+  async (at) => {
+    const local = machine(true);
+    local.devices.push(
+      device("inherited", "Phone", "Mobile", {
+        counts: true,
+        confirmable: false,
+        confirmedOn: "Laptop",
+      }),
+      device("old", "Desktop app on this computer", "Desktop · 127.0.0.1", {
+        desktopDuplicate: true,
+      }),
+      device("older", "Desktop app on this computer", "Desktop · 127.0.0.1", {
+        desktopDuplicate: true,
+      }),
+    );
+    canRead.value = true;
+    using _toasts = closeToasts();
+    await using screen = await render(
+      <ToastProvider timeout={0}>
+        <PairedDevicesSection environmentId={environmentId} />
+      </ToastProvider>,
+    );
+    await expect.element(screen.getByText("Confirmed on Laptop, applied here")).toBeVisible();
+    const bulk = screen.getByRole("button", { name: "Revoke all unconfirmed duplicates" });
+    await vi.waitFor(() => expectClickable(bulk.element(), "Revoke all unconfirmed duplicates"));
+    await at.screenshot();
+    await bulk.click();
+    await screen.getByRole("button", { name: "Revoke pairings" }).click();
+    await expect.element(bulk).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Remove confirmation here" }).click();
+    await expect
+      .element(screen.getByText("Confirmed on Laptop, applied here"))
+      .not.toBeInTheDocument();
+    expect(respond).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
+      { environmentId, input: { action: "confirm", sessionId: id("inherited"), confirmed: false } },
+    );
+  },
+);

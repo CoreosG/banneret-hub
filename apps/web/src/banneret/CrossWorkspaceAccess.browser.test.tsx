@@ -60,9 +60,9 @@ function machine(open: ReadonlyArray<BanneretPersonRequest> = [], hidden = 0, pe
     {
       ...grant,
       linkLabel: null,
-      environmentLabel: null,
+      environmentLabel: "Build server",
       threadId: ThreadId.make("t2"),
-      title: null,
+      title: "Release notes",
     },
   ];
   const requests = [...open];
@@ -107,11 +107,10 @@ it("lists linked threads that hold a grant here and revokes one", async () => {
   mayRevoke.value = true;
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
   await expect.element(page.getByText("Plan the release")).toBeVisible();
-  await expect
-    .element(page.getByText("T3 Code · Laptop · Laptop · link link-1 · remote-orchestrator"))
-    .toBeVisible();
-  // A thread that has not called yet, on a link that ended, is named by its ids.
-  await expect.element(page.getByText("Ended link · laptop · link link-1")).toBeVisible();
+  await expect.element(page.getByText("Laptop", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Build server", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Release notes")).toBeVisible();
+  await expect.element(page.getByText("t2", { exact: true })).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Revoke" }).first());
   await expect.element(page.getByText("Plan the release")).not.toBeInTheDocument();
   expect(respond).toHaveBeenCalledWith(
@@ -119,7 +118,7 @@ it("lists linked threads that hold a grant here and revokes one", async () => {
     expect.objectContaining({ tag: CROSS_WORKSPACE_WS_METHODS.act }),
     { environmentId, input: { kind: "revoke", linkId: grant.linkId, threadId: grant.threadId } },
   );
-  await expect.element(page.getByText("t2", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Release notes")).toBeVisible();
 });
 
 it("offers no Revoke without access rights", async () => {
@@ -197,12 +196,13 @@ it("says a request waits, and offers no buttons, to a session that is not the pe
   expect(page.getByRole("button", { name: "Confirm" }).elements()).toHaveLength(0);
 });
 
-it("shows the link id of a request for a thread on another machine, and sends it back", async () => {
+it("shows a remote thread and its host and answers the exact request", async () => {
   const onLink = {
     ...waitingRequest,
     id: "r3",
     threadId: ThreadId.make("remote-orchestrator"),
-    threadTitle: null,
+    threadTitle: "Plan the launch",
+    environmentLabel: "Laptop",
     linkId: "link-9",
     linkLabel: "T3 Code · Laptop",
     environmentId: EnvironmentId.make("laptop"),
@@ -211,8 +211,12 @@ it("shows the link id of a request for a thread on another machine, and sends it
   mayRevoke.value = true;
   await using _screen = await render(<PeerGrantsSection environmentId={environmentId} />);
   await expect
-    .element(page.getByText("Asked in a terminal on this machine · T3 Code · Laptop · link link-9"))
+    .element(page.getByText("Give cross-workspace access: Plan the launch"))
     .toBeVisible();
+  await expect
+    .element(page.getByTestId("person-request").getByText("Laptop", { exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByText(/link-9|remote-orchestrator/)).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Confirm" }));
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),

@@ -163,15 +163,28 @@ from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
 ### Confirmed devices
 
-Open **Settings → Sharing & access** and select a connected machine. The machine’s own desktop app can
-confirm or revoke unconfirmed pairings, including when it attaches to the local background service. The
-list groups unconfirmed pairings with the same name and shows each device’s OS, IP address and last activity
-when available. Confirming a pairing shows a success message. **Revoke stale** asks for confirmation and removes
-inactive, unconfirmed pairings after seven days. A device without confirmation authority sees where to confirm.
-When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access on the
-selected device shows the host and code while the challenge is open, including when the page currently
-shows another connected machine. Mobile shows how many pairings are waiting and displays the selected
-device’s terminal confirmation code. [apps/web/src/banneret/PairedDevices.tsx] [apps/server/src/banneret/personSession.ts]
+Open **Settings → Sharing & access** and select a connected machine. The machine’s desktop app can
+confirm or revoke pairings, including when it attaches to the local background service. The list groups
+unconfirmed pairings by name and shows each device’s OS, IP address and last activity when available.
+
+| State or action                   | Behaviour                                                                                                                                                                                                                                                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confirm on this machine           | Authorizes the exact pairing. Another machine the owner has confirmed at Full access can apply the confirmation to a pairing with the same device proof key or the same incoming link signing key and environment.                                                   |
+| Applied from another machine      | Shows **Confirmed on &lt;host&gt;, applied here**. An applied confirmation grants the same device or link authority on this machine. A host can share an applied confirmation through another confirmed Full-access link. The record carries the original host name. |
+| Remove confirmation here          | Withdraws that authority on this machine and prevents the same identity from being confirmed again through sync. The person can confirm it here again.                                                                                                               |
+| Revoke stale                      | Removes unconfirmed, disconnected pairings after seven days of inactivity.                                                                                                                                                                                           |
+| Revoke all unconfirmed duplicates | Removes older, unconfirmed local desktop attach pairings immediately. A newer local desktop registration also removes them. Current and connected pairings, confirmed devices and open terminal challenges are protected.                                            |
+
+A device signs a session-specific proof to identify an existing bearer pairing. A key-bound pairing already
+has its device proof. Hosts exchange confirmations only through reciprocal, active, confirmed Full-access
+links. Each side proves possession of the host signing key registered during pairing. A newly connected host
+can import existing confirmations through the same links. The host checks for updates every 30 seconds.
+[apps/server/src/banneret/ownerConfirmations.ts] [apps/server/src/banneret/personDeviceIdentity.ts]
+
+When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access shows
+which host requested it and the selected device’s code. Mobile shows the waiting count, the code and the
+record of confirmations applied from another host. [apps/web/src/banneret/PairedDevices.tsx]
+[apps/mobile/src/banneret/CrossWorkspaceAccess.tsx]
 
 ### Worktrees
 

@@ -87,14 +87,16 @@ export function IncomingLinks({
 }) {
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
+  const confirmation = useFirstDeviceStatus(environmentId);
+  const confirmationKey =
+    confirmation && `${confirmation.confirmedAt}/${confirmation.confirmationRevision ?? ""}`;
   const [snapshot, setSnapshot] = useState<{
     readonly environmentId: EnvironmentId;
-    readonly confirmedAt: typeof confirmedAt;
+    readonly confirmationKey: typeof confirmationKey;
     readonly value: Loaded;
   } | null>(null);
   const loaded: Loaded =
-    snapshot?.environmentId === environmentId && snapshot.confirmedAt === confirmedAt
+    snapshot?.environmentId === environmentId && snapshot.confirmationKey === confirmationKey
       ? snapshot.value
       : { kind: "loading" };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read actual incoming sessions on the selected machine
@@ -102,12 +104,12 @@ export function IncomingLinks({
     if (!canRead) return;
     let active = true;
     void ask(environmentId).then((next) => {
-      if (active) setSnapshot({ environmentId, confirmedAt, value: next });
+      if (active) setSnapshot({ environmentId, confirmationKey, value: next });
     });
     return () => {
       active = false;
     };
-  }, [canRead, environmentId, confirmedAt]);
+  }, [canRead, environmentId, confirmationKey]);
 
   if (!canRead) return children;
   if (loaded.kind === "loading") return <FleetLinksSkeleton />;
@@ -147,17 +149,12 @@ export function IncomingLinks({
 
 const requestTitle = (request: BanneretPersonRequest) =>
   `${request.action === "grant" ? "Give" : "Take away"} cross-workspace access: ${
-    request.threadTitle ?? request.threadId
+    request.threadTitle ?? "Thread title unavailable"
   }`;
 const requestDetail = (request: BanneretPersonRequest) =>
-  [
-    "Asked in a terminal on this machine",
-    request.linkId === null ? "a thread here" : (request.linkLabel ?? "Ended link"),
-    request.linkId !== null && `link ${request.linkId}`,
-    request.threadTitle && request.threadId,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  request.environmentLabel ??
+  request.linkLabel ??
+  (request.linkId === null ? "This machine" : "Host unavailable");
 
 export function CrossWorkspaceAccess() {
   const environmentId = usePrimaryEnvironmentId();
@@ -165,16 +162,19 @@ export function CrossWorkspaceAccess() {
 }
 
 export function PeerGrantsSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
+  const confirmation = useFirstDeviceStatus(environmentId);
+  const confirmationKey =
+    confirmation && `${confirmation.confirmedAt}/${confirmation.confirmationRevision ?? ""}`;
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const canAct = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loadedSnapshot, setLoadedSnapshot] = useState<{
     environmentId: EnvironmentId;
-    confirmedAt: number | null | undefined;
+    confirmationKey: typeof confirmationKey;
     value: Loaded;
   } | null>(null);
   const loaded: Loaded =
-    loadedSnapshot?.environmentId === environmentId && loadedSnapshot.confirmedAt === confirmedAt
+    loadedSnapshot?.environmentId === environmentId &&
+    loadedSnapshot.confirmationKey === confirmationKey
       ? loadedSnapshot.value
       : { kind: "loading" };
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -185,12 +185,12 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     if (!canRead) return;
     let current = true;
     void ask(environmentId).then((next) => {
-      if (current) setLoadedSnapshot({ environmentId, confirmedAt, value: next });
+      if (current) setLoadedSnapshot({ environmentId, confirmationKey, value: next });
     });
     return () => {
       current = false;
     };
-  }, [canRead, environmentId, confirmedAt]);
+  }, [canRead, environmentId, confirmationKey]);
   if (!canRead) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
@@ -206,7 +206,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
       setProblem(failure(reply.cause, "Could not revoke the grant."));
       return;
     }
-    setLoadedSnapshot({ environmentId, confirmedAt, value: await ask(environmentId) });
+    setLoadedSnapshot({ environmentId, confirmationKey, value: await ask(environmentId) });
   };
 
   const decide = async (request: BanneretPersonRequest, decision: "confirm" | "decline") => {
@@ -227,7 +227,7 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
     setDeciding(null);
     if (reply._tag !== "Success") setProblem(failure(reply.cause, "Could not record that answer."));
     else if (reply.value?.refusal) setProblem(reply.value.refusal);
-    setLoadedSnapshot({ environmentId, confirmedAt, value: await ask(environmentId) });
+    setLoadedSnapshot({ environmentId, confirmationKey, value: await ask(environmentId) });
   };
 
   return (
@@ -293,17 +293,10 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
               <div className={ITEM_ROW_INNER_CLASSNAME}>
                 <div className="min-w-0 flex-1 space-y-1">
                   <h3 className="truncate text-sm font-medium text-foreground">
-                    {grant.title ?? grant.threadId}
+                    {grant.title ?? "Thread title unavailable"}
                   </h3>
                   <p className="truncate text-xs text-muted-foreground">
-                    {[
-                      grant.linkLabel ?? "Ended link",
-                      grant.environmentLabel ?? grant.environmentId,
-                      `link ${grant.linkId}`,
-                      grant.title && grant.threadId,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {grant.environmentLabel ?? grant.linkLabel ?? "Host unavailable"}
                   </p>
                 </div>
                 {canAct ? (

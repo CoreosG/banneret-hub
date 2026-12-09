@@ -3,11 +3,15 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { AuthAccessReadScope, EnvironmentAuthorizationError } from "./auth.ts";
-import { AuthSessionId } from "./baseSchemas.ts";
+import { AuthSessionId, type EnvironmentId } from "./baseSchemas.ts";
 
 /** One call to read the devices and to confirm one, to stay under the server's RPC type-depth limit. */
 export const PERSON_DEVICE_WS_METHOD = "server.banneretPersonDevices" as const;
 export const FIRST_DEVICE_CHANGES_WS_METHOD = "server.banneretFirstDeviceChanges" as const;
+
+/** Domain and environment are chosen by the client, never by the challenge sender. */
+export const personDeviceIdentityUrl = (environmentId: EnvironmentId, sessionId: AuthSessionId) =>
+  `https://owner-device.invalid/${encodeURIComponent(environmentId)}/${encodeURIComponent(sessionId)}`;
 
 export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
   "PersonDeviceError",
@@ -30,6 +34,7 @@ export const PersonDeviceStates = Schema.Struct({
   confirmFrom: Schema.optionalKey(Schema.String),
   firstDeviceAvailable: Schema.Boolean,
   firstDeviceCode: Schema.NullOr(Schema.String),
+  identityChallenge: Schema.optionalKey(AuthSessionId),
   /** How many paired devices wait for a confirmation. */
   unconfirmed: Schema.Int,
   /** Unconfirmed, inactive for seven days, and removable by this caller. */
@@ -48,6 +53,8 @@ export const PersonDeviceStates = Schema.Struct({
       label: Schema.String,
       detail: Schema.String,
       lastSeen: Schema.optionalKey(Schema.Int),
+      desktopDuplicate: Schema.optionalKey(Schema.Literal(true)),
+      confirmedOn: Schema.optionalKey(Schema.String),
     }),
   ),
 });
@@ -57,6 +64,11 @@ export type PersonDeviceStates = typeof PersonDeviceStates.Type;
 export const PersonDeviceRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({ action: Schema.Literal("remove-unused") }),
+  Schema.Struct({ action: Schema.Literal("remove-duplicates") }),
+  Schema.Struct({
+    action: Schema.Literal("identify"),
+    proof: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
   Schema.Struct({
     action: Schema.Literal("confirm"),
     sessionId: AuthSessionId,
@@ -77,6 +89,7 @@ export const firstDeviceChangesRpc = Rpc.make(FIRST_DEVICE_CHANGES_WS_METHOD, {
   success: Schema.Struct({
     firstDeviceAvailable: Schema.Boolean,
     confirmedAt: Schema.NullOr(Schema.Int),
+    confirmationRevision: Schema.optionalKey(Schema.String),
     challenge: Schema.NullOr(Schema.String),
   }),
   error: Schema.Union([EnvironmentAuthorizationError, PersonDeviceError]),

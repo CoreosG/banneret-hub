@@ -12,7 +12,9 @@ import {
   SessionStore,
   type SessionCredentialInternalError,
 } from "../auth/SessionStore.ts";
+import { ServerConfig } from "../config.ts";
 import { AuthSessionRepository } from "../persistence/AuthSessions.ts";
+import { removeUnusedPairings } from "./unusedPairings.ts";
 import { requireLocalDesktopRequest } from "./desktopConfirmation.ts";
 import { preparePeerLinkRegistry, restorePeerLinkRegistration } from "./peerLinkEnvironment.ts";
 
@@ -53,6 +55,7 @@ export interface PairingCleanup {
   readonly revokeInactive: (
     sessionId: AuthSessionId,
     cutoff: number,
+    reviewedActivity?: number,
   ) => Effect.Effect<boolean, SessionCredentialInternalError | SqlError.SqlError>;
 }
 
@@ -73,13 +76,20 @@ export const pairingSessionLayer = Layer.effect(
     const sessions = yield* SessionStore;
     const repository = yield* AuthSessionRepository;
     const sql = yield* SqlClient.SqlClient;
+    const config = yield* ServerConfig;
     yield* preparePeerLinkRegistry(sql).pipe(Effect.ignore({ log: true }));
     const gate = yield* Semaphore.make(1);
     const locked = gate.withPermits(1);
     const revokeInactive = Effect.fn("Banneret.revokeInactivePairing")(
-      function* (sessionId: AuthSessionId, cutoff: number) {
+      function* (sessionId: AuthSessionId, cutoff: number, reviewedActivity?: number) {
         const row = (yield* sessions.listActive()).find((entry) => entry.sessionId === sessionId);
-        if (!row || row.connected || !isConfirmableDevice(row) || pairingActivity(row) > cutoff)
+        if (
+          !row ||
+          row.connected ||
+          !isConfirmableDevice(row) ||
+          pairingActivity(row) > cutoff ||
+          (reviewedActivity !== undefined && pairingActivity(row) !== reviewedActivity)
+        )
           return false;
         return yield* sessions.revoke(sessionId);
       },
@@ -87,6 +97,20 @@ export const pairingSessionLayer = Layer.effect(
     );
     return {
       ...sessions,
+      issue: (input) =>
+        sessions
+          .issue(input)
+          .pipe(
+            Effect.tap(() =>
+              input?.subject === "desktop-bootstrap"
+                ? removeUnusedPairings(
+                    { listActive: sessions.listActive, revokeInactive },
+                    "duplicates",
+                    () => true,
+                  ).pipe(Effect.provideService(ServerConfig, config), Effect.ignore({ log: true }))
+                : Effect.void,
+            ),
+          ),
       verify: (token) =>
         sessions
           .verify(token)

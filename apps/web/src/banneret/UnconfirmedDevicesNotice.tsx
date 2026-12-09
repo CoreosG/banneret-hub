@@ -38,6 +38,10 @@ function FirstDeviceNotice({
   readonly label: string;
 }) {
   const confirmedAt = useFirstDeviceStatus(environmentId)?.confirmedAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- identify an existing bearer pairing on reconnect
+  useEffect(() => {
+    if (seen()) void askDevices(environmentId, { action: "list" });
+  }, [environmentId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- show the server's first-device confirmation notice
   useEffect(() => {
     if (!confirmedAt || Date.now() - confirmedAt > 5 * 60 * 1000) return;
@@ -64,8 +68,9 @@ export function UnconfirmedDevicesNotice() {
     void (async () => {
       for (const environmentId of key.split(",") as typeof connected) {
         const states = await askDevices(environmentId, { action: "list" });
-        if (!current || seen()) return;
-        if (states === null || (states.unconfirmed === 0 && !states.firstDeviceAvailable)) continue;
+        if (!current) return;
+        if (seen() || states === null || (states.unconfirmed === 0 && !states.firstDeviceAvailable))
+          continue;
         if (states.firstDeviceAvailable) {
           const label =
             candidates.find((candidate) => candidate.environmentId === environmentId)?.label ??
@@ -80,7 +85,7 @@ export function UnconfirmedDevicesNotice() {
               onClick: () => void navigator.clipboard.writeText(FIRST_DEVICE_COMMAND),
             },
           });
-          return;
+          continue;
         }
         markSeen();
         const id = toastManager.add({
@@ -100,7 +105,6 @@ export function UnconfirmedDevicesNotice() {
             },
           },
         });
-        return;
       }
     })();
     return () => {

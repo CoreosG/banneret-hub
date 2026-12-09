@@ -34,6 +34,7 @@ export const BanneretPersonRequest = Schema.Struct({
   threadId: ThreadId,
   /** The thread's title on this machine; null for a thread on another machine, or one that is gone. */
   threadTitle: Schema.NullOr(Schema.String),
+  environmentLabel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The link session the thread calls through, for a thread on another machine. */
   linkId: Schema.NullOr(Schema.String),
   linkLabel: Schema.NullOr(Schema.String),

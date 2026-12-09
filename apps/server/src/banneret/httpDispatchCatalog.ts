@@ -1,3 +1,4 @@
+export const ownerConfirmationsPath = "/api/links/owner-confirmations";
 export const peerPairingPath = "/api/peer-link/client-pairing";
 export const peerPairingApprovalPath = `${peerPairingPath}/approval`;
 export const peerPairingDispatch = `POST ${peerPairingPath}`;
@@ -57,10 +58,12 @@ export const httpSafe = [
   "PATCH /api/hooks/:hookId/:token",
   "POST /api/attachments/upload/*",
   "POST /api/auth/browser-session",
+  "POST /api/auth/banneret-device-revocation",
   "POST /api/auth/websocket-ticket",
   "POST /api/auth/websocket-ticket/:use",
   "POST /api/connect/reachability",
   "POST /api/guest/messages",
+  `POST ${ownerConfirmationsPath}`,
   "POST /api/guest/redeem",
   "POST /api/hooks/:hookId/:token",
   "POST /api/observability/v1/traces",

@@ -3,6 +3,8 @@
 // service is a Context.Reference whose default answers "not running", so a unit test cannot see a
 // dropped provide line; this boots the real server and calls banneretRelay.probe over /ws. The feed
 // is a reference too (its default answers "not joined"), so the second test joins a fake relay.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeUtil from "node:util";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
@@ -31,6 +33,7 @@ import * as Schema from "effect/Schema";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { deviceFingerprint } from "../firstDevice.ts";
 import { projectPathKey } from "./Facts.ts";
 import { bootServer, stopServer } from "./serverFixture.ts";
 
@@ -160,6 +163,7 @@ it.live(
         expect(yield* readPaired).toMatchObject({
           canConfirm: false,
           devices: [],
+          identityChallenge: device!.sessionId,
           confirmFrom: "the local desktop app",
         });
         expect(
@@ -391,4 +395,67 @@ it.live("redeems workspace file transfer URLs without a session", () =>
       expect((yield* post()).status).toBe(403);
     }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "device revoke uses the real server to review stale duplicates and revoke an exact pairing",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(() => bootServer()),
+        (value) => Effect.promise(() => stopServer(value)),
+      );
+      const bearer = yield* Effect.promise(() => desktopBearer(server));
+      const pair = (label: string) =>
+        Effect.promise(async () => {
+          const reply = await fetch(`${server.origin}/api/auth/pairing-token`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${bearer}`,
+              "Content-Type": "application/json",
+              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+            },
+            body: JSON.stringify({ label }),
+          });
+          const { credential } = decodePairing(await reply.json());
+          return decodeToken(await (await exchange(server, credential)).json()).access_token;
+        });
+      const phone = yield* pair("Phone");
+      const desktop = yield* pair("Desktop app on this computer");
+      const newestDesktop = yield* pair("Desktop app on this computer");
+      const protocol = yield* webSocketProtocol(server, bearer);
+      const target = yield* Effect.gen(function* () {
+        const client = yield* RpcClient.make(WsRpcGroup);
+        const states = yield* client[PERSON_DEVICE_WS_METHOD]({ action: "list" });
+        return states.devices.find(({ label }) => label === "Phone")?.sessionId;
+      }).pipe(Effect.provide(protocol));
+      expect(target).toBeDefined();
+      const cli = (args: string[]) =>
+        Effect.promise(() =>
+          NodeUtil.promisify(NodeChildProcess.execFile)(process.execPath, [
+            NodePath.join(import.meta.dirname, "../../bin.ts"),
+            "device",
+            "revoke",
+            ...args,
+            "--base-dir",
+            server.home,
+          ]).then(({ stdout }) => stdout),
+        );
+      const authenticated = (token: string) =>
+        Effect.promise(async () => {
+          const reply = await fetch(`${server.origin}/api/auth/session`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+            },
+          });
+          return reply.json();
+        });
+      expect(yield* cli(["--stale", "--yes"])).toContain("Revoked 1 pairing.");
+      expect(yield* authenticated(desktop)).toMatchObject({ authenticated: false });
+      expect(yield* authenticated(newestDesktop)).toMatchObject({ authenticated: true });
+      expect(yield* authenticated(phone)).toMatchObject({ authenticated: true });
+      expect(yield* cli([deviceFingerprint(target!), "--yes"])).toContain("Revoked 1 pairing.");
+      expect(yield* authenticated(phone)).toMatchObject({ authenticated: false });
+    }).pipe(Effect.scoped),
 );

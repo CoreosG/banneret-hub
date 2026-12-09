@@ -1,6 +1,7 @@
 export { protectThreadRpc } from "./chat/recipeSetupWs.ts";
 export { partitionWsRpcHandlers } from "./wsRpcGroups.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 export { wsIntake } from "./webSocketThreadIntake.ts";
 import {
@@ -68,6 +69,7 @@ export const handlers = Effect.fnUntraced(function* (
 ) {
   // Every person-only action asks the server-verified check, so an agent that paired itself cannot answer.
   const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const environment = yield* Effect.serviceOption(ServerEnvironmentIdentity);
   const personContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof isVerifiedPersonSession>>>();
   const person = isVerifiedPersonSession(session, serverAuth).pipe(
@@ -136,6 +138,9 @@ export const handlers = Effect.fnUntraced(function* (
       )(input).pipe(
         sql._tag === "Some"
           ? Effect.provideService(SqlClient.SqlClient, sql.value)
+          : (effect) => effect,
+        environment._tag === "Some"
+          ? Effect.provideService(ServerEnvironmentIdentity, environment.value)
           : (effect) => effect,
         Effect.provideContext(personContext),
         Effect.mapError((cause) =>
