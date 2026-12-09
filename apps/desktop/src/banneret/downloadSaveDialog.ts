@@ -10,6 +10,7 @@
 import * as NodePath from "node:path";
 
 import { WORKSPACE_FILES_DOWNLOAD_ROUTE_PREFIX } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Electron from "electron";
 
 const sessionsWithHandler = new WeakSet<object>();
@@ -76,11 +77,21 @@ const electronHost: SaveDialogHost = {
 type DownloadItem = Pick<
   Electron.DownloadItem,
   "getURL" | "getFilename" | "setSavePath" | "cancel"
->;
+> & {
+  once(
+    event: "done",
+    listener: (event: Electron.Event, state: "completed" | "cancelled" | "interrupted") => void,
+  ): void;
+};
 
 /** Asks where to save every download, whatever its URL; cancel removes Chromium's partial file. */
 export function makeWillDownloadHandler(host: SaveDialogHost = electronHost) {
   return (_event: unknown, item: DownloadItem, webContents: Electron.WebContents) => {
+    item.once("done", (_event, state) => {
+      if (state === "interrupted") {
+        Effect.runSync(Effect.logWarning("Desktop download interrupted."));
+      }
+    });
     const options: Electron.SaveDialogOptions = {
       defaultPath: saveDialogDefaultPath(
         host.downloadsDirectory(),

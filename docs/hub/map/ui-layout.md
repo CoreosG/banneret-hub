@@ -96,8 +96,10 @@ again before dispatch. The ten-second Team chat reconciliation runs only while T
 The local answer monitor continues to scan every second and resumes scanning after a database error.
 
 File transfer checks path ownership and availability when it signs a URL and again when the URL is
-used. Directory downloads, moves and deletes check descendants as well. A directory move also checks
-where those descendants would land.
+used. The server verifies the token and checks its workspace and path against current ownership, path
+containment and feature settings. The upload or download request can use the URL without a session.
+Directory downloads, moves and deletes check descendants as well. A directory move also checks
+where those descendants would land. The desktop app logs a terminal download interruption.
 
 **Agent decision.** A disabled or ambiguous descendant workspace blocks the entire recursive operation
 with `feature_unavailable`. This preserves complete archives and leaves the directory intact on refusal.

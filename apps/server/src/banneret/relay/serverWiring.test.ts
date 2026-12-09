@@ -3,15 +3,21 @@
 // service is a Context.Reference whose default answers "not running", so a unit test cannot see a
 // dropped provide line; this boots the real server and calls banneretRelay.probe over /ws. The feed
 // is a reference too (its default answers "not joined"), so the second test joins a fake relay.
-import { bootServer, stopServer } from "./serverFixture.ts";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { startFakeRelay } from "@t3tools/banneret-relay-fake";
 import {
   BANNERET_RELAY_FEED_WS_METHODS,
   BANNERET_RELAY_WS_METHODS,
+  BANNERET_WORKSPACES_WS_METHODS,
+  BANNERET_WORKTREES_WS_METHODS,
+  CommandId,
+  ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
-  BANNERET_WORKTREES_WS_METHODS,
+  ProjectId,
+  WORKSPACE_FILES_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -22,8 +28,12 @@ import * as Schema from "effect/Schema";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { projectPathKey } from "./Facts.ts";
+import { bootServer, stopServer } from "./serverFixture.ts";
+
 const decodeToken = Schema.decodeUnknownSync(Schema.Struct({ access_token: Schema.String }));
 const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ ticket: Schema.String }));
+const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 
 /** Exchanges the desktop bootstrap token for a session, then mints a WebSocket ticket. */
 async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>) {
@@ -48,6 +58,20 @@ async function webSocketTicket(server: Awaited<ReturnType<typeof bootServer>>) {
   return decodeTicket(await ticketResponse.json()).ticket;
 }
 
+const webSocketProtocol = Effect.fnUntraced(function* (
+  server: Awaited<ReturnType<typeof bootServer>>,
+) {
+  const ticket = yield* Effect.promise(() => webSocketTicket(server));
+  return RpcClient.layerProtocolSocket().pipe(
+    Layer.provide(
+      Socket.layerWebSocket(
+        `${server.origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
+      ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    ),
+    Layer.provide(RpcSerialization.layerJson),
+  );
+});
+
 it.live(
   "banneretRelay.probe through the real server answers the address rule, not 'not running'",
   () =>
@@ -56,16 +80,7 @@ it.live(
         Effect.promise(() => bootServer()),
         (booted) => Effect.promise(() => stopServer(booted)),
       );
-      const ticket = yield* Effect.promise(() => webSocketTicket(server));
-      const origin = server.origin;
-      const protocol = RpcClient.layerProtocolSocket().pipe(
-        Layer.provide(
-          Socket.layerWebSocket(
-            `${origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
-          ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-        ),
-        Layer.provide(RpcSerialization.layerJson),
-      );
+      const protocol = yield* webSocketProtocol(server);
       const outcome = yield* Effect.gen(function* () {
         const client = yield* RpcClient.make(WsRpcGroup);
         return yield* client[BANNERET_RELAY_WS_METHODS.probe]({
@@ -91,15 +106,7 @@ it.live(
         Effect.promise(() => bootServer()),
         (booted) => Effect.promise(() => stopServer(booted)),
       );
-      const ticket = yield* Effect.promise(() => webSocketTicket(server));
-      const protocol = RpcClient.layerProtocolSocket().pipe(
-        Layer.provide(
-          Socket.layerWebSocket(
-            `${server.origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
-          ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-        ),
-        Layer.provide(RpcSerialization.layerJson),
-      );
+      const protocol = yield* webSocketProtocol(server);
       const today = yield* Effect.gen(function* () {
         const client = yield* RpcClient.make(WsRpcGroup);
         yield* client[BANNERET_RELAY_WS_METHODS.start]({
@@ -146,15 +153,7 @@ it.live("a fresh server ships worktree cleanup on and measures its worktree disk
       Effect.promise(() => bootServer()),
       (booted) => Effect.promise(() => stopServer(booted)),
     );
-    const ticket = yield* Effect.promise(() => webSocketTicket(server));
-    const protocol = RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${server.origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
-        ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-      ),
-      Layer.provide(RpcSerialization.layerJson),
-    );
+    const protocol = yield* webSocketProtocol(server);
     const outcome = yield* Effect.gen(function* () {
       const client = yield* RpcClient.make(WsRpcGroup);
       const disk = yield* client[BANNERET_WORKTREES_WS_METHODS.disk]({});
@@ -181,5 +180,114 @@ it.live("a fresh server ships worktree cleanup on and measures its worktree disk
     });
     expect(outcome.disk.freeBytes).toBeGreaterThan(0);
     expect(outcome.needs).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
+it.live("redeems workspace file transfer URLs without a session", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.promise(() => bootServer()),
+      (booted) => Effect.promise(() => stopServer(booted)),
+    );
+    const protocol = yield* webSocketProtocol(server);
+    const company = NodePath.join(server.home, "company");
+    const personal = NodePath.join(server.home, "personal");
+    const fixture = (root: string, contents: string) =>
+      Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(root, "docs"), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(root, "docs", "report.txt"), contents);
+      });
+    yield* fixture(company, "company work");
+    yield* fixture(personal, "personal work");
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      const { environmentId } = yield* Effect.promise(async () =>
+        decodeDescriptor(await (await fetch(server.origin + "/.well-known/t3/environment")).json()),
+      );
+      for (const [title, workspaceRoot] of [
+        ["Company", company],
+        ["Personal", personal],
+      ] as const) {
+        yield* client[WS_METHODS.projectsMutate]({
+          type: "project.create",
+          commandId: CommandId.make(title),
+          projectId: ProjectId.make(title),
+          title,
+          workspaceRoot,
+        });
+      }
+      const workspace = {
+        id: "company-files",
+        name: "Company",
+        kind: "enterprise",
+        relay: { origin: "https://company.example", displayName: "Company" },
+        projectKeys: [projectPathKey(environmentId, company)],
+        updatedAt: "2026-01-01T00:00:00Z",
+      } as const;
+      yield* client[BANNERET_WORKSPACES_WS_METHODS.put]({ workspaces: [workspace] });
+
+      const download = (relativeUrl: string) =>
+        Effect.promise(() => fetch(server.origin + relativeUrl));
+      for (const [cwd, contents] of [
+        [company, "company work"],
+        [personal, "personal work"],
+      ] as const) {
+        const signed = yield* client[WORKSPACE_FILES_WS_METHODS.createDownloadUrl]({
+          cwd,
+          relativePath: "docs/report.txt",
+        });
+        const response = yield* download(signed.relativeUrl);
+        const body = yield* Effect.promise(() => response.text());
+        expect({ status: response.status, body }).toEqual({ status: 200, body: contents });
+      }
+
+      const folder = yield* client[WORKSPACE_FILES_WS_METHODS.createDownloadUrl]({
+        cwd: company,
+        relativePath: "docs",
+      });
+      const archive = yield* download(folder.relativeUrl);
+      expect(archive.status).toBe(200);
+      expect(archive.headers.get("content-type")).toBe("application/zip");
+      expect(archive.headers.get("content-disposition")).toContain('filename="docs.zip"');
+      const zip = yield* Effect.promise(() => archive.arrayBuffer());
+      expect(new Uint8Array(zip, 0, 4)).toEqual(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+
+      const upload = yield* client[WORKSPACE_FILES_WS_METHODS.createUploadUrl]({
+        cwd: company,
+        relativePath: "received.txt",
+        sizeBytes: 3,
+        overwrite: false,
+      });
+      const post = () =>
+        Effect.promise(() =>
+          fetch(server.origin + upload.relativeUrl, { method: "POST", body: "abc" }),
+        );
+      expect((yield* post()).status).toBe(204);
+      expect(
+        yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(company, "received.txt"), "utf8"),
+        ),
+      ).toBe("abc");
+
+      yield* client["server.banneretFeaturesSet"]({
+        workspaceId: null,
+        feature: "workspaceFileTransfer",
+        enabled: false,
+      });
+      expect((yield* download(folder.relativeUrl)).status).toBe(403);
+      expect((yield* post()).status).toBe(403);
+
+      yield* client["server.banneretFeaturesSet"]({
+        workspaceId: null,
+        feature: "workspaceFileTransfer",
+        enabled: true,
+      });
+      yield* client[BANNERET_WORKSPACES_WS_METHODS.put]({
+        workspaces: [{ ...workspace, deleted: true, updatedAt: "2026-01-02T00:00:00Z" }],
+      });
+      expect((yield* download(folder.relativeUrl)).status).toBe(403);
+      expect((yield* post()).status).toBe(403);
+    }).pipe(Effect.provide(protocol));
   }).pipe(Effect.scoped),
 );

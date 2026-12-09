@@ -1,7 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - expected paths use the platform separator, like the module under test.
+import * as NodeEvents from "node:events";
 import * as NodePath from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   downloadFileName,
@@ -19,12 +20,12 @@ function fakeItem(url: string, filename: string) {
   const calls: Array<string> = [];
   return {
     calls,
-    item: {
+    item: Object.assign(new NodeEvents.EventEmitter(), {
       getURL: () => url,
       getFilename: () => filename,
       setSavePath: (path: string) => void calls.push(`save ${path}`),
       cancel: () => void calls.push("cancel"),
-    },
+    }),
   };
 }
 
@@ -75,6 +76,24 @@ describe("the main session's will-download handler", () => {
     );
     makeWillDownloadHandler(host)({}, item, webContents);
     expect(prompts).toEqual([NodePath.join(downloads, "src.zip")]);
+  });
+
+  it("logs an interruption and ignores a cancellation", () => {
+    using warning = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { host } = fakeHost("picked.txt");
+    const handle = makeWillDownloadHandler(host);
+    const cancelled = fakeItem("blob:banneret://app/cancelled", "a.txt");
+    handle({}, cancelled.item, webContents);
+    cancelled.item.emit("done", {}, "cancelled");
+    expect(warning).not.toHaveBeenCalled();
+
+    const interrupted = fakeItem("blob:banneret://app/interrupted", "a.txt");
+    handle({}, interrupted.item, webContents);
+    interrupted.item.emit("done", {}, "interrupted");
+    expect(warning).toHaveBeenCalledWith(
+      expect.stringContaining("WARN"),
+      "Desktop download interrupted.",
+    );
   });
 
   it("cancels the download when the dialog is cancelled", () => {
