@@ -455,7 +455,10 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         Effect.sync(() => new NodeSqlite.DatabaseSync(file)),
         (db) => Effect.sync(() => db.close()),
       );
-      const store = approvalStore(db, (yield* LocalSecretPolicy).scanners);
+      const clock = yield* Clock.Clock;
+      const store = approvalStore(db, (yield* LocalSecretPolicy).scanners, () =>
+        clock.currentTimeMillisUnsafe(),
+      );
       const peers = Option.getOrUndefined(yield* Effect.serviceOption(PeerLinks));
       const localLabel = yield* localMachineLabel;
       const services = yield* Effect.context<
@@ -808,17 +811,48 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         yield* wake(row.id, result);
         return result;
       }, Effect.uninterruptible);
-      const endPending = Effect.fnUntraced(function* (id: string, reason: string) {
-        if (!store.expire(id, reason)) return;
+      const publishExpiry = Effect.fnUntraced(function* (id: string, reason: string) {
         yield* internalCards.get(id)?.refuse ?? Effect.void;
         internalCards.delete(id);
         yield* wake(id, resultError(reason));
         yield* changed;
       });
+      const endPending = Effect.fnUntraced(function* (id: string, reason: string) {
+        if (store.expire(id, reason)) yield* publishExpiry(id, reason);
+      }, Effect.uninterruptible);
+      const expireDue = Effect.gen(function* () {
+        const cutoff = (yield* clock.currentTimeMillis) - approvalWaitLimitMs;
+        for (const id of store.pendingThrough(cutoff))
+          yield* endPending(id, approvalWaitTimeoutMessage);
+      });
+      yield* expireDue;
+      yield* SubscriptionRef.changes(revision).pipe(
+        Stream.map(() => store.oldestPendingCreated()),
+        Stream.changes,
+        Stream.switchMap((created) =>
+          created === undefined
+            ? Stream.empty
+            : Stream.fromEffect(
+                Effect.gen(function* () {
+                  const deadline = created + approvalWaitLimitMs;
+                  for (;;) {
+                    const remaining = deadline - (yield* clock.currentTimeMillis);
+                    if (remaining <= 0) break;
+                    yield* Effect.sleep(remaining);
+                  }
+                  yield* expireDue;
+                }),
+              ),
+        ),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending") {
-          const live = yield* current(row);
-          if ((yield* Clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
+          const live =
+            (yield* clock.currentTimeMillis) < row.created + approvalWaitLimitMs &&
+            (yield* current(row));
+          if ((yield* clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
             yield* endPending(row.id, approvalWaitTimeoutMessage);
           else if (!live) yield* endPending(row.id, "The original turn has ended.");
         }
@@ -947,12 +981,6 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             waiting.set(row.id, waiter);
             return yield* Effect.gen(function* () {
               if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);
-              if (row.state === "pending")
-                yield* Effect.forkChild(
-                  Effect.sleep(approvalWaitLimitMs).pipe(
-                    Effect.andThen(endPending(row.id, approvalWaitTimeoutMessage)),
-                  ),
-                );
               yield* changed;
               return yield* Deferred.await(waiter);
             }).pipe(
@@ -993,10 +1021,15 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
             )
               return yield* error("This call needs approval each time.");
 
-            const { call: row, won } = yield* Effect.try({
+            const {
+              call: row,
+              won,
+              timedOut,
+            } = yield* Effect.try({
               try: () => store.decide(id, choice, actor, reason),
               catch: (e) => error(String(e)),
             });
+            if (timedOut) yield* publishExpiry(id, approvalWaitTimeoutMessage);
             if (!won) return row;
             yield* changed;
             if (row.state === "running") yield* Effect.forkIn(run(row), machineScope);

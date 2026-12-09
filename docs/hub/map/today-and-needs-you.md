@@ -57,13 +57,13 @@ not shown; before the relay's capabilities are first read, every section shows w
 
 ### Today layout
 
-| Region                      | Blocks                                                                                     | Source                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| Header                      | Title, summary "N need you · N stuck · N shipped [since your last visit]", Refresh, Search | [apps/web/src/banneret/TodayPage.tsx:86-97, 425-436]   |
-| Dashboards row              | Links from the relay's `dashboards` list, opened in the system browser                     | [apps/web/src/banneret/TodayPage.tsx:443-461]          |
-| Left column (3 parts wide)  | Needs you, then Stuck                                                                      | [apps/web/src/banneret/TodayPage.tsx:323-354]          |
-| Right column (2 parts wide) | Working now, then Shipped                                                                  | [apps/web/src/banneret/TodayPage.tsx:355-395]          |
-| Below, full width           | Health tiles (alarms first, then measures, then not-measured sources)                      | [apps/web/src/banneret/TodayPage.tsx:291-320, 397-420] |
+| Region                      | Blocks                                                                 | Source                                        |
+| --------------------------- | ---------------------------------------------------------------------- | --------------------------------------------- |
+| Header                      | Title, nonzero Needs you, Stuck and Shipped counts, Refresh and Search | [apps/web/src/banneret/TodayPage.tsx]         |
+| Dashboards row              | Links from the relay's `dashboards` list, opened in the system browser | [apps/web/src/banneret/TodayPage.tsx:443-461] |
+| Left column (3 parts wide)  | Needs you, then Stuck                                                  | [apps/web/src/banneret/TodayPage.tsx:323-354] |
+| Right column (2 parts wide) | Working now, then Shipped                                              | [apps/web/src/banneret/TodayPage.tsx:355-395] |
+| Below, full width           | Health tiles (alarms first, then available measures)                   | [apps/web/src/banneret/TodayPage.tsx]         |
 
 The two columns stack into one under 1100 px (68.75 rem) [apps/web/src/banneret/ui/tokens.css:137-155]. Health
 tiles fill a grid of tiles at least 168 px wide [apps/web/src/banneret/ui/tokens.css:157-162].
@@ -72,13 +72,13 @@ tiles fill a grid of tiles at least 168 px wide [apps/web/src/banneret/ui/tokens
 
 Each of the five blocks is drawn in exactly one of three looks [apps/web/src/banneret/today.logic.ts:12-20].
 
-| Look           | When                                                | What is drawn                                                                     | Source                                        |
-| -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
-| `rows`         | The block has items                                 | A section with a count; any not-measured sources follow as a small line           | [apps/web/src/banneret/TodayPage.tsx:128-143] |
-| `not_measured` | No items, and at least one source could not be read | One quiet line "<Block> is not measured." with each source, reason and since when | [apps/web/src/banneret/TodayPage.tsx:119-127] |
-| `empty`        | No items, every source read                         | One quiet line with a fact and a hint, e.g. "Nothing is stuck."                   | [apps/web/src/banneret/TodayPage.tsx:116-118] |
+| Look           | When                                                | What is drawn                                                   | Source                                        |
+| -------------- | --------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------- |
+| `rows`         | The block has items                                 | A section with a count                                          | [apps/web/src/banneret/TodayPage.tsx]         |
+| `not_measured` | No items, and at least one source could not be read | The block collapses and contributes to the shared source notice | [apps/web/src/banneret/TodayPage.tsx]         |
+| `empty`        | No items, every source read                         | One quiet line with a fact and a hint, e.g. "Nothing is stuck." | [apps/web/src/banneret/TodayPage.tsx:116-118] |
 
-A block with no rows but an unread source is never shown as empty [apps/web/src/banneret/today.logic.ts:10-11].
+A block with an unread source keeps any available rows. Today groups failed or unread sources by source id in one status line. Retry rereads Today and Needs you and requests a snapshot poll for the active relay, without moving the visit cutoff [apps/web/src/banneret/TodayPage.tsx] [apps/web/src/banneret/FeedParts.tsx].
 
 Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:117-128]:
 
@@ -161,15 +161,7 @@ Nothing is saved. The older line counts only what the filter lets through.
 deploy failed", "merged") and when [apps/web/src/banneret/TodayRows.tsx:401-434]
 [apps/web/src/banneret/relayFeed.logic.ts:27-33].
 
-**Health tile.** The source's name, a state word with a coloured dot, the summary, and "Checked <time> ago" or "Not
-checked yet"; a not-measured source reads "Off for <duration>" [apps/web/src/banneret/ui/HealthTile.tsx:11-51]
-[apps/web/src/banneret/TodayPage.tsx:301-328]. A tile never shows a raw source id or a source kind. The source's name is
-the relay's plain words for it (the tile's `label`, an alarm's `sourceLabel`, a not-measured line's `label`). A blank
-label or one that repeats an id falls back to the source id spoken aloud ("host_snapshot" reads "Host snapshot" for
-both a health tile and an alarm). A health tile with a blank source id falls back to the item id spoken aloud
-[apps/web/src/banneret/today.logic.ts:115-125]. The header shows "1 failing · 2 warnings" when anything is off
-[apps/web/src/banneret/today.logic.ts:67-75]. An alarm tile shows severity, title (linked when http/https), detail,
-its source's name and when it fired [apps/web/src/banneret/TodayRows.tsx:454-470].
+**Health tile.** The source's name, a state word with a coloured dot, the summary and the observation time when supplied. Unmeasured sources appear in the shared source notice, including those also reported in the health source list. The label is the relay's plain name for the source, or its id spoken aloud [apps/web/src/banneret/ui/HealthTile.tsx] [apps/web/src/banneret/TodayPage.tsx].
 
 ### The visit boundary ("since your last visit")
 
@@ -320,9 +312,7 @@ highlight it) or `unavailable`. The client then says the source is gone and offe
 - **Company relay sources** (asks, hand-offs, approval requests, join requests, agent inbox) are `available` in a
   company workspace and `not_available` elsewhere; the relay answers when the client opens them.
 
-**Sidebar count.** Use the relay's count from the last `needs.changed` event when available. Otherwise count the
-loaded, visible items and add "+" when more pages wait. Counts above 99 read "99+". A count of zero has no badge
-[apps/web/src/banneret/relayFeed.logic.ts:141-150] [apps/web/src/banneret/useEnterpriseFeed.ts].
+**Needs you count.** The sidebar, Today and the Needs you header share the same count. Use the relay's count from the last `needs.changed` event when available. Otherwise, count the loaded visible rows from Needs you or, before that list arrives, the rows from Today. Add "+" when another page is available. Add pending held calls from the active workspace, including when the relay has no rows. Counts above 99 read "99+". Zero has no badge or header count. Today links to Needs you when calls are waiting for approval [apps/web/src/banneret/today.logic.ts] [apps/web/src/banneret/useEnterpriseFeed.ts] [apps/web/src/banneret/TodayPage.tsx].
 
 ### Feed and Graveyard
 
@@ -340,6 +330,7 @@ loaded, visible items and add "+" when more pages wait. Counts above 99 read "99
 - Snapshot and older pages merge newest first; the first copy of a repeated entry wins
   [apps/web/src/banneret/feed.logic.ts:51-62].
 - A text filter (URL `q`) narrows the loaded entries of either tab [apps/web/src/banneret/FeedActivityPage.tsx:1-4].
+- Feed retains its entries across a read failure. An empty Feed with a known unread shipping or working source shows one source notice with Retry. Retry requests a new snapshot read and rereads Today to update the source status [apps/web/src/banneret/FeedActivityPage.tsx].
 
 ### Client feed copy
 

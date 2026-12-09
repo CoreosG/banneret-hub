@@ -12,7 +12,7 @@ import { RADIUS_PANEL, TEXT_SECTION, toneProps } from "./tokens";
 export function Section(props: {
   readonly title: string;
   readonly icon?: LucideIcon;
-  readonly count?: number;
+  readonly count?: number | string | undefined;
   readonly action?: ReactNode;
   readonly attention?: boolean;
   readonly children?: ReactNode;

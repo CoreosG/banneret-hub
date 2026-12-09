@@ -31,7 +31,10 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { layerMemory } from "../../persistence/Sqlite.ts";
 
 import * as Redacted from "effect/Redacted";
@@ -48,7 +51,11 @@ import { pluginHandlers } from "./registry.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
-import { raiseSensitiveCard } from "../sensitiveCards.ts";
+import {
+  approvalWaitLimitMs,
+  approvalWaitTimeoutMessage,
+  raiseSensitiveCard,
+} from "../sensitiveCards.ts";
 
 const templateEndpoint = process.env.BANNERET_TEMPLATE_MCP;
 const templateManifest = process.env.BANNERET_TEMPLATE_MANIFEST;
@@ -143,6 +150,73 @@ const layers = Layer.mergeAll(
   Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
   ServerConfig.layerTest(process.cwd(), { prefix: "pl11-" }),
 ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
+
+it.effect("expires saved held calls on startup and as their deadlines pass without a read", () =>
+  Effect.gen(function* () {
+    const now = 2 * approvalWaitLimitMs;
+    yield* TestClock.setTime(now);
+    const path = yield* Path.Path;
+    const dir = path.dirname(yield* workspacesFilePath);
+    yield* (yield* FileSystem.FileSystem).makeDirectory(dir, { recursive: true });
+    const file = path.join(dir, "approvals.sqlite");
+    const [old, recent] = yield* Effect.sync(() => {
+      using db = new NodeSqlite.DatabaseSync(file);
+      const store = approvalStore(db);
+      const holdAt = (created: number) => {
+        const row = store.hold({
+          threadId,
+          threadTitle: "Builder",
+          destination: "peer",
+          sensitive: true,
+          turn: "turn",
+          source: "banneret",
+          name: "t3_thread_interrupt",
+          args: '{"threadId":"target","stop":true}',
+          context: "{}",
+          allowAlways: false,
+        });
+        db.prepare("UPDATE calls SET created=? WHERE id=?").run(created, row.id);
+        return row.id;
+      };
+      return [holdAt(now - approvalWaitLimitMs), holdAt(now - approvalWaitLimitMs + 1)] as const;
+    });
+    yield* Layer.build(approvalLifecycle(McpServer.McpServer));
+    const approvals = yield* approvalMachine(environmentId);
+    using db = new NodeSqlite.DatabaseSync(file);
+    const state = db.prepare("SELECT state, reason FROM calls WHERE id=?");
+    expect(state.get(old)).toEqual({ state: "expired", reason: approvalWaitTimeoutMessage });
+    expect(state.get(recent)?.state).toBe("pending");
+
+    const updates = yield* approvals.updates.pipe(Stream.toQueue({ capacity: "unbounded" }));
+    yield* Queue.take(updates);
+    yield* TestClock.adjust("1 millis");
+    yield* Queue.take(updates);
+    expect(state.get(recent)).toEqual({ state: "expired", reason: approvalWaitTimeoutMessage });
+    expect(yield* approvals.decide(recent, "once", "Ana", "")).toMatchObject({
+      state: "expired",
+    });
+
+    const refused = yield* Deferred.make<void>();
+    expect(
+      yield* raiseSensitiveCard(environmentId, {
+        key: "peer-delete-deadline",
+        name: "t3_project_delete",
+        surface: "peer",
+        threadId,
+        target: { environmentId: peerId },
+        approve: Effect.succeed(true),
+        refuse: Deferred.succeed(refused, undefined).pipe(Effect.asVoid),
+      }),
+    ).toBe(true);
+    yield* Queue.take(updates);
+    yield* TestClock.adjust(approvalWaitLimitMs - 1);
+    expect(yield* Deferred.isDone(refused)).toBe(false);
+    yield* TestClock.adjust(1);
+    yield* Deferred.await(refused);
+    yield* Queue.take(updates);
+    expect(yield* approvals.list()).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(featureLayer.pipe(Layer.provideMerge(layers)))),
+);
 
 it.live(
   "installs a manifest, issues scoped servers, replaces local memory and restores it on removal",

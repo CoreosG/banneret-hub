@@ -149,6 +149,7 @@ export const wsSafe = [
   "server.banneretRecipeReadSetup",
   "server.banneretRecipeRuns",
   "server.banneretRecipes",
+  "server.banneretRelayRetrySnapshot",
   "server.banneretSettingsWatch",
   "server.banneretThreadMovePlan",
   "server.banneretUsageGuardWatch",

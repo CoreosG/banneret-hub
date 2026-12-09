@@ -1,7 +1,8 @@
 // Banneret Hub: what Today shows for each block. Pure, so the page only draws.
 import type { BanneretBoards, BanneretFeedToday } from "@t3tools/contracts";
 
-import { needsCountLabel } from "./relayFeed.logic";
+import { needsCountLabel, offersSection, withHeldCalls } from "./relayFeed.logic";
+import type { EnvironmentFeed } from "./relayFeedStore";
 import { humanizeWord } from "./ui/status";
 import type { Tone } from "./ui/tokens";
 
@@ -14,52 +15,61 @@ export type BlockView = "rows" | "not_measured" | "empty";
 export function blockView(block: {
   readonly items: ReadonlyArray<unknown>;
   readonly notMeasured: ReadonlyArray<unknown>;
+  readonly state?: string;
 }): BlockView {
   if (block.items.length > 0) return "rows";
-  return block.notMeasured.length > 0 ? "not_measured" : "empty";
+  return block.state === "not_measured" || block.notMeasured.length > 0 ? "not_measured" : "empty";
 }
 
 export interface TodayCounts {
   /** The same figure as the sidebar badge: "4", "4+" or "99+". */
-  readonly needs: string;
-  readonly stuck: number;
-  readonly shipped: number;
+  readonly needs: string | null;
+  readonly stuck: number | null;
+  readonly shipped: number | null;
   /** "since your last visit" applies only when the device has a cutoff. */
   readonly sinceVisit: boolean;
 }
 
-/** What the Needs you count is read from: the relay's own count, else the loaded list. */
-export interface NeedsSource {
-  readonly needsCount: number | null;
-  readonly needs: ReadonlyArray<unknown> | null;
-  readonly needsNextCursor: string | null;
-}
+type NeedsSource = Pick<
+  EnvironmentFeed,
+  | "needsCount"
+  | "needs"
+  | "needsNextCursor"
+  | "today"
+  | "sections"
+  | "sectionsKnown"
+  | "disabledSections"
+>;
 
 /**
  * The Needs you figure, matching the sidebar: the relay's count, else the loaded Needs you list,
  * else Today's own block; "+" when more pages wait.
  */
-export function needsFigure(feed: NeedsSource, today: BanneretFeedToday | null): string {
-  const fromList = feed.needs !== null;
-  return (
+export function needsFigure(feed: NeedsSource | null, held: number): string | null {
+  if (feed?.disabledSections?.includes("needs")) return null;
+  if (feed === null || !offersSection(feed, "needs")) return withHeldCalls(null, held);
+  const block = feed.today?.needsYou;
+  const loaded = feed.needs?.length ?? block?.items.length ?? null;
+  return withHeldCalls(
     needsCountLabel({
       needsCount: feed.needsCount,
-      loaded: fromList ? feed.needs!.length : (today?.needsYou.items.length ?? null),
-      more: fromList ? feed.needsNextCursor !== null : today?.needsYou.nextCursor != null,
-    }) ?? "0"
+      loaded,
+      more: feed.needs === null ? block?.nextCursor != null : feed.needsNextCursor !== null,
+    }),
+    held,
   );
 }
 
 /** The header's counts. */
 export function todayCounts(
-  today: BanneretFeedToday,
-  feed: NeedsSource,
+  today: BanneretFeedToday | null,
+  needs: string | null,
   sinceVisit: boolean,
 ): TodayCounts {
   return {
-    needs: needsFigure(feed, today),
-    stuck: today.stuck.items.length,
-    shipped: today.shipped.items.length,
+    needs: needs === "0" ? null : needs,
+    stuck: today?.stuck.items.length || null,
+    shipped: today?.shipped.items.length || null,
     sinceVisit,
   };
 }

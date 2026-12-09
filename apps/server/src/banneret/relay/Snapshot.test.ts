@@ -10,6 +10,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type { FakeRelay } from "@t3tools/banneret-relay-fake";
 import {
   allBoardCards,
+  BANNERET_RELAY_FEED_WS_METHODS,
   type BanneretFeedState,
   EnvironmentId,
   IssueTrackerKind,
@@ -57,6 +58,7 @@ import {
   liveTaskIds,
   reshapeBoard,
   reshapeBoards,
+  reshapeFeedPage,
   reshapeMap,
   reshapeTask,
   machinesByOwner,
@@ -1046,6 +1048,18 @@ const isPage = (url: string, path: "/feed" | "/graveyard") =>
   url.startsWith(`/relay/v1${path}?`) || url === `/relay/v1${path}`;
 
 describe("BanneretRelayFeed feed and graveyard", () => {
+  it("preserves release and agent event types alongside merges", () => {
+    const types = ["pr_merged", "release_published", "agent_started"];
+    const entries = types.map((type, index) => ({
+      id: `event-${index}`,
+      type,
+      at: "2026-11-26T10:00:00Z",
+      summary: "An event from the relay.",
+      importance: "normal",
+    }));
+    expect(reshapeFeedPage({ entries })?.entries).toEqual(entries);
+  });
+
   it.live("an environment that has not joined pages nothing and calls no relay", () =>
     withFake((_fake, relay) =>
       Effect.gen(function* () {
@@ -1595,6 +1609,56 @@ const CYCLE_PLAN = {
 };
 
 describe("BanneretRelayFeed map from the snapshot", () => {
+  it.live("keeps the board and built map readable and retries the unavailable feed", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* control(fake, "/board/seed", MAP_BOARD);
+        yield* control(fake, "/map/seed", MAP_PLAN);
+        yield* control(fake, "/feed/seed", { count: 1, type: "pr_merged" });
+        const blockedFiles = new Map<string, string>();
+        let feedAvailable = false;
+        relay.rewrite = (request, body) => {
+          if (isHead(request.url) && body !== "") {
+            const files = (JSON.parse(body) as { files: Record<string, string> }).files;
+            for (const key of ["work", "feed"]) {
+              const reference = files[key];
+              if (reference)
+                blockedFiles.set(key, "/relay/v1/snapshot/files/" + reference.slice(7));
+            }
+          }
+          return body;
+        };
+        relay.intercept = (request) =>
+          request.url === blockedFiles.get("work") ||
+          (!feedAvailable && request.url === blockedFiles.get("feed"))
+            ? { status: 503, body: "{}" }
+            : undefined;
+        const events = yield* subscribe;
+        yield* join(fake, relay);
+        const state = yield* events.next(
+          (event) => event.feed?.problem !== undefined,
+          "the unavailable feed file",
+        );
+        expect(state.board?.problem).toBeUndefined();
+        expect(allBoardCards(state.board?.value)).toHaveLength(2);
+        expect(state.map?.problem).toBeUndefined();
+        expect(state.map?.value?.counters.byStatus.built).toBe(1);
+
+        feedAvailable = true;
+        yield* RelayFeed.rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.retrySnapshot]({
+          relayOrigin: relay.origin,
+        });
+        const recovered = yield* events.next(
+          (event) => event.feed?.value?.entries[0]?.type === "pr_merged",
+          "the recovered feed",
+        );
+        expect(recovered.feed?.problem).toBeUndefined();
+      }).pipe(
+        onFreshHub({ threads: [], reads: 0 }, { healthIntervalMs: 60_000, snapshotPollMs: 60_000 }),
+      ),
+    ),
+  );
+
   it.live("an environment that has not joined reads no map, nor anything else", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {

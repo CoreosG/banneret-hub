@@ -37,6 +37,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import { RelayCallError, type RelayReply } from "./RelayClient.ts";
 
@@ -83,6 +84,7 @@ export interface SnapshotRead {
   readonly refs: Readonly<Record<string, string>>;
   /** Parsed body of each wanted file the head names. */
   readonly files: Readonly<Record<string, unknown>>;
+  readonly errors: ReadonlyMap<string, RelayCallError>;
 }
 
 /** One reader per joined relay key; a new key starts with an empty cache. */
@@ -126,35 +128,42 @@ export function makeSnapshotReader(get: SnapshotGet) {
   const readWanted = Effect.fn("BanneretSnapshot.files")(function* (
     wanted: SnapshotWanted,
     retryMissing: boolean,
+    allowPartial: boolean,
   ) {
     const files: Record<string, unknown> = {};
+    const errors = new Map<string, RelayCallError>();
     // Chosen from the head just read, so a retry after a newer head picks up its keys.
     for (const key of keysOf(wanted)) {
       const hex = refs[key];
       if (hex === undefined) continue;
-      if (isPlanFile(key)) {
-        const file = yield* readFile(hex).pipe(
-          Effect.catchIf(
-            (error) => error.code !== "not_configured" && (!retryMissing || error.status !== 404),
-            () => Effect.undefined,
-          ),
-        );
-        if (file !== undefined) files[key] = file;
+      const file = yield* readFile(hex).pipe(Effect.result);
+      if (Result.isFailure(file)) {
+        const error = file.failure;
+        if (
+          (!allowPartial && !isPlanFile(key)) ||
+          error.code === "not_configured" ||
+          (retryMissing && error.status === 404)
+        )
+          return yield* error;
+        errors.set(key, error);
       } else {
-        files[key] = yield* readFile(hex);
+        files[key] = file.success;
       }
     }
-    return files;
+    return { files, errors };
   });
 
-  /** Reads the head and the wanted files it names; fails with the relay's error. */
-  const read = Effect.fn("BanneretSnapshot.read")(function* (wanted: SnapshotWanted) {
+  /** Reads the head and the wanted files it names, optionally keeping independent file failures. */
+  const read = Effect.fn("BanneretSnapshot.read")(function* (
+    wanted: SnapshotWanted,
+    allowPartial = false,
+  ) {
     yield* readHead(true);
-    const files = yield* readWanted(wanted, true).pipe(
+    const { files, errors } = yield* readWanted(wanted, true, allowPartial).pipe(
       // A 404 file has aged out of retention: the head moved on. Read it again, once.
       Effect.catchIf(
         (error) => error.status === 404,
-        () => Effect.andThen(readHead(false), readWanted(wanted, false)),
+        () => Effect.andThen(readHead(false), readWanted(wanted, false, allowPartial)),
       ),
     );
     const named = new Set(Object.values(refs));
@@ -164,7 +173,7 @@ export function makeSnapshotReader(get: SnapshotGet) {
       const hex = refs[key];
       if (hex !== undefined) wantedRefs[key] = hex;
     }
-    return { etag, refs: wantedRefs, files } satisfies SnapshotRead;
+    return { etag, refs: wantedRefs, files, errors } satisfies SnapshotRead;
   });
 
   return {

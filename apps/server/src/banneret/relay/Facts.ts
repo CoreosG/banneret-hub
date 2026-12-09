@@ -136,7 +136,7 @@ export type TaskIdFor = (links: ReadonlyArray<IssueLinkKey>) => string | undefin
 export class BanneretFacts extends Context.Service<
   BanneretFacts,
   {
-    /** Never fails: a failed read reports the last activity it read, not an empty set. */
+    /** A failed activity read falls back only to facts that still belong to this relay. */
     readonly collect: (
       relayOrigin: string,
       taskIdFor?: TaskIdFor,
@@ -465,25 +465,38 @@ const policyFingerprintOf = Effect.fn("BanneretFacts.policyFingerprint")(functio
 
 const makeFromInputs = (inputs: FactsInputs) =>
   Effect.sync(() => {
-    const sessions = new Map<string, string>();
-    let lastActivity: ReadonlyArray<ActivityFact> = [];
-    const readActivity = Effect.fn("BanneretFacts.activity")(function* (
-      relayOrigin: string,
-      taskIdFor: TaskIdFor | undefined,
-    ) {
-      const projects = enterpriseProjects({
+    interface ActivityRead {
+      readonly facts: ReadonlyArray<ActivityFact>;
+      readonly projectByThread: ReadonlyMap<string, string>;
+    }
+
+    const relayActivity = new Map<
+      string,
+      { sessions: Map<string, string>; lastActivity: ActivityRead | undefined }
+    >();
+    const readProjects = Effect.fn("BanneretFacts.projects")(function* (relayOrigin: string) {
+      return enterpriseProjects({
         workspaces: yield* inputs.workspaces,
         projects: yield* inputs.projects,
         relayOrigin,
         environmentId: inputs.environmentId,
       });
+    });
+    const readActivity = Effect.fn("BanneretFacts.activity")(function* (
+      projects: ReadonlyMap<string, string>,
+      sessions: Map<string, string>,
+      taskIdFor: TaskIdFor | undefined,
+    ): Effect.fn.Return<ActivityRead, FactsReadError> {
       if (projects.size === 0) {
         sessions.clear();
-        return [];
+        return { facts: [], projectByThread: new Map() };
       }
       const threads = yield* inputs.threads(new Set(projects.keys()));
       const providers = yield* inputs.providers;
-      return buildActivity({ threads, projects, providers, sessions, taskIdFor });
+      return {
+        facts: buildActivity({ threads, projects, providers, sessions, taskIdFor }),
+        projectByThread: new Map(threads.map(({ id, projectId }) => [id, projectId])),
+      };
     });
 
     const collect = Effect.fn("BanneretFacts.collect")(function* (
@@ -491,11 +504,31 @@ const makeFromInputs = (inputs: FactsInputs) =>
       taskIdFor?: TaskIdFor,
       shareUsage = true,
     ) {
-      const activity = yield* readActivity(relayOrigin, taskIdFor).pipe(
-        Effect.tap((read) => Effect.sync(() => (lastActivity = read))),
+      const state = relayActivity.get(relayOrigin) ?? {
+        sessions: new Map<string, string>(),
+        lastActivity: undefined,
+      };
+      relayActivity.set(relayOrigin, state);
+      const activity = yield* readProjects(relayOrigin).pipe(
+        Effect.flatMap((projects) =>
+          readActivity(projects, state.sessions, taskIdFor).pipe(
+            Effect.tap((read) => Effect.sync(() => (state.lastActivity = read))),
+            Effect.map(({ facts }) => facts),
+            Effect.catchCause((cause) => {
+              const previous = state.lastActivity;
+              const stillOwned = previous?.facts.filter((fact) => {
+                const projectId = previous.projectByThread.get(fact.threadId);
+                return projectId !== undefined && projects.get(projectId) === fact.projectKey;
+              });
+              return Effect.logWarning("Banneret facts: activity read failed", cause).pipe(
+                Effect.as(stillOwned ?? []),
+              );
+            }),
+          ),
+        ),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Banneret facts: activity read failed", cause).pipe(
-            Effect.as(lastActivity),
+          Effect.logWarning("Banneret facts: project ownership read failed", cause).pipe(
+            Effect.as([]),
           ),
         ),
       );

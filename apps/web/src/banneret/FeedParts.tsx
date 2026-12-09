@@ -1,9 +1,14 @@
 // Banneret Hub: pieces the Enterprise pages share. Every relay string renders as plain text.
-import { CloudOffIcon, PauseIcon } from "lucide-react";
+import type { BanneretFeedNotMeasured } from "@t3tools/contracts";
+import { CloudOffIcon, PauseIcon, RefreshCwIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
+import { Button } from "../components/ui/button";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../timestampFormat";
+import { notMeasuredReason } from "./relayFeed.logic";
 import type { EnvironmentFeed } from "./relayFeedStore";
+import { sourceName } from "./today.logic";
 import { RelativeTime } from "./ui/RelativeTime";
 import { toneProps } from "./ui/tokens";
 
@@ -27,6 +32,43 @@ export function When(props: { readonly at: string }) {
   return <time dateTime={props.at}>{formatDateTimeTimestamp(props.at, "locale")}</time>;
 }
 
+export function ReloadButton(props: {
+  readonly label: "Retry" | "Refresh";
+  readonly reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void props.reload().finally(() => setBusy(false));
+      }}
+    >
+      <RefreshCwIcon aria-hidden />
+      {props.label}
+    </Button>
+  );
+}
+
+export function SourceFailureDetails(props: {
+  readonly lines: ReadonlyArray<BanneretFeedNotMeasured>;
+}) {
+  const [first, ...others] = [...new Set(props.lines.map((line) => line.source))];
+  const line = props.lines.find(({ source }) => source === first);
+  if (line === undefined) return null;
+  return (
+    <span>
+      {sourceName(line.label, line.source)} · {notMeasuredReason(line.reason)}
+      {others.length === 0
+        ? "."
+        : ` · ${others.length} more ${others.length === 1 ? "source" : "sources"}.`}
+    </span>
+  );
+}
+
 /**
  * How fresh the page is: last-known data keeps showing with its age when the relay or this
  * environment cannot answer, and a paused live stream says since when.
@@ -36,21 +78,24 @@ export function FeedStatus(props: {
   readonly company: string;
   readonly fetchedAt: string | null;
   readonly problem: { readonly message: string; readonly since: string } | null;
+  readonly sourceFailure?: ReactNode;
+  readonly retry?: () => Promise<void>;
 }) {
   const { feed } = props;
   const away = feed.unreachable || props.problem !== null;
-  if (!away && (feed.live || feed.liveSince === null)) return null;
-  const Icon = away ? CloudOffIcon : PauseIcon;
+  const failed = away || props.sourceFailure != null;
+  if (!failed && (feed.live || feed.liveSince === null)) return null;
+  const Icon = failed ? CloudOffIcon : PauseIcon;
   return (
-    <p
+    <div
       role="status"
       className="flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-xs"
-      {...toneProps(away ? "warn" : "muted", "tint", "edge")}
+      {...toneProps(failed ? "warn" : "muted", "tint", "edge")}
     >
       <Icon
         aria-hidden
         className="size-3.5 shrink-0"
-        {...toneProps(away ? "warn" : "muted", "fg")}
+        {...toneProps(failed ? "warn" : "muted", "fg")}
       />
       <span className="min-w-0">
         {away ? (
@@ -65,12 +110,19 @@ export function FeedStatus(props: {
               </>
             )}
           </>
+        ) : props.sourceFailure != null ? (
+          props.sourceFailure
         ) : feed.liveSince === null ? null : (
           <>
             Live updates paused <RelativeTime at={feed.liveSince} kind="duration" />.
           </>
         )}
       </span>
-    </p>
+      {props.retry === undefined || !failed ? null : (
+        <span className="ms-auto shrink-0">
+          <ReloadButton label="Retry" reload={props.retry} />
+        </span>
+      )}
+    </div>
   );
 }

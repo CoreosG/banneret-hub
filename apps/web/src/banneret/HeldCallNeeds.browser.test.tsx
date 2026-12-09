@@ -17,7 +17,7 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { answerRpc, ENVIRONMENT_ID, type FakeDriver } from "../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, render } from "../../test/render";
 import { callApprovalsFeed } from "./CallApprovals";
 import { storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
 import { useWorkspacesStore } from "./workspacesStore";
@@ -127,7 +127,6 @@ function serveHeld(resources: AsyncDisposableStack, initial: readonly CallApprov
       }),
     ),
   );
-  /** What the machine does when a held call's turn ends. */
   const expireAll = () => {
     calls = calls.map((call) => (call.state === "pending" ? { ...call, state: "expired" } : call));
     publish();
@@ -172,7 +171,8 @@ async function start(
   };
 }
 
-const question = () => page.getByText("Approve this exact call?");
+const approvals = () => page.getByRole("region", { name: "Exact call approval" });
+const question = () => approvals().getByText("Waiting for you");
 const sidebarNeeds = () => page.getByLabelText("Held calls");
 
 it("lists a held call in Needs you, and approving there runs it and clears the thread card", async () => {
@@ -181,7 +181,7 @@ it("lists a held call in Needs you, and approving there runs it and clears the t
   await using _app = app;
   await expect.element(question()).toBeVisible();
   await expect.element(sidebarNeeds().getByTestId("needs-count")).toHaveTextContent("1");
-  await expect.element(page.getByText("banneret_chat_post")).toBeVisible();
+  await expect.element(approvals().getByText("Post a chat message")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Always allow/ })).not.toBeInTheDocument();
 
   await userEvent.click(page.getByRole("button", { name: "Approve once" }));
@@ -204,6 +204,35 @@ it("lists a held call in Needs you, and approving there runs it and clears the t
     .element(page.getByRole("button", { name: "Review decisions" }))
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
+});
+
+it("describes thread actions with the target title and machine before revealing arguments", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { app } = await start(resources, "/needs", true, [
+    {
+      ...heldMove,
+      id: "held-stop",
+      source: "banneret-local",
+      name: "t3_thread_interrupt",
+      args: JSON.stringify({
+        environmentId: ENVIRONMENT_ID,
+        arguments: { threadId: thread.id, stop: true },
+      }),
+    },
+    {
+      ...heldMove,
+      name: "t3_thread_send",
+      args: JSON.stringify({ threadId: thread.id, message: "A private hand-off" }),
+    },
+  ]);
+  await using _app = app;
+  await expect
+    .element(page.getByText(`Stop thread “${thread.title}” on Render scenarios`))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(`Send a message to thread “${thread.title}” on Render scenarios`))
+    .toBeVisible();
+  await expect.element(page.getByText(/A private hand-off/)).not.toBeVisible();
 });
 
 it("keeps held items and their sidebar counts in their own workspace", async () => {
@@ -282,7 +311,6 @@ forEachViewport("Needs you with one held call", async (at) => {
   await at.screenshot();
 });
 
-// A call held at HELD waits for a person with no clock; it sits at the thread's last turn.
 const HELD = Date.parse("2026-12-04T09:00:00.000Z");
 const lapsing: CallApproval = {
   ...heldMove,
@@ -296,25 +324,17 @@ const threadRoute = {
   params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
 } as const;
 
-it("keeps a held call in Needs you and the thread however long it waits, and shows it expired in the thread once its turn ends", async () => {
+it("removes a held call from Needs you on expiry and keeps its receipt in the thread", async () => {
   await using resources = new AsyncDisposableStack();
-  resources.use(fakeTimers({ now: HELD + 30_000, shouldAdvanceTime: true }));
   const { decided, expireAll, router, app } = await start(resources, "/needs", true, [lapsing]);
   await using _app = app;
   await expect.element(question()).toBeVisible();
-  await expect.element(page.getByText(/Expires in/)).not.toBeInTheDocument();
-
-  // A week later nothing has changed: no clock turns the call over.
-  vi.advanceTimersByTime(7 * 24 * 3_600_000);
-  await expect.element(question()).toBeVisible();
-  await expect.element(expiredLine()).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
 
   await router.navigate(threadRoute);
   await userEvent.click(page.getByRole("button", { name: "Review decisions" }));
   await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
 
-  // Only the end of its turn expires it, and then it waits in its thread for a Dismiss.
   expireAll();
   await expect.element(expiredLine()).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();

@@ -59,21 +59,21 @@ import {
   type FilterOption,
 } from "./boards.logic";
 import type { RelayTarget } from "./enrolmentStore";
-import { FeedStatus } from "./FeedParts";
+import { FeedStatus, SourceFailureDetails } from "./FeedParts";
 import { rememberFilters } from "./filterMemory";
-import { useReleaseReasons } from "./relayFeedStore";
+import { retrySnapshot, useReleaseReasons } from "./relayFeedStore";
 import { freeToContinueFirst, freeToContinueLine, isFreeToContinue } from "./lease.logic";
 import { LeaseButtons, LeaseNoticeLine, routeMachine, useLeaseCheck } from "./LeaseControls";
 import { useLeaseRoute } from "./leaseMachineStore";
 import { routeProblem } from "./leaseRoute.logic";
 import { useLeaseEntry } from "./leaseStore";
-import { notMeasuredReason, offersSection } from "./relayFeed.logic";
+import { offersSection } from "./relayFeed.logic";
 import { OwnedElsewhere } from "./OwnedElsewhere";
 import { LeaseChip } from "./ui/Chips";
 import { PageHeader, SummaryFigure } from "./ui/PageHeader";
 import { QuietLine } from "./ui/QuietLine";
 import { legendStatuses } from "./ui/status";
-import { RelativeTime, useNowMs } from "./ui/RelativeTime";
+import { useNowMs } from "./ui/RelativeTime";
 import { StatusLegend } from "./ui/StatusLegend";
 import { TaskCard } from "./ui/TaskCard";
 import {
@@ -629,7 +629,7 @@ export function BoardPage() {
       </BoardFrame>
     );
   }
-  const { feed, workspace } = enterprise;
+  const { feed, target, workspace } = enterprise;
   if (!offersSection(feed, "board")) {
     return (
       <BoardFrame company={workspace.name}>
@@ -651,6 +651,8 @@ export function BoardPage() {
     openCompanyTask(source);
   };
   const board = active?.board ?? null;
+  const incomplete = board !== null && boardIncomplete(board);
+  const readFailed = read?.problem !== undefined || feed.unreachable;
   const leases = tasksEnabled && read?.leases === true;
   const owner = feed.elsewhere?.tasks;
   const claimActions =
@@ -710,7 +712,8 @@ export function BoardPage() {
             {leaseDuration(feed.leaseClocks.expirySeconds)}
           </span>
         )}
-        {active === null || (board?.project && board.cards.length === 0) ? null : (
+        {active === null ||
+        (board?.project && board.cards.length === 0 && !incomplete && !readFailed) ? null : (
           <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
         )}
         {canFilter && (!board?.project || board.cards.length > 0) ? (
@@ -735,48 +738,38 @@ export function BoardPage() {
         company={workspace.name}
         fetchedAt={read?.fetchedAt ?? null}
         problem={read?.problem ?? null}
+        sourceFailure={
+          incomplete ? (
+            <>
+              <span>Part of this board could not be read, so it may be incomplete.</span>{" "}
+              <SourceFailureDetails lines={board.notMeasured} />
+            </>
+          ) : active !== null && board === null ? (
+            `The ${active.title} board could not be read yet.`
+          ) : undefined
+        }
+        retry={() => retrySnapshot(target)}
       />
-      {read?.value != null && entries.length === 0 ? (
+      {read?.value != null && entries.length === 0 && !readFailed ? (
         <QuietLine fact="No boards yet." hint="Boards appear here once the relay lists some." />
-      ) : active !== null && board === null ? (
-        <QuietLine
-          fact={`The ${active.title} board could not be read yet.`}
-          hint="It shows here once the relay publishes it."
-        />
-      ) : board === null ? (
-        read?.problem === undefined && !feed.unreachable ? (
+      ) : active !== null && board === null ? null : board === null ? (
+        !readFailed ? (
           <QuietLine fact="Loading…" />
         ) : null
       ) : (
         <>
-          {boardIncomplete(board) ? (
-            <div
-              role="note"
-              className="rounded-lg border border-dashed px-3 py-2 text-muted-foreground text-xs"
-            >
-              <p className="font-semibold text-foreground">
-                Part of this board could not be read, so it may be incomplete.
-              </p>
-              <ul>
-                {board.notMeasured.map((line) => (
-                  <li key={`${line.source}:${line.since}`}>
-                    {line.source}: {notMeasuredReason(line.reason)}{" "}
-                    <RelativeTime at={line.since} kind="duration" />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
           {board.cards.length === 0 ? (
-            <QuietLine
-              fact="No tasks yet."
-              hint="Tasks appear here once the tracker has some."
-              action={
-                active && board.project && entries.length > 1 ? (
-                  <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
-                ) : undefined
-              }
-            />
+            incomplete || readFailed ? null : (
+              <QuietLine
+                fact="No tasks yet."
+                hint="Tasks appear here once the tracker has some."
+                action={
+                  active && board.project && entries.length > 1 ? (
+                    <BoardSwitcher boards={entries} active={active} onPick={pickBoardId} />
+                  ) : undefined
+                }
+              />
+            )
           ) : (
             <>
               {(!board.project || filtered || board.cards.length >= 20) && (

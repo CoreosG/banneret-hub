@@ -14,7 +14,7 @@ import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { feedEntryText, graveyardEntryText, matchesText, queryFromUrl } from "./boards.logic";
 import { cleanLogin } from "./enterprise.logic";
-import { Age, FeedStatus, When } from "./FeedParts";
+import { Age, FeedStatus, ReloadButton, SourceFailureDetails, When } from "./FeedParts";
 import {
   feedTypeLabel,
   importanceOf,
@@ -23,7 +23,13 @@ import {
   mergeGraveyardEntries,
 } from "./feed.logic";
 import type { RelayTarget } from "./enrolmentStore";
-import { type FeedProblem, loadOlder, olderCursor } from "./relayFeedStore";
+import {
+  type FeedProblem,
+  loadOlder,
+  olderCursor,
+  refreshToday,
+  retrySnapshot,
+} from "./relayFeedStore";
 import { offersSection, safeLinkOut } from "./relayFeed.logic";
 import { StatusMark } from "./StatusLegend";
 import { FeedPage, NotJoinedNote } from "./TodayPage";
@@ -149,13 +155,17 @@ function LoadOlder(props: {
 }) {
   const [loading, setLoading] = useState(false);
   if (!props.more && props.problem === null) return null;
+  if (props.problem !== null)
+    return (
+      <div role="status" className="flex items-center gap-2 text-warning-foreground text-xs">
+        <span>Older entries could not be read. {props.problem.message}</span>
+        {props.more ? (
+          <ReloadButton label="Retry" reload={() => loadOlder(props.target, props.kind)} />
+        ) : null}
+      </div>
+    );
   return (
     <div className="flex flex-col items-start gap-1">
-      {props.problem === null ? null : (
-        <p role="alert" className="text-warning-foreground text-xs">
-          Older entries could not be read. {props.problem.message}
-        </p>
-      )}
       {props.more ? (
         <Button
           size="sm"
@@ -227,6 +237,14 @@ export function FeedActivityPage() {
   const active: Tab = tab === "graveyard" && graveyardOffered ? "graveyard" : "feed";
   const read = active === "feed" ? feed.activity : feed.graveyard;
   const waiting = read?.problem === undefined && !feed.unreachable;
+  const activityEmpty =
+    feed.activity?.value?.entries.length === 0 && !feed.activityOlder?.entries.length;
+  const sourceBlocks = [feed.today?.shipped, feed.today?.working];
+  const missingSources = sourceBlocks.flatMap((block) => block?.notMeasured ?? []);
+  const activityUnavailable =
+    active === "feed" &&
+    activityEmpty &&
+    (missingSources.length > 0 || sourceBlocks.some((block) => block?.state === "not_measured"));
 
   let body: ReactNode;
   if (active === "feed") {
@@ -242,7 +260,9 @@ export function FeedActivityPage() {
       ) : (
         <>
           {loaded.length === 0 ? (
-            <p className="text-muted-foreground text-sm">No activity yet</p>
+            waiting && !activityUnavailable ? (
+              <p className="text-muted-foreground text-sm">No activity yet</p>
+            ) : null
           ) : entries.length === 0 ? (
             <p className="text-muted-foreground text-sm">No loaded entry matches this filter.</p>
           ) : (
@@ -273,7 +293,9 @@ export function FeedActivityPage() {
       ) : (
         <>
           {loaded.length === 0 ? (
-            <p className="text-muted-foreground text-sm">Nothing has been ruled dead</p>
+            waiting ? (
+              <p className="text-muted-foreground text-sm">Nothing has been ruled dead</p>
+            ) : null
           ) : entries.length === 0 ? (
             <p className="text-muted-foreground text-sm">No loaded entry matches this filter.</p>
           ) : (
@@ -318,6 +340,17 @@ export function FeedActivityPage() {
         company={workspace.name}
         fetchedAt={read?.fetchedAt ?? null}
         problem={read?.problem ?? null}
+        sourceFailure={
+          activityUnavailable ? (
+            <>
+              Some activity sources could not be read.{" "}
+              <SourceFailureDetails lines={missingSources} />
+            </>
+          ) : undefined
+        }
+        retry={async () => {
+          await Promise.all([retrySnapshot(target), refreshToday(target)]);
+        }}
       />
       <div
         id="feed-tab-panel"

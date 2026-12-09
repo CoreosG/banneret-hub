@@ -999,15 +999,13 @@ describe("Several build maps", () => {
     await expect.element(page.getByText("This build plan could not be read.")).toBeVisible();
     expect(document.querySelectorAll("[data-slot=map-item]")).toHaveLength(0);
     await select("Help");
-    await expect
-      .element(page.getByText("Some tasks could not be read. The plan is still visible."))
-      .toBeVisible();
+    await expect.element(page.getByText("Some build plan tasks could not be read.")).toBeVisible();
     await expect.element(page.getByText("Quick guide")).toBeVisible();
     // A repaired file with the same id updates the current plan in place.
     const healthy = planEntries().find(({ id }) => id === "help")!;
     await emit(multi([{ ...healthy, map: { ...healthy.map!, state: "ok", notMeasured: [] } }]));
     await expect.element(page.getByText("Quick guide")).toBeVisible();
-    expect(page.getByText(/Some tasks could not be read/).elements()).toHaveLength(0);
+    expect(page.getByText(/Some build plan tasks could not be read/).elements()).toHaveLength(0);
     expect(buildPicker().elements()).toHaveLength(0);
   });
 
@@ -1024,9 +1022,7 @@ describe("Several build maps", () => {
         },
       ]),
     );
-    await expect
-      .element(page.getByText("Some tasks could not be read. The plan is still visible."))
-      .toBeVisible();
+    await expect.element(page.getByText("Some build plan tasks could not be read.")).toBeVisible();
     expect(page.getByText("This relay has no build plan yet.").elements()).toHaveLength(0);
   });
 

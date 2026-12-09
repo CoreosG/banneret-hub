@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { fakeTimers, render } from "../../test/render";
+import { render } from "../../test/render";
 import { CallApprovalCard } from "./CallApprovals";
 import { heldCallHash } from "./heldCallHash";
 vi.mock(import("~/environments/primary/target"), async (original) => ({
@@ -8,7 +8,7 @@ vi.mock(import("~/environments/primary/target"), async (original) => ({
   readPrimaryEnvironmentTarget: () => null,
 }));
 
-it("shows the stored arguments, omits always for a restricted call, and returns the winning decision", async () => {
+it("keeps stored arguments in Details and returns the winning decision", async () => {
   const call = {
     id: "call",
     threadTitle: "Builder",
@@ -28,7 +28,12 @@ it("shows the stored arguments, omits always for a restricted call, and returns 
     .fn()
     .mockResolvedValue({ ...call, state: "refused", actor: "Ana", reason: "Already released." });
   await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
+  await expect.element(page.getByText("Run tasks release", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/"T398"/)).not.toBeVisible();
+  await page.getByText("Details", { exact: true }).click();
   await expect.element(page.getByText(/"T398"/)).toBeVisible();
+  await page.getByText("Details", { exact: true }).click();
+  await expect.element(page.getByText(/"T398"/)).not.toBeVisible();
   await expect.element(page.getByRole("button", { name: /always allow/i })).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Approve once" }).click();
   expect(decide).toHaveBeenCalledWith("once", "");
@@ -86,7 +91,7 @@ it("replaces an approved card with the destination refusal", async () => {
   await using _view = await render(<CallApprovalCard call={call} decide={decide} />);
   await page.getByRole("button", { name: "Approve once" }).click();
   await expect.element(page.getByRole("status")).toHaveTextContent(reason);
-  await expect.element(page.getByText("Approve this exact call?")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Waiting for you")).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Approve once" })).not.toBeInTheDocument();
 });
 
@@ -114,7 +119,7 @@ it("denies without a reason, with a neutral Deny beside Approve once", async () 
   await expect.element(page.getByRole("status")).toHaveTextContent("Denied by Ana");
 });
 
-it("waits for a person with no clock, then shows the call as expired with only Dismiss once its turn ended", async () => {
+it("shows only Dismiss when the machine reports an expired call", async () => {
   const held = Date.parse("2026-12-04T09:00:00.000Z");
   const call = {
     id: "lapsing",
@@ -132,18 +137,10 @@ it("waits for a person with no clock, then shows the call as expired with only D
     reason: "",
   };
   const decide = vi.fn().mockResolvedValue({ ...call, state: "expired" });
-  using _timers = fakeTimers({ now: held + 30_000 });
   await using view = await render(<CallApprovalCard call={call} decide={decide} />);
   await expect.element(page.getByText("Waiting for you")).toBeVisible();
-  await expect.element(page.getByText(/Expires in/)).not.toBeInTheDocument();
-
-  // Three days on, still its decision to make.
-  vi.advanceTimersByTime(3 * 24 * 3_600_000);
-  await expect.element(page.getByText("Waiting for you")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Approve once" })).toBeEnabled();
-  await expect.element(page.getByRole("status")).not.toBeInTheDocument();
 
-  // Its turn ended: the machine says so, and only Dismiss is left.
   await view.rerender(<CallApprovalCard call={{ ...call, state: "expired" }} decide={decide} />);
   await expect.element(page.getByRole("status")).toHaveTextContent("Expired, ask again");
   for (const name of ["Approve once", "Always allow this tool for this thread", "Deny"])

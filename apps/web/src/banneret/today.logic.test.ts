@@ -26,7 +26,7 @@ describe("today blocks", () => {
     expect(blockView({ items: [], notMeasured: [] })).toBe("empty");
   });
 
-  it("counts needs as the sidebar does, and says since the last visit only when it is known", () => {
+  it("includes the same scoped held calls in the badge and Today, even when no relay items are loaded", () => {
     const today: BanneretFeedToday = {
       generatedAt: "2026-11-26T10:00:00.000Z",
       needsYou: {
@@ -39,25 +39,29 @@ describe("today blocks", () => {
       stuck: block,
       health: { ...block, alarms: [] },
     };
-    const none = { needsCount: null, needs: null, needsNextCursor: null };
+    const none = {
+      needsCount: null,
+      needs: null,
+      needsNextCursor: null,
+      sections: ["today", "needs"],
+      sectionsKnown: true,
+      today,
+    };
     // The relay's own count wins.
-    expect(todayCounts(today, { ...none, needsCount: 7 }, false)).toEqual({
-      needs: "7",
-      stuck: 0,
-      shipped: 0,
+    expect(todayCounts(today, needsFigure({ ...none, needsCount: 7 }, 20), false)).toEqual({
+      needs: "27",
+      stuck: null,
+      shipped: null,
       sinceVisit: false,
     });
     // The loaded Needs you list comes next, with "+" while more pages wait.
-    expect(needsFigure({ ...none, needs: [1, 2, 3, 4], needsNextCursor: "c2" }, today)).toBe("4+");
-    expect(needsFigure({ ...none, needs: [1, 2, 3, 4] }, today)).toBe("4");
-    // Else Today's own block, which may be cut short too.
-    expect(todayCounts(today, none, true)).toEqual({
-      needs: "1+",
-      stuck: 0,
-      shipped: 0,
-      sinceVisit: true,
-    });
-    expect(needsFigure(none, null)).toBe("0");
+    const needs = today.needsYou.items;
+    expect(needsFigure({ ...none, needs, needsNextCursor: "c2" }, 2)).toBe("3+");
+    expect(needsFigure({ ...none, needs }, 2)).toBe("3");
+    expect(needsFigure(none, 2)).toBe("3+");
+    expect(needsFigure({ ...none, today: null }, 20)).toBe("20");
+    expect(needsFigure({ ...none, sections: ["today"], needsCount: 7 }, 2)).toBe("2");
+    expect(needsFigure({ ...none, today: null }, 0)).toBeNull();
   });
 
   it("sums failing and warning health, and nothing when all is well", () => {

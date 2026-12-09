@@ -298,6 +298,7 @@ Auto) and a decision number that grows with each one (`decided`).
 | `pending` | Always allow (if offered)                                                       | `running`; rule saved in the same transaction                      | becomes `unknown`                                                                 |
 | `pending` | Deny, with or without a reason                                                  | `refused`                                                          | final                                                                             |
 | `pending` | Its turn ends, the thread is archived or deleted, or another run becomes active | `expired`; the waiting call returns `The original turn has ended.` | final                                                                             |
+| `pending` | Ten minutes have elapsed since the call was held                                | `expired`; the waiting call returns an approval timeout            | the Hub expires overdue rows when the store opens                                 |
 | `expired` | Dismiss                                                                         | deleted                                                            | final                                                                             |
 | any       | Its thread is archived or deleted                                               | all the thread's calls and Always rules are deleted                | final                                                                             |
 | `running` | The call returns                                                                | `ran`, or `failed` if the result is an error                       | final                                                                             |
@@ -308,13 +309,19 @@ A secret match that blocks the call leaves no approval row. A call that can run 
 its original data only in the live request. It can be approved once and expires when the request is lost, including
 on process restart. See [Secret scans](safety-limits.md#secret-scans).
 
-No clock expires a held call: it waits for a person until its turn ends. A thread holds at most 20 calls waiting for a person; a newer one is refused, and the agent reads why, until a decision makes room. A waiting card reads `Waiting for you`;
-`created` says when it was held. Once its turn ends it reads `Expired, ask again`, with only **Dismiss**.
+A held call can wait for up to ten minutes from `created`, or until its turn ends. The Hub schedules the next
+deadline from stored calls and enforces it in the transaction that records a decision. A thread holds at most 20
+calls waiting for a person. A newer one is refused until a decision or an expiry makes room.
+[plugins/approvals.ts; plugins/approvalStore.ts; sensitiveCards.ts]
+
+A waiting card reads `Waiting for you` and summarizes the action. For thread actions, it names the destination
+and the thread when their labels are available. **Details** opens the exact stored tool name and arguments.
+An expired card gives the reason when available and offers **Dismiss**. [CallApprovals.tsx; approvalDisplay.ts]
 
 **Where cards appear:** the composer's **Review** banner holds calls awaiting a decision. A call
 that has received a decision appears in its calling turn once that turn is loaded. The **Needs you**
-page also lists the pending approvals from the primary machine. A call whose turn ended leaves **Needs you** and stays in its
-thread until someone dismisses it or the thread starts another turn [apps/web/src/banneret/ThreadCards.tsx;
+page also lists pending approvals from connected machines the person can maintain in the active workspace.
+An expired call leaves **Needs you** and can still be dismissed in its thread [apps/web/src/banneret/ThreadCards.tsx;
 apps/web/src/banneret/timelineCards.ts; apps/web/src/banneret/NeedsPage.tsx].
 
 ### Answer turns: read-only by default

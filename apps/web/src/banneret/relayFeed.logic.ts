@@ -146,6 +146,7 @@ export function needsCountLabel(input: {
 }): string | null {
   if (input.needsCount !== null) return input.needsCount > 99 ? "99+" : String(input.needsCount);
   if (input.loaded === null) return null;
+  if (input.loaded > 99) return "99+";
   return input.more ? `${input.loaded}+` : String(input.loaded);
 }
 

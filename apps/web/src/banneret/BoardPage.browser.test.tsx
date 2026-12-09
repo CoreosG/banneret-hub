@@ -705,7 +705,7 @@ describe("Enterprise board", () => {
       state(
         ["board"],
         boardRead(
-          boardOf(CARDS(), {
+          boardOf([], {
             state: "partial",
             notMeasured: [
               { source: "claims", reason: "unreachable", since: "2026-11-26T09:00:00.000Z" },
@@ -717,9 +717,11 @@ describe("Enterprise board", () => {
     await expect
       .element(page.getByText("Part of this board could not be read, so it may be incomplete."))
       .toBeVisible();
-    await expect
-      .element(page.getByText("claims: the source could not be reached", { exact: false }))
-      .toBeVisible();
+    await expect.element(page.getByText("Claims · the source could not be reached.")).toBeVisible();
+    expect(page.getByText("No tasks yet.").elements()).toHaveLength(0);
+    using retry = vi.spyOn(feedRpc, "retrySnapshot").mockResolvedValue(null);
+    await page.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledWith(RELAY);
 
     // The relay is away: the last good board stays, with its age.
     await emit(
