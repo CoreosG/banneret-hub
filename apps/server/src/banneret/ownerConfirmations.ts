@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import {
+  FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   HttpIncomingMessage,
@@ -103,61 +104,65 @@ const titlesOnThisHost = Effect.fn("BanneretOwnerConfirmation.threadTitles")(fun
   );
 });
 
-export const ownerConfirmationsRoute = HttpRouter.add("POST", ownerConfirmationsPath, (request) =>
+export const ownerConfirmationsRoute = Layer.unwrap(
   Effect.gen(function* () {
-    if (request.headers.origin !== undefined || !(yield* ownerLinkEnabled)) return denied;
-    const caller = yield* (yield* EnvironmentAuth).authenticateMcpClient(request);
-    if (!caller.peerLink || caller.access !== "full-access") return denied;
-    const signed = decodeEnvelope(
-      yield* request.json.pipe(
-        Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kibibytes(16)),
-      ),
-    ).valueOrUndefined;
-    if (!signed) return denied;
-    const query = decodeChallenge(signed.payload).valueOrUndefined;
-    const here = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
-    const now = yield* Clock.currentTimeMillis;
-    if (
-      !query ||
-      query.from === here ||
-      query.to !== here ||
-      query.expiresAt <= now ||
-      query.expiresAt > now + 60_000
-    )
-      return denied;
     const links = (yield* Effect.serviceOption(PeerLinks.PeerLinks)).valueOrUndefined;
-    if (!links || !(yield* hasOutgoingFullLink(links, query.from))) return denied;
-    const database = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
-    const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
-    if (!database || !secrets) return denied;
-    const identities = yield* updatePersonDevices((state) =>
+    return HttpRouter.add("POST", ownerConfirmationsPath, (request) =>
       Effect.gen(function* () {
-        const rows = yield* confirmationIdentities().pipe(
-          Effect.provideService(SqlClient.SqlClient, database),
+        if (request.headers.origin !== undefined || !(yield* ownerLinkEnabled)) return denied;
+        const caller = yield* (yield* EnvironmentAuth).authenticateMcpClient(request);
+        if (!caller.peerLink || caller.access !== "full-access") return denied;
+        const signed = decodeEnvelope(
+          yield* request.json.pipe(
+            Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.kibibytes(16)),
+          ),
+        ).valueOrUndefined;
+        if (!signed) return denied;
+        const query = decodeChallenge(signed.payload).valueOrUndefined;
+        const here = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          !query ||
+          query.from === here ||
+          query.to !== here ||
+          query.expiresAt <= now ||
+          query.expiresAt > now + 60_000
+        )
+          return denied;
+        if (!links || !(yield* hasOutgoingFullLink(links, query.from))) return denied;
+        const database = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
+        const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
+        if (!database || !secrets) return denied;
+        const identities = yield* updatePersonDevices((state) =>
+          Effect.gen(function* () {
+            const rows = yield* confirmationIdentities().pipe(
+              Effect.provideService(SqlClient.SqlClient, database),
+            );
+            const key = confirmedPeerIdentity(rows, state, query.from, caller.sessionId);
+            return {
+              value:
+                key && verifyOwnerConfirmation(signed.payload, signed.signature, key)
+                  ? manualConfirmationIdentities(rows, state)
+                  : undefined,
+            };
+          }),
         );
-        const key = confirmedPeerIdentity(rows, state, query.from, caller.sessionId);
-        return {
-          value:
-            key && verifyOwnerConfirmation(signed.payload, signed.signature, key)
-              ? manualConfirmationIdentities(rows, state)
-              : undefined,
-        };
-      }),
+        if (!identities) return denied;
+        return HttpServerResponse.jsonUnsafe(
+          yield* envelopeFor({
+            ...query,
+            host: (yield* localMachineLabel).slice(0, 256),
+            ...(caller.linkExpiresAt && {
+              linkExpiresAt: DateTime.toEpochMillis(caller.linkExpiresAt),
+            }),
+            identities: query.threads ? [] : identities,
+            titles: yield* titlesOnThisHost(query.threads ?? []),
+          }).pipe(Effect.provideService(ServerSecretStore, secrets)),
+          { headers: { "cache-control": "no-store" } },
+        );
+      }).pipe(Effect.orElseSucceed(() => denied)),
     );
-    if (!identities) return denied;
-    return HttpServerResponse.jsonUnsafe(
-      yield* envelopeFor({
-        ...query,
-        host: (yield* localMachineLabel).slice(0, 256),
-        ...(caller.linkExpiresAt && {
-          linkExpiresAt: DateTime.toEpochMillis(caller.linkExpiresAt),
-        }),
-        identities: query.threads ? [] : identities,
-        titles: yield* titlesOnThisHost(query.threads ?? []),
-      }).pipe(Effect.provideService(ServerSecretStore, secrets)),
-      { headers: { "cache-control": "no-store" } },
-    );
-  }).pipe(Effect.orElseSucceed(() => denied)),
+  }),
 );
 
 const requestSnapshot = Effect.fn("BanneretOwnerConfirmation.requestSnapshot")(function* (
@@ -178,12 +183,14 @@ const requestSnapshot = Effect.fn("BanneretOwnerConfirmation.requestSnapshot")(f
     ...(threads && { threads }),
   };
   const http = yield* HttpClient.HttpClient;
-  const reply = yield* http.execute(
-    HttpClientRequest.post(new URL(ownerConfirmationsPath, destination.url)).pipe(
-      HttpClientRequest.bearerToken(destination.token),
-      HttpClientRequest.bodyJsonUnsafe(yield* envelopeFor(query)),
-    ),
-  );
+  const reply = yield* http
+    .execute(
+      HttpClientRequest.post(new URL(ownerConfirmationsPath, destination.url)).pipe(
+        HttpClientRequest.bearerToken(destination.token),
+        HttpClientRequest.bodyJsonUnsafe(yield* envelopeFor(query)),
+      ),
+    )
+    .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
   if (reply.status !== 200) return;
   const signed = decodeEnvelope(
     yield* reply.json.pipe(

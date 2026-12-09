@@ -99,7 +99,6 @@ const host = Effect.fnUntraced(function* (name: string) {
     peers.pipe(Layer.provideMerge(Layer.succeedContext(context))),
   );
   const here = { getEnvironmentId: Effect.succeed(id) };
-  const route = yield* HttpRouter.toHttpEffect(ownerConfirmationsRoute);
   const runtime = Context.add(services, ServerEnvironmentIdentity, here);
   const named = ThreadId.make("release-planning");
   const readers = yield* Layer.build(
@@ -111,13 +110,17 @@ const host = Effect.fnUntraced(function* (name: string) {
     }),
   );
   const routeServices = Context.merge(runtime, readers);
+  const route = yield* HttpRouter.toHttpEffect(ownerConfirmationsRoute).pipe(
+    Effect.provideContext(routeServices),
+  );
+  const requestServices = Context.omit(PeerLinks)(routeServices);
   return {
     id,
     origin: `http://${name}.invalid`,
     context: routeServices,
     links,
     sessions,
-    handler: route.pipe(Effect.provideContext(routeServices)),
+    handler: route.pipe(Effect.provideContext(requestServices)),
     issueLink: (from: string) =>
       Effect.gen(function* () {
         const issued = yield* auth.issueMcpClientSession({
@@ -252,7 +255,7 @@ it.live(
       }).pipe(Effect.provideContext(b.context));
       const listed = access().pipe(
         Effect.provide(transport(hosts)),
-        Effect.provideContext(b.context),
+        Effect.provideContext(Context.omit(PeerLinks)(b.context)),
       );
       expect((yield* listed).grants).toEqual([
         expect.objectContaining({ title: "Plan the release", linkId: aOnB }),

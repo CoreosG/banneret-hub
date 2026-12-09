@@ -58,12 +58,14 @@ export const revokeFromTerminal = Effect.fn("BanneretPersonDevices.revokeFromTer
         ({ sessionId }) => auth.revokeSession(sessionId).pipe(Effect.ignore),
       );
       const http = yield* HttpClient.HttpClient;
-      const response = yield* http.execute(
-        HttpClientRequest.post(new URL(deviceRevocationPath, runtime.origin)).pipe(
-          HttpClientRequest.bearerToken(session.token),
-          HttpClientRequest.bodyJsonUnsafe({ target, reviewed }),
-        ),
-      );
+      const response = yield* http
+        .execute(
+          HttpClientRequest.post(new URL(deviceRevocationPath, runtime.origin)).pipe(
+            HttpClientRequest.bearerToken(session.token),
+            HttpClientRequest.bodyJsonUnsafe({ target, reviewed }),
+          ),
+        )
+        .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
       const reply = yield* decodeReply(yield* response.json).pipe(
         Effect.mapError(() => refusal("The running Hub did not accept the device revoke command.")),
       );

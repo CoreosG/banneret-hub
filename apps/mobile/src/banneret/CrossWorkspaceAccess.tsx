@@ -71,6 +71,16 @@ const firstDeviceChanges = createEnvironmentRpcSubscriptionAtomFamily(connection
   idleTtlMs: 0,
 });
 
+async function signPairingIdentity(url: string) {
+  const { runtime } = await import("../lib/runtime");
+  return runtime.runPromise(
+    Effect.gen(function* () {
+      const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+      return yield* signer.createProof({ method: "POST", url });
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+  );
+}
+
 export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const environmentLabel = useRemoteConnections().connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
@@ -105,13 +115,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       input: { action: "list" },
     }).then(async (reply) => {
       if (current && AsyncResult.isSuccess(reply) && reply.value.identityChallenge) {
-        const url = personDeviceIdentityUrl(environmentId, reply.value.identityChallenge);
-        const { runtime } = await import("../lib/runtime");
-        const proof = await runtime.runPromise(
-          Effect.gen(function* () {
-            const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-            return yield* signer.createProof({ method: "POST", url });
-          }).pipe(Effect.orElseSucceed(() => undefined)),
+        const proof = await signPairingIdentity(
+          personDeviceIdentityUrl(environmentId, reply.value.identityChallenge),
         );
         if (proof && current) {
           const bound = await runAtomCommand(appAtomRegistry, peerGrantCommands.devices, {

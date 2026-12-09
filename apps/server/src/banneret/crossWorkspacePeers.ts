@@ -97,9 +97,11 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   personSession: Effect.Effect<boolean>,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const links = yield* Effect.serviceOption(PeerLinks);
   const labelsFor = (targets: Parameters<typeof crossWorkspaceLabels>[0]) =>
     crossWorkspaceLabels(targets).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
+      Option.isSome(links) ? Effect.provideService(PeerLinks, links.value) : (effect) => effect,
       Effect.orElseSucceed(() => new Map()),
     );
   const grants = yield* crossWorkspaceGrants;
@@ -111,7 +113,6 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   const requests = yield* personRequests;
   const sessions = yield* linkSessions;
   const threads = yield* Effect.serviceOption(ThreadManagementService);
-  const links = yield* Effect.serviceOption(PeerLinks);
   const environmentNames = Option.match(links, {
     onNone: () => Effect.succeed(new Map<string, string>()),
     onSome: (peers) =>
