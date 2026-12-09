@@ -15,7 +15,7 @@ import {
   workspaceIdForThread,
 } from "../workspaces.logic";
 import { useWorkspaces, useWorkspacesLoaded, useWorkspacesStore } from "../workspacesStore";
-import { isCompanyPath, tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
+import { isCompanyPath, type WorkspaceRoute } from "./workspaceTabs.logic";
 import { remember, useWorkspaceTabsStore } from "./workspaceTabsStore";
 
 interface Shown {
@@ -25,7 +25,8 @@ interface Shown {
 
 interface Observed {
   readonly href: string | null;
-  readonly ownerKey: string | null;
+  readonly owner: string | null | undefined;
+  readonly activeId: string | null;
   readonly chosenId: string | null;
   readonly modal: boolean;
 }
@@ -75,8 +76,6 @@ export function WorkspaceTabsFollower() {
           : isWorkspaceScratch(project) && !Object.hasOwn(owners, routeProject.environmentId)
             ? undefined
             : workspaceIdForThread(routeProject, project, workspaces, owners);
-  const ownerKey = owner === undefined ? null : tabKeyOf(owner);
-
   // Memory only: the address in front and the choice when it came up (none known for the one a
   // start or reload finds). Set when the address changes and no tab click is under way. Null after
   // an address that is neither a chat nor a company page; Settings and Usage open over it.
@@ -93,18 +92,17 @@ export function WorkspaceTabsFollower() {
       shown.current = { href: front, chosenId: now.chosenId };
     }
     const stale = followsActive && shown.current.chosenId !== now.chosenId;
-    if (now.ownerKey === null || owner === undefined || stale) return;
+    if (now.owner !== now.activeId || stale) return;
     const ref = target?.kind === "server" ? target.threadRef : draft;
     const route: WorkspaceRoute = {
       href: front,
       threadRef: ref === null ? null : { environmentId: ref.environmentId, threadId: ref.threadId },
     };
-    remember(owner, route);
+    remember(now.activeId, route);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the route the router shows, once it and its workspace are known
   useEffect(() => {
-    // A new owner alone, as when its project loads, is looked at too.
-    if (selecting === null) observe({ href, ownerKey, chosenId, modal });
-  }, [selecting, href, ownerKey, chosenId, modal]);
+    if (selecting === null) observe({ href, owner, activeId, chosenId, modal });
+  }, [selecting, href, owner, activeId, chosenId, modal]);
   return null;
 }

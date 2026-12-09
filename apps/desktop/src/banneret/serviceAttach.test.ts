@@ -79,6 +79,7 @@ const withHarness = <A, E>(
       /** How many replies to a successful exchange never arrive. */
       lostReplies: 0,
       rejectAll: false,
+      unavailableSessionChecks: 0,
     };
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
     const http = HttpClient.make((request, url) =>
@@ -123,6 +124,10 @@ const withHarness = <A, E>(
           });
         }
         if (url.pathname === "/api/auth/session") {
+          if (signIns.unavailableSessionChecks > 0) {
+            signIns.unavailableSessionChecks--;
+            return reply({}, 503);
+          }
           return reply({
             authenticated: signIns.sessions.has(authorization?.replace("Bearer ", "") ?? ""),
             auth: {
@@ -403,6 +408,7 @@ interface Harness {
     sessions: Set<string>;
     lostReplies: number;
     rejectAll: boolean;
+    unavailableSessionChecks: number;
   };
   readonly cli: {
     runs: Array<{ command: string; args: ReadonlyArray<string>; env: unknown }>;
@@ -1031,26 +1037,32 @@ describe("while attached, when the service stops", () => {
   );
 
   it.effect.each([
-    ["keeps its sign-in, with no new credential, while the server still accepts it", true, 1],
-    ["makes a new credential when the server no longer knows the sign-in", false, 2],
-  ] as const)("on reconnect, %s", ([, accepted, credentials]) =>
+    ["keeps its sign-in, with no new credential, while the server still accepts it", true, 1, 0],
+    ["keeps its sign-in after a temporary session check failure", true, 1, 1],
+    ["makes a new credential when the server no longer knows the sign-in", false, 2, 0],
+  ] as const)("on reconnect, %s", ([, accepted, credentials, unavailableSessionChecks]) =>
     withHarness({}, (harness) =>
       Effect.gen(function* () {
         yield* attachedToService(harness);
-        const signIn = harness.attach.hook.signIn({
-          getBearerToken: Effect.succeed("signed-in"),
-        });
+        const signIn = harness.attach.hook.signIn(
+          { getBearerToken: Effect.succeed("signed-in") },
+          Effect.succeed("signed-in"),
+        );
         yield* signIn.getBearerToken;
         if (accepted) harness.signIns.sessions.add("signed-in");
         harness.stopServer();
         yield* pollTimes(1);
         yield* harness.serve({ port: 3801 });
-        yield* pollTimes(1);
+        harness.signIns.unavailableSessionChecks = unavailableSessionChecks;
+        yield* pollTimes(unavailableSessionChecks + 1);
         assert.isTrue((yield* harness.attach.primary.snapshot).ready);
         assert.equal(pairingRuns(harness).length, credentials);
         assert.deepEqual(
           harness.requests.filter((request) => request.authorization !== undefined),
-          [{ url: "http://127.0.0.1:3801/api/auth/session", authorization: "Bearer signed-in" }],
+          Array.from({ length: unavailableSessionChecks + 1 }, () => ({
+            url: "http://127.0.0.1:3801/api/auth/session",
+            authorization: "Bearer signed-in",
+          })),
         );
       }),
     ),
@@ -1058,6 +1070,42 @@ describe("while attached, when the service stops", () => {
 });
 
 describe("signing in to a server the app did not start", () => {
+  it.effect("reuses the same device session across app restarts until it is revoked", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const signIn = signingInToService(harness, (auth) => drive(auth.getBearerToken));
+        const first = yield* signIn;
+        assert.equal(yield* signIn, first);
+        assert.deepEqual(harness.signIns.exchanged, [`${CREDENTIAL}-1`]);
+        assert.equal(pairingRuns(harness).length, 1);
+        const fs = yield* FileSystem.FileSystem;
+        const sessionFile = yield* fs.stat(`${harness.home}/userdata/desktop-attach-session`);
+        assert.equal(sessionFile.mode & 0o777, 0o600);
+
+        harness.signIns.sessions.delete(first);
+        const replacement = yield* signIn;
+        assert.notEqual(replacement, first);
+        assert.equal(yield* signIn, replacement);
+        assert.deepEqual(harness.signIns.exchanged, [`${CREDENTIAL}-1`, `${CREDENTIAL}-2`]);
+        assert.equal(pairingRuns(harness).length, 2);
+      }),
+    ),
+  );
+
+  it.effect("never presents the saved session to a different home identity", () =>
+    withHarness({}, (harness) =>
+      Effect.gen(function* () {
+        yield* signingInToService(harness, (auth) => drive(auth.getBearerToken));
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(`${harness.home}/userdata/environment-id`, "new-environment\n");
+        yield* harness.serve({ port: 3793, environmentId: "new-environment" });
+        assert.equal(yield* drive(harness.attach.hook.beforeStart), "attached");
+        assert.equal(pairingRuns(harness).length, 2);
+        assert.isFalse(harness.requests.some((request) => request.authorization !== undefined));
+      }),
+    ),
+  );
+
   it.effect("gets a new credential when the reply to the first sign-in was lost", () =>
     withHarness({}, (harness) =>
       signingInToService(harness, (auth) =>

@@ -8,5 +8,13 @@ import { withServiceSignIn } from "./serviceAttach.ts";
 
 export const layer = Layer.effect(
   DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth,
-  Effect.flatMap(DesktopLocalEnvironmentAuth.make, withServiceSignIn),
+  Effect.gen(function* () {
+    const context =
+      yield* Effect.context<Effect.Services<typeof DesktopLocalEnvironmentAuth.make>>();
+    const bootstrap = DesktopLocalEnvironmentAuth.make.pipe(
+      Effect.flatMap((auth) => auth.getBearerToken),
+      Effect.provide(context),
+    );
+    return yield* withServiceSignIn(yield* DesktopLocalEnvironmentAuth.make, bootstrap);
+  }),
 );

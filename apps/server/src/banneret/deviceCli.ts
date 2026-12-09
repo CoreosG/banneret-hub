@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import {
   beginAdditionalDevice,
   beginFirstDevice,
+  deviceConfirmationTimeLeft,
   deviceFingerprint,
   firstDeviceCandidates,
   submitFirstDevice,
@@ -156,9 +157,10 @@ const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint
   }
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
+    const remaining = deviceConfirmationTimeLeft(challenge.expiresAt, now);
     const answer = yield* Prompt.run(
       Prompt.Hidden({
-        message: "Enter the 6-digit code shown in Settings → Sharing & access on that device",
+        message: `Enter the 6-digit code shown in Settings → Sharing & access on that device (${remaining})`,
       }),
     ).pipe(Effect.timeoutOption(Math.max(0, challenge.expiresAt - now)));
     if (Option.isNone(answer)) return yield* userError("The confirmation code expired.");
@@ -169,8 +171,12 @@ const confirmDevice = Effect.fn("Banneret.deviceConfirm")(function* (fingerprint
       yield* Console.log(`Device confirmed (${challenge.fingerprint}).`);
       return;
     }
-    if (result === "locked")
-      return yield* userError("Too many incorrect codes. Wait for this confirmation to expire.");
+    if (result === "locked") {
+      const lockedAt = yield* Clock.currentTimeMillis;
+      return yield* userError(
+        `Too many incorrect codes (${deviceConfirmationTimeLeft(challenge.expiresAt, lockedAt)}).`,
+      );
+    }
     yield* Console.error("The code did not match.");
   }
 });

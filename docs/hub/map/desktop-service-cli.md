@@ -102,11 +102,13 @@ service and has no setting [serviceAttach.ts:416-452].
 - **Address.** The app connects to `127.0.0.1` only. It attaches only when the attached server's own record names
   `http://127.0.0.1:<port>`, because another account on the machine can listen on an address the attached server does not
   [serviceAttach.ts:57-61, 188-246]. A server that listens only on `::1` or on one other address is not attached to.
-- **Sign-in.** The app uses T3's local pairing: `auth pairing create` against its own home, valid for 5 minutes,
-  labelled "Desktop app on this computer". Only a process that can read the home can make one. It runs the running
-  server's installed runtime, or the app's bundled command when that runtime is missing
-  [serviceAttach.ts:301-346]. If the attached server rejects the credential, the app makes one new credential and tries once
-  more [serviceAttach.ts:529-550].
+- **Sign-in.** The attached desktop app reuses its saved session after checking that the loopback server belongs
+  to the same environment and still accepts it. The main process saves the bearer in `desktop-attach-session`
+  in the state directory, with owner-only permissions on macOS and Linux and OS-backed encryption on Windows.
+  A missing, expired or revoked session goes through local bootstrap. A server that supplies no desktop bootstrap
+  credential uses a five-minute local pairing created by its installed runtime or the bundled command. An already
+  spent or expired bootstrap credential is replaced once. [apps/desktop/src/banneret/serviceAttach.ts]
+  [apps/desktop/src/banneret/desktopAttachSessionFile.ts]
 - **Never stops it.** For an attached server, the app's start and stop do nothing to it, and the app holds
   no process id for it. Quitting, updating and restarting the app leave it running [serviceAttach.ts:706-742].
 - **Settings.** **Settings → Environments** shows **Using the background service** with its version, or
@@ -145,10 +147,9 @@ and waited for the login password. A file does what the background service alrea
   `makeCatalogStore`]: adding, changing, removing or disabling a remote or SSH environment, storing a bearer
   credential or a relay sign-in token, and replacing a corrupt catalog. The local (primary) environment is a platform
   entry held in memory [packages/client-runtime/src/connection/registry.ts, `platformEnvironmentIds`], so a Mac that has
-  only the local environment has no file. Nothing about it needs saving: each start mints a fresh credential
-  [apps/desktop/src/banneret/serviceAttach.ts, `mintCredential`] or derives the bootstrap token
-  [packages/shared/src/desktopBootstrapToken.ts] and signs in again [apps/web/src/environments/primary/auth.ts,
-  `bootstrapServerAuth`].
+  only the local environment has no connection catalog file. When the app attaches to a service, it stores the
+  session in its own file as described above. An app-started server uses the launch bootstrap token
+  [packages/shared/src/desktopBootstrapToken.ts].
 
 #### Chromium's key
 
@@ -302,8 +303,9 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 
 The host owner can run `banneret device list` in an interactive terminal and use the listed ID with
 `banneret device confirm <id>`. Enter the six-digit code shown in **Settings → Sharing & access** on that
-device. On a headless machine with no confirmed device, `banneret device confirm-first` offers a device
-picker and uses the same code check. [Confirmation rules](safety.md#banneret-settings)
+device, next to the host's name. Running the command again for the same device resumes its open challenge
+and reports the time left. On a headless machine with no confirmed device, `banneret device confirm-first`
+offers a device picker and uses the same code check. [Confirmation rules](safety.md#banneret-settings)
 
 `banneret thread move <thread> --environment <id> [--project <id>]` moves a thread on a confirmed linked
 environment. Omitting `--project` moves it to No project.
@@ -423,12 +425,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
 - The desktop app can show upstream's "unavailable" box and quit although a service owns the home: when the service
   has not written its owner record by the end of the waits above, or when it takes the home just after the app
   found it free. Opening the app again attaches. [serviceAttach.ts:362-374, 416-429]
-- Every app start that attaches adds an entry under authorized clients; the app revokes none. Each start mints a
-  pairing credential and exchanges it for a session labelled "T3 Code Desktop" that the app keeps until it quits
-  [apps/desktop/src/banneret/serviceAttach.ts:306-321; apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts:110-117,
-  133], and the app's code holds no call that revokes a session. When the server spent a credential and the reply was
-  lost, the one retry mints a new credential and a new session, so the first stays unused
-  [apps/desktop/src/banneret/serviceAttach.ts:530-545].
+- If a fallback pairing is spent but the first exchange reply is lost, the retry can leave an unused session
+  for stale-pairing cleanup. [apps/desktop/src/banneret/serviceAttach.ts]
 - While the app is attached, the WSL settings row is hidden. [ConnectionsSettings.tsx:1392-1401]
 - The service tests fake systemd, launchd and Task Scheduler, no test runs the question `install.ps1` asks, no
   test shows macOS's Login Items list, and no test runs the packaged desktop app.

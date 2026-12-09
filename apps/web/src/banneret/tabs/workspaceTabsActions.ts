@@ -7,12 +7,13 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, type BanneretWorkspace, type ScopedThreadRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, useComposerDraftStore, type DraftSessionState } from "../../composerDraftStore";
 import { createNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
@@ -22,6 +23,7 @@ import {
   readThreadShell,
   readThreadShells,
 } from "../../state/entities";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadStateAtom } from "../../state/threads";
 import { waitForAtomValue } from "../../state/waitForAtomValue";
 import { relayKey, useEnrolmentStore } from "../enrolmentStore";
@@ -37,7 +39,7 @@ import { featureForPage, readFeature } from "../featuresStore";
 import { currentWorkspaces, setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
 import { toScopedRef } from "./tabActions";
 import { resumeChatTabs } from "./tabsRoute";
-import { tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
+import { isCompanyPath, tabKeyOf, type WorkspaceRoute } from "./workspaceTabs.logic";
 import {
   beginSelection,
   endSelection,
@@ -63,52 +65,65 @@ function liveWorkspaces(): BanneretWorkspace[] {
 const isLive = (id: ActiveWorkspaceId) =>
   id === null || liveWorkspaces().some((workspace) => workspace.id === id);
 
+type WorkspaceChat = Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "id"> &
+  Partial<Pick<EnvironmentThreadShell, "source">> & {
+    readonly draftKey?: string | undefined;
+  };
+
 /** Whether the workspace tab can resume this thread or draft. */
-function projectIsIn(
-  environmentId: EnvironmentId,
-  projectId: string,
-  threadId: string,
-  id: ActiveWorkspaceId,
-  draftKey?: string | null,
-) {
-  const project = readProject(scopeProjectRef(environmentId, projectId as never));
-  if (project === null) return true;
-  if (isWorkspaceScratch(project) && draftKey !== undefined)
-    return (scratchDraftOwner(draftKey) ?? null) === id;
-  return (
-    workspaceIdForThread(
-      { environmentId, id: threadId },
-      project,
-      liveWorkspaces(),
-      useScratchOwners.getState().byEnvironment,
-    ) === id
+function projectIsIn(chat: WorkspaceChat, id: ActiveWorkspaceId, requireKnown: boolean) {
+  const project = readProject(scopeProjectRef(chat.environmentId, chat.projectId));
+  if (project === null) return !requireKnown;
+  const owners = useScratchOwners.getState().byEnvironment;
+  if (isWorkspaceScratch(project)) {
+    if (chat.draftKey !== undefined) return (scratchDraftOwner(chat.draftKey) ?? null) === id;
+    if (
+      requireKnown &&
+      chat.source?.scratchWorkspaceId === undefined &&
+      !Object.hasOwn(owners, chat.environmentId)
+    )
+      return false;
+  }
+  return workspaceIdForThread(chat, project, liveWorkspaces(), owners) === id;
+}
+
+function draftIsIn(draft: DraftSessionState, id: ActiveWorkspaceId, requireKnown: boolean) {
+  return projectIsIn(
+    {
+      environmentId: draft.environmentId,
+      projectId: draft.projectId,
+      id: draft.threadId,
+      draftKey: draft.logicalProjectKey,
+    },
+    id,
+    requireKnown,
   );
 }
 
 /**
  * Whether a server thread is still a chat of this workspace. The shell leaves out archived,
  * deleted and older settled threads alike, so for one it does not list the thread's own load
- * decides, as the thread route does. When that load gives no answer, the route is left to decide.
+ * decides, as the thread route does. A tab click can leave an unknown chat to the route to decide.
+ * A restart opens only a chat whose ownership the app could check.
  */
-async function threadStillThere(ref: ScopedThreadRef, id: ActiveWorkspaceId): Promise<boolean> {
+async function threadStillThere(
+  ref: ScopedThreadRef,
+  id: ActiveWorkspaceId,
+  requireKnown: boolean,
+): Promise<boolean> {
   const shell = readThreadShell(ref);
-  if (shell !== null) {
+  if (
+    shell !== null &&
+    (!requireKnown ||
+      appAtomRegistry.get(environmentShell.statusAtom(ref.environmentId)) === "live")
+  ) {
     return (
-      shell.deletedAt === null &&
-      shell.archivedAt === null &&
-      projectIsIn(shell.environmentId, shell.projectId, shell.id, id)
+      shell.deletedAt === null && shell.archivedAt === null && projectIsIn(shell, id, requireKnown)
     );
   }
   const draft = useComposerDraftStore.getState().getDraftSessionByRef(ref);
-  if (draft !== null)
-    return projectIsIn(
-      draft.environmentId,
-      draft.projectId,
-      draft.threadId,
-      id,
-      draft.logicalProjectKey,
-    );
-  let there = true;
+  if (draft !== null) return draftIsIn(draft, id, requireKnown);
+  let there = !requireKnown;
   await waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentThreadStateAtom(ref.environmentId, ref.threadId),
@@ -120,11 +135,15 @@ async function threadStillThere(ref: ScopedThreadRef, id: ActiveWorkspaceId): Pr
         return true;
       }
       const thread = Option.getOrNull(data)?.thread;
-      if (thread !== undefined) {
+      if (thread !== undefined && (!requireKnown || status === "live")) {
         there =
           thread.deletedAt === null &&
           thread.archivedAt === null &&
-          projectIsIn(ref.environmentId, thread.projectId, thread.id, id);
+          projectIsIn(
+            { environmentId: ref.environmentId, projectId: thread.projectId, id: thread.id },
+            id,
+            requireKnown,
+          );
       }
       // Saved detail may predate an archive, so only the live one settles it.
       return (status === "live" && thread !== undefined) || Option.isSome(error);
@@ -139,6 +158,7 @@ async function canResume(
   route: WorkspaceRoute,
   id: ActiveWorkspaceId,
   machines: TabMachines,
+  requireKnown = false,
 ): Promise<boolean> {
   const feature = featureForPage(route.href);
   if (feature && machines.primary && !readFeature(machines.primary, id, feature)) return false;
@@ -149,24 +169,30 @@ async function canResume(
     const draftId = DraftId.make(route.href.slice("/draft/".length));
     const session = drafts.getDraftSession(draftId);
     if (session !== null) {
-      return (
-        connected(session.environmentId) &&
-        projectIsIn(
-          session.environmentId,
-          session.projectId,
-          session.threadId,
-          id,
-          session.logicalProjectKey,
-        )
-      );
+      return connected(session.environmentId) && draftIsIn(session, id, requireKnown);
     }
     // A sent draft's address leads to its thread.
     const sent = drafts.getPromotedDraftRedirect(draftId);
-    return sent !== null && connected(sent.environmentId) && (await threadStillThere(sent, id));
+    return (
+      sent !== null &&
+      connected(sent.environmentId) &&
+      (await threadStillThere(sent, id, requireKnown))
+    );
   }
   const ref = toScopedRef(route);
-  if (ref === null) return true;
-  return connected(ref.environmentId) && (await threadStillThere(ref, id));
+  if (ref === null)
+    return (
+      !requireKnown ||
+      (isCompanyPath(route.href.split(/[?#]/, 1)[0] ?? "") &&
+        liveWorkspaces().some((workspace) => workspace.id === id && workspace.relay !== undefined))
+    );
+  if (requireKnown && route.href !== `/${ref.environmentId}/${ref.threadId}`) return false;
+  return connected(ref.environmentId) && (await threadStillThere(ref, id, requireKnown));
+}
+
+export async function workspaceRouteForRestart(id: ActiveWorkspaceId, machines: TabMachines) {
+  const last = useWorkspaceTabsStore.getState().lastRoutes[tabKeyOf(id)];
+  return last !== undefined && (await canResume(last, id, machines, true)) ? last.href : null;
 }
 
 /** Whether this machine's sidebar shows a Today row for the workspace. */

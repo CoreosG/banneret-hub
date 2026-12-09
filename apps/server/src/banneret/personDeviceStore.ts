@@ -31,6 +31,9 @@ const State = Schema.Struct({
 type State = typeof State.Type;
 export type FirstDeviceChallenge = typeof Pending.Type;
 
+export const openDeviceChallenge = (challenge: State["first"] | undefined, now: number) =>
+  challenge?.kind === "pending" && challenge.expiresAt > now ? challenge : undefined;
+
 const decode = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Union([State, Schema.Array(Schema.String)])),
 );

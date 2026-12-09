@@ -129,6 +129,16 @@ it.effect("an owner can confirm a second pairing by its listed ID and the target
       value: { challenge: challenge.id },
     });
     expect(yield* submitFirstDevice(active, challenge.id, "invalid")).toBe("wrong");
+    yield* TestClock.adjust("2 minutes");
+    expect(yield* beginAdditionalDevice(active, deviceFingerprint(paired.sessionId))).toEqual(
+      challenge,
+    );
+    expect(yield* readPersonDevices).toMatchObject({
+      first: { code: deviceStatus.firstDeviceCode, failures: 1 },
+    });
+    expect(
+      yield* Effect.flip(beginAdditionalDevice(active, deviceFingerprint(other.sessionId))),
+    ).toMatchObject({ message: expect.stringContaining("3 minutes remaining") });
     expect(yield* submitFirstDevice(active, challenge.id, deviceStatus.firstDeviceCode!)).toBe(
       "confirmed",
     );
@@ -192,6 +202,9 @@ it.effect(
       expect(yield* submitFirstDevice(sessions, challenge.id, "wrong")).toBe("locked");
       expect((yield* status(paired.sessionId)).firstDeviceCode).toBeNull();
       expect(yield* submitFirstDevice(sessions, challenge.id, code)).toBe("locked");
+      expect(yield* Effect.flip(beginFirstDevice(sessions, paired.sessionId))).toMatchObject({
+        message: expect.stringContaining("5 minutes remaining"),
+      });
       expect(yield* Effect.flip(beginFirstDevice(sessions, other.sessionId))).toMatchObject({
         message: expect.stringContaining("already open"),
       });

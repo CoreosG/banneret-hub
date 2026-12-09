@@ -29,6 +29,7 @@ import { localBootstrapGrants, requireLocalDesktopRequest } from "./desktopConfi
 import {
   auditPairingRemoval,
   FIRST_DEVICE_MAX_ATTEMPTS,
+  openDeviceChallenge,
   readPersonDevices,
   readPersonDevicesAt,
   updatePersonDevices,
@@ -63,8 +64,10 @@ const isUnused = (
   confirmed: ReadonlySet<string>,
   current: AuthSessionId | undefined,
   cutoff: number,
+  challengeSessionId: string | undefined,
 ) =>
   row.sessionId !== current &&
+  row.sessionId !== challengeSessionId &&
   !row.connected &&
   isConfirmableDevice(row) &&
   !confirmed.has(row.sessionId) &&
@@ -129,16 +132,15 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   const state = yield* readPersonDevices;
   const confirmed = new Set(state?.confirmed);
   const counting = rows.filter((row) => countsAsPerson(row, confirmed));
-  const first = state?.first;
   const current = rows.find((row) => row.current);
   const now = yield* Clock.currentTimeMillis;
+  const first = openDeviceChallenge(state?.first, now);
   const firstDeviceCode =
     current !== undefined &&
     isConfirmableDevice(current) &&
-    first?.kind === "pending" &&
+    first !== undefined &&
     (first.additional === true || counting.length === 0) &&
     first.sessionId === session.sessionId &&
-    first.expiresAt > now &&
     first.failures < FIRST_DEVICE_MAX_ATTEMPTS
       ? first.code
       : null;
@@ -192,7 +194,13 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
     unused:
       state !== null && canConfirm && session.scopes.includes(AuthAccessWriteScope)
         ? rows.filter((row) =>
-            isUnused(row, confirmed, session.sessionId, pairingInactivityCutoff(now)),
+            isUnused(
+              row,
+              confirmed,
+              session.sessionId,
+              pairingInactivityCutoff(now),
+              first?.sessionId,
+            ),
           ).length
         : 0,
     devices: canConfirm ? listed : [],
@@ -215,14 +223,9 @@ const removeUnused = Effect.fn("BanneretPersonDevices.removeUnused")(function* (
         return yield* refuse("not_person", "Only a confirmed device can remove unused pairings.");
       const now = yield* Clock.currentTimeMillis;
       const cutoff = pairingInactivityCutoff(now);
+      const challengeSessionId = openDeviceChallenge(state.first, now)?.sessionId;
       for (const row of rows) {
-        if (!isUnused(row, confirmed, current, cutoff)) continue;
-        if (
-          state.first?.kind === "pending" &&
-          state.first.sessionId === row.sessionId &&
-          state.first.expiresAt > now
-        )
-          continue;
+        if (!isUnused(row, confirmed, current, cutoff, challengeSessionId)) continue;
         // The store rechecks activity at the write and leaves any newly active session intact.
         if (yield* auth.revokeInactive(row.sessionId, cutoff)) {
           yield* auditPairingRemoval(

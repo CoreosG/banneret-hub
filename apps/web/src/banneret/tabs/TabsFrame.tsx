@@ -35,7 +35,7 @@ export function TabsFrame({ children }: { children?: ReactNode }) {
       >
         {!on ? null : workspaces && workspaceTabs ? <WorkspaceTabsBar /> : <TabsBar />}
       </div>
-      {workspaceTabs && <WorkspaceTabsFollower />}
+      {(isElectron || workspaceTabs) && <WorkspaceTabsFollower />}
       {/* The old page is still up while a tab click finds the chat to show; it takes no input. */}
       <div
         data-banneret-tabs-body=""

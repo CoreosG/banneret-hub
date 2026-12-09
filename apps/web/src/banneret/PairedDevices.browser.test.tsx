@@ -22,7 +22,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
 import { ToastProvider, toastManager } from "../components/ui/toast";
-import { PairedDevices, PairedDevicesSection } from "./PairedDevices";
+import { AccessDevices, PairedDevices, PairedDevicesSection } from "./PairedDevices";
 import { SandboxControlSettings } from "./SandboxControlSettings";
 import { keepBrowserStorage } from "./test/browserStorage";
 import { expectClickable, expectNoPageScroll, forEachViewport } from "./test/viewports";
@@ -31,11 +31,20 @@ import { UNCONFIRMED_NOTICE_KEY, UnconfirmedDevicesNotice } from "./UnconfirmedD
 const respond = vi.hoisted(() => vi.fn());
 const canRead = vi.hoisted(() => ({ value: true }));
 const deviceStatus = vi.hoisted(() => ({
-  value: null as { firstDeviceAvailable: boolean; confirmedAt: null; challenge: null } | null,
+  value: null as {
+    firstDeviceAvailable: boolean;
+    confirmedAt: null;
+    challenge: string | null;
+  } | null,
+  byEnvironment: new Map<
+    string,
+    { firstDeviceAvailable: boolean; confirmedAt: null; challenge: string | null }
+  >(),
 }));
 vi.mock("./firstDeviceStatus", async (load) => ({
   ...(await load<typeof import("./firstDeviceStatus")>()),
-  useFirstDeviceStatus: () => deviceStatus.value,
+  useFirstDeviceStatus: (environmentId: string) =>
+    deviceStatus.byEnvironment.get(environmentId) ?? deviceStatus.value,
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
   const original = await load<typeof import("@t3tools/client-runtime/state/runtime")>();
@@ -57,7 +66,7 @@ vi.mock("../state/session", async (load) => ({
   useEnvironmentSessionId: () => "settings-session",
 }));
 
-const access = vi.hoisted(() => ({ connected: true }));
+const access = vi.hoisted(() => ({ connected: true, remote: false }));
 vi.mock("../components/settings/useAccessEnvironment", () => ({
   useAccessEnvironment: () => ({
     candidates: [
@@ -65,6 +74,16 @@ vi.mock("../components/settings/useAccessEnvironment", () => ({
         environmentId: "local",
         connection: { phase: access.connected ? "connected" : "connecting" },
       },
+      ...(access.remote
+        ? [
+            {
+              environmentId: "remote",
+              label: "Studio Mac",
+              entry: { source: "manual" },
+              connection: { phase: "connected" },
+            },
+          ]
+        : []),
     ],
     environment: null,
     label: null,
@@ -186,17 +205,30 @@ forEachViewport("a confirmed device can change the default sandbox mode", async 
 });
 
 forEachViewport("a device that does not count yet offers Confirm and Revoke", async (at) => {
-  machine(true, true);
+  const local = machine(true, true);
+  local.devices.push(
+    device("old-desktop", "Desktop app on this computer", "Desktop · macOS · 127.0.0.1", {
+      lastSeen: 1735689600000,
+    }),
+    device("older-desktop", "Desktop app on this computer", "Desktop · macOS · 127.0.0.1", {
+      lastSeen: 1735603200000,
+    }),
+  );
   canRead.value = true;
-  await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
+  using _toasts = closeToasts();
+  await using _screen = await render(
+    <ToastProvider timeout={0}>
+      <PairedDevicesSection environmentId={environmentId} />
+    </ToastProvider>,
+  );
   await expect.element(page.getByText("Pixel 9")).toBeVisible();
   await expect.element(page.getByText("Studio iPad")).toBeVisible();
   await expect.element(page.getByText(/Android.*192\.0\.2\.50.*Last seen/)).toBeVisible();
   // A device that already counts is not listed.
-  expect(document.body.textContent).not.toContain("Desktop app");
-  expect(
-    page.getByText("Not confirmed: can't approve or change settings.").elements(),
-  ).toHaveLength(2);
+  await expect.element(page.getByText("Desktop app", { exact: true })).not.toBeInTheDocument();
+  const desktopGroup = page.getByText("Desktop app on this computer (2 pairings)", { exact: true });
+  await expect.element(desktopGroup).toBeVisible();
+  await expect.element(page.getByText(/macOS.*127\.0\.0\.1/).first()).not.toBeVisible();
   const confirm = page.getByRole("button", { name: "Confirm" }).first();
   await vi.waitFor(() => expectClickable(confirm.element(), "Confirm"));
   await vi.waitFor(() =>
@@ -210,12 +242,15 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
 
   await userEvent.click(confirm);
   await expect.element(page.getByText("Pixel 9")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Pixel 9 confirmed")).toBeVisible();
   expect(respond).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
     { environmentId, input: { action: "confirm", sessionId: id("phone"), confirmed: true } },
   );
   await expect.element(page.getByText("Studio iPad")).toBeVisible();
+  await userEvent.click(desktopGroup);
+  await expect.element(page.getByText(/macOS.*127\.0\.0\.1/).first()).toBeVisible();
 });
 
 it("removes unused pairings through the selected environment", async () => {
@@ -223,6 +258,16 @@ it("removes unused pairings through the selected environment", async () => {
   canRead.value = true;
   await using _screen = await render(<PairedDevicesSection environmentId={environmentId} />);
   await userEvent.click(page.getByRole("button", { name: "Revoke stale" }));
+  const dialog = page.getByRole("alertdialog", { name: "Revoke stale pairings?" });
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await expect.element(page.getByText("Studio iPad")).toBeVisible();
+  expect(respond).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
+    { environmentId, input: { action: "remove-unused" } },
+  );
+  await userEvent.click(page.getByRole("button", { name: "Revoke stale" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Revoke pairings" }));
   await expect.element(page.getByText("Studio iPad")).not.toBeInTheDocument();
   await expect.element(page.getByText("Pixel 9")).toBeVisible();
   expect(respond).toHaveBeenCalledWith(
@@ -406,4 +451,39 @@ it("shows a terminal confirmation code even when another device already counts",
   await expect
     .element(page.getByText(/Open Sharing & access from the local desktop app/))
     .toBeVisible();
+});
+
+it("shows an open code for a connected host while another machine's access is selected", async () => {
+  const local = machine(true);
+  const remote = EnvironmentId.make("remote");
+  access.remote = true;
+  const idle = {
+    firstDeviceAvailable: false,
+    confirmedAt: null,
+    challenge: null,
+  };
+  deviceStatus.byEnvironment.set(remote, idle);
+  const respondLocal = respond.getMockImplementation()!;
+  respond.mockImplementation((...params) =>
+    params[2].environmentId === remote
+      ? Promise.resolve({ _tag: "Success", value: { ...local, firstDeviceCode: "008315" } })
+      : respondLocal(...params),
+  );
+  const settings = () => <AccessDevices environmentId={environmentId} primary={environmentId} />;
+  try {
+    await using screen = await render(settings());
+    await expect.element(page.getByText("008315")).not.toBeInTheDocument();
+
+    deviceStatus.byEnvironment.set(remote, { ...idle, challenge: "open" });
+    await screen.rerender(settings());
+    await expect.element(page.getByText("Code to confirm this device on Studio Mac")).toBeVisible();
+    await expect.element(page.getByText("008315")).toBeVisible();
+
+    deviceStatus.byEnvironment.set(remote, idle);
+    await screen.rerender(settings());
+    await expect.element(page.getByText("008315")).not.toBeInTheDocument();
+  } finally {
+    access.remote = false;
+    deviceStatus.byEnvironment.delete(remote);
+  }
 });
