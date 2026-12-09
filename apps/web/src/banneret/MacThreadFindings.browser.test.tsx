@@ -1296,11 +1296,11 @@ it("omits a resolved call approval until its originating turn loads", async () =
   const history = threadWithHistory("Missing turn", 2);
   const thread = { ...history, runs: history.runs.slice(1), items: history.items.slice(2) };
   stack.use(installFakeEnvironment([thread]));
-  const resolved = { ...exactCall(history), state: "ran" as const };
+  const resolved = { ...exactCall(history), actor: "Ada", state: "ran" as const };
   const visible = {
     ...exactCall(thread),
     id: "visible-call",
-    name: "visible approval",
+    actor: "Bela",
     state: "ran" as const,
   };
   stack.use(
@@ -1309,8 +1309,10 @@ it("omits a resolved call approval until its originating turn loads", async () =
     ),
   );
   await using _app = await openRoute(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByText("visible approval", { exact: true })).toBeVisible();
-  expect(page.getByText(resolved.name, { exact: true }).query()).toBeNull();
+  const receipt = (call: CallApproval) =>
+    page.getByRole("region", { name: "Exact call approval" }).filter({ hasText: call.actor });
+  await expect.element(receipt(visible)).toBeVisible();
+  await expect.element(receipt(resolved)).not.toBeInTheDocument();
 });
 
 it("keeps a pending call approval reachable after scrolling to the top", async () => {
