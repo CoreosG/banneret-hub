@@ -117,7 +117,9 @@ export function CallApprovalCard({
         <KeyRoundIcon
           className={cn("size-4", pending ? "text-warning" : "text-muted-foreground")}
         />
-        <strong>{pending ? "Approve this exact call?" : "Call approval"}</strong>
+        <strong className="min-w-0 break-words">
+          {pending ? "Approve this exact call?" : shown.name}
+        </strong>
         {!expired && <span className="ml-auto text-xs">{stateLabel[shown.state]}</span>}
       </header>
       {pending && (
