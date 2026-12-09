@@ -88,7 +88,8 @@ export function IncomingLinks({
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const confirmation = useFirstDeviceStatus(environmentId);
-  const confirmationKey = confirmation?.confirmationRevision ?? confirmation?.confirmedAt;
+  const confirmationKey =
+    confirmation && `${confirmation.confirmedAt}/${confirmation.confirmationRevision ?? ""}`;
   const [snapshot, setSnapshot] = useState<{
     readonly environmentId: EnvironmentId;
     readonly confirmationKey: typeof confirmationKey;
@@ -162,7 +163,8 @@ export function CrossWorkspaceAccess() {
 
 export function PeerGrantsSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const confirmation = useFirstDeviceStatus(environmentId);
-  const confirmationKey = confirmation?.confirmationRevision ?? confirmation?.confirmedAt;
+  const confirmationKey =
+    confirmation && `${confirmation.confirmedAt}/${confirmation.confirmationRevision ?? ""}`;
   const canRead = useAtomValue(peerGrantCommands.list.permissionAtom(environmentId));
   const canAct = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loadedSnapshot, setLoadedSnapshot] = useState<{

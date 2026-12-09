@@ -64,37 +64,36 @@ export const confirmedPeerIdentity = (
       state.confirmed.includes(row.sessionId),
   )?.host?.key;
 
-export const manualConfirmationIdentities = (
+export function ownerConfirmationClaims(
   rows: ReadonlyArray<Identity>,
   state: PersonDeviceRecord,
-) => [
-  ...new Set(
-    rows
-      .filter(
-        (row) =>
-          state.confirmed.includes(row.sessionId) &&
-          !Object.hasOwn(state.applied ?? {}, row.sessionId),
-      )
-      .map((row) => row.identity),
-  ),
-];
+  localHost: string,
+) {
+  const confirmed = new Set(state.confirmed);
+  const denied = new Set(state.denied);
+  const claims = new Map<string, string>();
+  for (const row of rows) {
+    if (!confirmed.has(row.sessionId) || denied.has(row.identity)) continue;
+    const origin = state.applied?.[row.sessionId];
+    if (!origin || !claims.has(row.identity)) claims.set(row.identity, origin ?? localHost);
+  }
+  return [...claims].map(([identity, host]) => ({ identity, host }));
+}
 
 export function applyOwnerConfirmations(
   state: PersonDeviceRecord,
   rows: ReadonlyArray<Identity>,
-  identities: ReadonlySet<string>,
-  label: string,
+  identities: ReadonlyMap<string, string>,
   revision: string,
 ): PersonDeviceRecord | undefined {
   const confirmed = new Set(state.confirmed);
   const denied = new Set(state.denied);
-  const matches = rows.filter(
-    (row) =>
-      row.active &&
-      identities.has(row.identity) &&
-      !confirmed.has(row.sessionId) &&
-      !denied.has(row.identity),
-  );
+  const matches = rows.flatMap((row) => {
+    const host = identities.get(row.identity);
+    return row.active && host && !confirmed.has(row.sessionId) && !denied.has(row.identity)
+      ? [{ sessionId: row.sessionId, host }]
+      : [];
+  });
   if (matches.length === 0) return undefined;
   const added = new Set(matches.map((row) => row.sessionId));
   const first = state.first;
@@ -103,7 +102,7 @@ export function applyOwnerConfirmations(
     confirmed: [...confirmed, ...added],
     applied: {
       ...state.applied,
-      ...Object.fromEntries(matches.map((row) => [row.sessionId, label])),
+      ...Object.fromEntries(matches.map(({ sessionId, host }) => [sessionId, host])),
     },
     first: first?.kind === "pending" && added.has(first.sessionId) ? null : first,
     revision,

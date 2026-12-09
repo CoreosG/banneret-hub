@@ -28,7 +28,7 @@ import { EnvironmentAuth, layerRuntime } from "../auth/EnvironmentAuth.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { ServerConfig, layerTest } from "../config.ts";
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
@@ -99,7 +99,14 @@ const host = Effect.fnUntraced(function* (name: string) {
     peers.pipe(Layer.provideMerge(Layer.succeedContext(context))),
   );
   const here = { getEnvironmentId: Effect.succeed(id) };
-  const runtime = Context.add(services, ServerEnvironmentIdentity, here);
+  const runtime = Context.add(
+    Context.add(services, ServerEnvironmentIdentity, here),
+    ServerEnvironment,
+    {
+      ...here,
+      getDescriptor: Effect.succeed(descriptor),
+    },
+  );
   const named = ThreadId.make("release-planning");
   const readers = yield* Layer.build(
     Layer.mock(ThreadManagementService)({
@@ -226,24 +233,31 @@ it.live(
       expect((yield* b.record)?.confirmed).not.toContain(sameName.sessionId);
       expect(
         (yield* b.list).devices.find((row) => row.sessionId === phoneOnB.sessionId)?.confirmedOn,
-      ).toBeTruthy();
+      ).toBe("laptop");
+      const phoneOnC = yield* c.pairDevice("phone-proof-key");
+      yield* sync(c, hosts);
+      expect(
+        (yield* c.list).devices.find((row) => row.sessionId === phoneOnC.sessionId)?.confirmedOn,
+      ).toBe("laptop");
       yield* b.confirm(phoneOnB.sessionId, false);
       yield* sync(b, hosts);
       expect((yield* b.record)?.confirmed).not.toContain(phoneOnB.sessionId);
       expect((yield* a.record)?.confirmed).toContain(phoneOnA.sessionId);
 
-      const phoneOnC = yield* c.pairDevice("phone-proof-key");
+      const tabletOnA = yield* a.pairDevice("tablet-proof-key");
+      const tabletOnC = yield* c.pairDevice("tablet-proof-key");
+      yield* a.confirm(tabletOnA.sessionId);
       const aOnC = yield* connect(a, c);
       yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).not.toContain(phoneOnC.sessionId);
+      expect((yield* c.record)?.confirmed).not.toContain(tabletOnC.sessionId);
       yield* c.confirm(aOnC);
       const outgoing = c.links.get(a.id)!;
       c.links.set(a.id, { ...outgoing, access: "read-only" });
       yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).not.toContain(phoneOnC.sessionId);
+      expect((yield* c.record)?.confirmed).not.toContain(tabletOnC.sessionId);
       c.links.set(a.id, outgoing);
       yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).toContain(phoneOnC.sessionId);
+      expect((yield* c.record)?.confirmed).toContain(tabletOnC.sessionId);
 
       const access = yield* Effect.gen(function* () {
         const grants = yield* crossWorkspaceGrants;

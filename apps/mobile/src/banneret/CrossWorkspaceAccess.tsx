@@ -89,7 +89,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const canRevoke = useAtomValue(peerGrantCommands.act.permissionAtom(environmentId));
   const [loadedSnapshot, setLoadedSnapshot] = useState<{
     environmentId: EnvironmentId;
-    confirmationKey: string | number | null | undefined;
+    confirmationKey: string | undefined;
     value: Loaded;
   } | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -99,7 +99,8 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   const event = useAtomValue(firstDeviceChanges({ environmentId, input: {} }));
   const confirmation = AsyncResult.isSuccess(event) ? event.value : undefined;
   const confirmedAt = confirmation?.confirmedAt;
-  const confirmationKey = confirmation?.confirmationRevision ?? confirmedAt;
+  const confirmationKey =
+    confirmation && `${confirmation.confirmedAt}/${confirmation.confirmationRevision ?? ""}`;
   const waiting = deviceState?.unconfirmed ?? 0;
   const loaded: Loaded =
     loadedSnapshot?.environmentId === environmentId &&

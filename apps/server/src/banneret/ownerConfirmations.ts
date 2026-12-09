@@ -31,7 +31,7 @@ import {
   applyOwnerConfirmations,
   confirmationIdentities,
   confirmedPeerIdentity,
-  manualConfirmationIdentities,
+  ownerConfirmationClaims,
 } from "./ownerConfirmationState.ts";
 import { readPersonDevices, updatePersonDevices } from "./personDeviceStore.ts";
 
@@ -51,7 +51,12 @@ const response = Schema.Struct({
   ...challenge.fields,
   host: Schema.String.check(Schema.isMaxLength(256)),
   linkExpiresAt: Schema.optionalKey(Schema.Int),
-  identities: Schema.Array(Schema.String.check(Schema.isMaxLength(500))),
+  identities: Schema.Array(
+    Schema.Struct({
+      identity: Schema.String.check(Schema.isMaxLength(500)),
+      host: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    }),
+  ),
   titles: Schema.Array(Schema.Struct({ id: ThreadId, title: Schema.String })),
 });
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -133,6 +138,7 @@ export const ownerConfirmationsRoute = Layer.unwrap(
         const database = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
         const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
         if (!database || !secrets) return denied;
+        const host = (yield* localMachineLabel).slice(0, 256);
         const identities = yield* updatePersonDevices((state) =>
           Effect.gen(function* () {
             const rows = yield* confirmationIdentities().pipe(
@@ -142,7 +148,7 @@ export const ownerConfirmationsRoute = Layer.unwrap(
             return {
               value:
                 key && verifyOwnerConfirmation(signed.payload, signed.signature, key)
-                  ? manualConfirmationIdentities(rows, state)
+                  ? ownerConfirmationClaims(rows, state, host)
                   : undefined,
             };
           }),
@@ -151,7 +157,7 @@ export const ownerConfirmationsRoute = Layer.unwrap(
         return HttpServerResponse.jsonUnsafe(
           yield* envelopeFor({
             ...query,
-            host: (yield* localMachineLabel).slice(0, 256),
+            host,
             ...(caller.linkExpiresAt && {
               linkExpiresAt: DateTime.toEpochMillis(caller.linkExpiresAt),
             }),
@@ -232,8 +238,7 @@ const pullConfirmations = Effect.fn("BanneretOwnerConfirmation.pull")(function* 
       const next = applyOwnerConfirmations(
         state,
         rows,
-        new Set(claims.identities),
-        claims.host,
+        new Map(claims.identities.map(({ identity, host }) => [identity, host])),
         claims.nonce,
       );
       return { ...(next && { next }), value: undefined };

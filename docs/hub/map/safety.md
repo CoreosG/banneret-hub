@@ -222,7 +222,7 @@ that applies wins:
   WSL backend can also accept direct requests over its private connection to the Windows host.
 - **Confirmed incoming links.** In Settings → Sharing & access, confirm the incoming link separately from the
   desktop or browser session. Reciprocal confirmed Full-access owner links can apply each other’s
-  direct confirmations to a matching device or incoming link. Each host keeps its own revocation.
+  recorded confirmations to a matching device or incoming link. Each host keeps its own revocation.
   A confirmed Full access link can list, read, message and wait on threads across
   workspaces. A confirmed link with a registered signing key can allow its active main orchestrator to organize
   threads and project slots. Person-only actions still require a person's session.
