@@ -973,7 +973,7 @@ describe("agent toolkit listing", () => {
           disableLogger: true,
           middleware: (http) => Effect.provideService(http, Clock.Clock, clock),
         },
-      ).pipe(Layer.build);
+      ).pipe(Layer.build, Effect.provideService(Clock.Clock, clock));
       return {
         setFeature: features.set,
         seedAlwaysRule: (call: {

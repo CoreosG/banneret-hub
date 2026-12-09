@@ -821,7 +821,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
         if (store.expire(id, reason)) yield* publishExpiry(id, reason);
       }, Effect.uninterruptible);
       const expireDue = Effect.gen(function* () {
-        const cutoff = (yield* Clock.currentTimeMillis) - approvalWaitLimitMs;
+        const cutoff = (yield* clock.currentTimeMillis) - approvalWaitLimitMs;
         for (const id of store.pendingThrough(cutoff))
           yield* endPending(id, approvalWaitTimeoutMessage);
       });
@@ -836,7 +836,7 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
                 Effect.gen(function* () {
                   const deadline = created + approvalWaitLimitMs;
                   for (;;) {
-                    const remaining = deadline - (yield* Clock.currentTimeMillis);
+                    const remaining = deadline - (yield* clock.currentTimeMillis);
                     if (remaining <= 0) break;
                     yield* Effect.sleep(remaining);
                   }
@@ -850,9 +850,9 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
       const expire = Effect.fn(function* (row: Approval) {
         if (row.state === "pending") {
           const live =
-            (yield* Clock.currentTimeMillis) < row.created + approvalWaitLimitMs &&
+            (yield* clock.currentTimeMillis) < row.created + approvalWaitLimitMs &&
             (yield* current(row));
-          if ((yield* Clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
+          if ((yield* clock.currentTimeMillis) >= row.created + approvalWaitLimitMs)
             yield* endPending(row.id, approvalWaitTimeoutMessage);
           else if (!live) yield* endPending(row.id, "The original turn has ended.");
         }
