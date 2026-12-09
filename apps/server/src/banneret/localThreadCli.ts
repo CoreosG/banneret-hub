@@ -108,6 +108,7 @@ export const LocalThreadCliCall = Context.Reference<
       readonly target: string | undefined;
       readonly outsideWorkspace: Ref.Ref<boolean>;
       readonly lookupFailed: Ref.Ref<boolean>;
+      readonly targetRefusal?: Ref.Ref<string | undefined>;
       readonly listWorkspaceNames?: Map<ThreadId, string>;
     }
   | undefined
@@ -176,6 +177,7 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           : undefined;
       const outsideWorkspace = yield* Ref.make(false);
       const lookupFailed = yield* Ref.make(false);
+      const targetRefusal = yield* Ref.make<string | undefined>(undefined);
       const listWorkspaceNames =
         registration.tool.name === "t3_thread_list" ? new Map<ThreadId, string>() : undefined;
       const result = yield* registration.handle(args).pipe(
@@ -183,6 +185,7 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           target,
           outsideWorkspace,
           lookupFailed,
+          targetRefusal,
           ...(listWorkspaceNames && { listWorkspaceNames }),
         }),
         Effect.result,
@@ -193,19 +196,15 @@ export function withLocalThreadCliCall(registration: Registration): Registration
           content: [{ type: "text", text: "Local CLI workspace access is unavailable." }],
         });
       }
-      if (
-        (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) &&
-        (yield* Ref.get(outsideWorkspace))
-      ) {
-        return new McpSchema.CallToolResult({
-          isError: true,
-          content: [
-            {
-              type: "text",
-              text: "That thread is in another workspace. Omit --workspace or select its workspace.",
-            },
-          ],
-        });
+      if (result._tag === "Failure" || ("isError" in result.success && result.success.isError)) {
+        const message = (yield* Ref.get(outsideWorkspace))
+          ? "That thread is in another workspace. Omit --workspace or select its workspace."
+          : yield* Ref.get(targetRefusal);
+        if (message !== undefined)
+          return new McpSchema.CallToolResult({
+            isError: true,
+            content: [{ type: "text", text: message }],
+          });
       }
       if (result._tag === "Failure") return yield* result.failure;
       const reply = result.success;

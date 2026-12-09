@@ -564,11 +564,10 @@ through MCP, not by a person in the app. A person's menu has no such limit. Agen
 caller's workspace before counting or paging. Direct reads and actions on a thread outside that workspace
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
-For a peer link explicitly paired with Full access, a direct thread ID resolves in the target thread's workspace,
-including Personal and company No project threads. The pairing grants access on the receiving machine without
-establishing a common user identity across machines. Links paired below Full access can only resolve threads from
-their own link session, subject to the same workspace filter. Linked sessions without a local thread get no workspace
-thread listing [apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
+An incoming link paired with Full access can resolve a named thread in its workspace, including Personal and
+company No project threads. The receiving machine checks confirmation of that exact pairing or a grant for its
+authenticated calling thread. Links paired below Full access can only reach threads their own link started.
+[apps/server/src/banneret/agentWorkspaceThreads.ts; docs/internals/05_remote.md:24-39].
 
 Cross-workspace thread access on this machine depends on who is calling:
 
@@ -583,8 +582,10 @@ Cross-workspace thread access on this machine depends on who is calling:
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Personal and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
   from the enrolled relay. If repository claims could determine a project's workspace and Git returns no
-  identity, the CLI leaves the workspace unknown. Threads owned by a linked peer or shared with a guest are
-  excluded. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
+  identity, the CLI leaves the workspace unknown. Threads started through Full access links are eligible even
+  after their pairing ends. Threads from links with less or unknown access and threads shared with a guest are
+  excluded. A named thread whose workspace or current membership cannot be checked returns the reason and where
+  to fix it. The Hub checks again under the write lock for a send and after a wait before returning its result. If it cannot look up
   the CLI session's workspace scope, it refuses the request. Pass `--workspace <id|personal>` to narrow the command.
   Listing still filters by the selected project. Text rows show the workspace name between status and title.
   The JSON output keeps the thread fields. Show and send resolve a thread ID without switching workspaces.
@@ -592,6 +593,10 @@ Cross-workspace thread access on this machine depends on who is calling:
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts].
+- **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
+  Personal and company workspaces. Confirmation belongs to the exact incoming link. Confirming a desktop or
+  browser session does not also confirm that device's separate agent link. The Hub rechecks sends under the
+  thread write lock and waits before returning the result. Unassigned scratch and private setup threads stay hidden.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
 the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each
@@ -625,8 +630,8 @@ apps/server/src/banneret/scopedRelatedThreads.ts]:
   its thread's workspace, and a local grant naming that thread does not widen it. **Agent decision.** A launch does
   not record the linked thread that asked for it, so no link grant applies to such an agent.
 
-Peer links never pass the test: a local grant names a local thread. An agent with shell access can run the CLI, which
-only asks; the person's confirmation in the app is the boundary.
+A local grant names a local thread. An agent with shell access can run the grant CLI, which asks for the person's
+confirmation in the app.
 
 **Grants for linked threads.** A linked thread's grant names the link session on this machine that a person here
 approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link
@@ -647,8 +652,8 @@ and never receives the sender credential.
 The CLI lists grants and labels both link directions. Settings → Environments shows outgoing links
 from the selected environment and the live incoming sessions paired there. A confirmed session can
 read those incoming sessions. Grants attach to one incoming session and one calling thread. That
-thread needs a separate credential bound to the incoming session. A link bearer alone reaches
-only work started through the link. A wait checks access again before returning output.
+thread needs a separate credential bound to the incoming session. Without confirmation or a grant,
+a link bearer reaches only work started through the link. A wait checks access again before returning output.
 [docs/banneret/peer-thread-credentials.md] Settings
 → Access lists the grants, their revoke action, and requests waiting for a confirmed device.
 
@@ -660,20 +665,24 @@ any pending request using its id and a verified device bearer session. Withdrawa
 competes with confirmation at the same pending transition, so a request that has already been answered or
 expired cannot be withdrawn.
 
-The approved rule, enforced: a linked peer at any access may read, send to, wait on, interrupt or command a thread
-its own link did not start only when this machine holds a grant for its link and calling thread; otherwise it gets
-the same not-found result as discovery, and a grant that cannot be read grants nothing. Each such call logs
+For agent list, read, send and wait outside the link's own threads, a refusal names the destination and points to
+confirmation in **Settings → Sharing & access**, or asks to pair with Full access. For other actions, a Full access
+link needs a grant for the incoming link and authenticated calling thread to cross this boundary. A grant that
+cannot be read grants nothing. Cross-workspace grant checks log
 `Granted cross-workspace access` or `Denied cross-workspace access` (link, caller environment and thread, target
 thread and workspace, operation), including a below-Full link's by-ID denials. A peer below Full access reaches only
 its own link's threads, and a grant does not widen that. A context transfer shows only when the caller reaches both
 of its threads. A tool that changes a named thread the caller cannot reach (a workflow stop, a settle, a force stop
-and the rest) ends with thread_not_found before it touches the thread, as a thread that does not exist does. **Agent decision.** "Outside the caller's workspace" for a linked peer means a thread its own link
-did not start, the same line discovery draws; a linked grant does not widen discovery.
+and the rest) ends with thread_not_found before it touches the thread. A grant for an individual linked thread
+allows named access and leaves discovery scoped to the link's own work.
 
 **Link environment label.** The linking side names its environment in the redirect URI it registers when it links;
 the client id signs that URI, and the token exchange records it against the new session, or fails the pairing if it
 cannot. It is a label for finding a link, never authority: two links can name the same environment, and only the
-granted link's calls match.
+granted link's calls match. A live peer bearer issued without a registry entry restores its entry when it
+authenticates, using its original session ID. It has no recorded environment or signing key. Active peer sessions
+renew on authenticated use and keep their session ID, confirmation and grants. Revocation or inactivity past the
+credential's expiry requires linking again and confirming the replacement.
 [apps/server/src/banneret/peerLinkEnvironment.ts]
 [apps/server/src/banneret/crossWorkspacePeers.ts]
 

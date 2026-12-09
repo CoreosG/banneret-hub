@@ -194,14 +194,21 @@ const setup = Effect.fn("test.crossWorkspaceReach")(function* (
   guestShared: boolean | Ref.Ref<boolean> = false,
   finishWait: Effect.Effect<void> = Effect.void,
   project?: OrchestrationProjectShell,
+  linkOrigin?: (typeof shells)[number]["linkOrigin"],
 ) {
   yield* ownWorkspaces;
   const mocks = yield* Layer.build(
-    project === undefined
+    project === undefined && linkOrigin === undefined
       ? threadMocks
       : makeThreadMocks(
           shells.map((shell) =>
-            shell.id === companyThread ? { ...shell, projectId: project.id } : shell,
+            shell.id === companyThread
+              ? {
+                  ...shell,
+                  projectId: project?.id ?? shell.projectId,
+                  ...(linkOrigin && { linkOrigin }),
+                }
+              : shell,
           ),
         ),
   );
@@ -313,6 +320,25 @@ it.effect("only the local CLI thread tools use their session's workspace selecti
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
+it.effect("lets a local wake reach work started through an old Full access link", () =>
+  Effect.gen(function* () {
+    const origin = { sessionId: "old-link", label: "Old link" };
+    const full = yield* setup(false, Effect.void, undefined, { ...origin, access: "full-access" });
+    const fenced = yield* setup(false, Effect.void, undefined, origin);
+    yield* seedLink("cli", "Thread CLI");
+    yield* bindLocalThreadCli(AuthSessionId.make("cli")).pipe(
+      Effect.provideService(threadWorkspaceFlag, Option.none()),
+    );
+    const call = {
+      target: companyThread,
+      outsideWorkspace: yield* Ref.make(false),
+      lookupFailed: yield* Ref.make(false),
+    };
+    expect(yield* full(cli).pipe(Effect.provideService(LocalThreadCliCall, call))).toEqual(all);
+    expect(yield* fenced(cli).pipe(Effect.provideService(LocalThreadCliCall, call))).toEqual(none);
+  }).pipe(Effect.provide(testLayer), Effect.scoped),
+);
+
 it.effect(
   "only reaches Enterprise chats with current membership and a valid machine enrolment",
   () =>
@@ -349,6 +375,7 @@ it.effect(
         me,
       };
       const enrolment = yield* BanneretEnrolment;
+      const targetRefusal = yield* Ref.make<string | undefined>(undefined);
       const run = Effect.fn("test.cliEnrolment")(function* (
         view: BanneretEnrolmentView,
         signedGet: RelayEnrolment["signedGet"],
@@ -359,6 +386,7 @@ it.effect(
             target: companyThread,
             outsideWorkspace,
             lookupFailed: yield* Ref.make(false),
+            targetRefusal,
           }),
           Effect.provideService(BanneretEnrolment, {
             ...enrolment,
@@ -395,6 +423,7 @@ it.effect(
       expect(yield* run(status, afterListing)).toEqual({ ...none, company: true });
       // The enrolment still shows the last accepted member state when the new reply says outside.
       expect(yield* run(status, answer("outside"))).toEqual(none);
+      expect(yield* Ref.get(targetRefusal)).toContain("could not verify membership in Company");
       expect(yield* run({ ...status, state: "revoked" }, answer("member"))).toEqual(none);
       // A revocation the Hub just learned about, including a pinned relay that holds its saved state.
       expect(

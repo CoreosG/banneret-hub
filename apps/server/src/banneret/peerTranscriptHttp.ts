@@ -90,7 +90,7 @@ const admitLink = Effect.gen(function* () {
   if (isRecipeSetupThread(threadId)) return missing;
 
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const reach = yield* makePeerReach;
+  const { reach } = yield* makePeerReach;
   const link = callerOf(client.value, request);
   const authenticated = { ...link, senderThread: yield* verifiedPeerSender(link) };
   const ownership = yield* Effect.context<Effect.Services<typeof unassignedScratchIds>>();

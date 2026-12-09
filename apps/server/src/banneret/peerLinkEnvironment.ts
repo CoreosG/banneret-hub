@@ -34,6 +34,32 @@ const readyOrchestratorKeys = (sql: SqlClient.SqlClient) =>
     session_id TEXT PRIMARY KEY NOT NULL, public_key TEXT NOT NULL
   )`;
 
+/** Restore the registry entry for a live, verified peer bearer issued before pairings recorded it. */
+export const restorePeerLinkRegistration = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  sessionId: string,
+) {
+  const registered =
+    yield* sql`SELECT 1 FROM banneret_peer_link_sessions WHERE session_id = ${sessionId}`;
+  if (registered.length !== 0) return;
+  yield* sql`INSERT OR IGNORE INTO banneret_peer_link_sessions (session_id, environment_id, paired_at)
+    SELECT session_id, NULL, issued_at FROM auth_sessions
+    WHERE session_id = ${sessionId} AND revoked_at IS NULL`;
+});
+
+export const preparePeerLinkRegistry = ready;
+
+export const isLiveIncomingPeer = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  sessionId: string,
+) {
+  const now = DateTime.formatIso(yield* DateTime.now);
+  const rows = yield* sql`SELECT 1 FROM banneret_peer_link_sessions AS p
+    JOIN auth_sessions AS s ON s.session_id = p.session_id
+    WHERE p.session_id = ${sessionId} AND s.revoked_at IS NULL AND s.expires_at > ${now}`;
+  return rows.length !== 0;
+});
+
 /**
  * Records a new peer link session as one a pairing handshake issued, with the environment its
  * redirect claims, if any. A failed write fails the pairing, so every link paired here can be

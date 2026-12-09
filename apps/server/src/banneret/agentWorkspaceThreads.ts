@@ -1,5 +1,6 @@
 import { isRecipeSetupThread, publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
+  linkOriginIsFenced,
   OrchestrationV2ForceStopThreadError,
   type BanneretWorkspace,
   type OrchestrationV2ServerCommand,
@@ -16,6 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import { SqlClient } from "effect/sql/SqlClient";
+import { ServerConfig } from "../config.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { OrchestratorProjectionError, OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreThreadNotFoundError } from "../orchestration-v2/ProjectionStore.ts";
@@ -38,6 +41,9 @@ import {
 } from "./localThreadCli.ts";
 import { unassignedScratchIds } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
+import { wasConfirmedDevice } from "./personSession.ts";
+import { isLiveIncomingPeer } from "./peerLinkEnvironment.ts";
+import { PeerThreadCall } from "./peerThreadCall.ts";
 import {
   makeThreadWorkspace,
   makeWorkspaceResolver,
@@ -80,7 +86,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     Effect.map(unassigned, (hidden) =>
       targets.filter((target) => publicThread(target) && !hidden.has(target.id)),
     );
-  const peerReach = yield* makePeerReach;
+  const { reach: peerReach, grantedSender } = yield* makePeerReach;
+  const sql = yield* SqlClient;
+  const config = yield* ServerConfig;
   const threadWorkspace = yield* makeThreadWorkspace;
   const scope = Effect.serviceOption(McpInvocationContext).pipe(Effect.map(Option.getOrUndefined));
   const localCliWorkspace = Effect.fn("Banneret.localCliWorkspace")(function* (
@@ -100,18 +108,34 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     const call = yield* LocalThreadCliCall;
     if (call === undefined || selected === localCliLookupFailed) return [];
     const owned = yield* assigned(
-      targets.filter((thread) => thread.deletedAt === null && !isLinkedThread(thread)),
+      targets.filter(
+        (thread) =>
+          thread.deletedAt === null &&
+          (thread.linkOrigin == null || !linkOriginIsFenced(thread.linkOrigin)),
+      ),
     );
     if (owned.length === 0) return owned;
     const resolved = yield* resolveWorkspaces(projects, caller.environmentId, owned, {
       requireKnownIdentity: true,
     }).pipe(Effect.option);
-    if (Option.isNone(resolved)) return [];
+    const workspaceUnknown =
+      "The Hub could not resolve the thread's workspace. Check the project's workspace and repository in the Hub app.";
+    const refuse = (id: ThreadId, message: string) =>
+      call.target === id && call.targetRefusal !== undefined
+        ? Ref.set(call.targetRefusal, message)
+        : Effect.void;
+    if (Option.isNone(resolved)) {
+      for (const { id } of owned) yield* refuse(id, workspaceUnknown);
+      return [];
+    }
     const workspaceOf = resolved.value ?? (() => null);
     const candidates: { thread: T; workspace: BanneretWorkspace | null; matches: boolean }[] = [];
     for (const thread of owned) {
       const workspace = workspaceOf(thread);
-      if (workspace === undefined) continue;
+      if (workspace === undefined) {
+        yield* refuse(thread.id, workspaceUnknown);
+        continue;
+      }
       const matches = selected === null || (workspace?.id ?? "personal") === selected;
       if (!matches && call.target !== thread.id) continue;
       // The shell only counts pending guest messages. Read the share itself, even when it is empty.
@@ -128,7 +152,13 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     );
     const visible: T[] = [];
     for (const { thread, workspace, matches } of candidates) {
-      if (!allowed.has(workspace)) continue;
+      if (!allowed.has(workspace)) {
+        yield* refuse(
+          thread.id,
+          `This machine could not verify membership in ${workspace?.name ?? "the thread's workspace"}. Check its connection and enrolment in the Hub app.`,
+        );
+        continue;
+      }
       if (matches) {
         visible.push(thread);
         call.listWorkspaceNames?.set(thread.id, workspace?.name ?? "Personal");
@@ -145,6 +175,46 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
 
   const linkOf = (caller: McpInvocationScope) =>
     caller.thread === undefined && caller.client?.linked ? caller.client : undefined;
+
+  const peerCallFor = (caller: McpInvocationScope) =>
+    Effect.map(PeerThreadCall, (call) =>
+      call && call.sessionId === linkOf(caller)?.sessionId ? call : undefined,
+    );
+
+  const confirmedPeerLink = Effect.fn("Banneret.confirmedThreadLink")(function* (
+    sessionId: string,
+  ) {
+    if (!(yield* wasConfirmedDevice(sessionId).pipe(Effect.provideService(ServerConfig, config))))
+      return false;
+    return yield* isLiveIncomingPeer(sql, sessionId).pipe(Effect.orElseSucceed(() => false));
+  });
+
+  const ownerLink = Effect.fn("Banneret.ownerThreadLink")(function* (caller: McpInvocationScope) {
+    const link = linkOf(caller);
+    // Outside MCP clients can forward through the source's bearer, but have no source thread.
+    if (link?.access !== "full-access" || !link.senderThread || !(yield* peerCallFor(caller)))
+      return false;
+    return yield* confirmedPeerLink(link.sessionId);
+  });
+
+  const markPeerRefusal = Effect.fn("Banneret.markPeerThreadRefusal")(function* (
+    caller: McpInvocationScope,
+    threadId?: ThreadId,
+  ) {
+    const call = yield* peerCallFor(caller);
+    const link = linkOf(caller);
+    if (!call || !link || (threadId === undefined ? !call.list : call.target !== threadId)) return;
+    if (
+      threadId !== undefined &&
+      link.access === "full-access" &&
+      (yield* grantedSender(link).pipe(Effect.orElseSucceed(() => undefined)))
+    )
+      return;
+    if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
+    if (!link.senderThread && (yield* confirmedPeerLink(link.sessionId)))
+      return yield* Ref.set(call.refusal, "agent");
+    yield* Ref.set(call.refusal, "unconfirmed");
+  });
 
   /**
    * An agent in a thread a peer link started acts for that link: the link's discovery rule, never
@@ -216,9 +286,17 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
+    const owner = op !== "command" && op !== "interrupt" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-    if (target === null) return null;
+    if (target === null) {
+      if (!owner) yield* markPeerRefusal(caller, threadId);
+      return null;
+    }
+    if (owner) {
+      const [reachable] = yield* assigned(target.deletedAt === null ? [target] : []);
+      return reachable ?? null;
+    }
     if (op === "read" || op === "send" || op === "wait") {
       const selected = yield* localCliWorkspace(caller);
       if (selected !== undefined) {
@@ -240,9 +318,12 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           peerReachFields(link, target, op, yield* workspace),
         );
       }
+      yield* markPeerRefusal(caller, threadId);
       return null;
     }
-    return (yield* peerReach(link, visible, op, workspace)) ? visible : null;
+    if (yield* peerReach(link, visible, op, workspace)) return visible;
+    yield* markPeerRefusal(caller, threadId);
+    return null;
   });
 
   const loadThreadShells = Effect.fn("Banneret.loadThreadShells")(function* (
@@ -273,8 +354,9 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     caller: McpInvocationScope,
     items: ReadonlyArray<ReadonlyArray<ThreadId>>,
   ) {
+    const owner = yield* ownerLink(caller);
     caller = yield* actingFor(caller);
-    if (yield* reachesEveryWorkspace(caller)) {
+    if (owner || (yield* reachesEveryWorkspace(caller))) {
       const hidden = yield* unassigned;
       return items.map((ids) => ids.every((id) => !hidden.has(id) && !isRecipeSetupThread(id)));
     }
@@ -518,15 +600,23 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     getTurnItem: (input) => checked(input.threadId, threads.getTurnItem(input)),
     sendToThread: Effect.fn("Banneret.scopedSendToThread")(function* (input) {
       const caller = yield* cliCaller;
+      const peer = yield* scope;
+      const recheck = caller
+        ? recheckLocalCliThread(caller, input.threadId)
+        : peer && (yield* peerCallFor(peer))
+          ? visibleThread(peer, input.threadId, "send").pipe(
+              Effect.map((thread) => thread !== null),
+            )
+          : undefined;
       const send = threads.sendToThread(input);
       return yield* checkedWith(
         input.threadId,
-        caller === undefined
+        recheck === undefined
           ? send
           : send.pipe(
               Effect.provideService(LocalCliSendDispatch, {
                 target: input.threadId,
-                recheck: recheckLocalCliThread(caller, input.threadId),
+                recheck,
               }),
             ),
         notFoundInProject(input),
@@ -602,6 +692,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
       const caller = scoped && (yield* actingFor(scoped));
       const listed = yield* threads.listProjectThreads(input);
       if (caller === undefined) return listed;
+      if (scoped && (yield* ownerLink(scoped))) return yield* assigned(listed);
       const selected = yield* localCliWorkspace(caller);
       if (selected !== undefined) {
         const shells = yield* loadShellBatches(listed.map((thread) => thread.id));
@@ -615,6 +706,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
           caller,
           listed.map((thread) => thread.id),
         );
+        if (ids.size === 0) yield* markPeerRefusal(caller);
         return listed.filter((thread) => ids.has(thread.id));
       }
       return yield* filter(projects, caller.environmentId, yield* callerShell(caller), listed).pipe(

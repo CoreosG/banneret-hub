@@ -48,20 +48,19 @@ export const peerReachFields = (
  */
 export const makePeerReach = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  return Effect.fn("Banneret.peerReach")(function* (
+  const grantedSender = Effect.fn("Banneret.grantedPeerSender")(function* (link: McpClientCaller) {
+    const sender = yield* verifiedPeerSender(link);
+    return sender && (yield* grants.hasLink(link.sessionId, sender.threadId)) ? sender : undefined;
+  });
+  const reach = Effect.fn("Banneret.peerReach")(function* (
     link: McpClientCaller,
     target: ThreadShell,
     op: PeerReachOp,
     targetWorkspace: Effect.Effect<string | null>,
   ) {
     if (target.linkOrigin?.sessionId === link.sessionId) return true;
-    const sender = yield* verifiedPeerSender(link);
     const fields = peerReachFields(link, target, op, yield* targetWorkspace);
-    if (sender === undefined) {
-      yield* Effect.logInfo("Denied cross-workspace access", fields);
-      return false;
-    }
-    const lookup = yield* grants.hasLink(link.sessionId, sender.threadId).pipe(Effect.result);
+    const lookup = yield* grantedSender(link).pipe(Effect.result);
     if (lookup._tag === "Failure") {
       yield* Effect.logWarning("Denied cross-workspace access: the grants could not be read", {
         ...fields,
@@ -69,14 +68,17 @@ export const makePeerReach = Effect.gen(function* () {
       });
       return false;
     }
-    if (!lookup.success) {
+    if (lookup.success === undefined) {
       yield* Effect.logInfo("Denied cross-workspace access", fields);
       return false;
     }
     yield* Effect.logInfo("Granted cross-workspace access", fields);
-    yield* grants.noteLinkTitle(link.sessionId, sender.threadId, sender.title).pipe(Effect.ignore);
+    yield* grants
+      .noteLinkTitle(link.sessionId, lookup.success.threadId, lookup.success.title)
+      .pipe(Effect.ignore);
     return true;
   });
+  return { reach, grantedSender };
 });
 
 const failed = (message: string) => () => new BanneretCrossWorkspaceError({ message });
