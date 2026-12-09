@@ -6,12 +6,18 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   FIRST_DEVICE_MAX_ATTEMPTS,
+  openDeviceChallenge,
   updatePersonDevices,
   type FirstDeviceChallenge,
 } from "./personDeviceStore.ts";
 import { countsAsPerson, isConfirmableDevice } from "./personSession.ts";
 
 const FIRST_DEVICE_WINDOW_MS = 5 * 60 * 1000;
+
+export function deviceConfirmationTimeLeft(expiresAt: number, now: number) {
+  const minutes = Math.max(0, Math.ceil((expiresAt - now) / 60_000));
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"} remaining`;
+}
 
 type Sessions<E, R> = Effect.Effect<ReadonlyArray<AuthClientSession>, E, R>;
 
@@ -47,11 +53,6 @@ export const firstDeviceCandidates = <E, R>(sessions: Sessions<E, R>) =>
       const confirmed = new Set(state.confirmed);
       if (rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
-      const now = yield* Clock.currentTimeMillis;
-      if (state.first?.kind === "pending" && state.first.expiresAt > now)
-        return yield* refuses(
-          "A first-device confirmation is already open. Wait for it to expire.",
-        );
       return { value: rows.filter(eligible) };
     }),
   );
@@ -67,11 +68,6 @@ const beginDeviceConfirmation = <E, R>(
       const confirmed = new Set(state.confirmed);
       if (mode === "first" && rows.some((row) => countsAsPerson(row, confirmed)))
         return yield* refuses("A device already counts. Confirm other devices in Settings.");
-      const now = yield* Clock.currentTimeMillis;
-      if (state.first?.kind === "pending" && state.first.expiresAt > now)
-        return yield* refuses(
-          "A first-device confirmation is already open. Wait for it to expire.",
-        );
       const matches = rows.filter(
         (row) =>
           eligible(row) &&
@@ -82,6 +78,24 @@ const beginDeviceConfirmation = <E, R>(
         return yield* refuses("The selected device is no longer paired or its ID is ambiguous.");
       if (countsAsPerson(pairing, confirmed))
         return yield* refuses("That device is already confirmed.");
+      const now = yield* Clock.currentTimeMillis;
+      const fingerprint = deviceFingerprint(pairing.sessionId);
+      const open = openDeviceChallenge(state.first, now);
+      if (open) {
+        const remaining = deviceConfirmationTimeLeft(open.expiresAt, now);
+        if (open.sessionId !== pairing.sessionId)
+          return yield* refuses(
+            `A confirmation is already open for another device (${remaining}).`,
+          );
+        if (open.failures >= FIRST_DEVICE_MAX_ATTEMPTS)
+          return yield* refuses(`Too many incorrect codes (${remaining}).`);
+        return {
+          ...(mode === "additional" && !open.additional
+            ? { next: { ...state, first: { ...open, additional: true as const } } }
+            : {}),
+          value: { id: open.id, expiresAt: open.expiresAt, fingerprint },
+        };
+      }
       const first: FirstDeviceChallenge = {
         kind: "pending",
         id: NodeCrypto.randomUUID(),
@@ -96,7 +110,7 @@ const beginDeviceConfirmation = <E, R>(
         value: {
           id: first.id,
           expiresAt: first.expiresAt,
-          fingerprint: deviceFingerprint(pairing.sessionId),
+          fingerprint,
         },
       };
     }),

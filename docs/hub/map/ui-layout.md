@@ -303,6 +303,11 @@ workspace in the switcher's order, named after it; long names use the middle cut
   to Home when needed. A company page is
   saved only for the workspace chosen when its address came up, and the one found at start waits for the next
   address.
+- On a desktop launch at Home, the app waits for connected machines' workspace copies and gives thread summaries
+  a bounded wait before reopening the active workspace's last view. This works in either tab mode and with the
+  tab bar hidden. An unavailable view falls back to Home, and a missing workspace copy leaves the saved selection
+  in storage. A link opened directly follows the usual workspace confirmation.
+  [apps/web/src/banneret/InitialDesktopWorkspaceView.tsx]
 
 | State                               | Kept   | Set by                                                                   | Reset by                                                                |
 | ----------------------------------- | ------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |

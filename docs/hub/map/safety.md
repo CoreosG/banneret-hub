@@ -228,8 +228,10 @@ that applies wins:
   `banneret device confirm-first` when no session there counts. All three commands require interactive input
   and output and the OS account that owns the Hub data.
   Only the selected session sees a six-digit code in Access. The terminal checks the code against that
-  session for five minutes and locks the challenge on the fifth wrong entry. A second terminal cannot
-  start another challenge while one is open. Success consumes the code and confirms that one device.
+  session for five minutes and locks the challenge on the fifth wrong entry. A terminal can resume a challenge
+  for the same device with its original code, expiry and attempt count. A challenge for a different device waits
+  until the open one expires. The terminal reports the remaining minutes. Success consumes the code and
+  confirms that one device. [apps/server/src/banneret/firstDevice.ts] [apps/server/src/banneret/deviceCli.ts]
   Before it saves the confirmation, the Hub appends the authorization time and device fingerprint to
   `banneret/first-device-audit.jsonl` in the state directory. The machine publishes a confirmation notice.
   The command and its Settings hint become available again when no active session counts. To unconfirm the
@@ -237,7 +239,8 @@ that applies wins:
   pending cross-workspace requests. An agent running as the Hub's OS user can use a pseudo-terminal or
   write the local confirmation state directly.
 - **Unused pairings.** Settings → Sharing & access offers Revoke stale from a confirmed device with write
-  access. An hourly server sweep applies the same rule automatically. Only unconfirmed pairings
+  access and asks for confirmation before removing entries. An hourly server sweep applies the same rule
+  automatically. Only unconfirmed pairings
   without session activity for at least seven days are removed. A connected session, the current
   session, and a device in an active terminal confirmation challenge are protected. The Hub logs each removal
   with its time, fingerprint and reason in `banneret/pairing-cleanup-audit.jsonl` in the state directory.

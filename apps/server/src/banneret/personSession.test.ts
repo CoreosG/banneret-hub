@@ -31,6 +31,7 @@ import { HttpServerRequest } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { pairingLifecycleOf } from "./pairingActivity.ts";
+import { beginAdditionalDevice, deviceFingerprint } from "./firstDevice.ts";
 import * as ServerConfig from "../config.ts";
 import { webSocketProvenance } from "./webSocketThreadIntake.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
@@ -437,6 +438,11 @@ it.effect("only a confirmed device with write access can remove stale unconfirme
       );
     }
     expect(removed).toEqual([]);
+    yield* beginAdditionalDevice(Effect.succeed(rows), deviceFingerprint("stale"));
+    expect((yield* root({ action: "list" })).unused).toBe(0);
+    expect((yield* root(action)).unused).toBe(0);
+    expect(removed).toEqual([]);
+    yield* TestClock.adjust("5 minutes");
     expect((yield* root({ action: "list" })).unused).toBe(1);
     expect((yield* root(action)).unused).toBe(0);
     expect(removed).toEqual(["stale"]);
@@ -453,7 +459,7 @@ it.effect("only a confirmed device with write access can remove stale unconfirme
     ).toEqual([
       {
         event: "unused-pairing-removed",
-        at: now.epochMilliseconds,
+        at: (yield* DateTime.now).epochMilliseconds,
         fingerprint: expect.stringMatching(/^[a-f0-9]{12}$/),
         reason: "manual",
       },

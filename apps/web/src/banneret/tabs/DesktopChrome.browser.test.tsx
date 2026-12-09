@@ -1,5 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { TASK_LEASE_WS_METHODS, type OrchestratorDesignations } from "@t3tools/contracts";
+import {
+  TASK_LEASE_WS_METHODS,
+  type BanneretWorkspace,
+  type OrchestratorDesignations,
+} from "@t3tools/contracts";
 import { createMemoryHistory } from "@tanstack/react-router";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,6 +29,13 @@ import {
   expectVisibleDragRegionsHaveNoDragControls,
 } from "../test/dragRegions";
 import { expectClickable, forEachViewport } from "../test/viewports";
+import { setActiveWorkspace, useWorkspacesStore } from "../workspacesStore";
+import { WORKSPACE_TABS_STORAGE_KEY } from "./workspaceTabs.logic";
+import {
+  __reloadWorkspaceTabsForTests,
+  remember,
+  useWorkspaceTabsStore,
+} from "./workspaceTabsStore";
 
 const { thread } = await vi.hoisted(async () => {
   const { installFakeEnvironment, threadWithHistory } =
@@ -64,6 +75,93 @@ async function openThread() {
   await router.load();
   return render(<AppRoot router={router} />, { router: false });
 }
+
+it.each([
+  { view: "chat", description: "restores the selected workspace's chat after launching at Home" },
+  { view: "stale", description: "opens workspace Home when the saved chat has moved elsewhere" },
+  { view: "empty", description: "opens workspace Home when there is no saved view" },
+  { view: "link", description: "asks before following a desktop link to another workspace" },
+] as const)("$description", async ({ view }) => {
+  using _storage = keepBrowserStorage();
+  const previousWorkspaces = useWorkspacesStore.getState();
+  const previousTabs = useWorkspaceTabsStore.getState();
+  using _stores = {
+    [Symbol.dispose]: () => {
+      useWorkspacesStore.setState(previousWorkspaces);
+      useWorkspaceTabsStore.setState(previousTabs);
+    },
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const projectKey = `path:${ENVIRONMENT_ID}:/workspace/render`;
+  const workspace: BanneretWorkspace = {
+    id: "ws-desktop-restore",
+    kind: "solo",
+    name: "Render workspace",
+    projectKeys: view === "chat" ? [projectKey] : [],
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const requested = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<{ workspaces: BanneretWorkspace[] }>();
+  using _list = answerRpc("banneretWorkspaces.list", () =>
+    Effect.promise(() => {
+      requested.resolve();
+      return reply.promise;
+    }),
+  );
+  const threadHref = `/${ENVIRONMENT_ID}/${thread.id}`;
+  useWorkspacesStore.setState({ byEnvironment: {}, local: [] });
+  setActiveWorkspace(workspace.id);
+  localStorage.removeItem(WORKSPACE_TABS_STORAGE_KEY);
+  __reloadWorkspaceTabsForTests();
+  if (view === "chat" || view === "stale") {
+    remember(workspace.id, {
+      href: threadHref,
+      threadRef: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    });
+    __reloadWorkspaceTabsForTests();
+  }
+
+  const router = getRouter(createMemoryHistory());
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, { router: false });
+  await requested.promise;
+  if (view === "link") await act(() => router.navigate({ href: threadHref }));
+  await act(() =>
+    reply.resolve({
+      workspaces: [
+        workspace,
+        ...(view === "stale" || view === "link"
+          ? [
+              {
+                ...workspace,
+                id: "ws-desktop-other",
+                name: "Other workspace",
+                projectKeys: [projectKey],
+              },
+            ]
+          : []),
+      ],
+    }),
+  );
+  const confirmation = page.getByRole("alertdialog", { name: /Switch workspace/ });
+  if (view === "link") {
+    await expect.element(confirmation).toBeVisible();
+  } else {
+    if (view === "chat") {
+      await expect
+        .element(page.getByRole("button", { name: `Thread actions for ${thread.title}` }))
+        .toBeVisible();
+    } else {
+      await expect.element(page.getByText("What should we work on?")).toBeVisible();
+    }
+    await expect.element(confirmation).not.toBeInTheDocument();
+  }
+  expect(router.state.location.href).toBe(view === "chat" || view === "link" ? threadHref : "/");
+  expect(useWorkspacesStore.getState().activeId).toBe(workspace.id);
+});
 
 it("keeps every supported control out of the native drag region", async () => {
   const controls = {

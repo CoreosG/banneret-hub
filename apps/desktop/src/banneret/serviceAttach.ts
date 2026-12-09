@@ -45,6 +45,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { makeDesktopAttachSessionFile } from "./desktopAttachSessionFile.ts";
 import * as ServiceWatch from "./serviceWatch.ts";
 
 const { logInfo, logWarning } = makeComponentLogger("desktop-service-attach");
@@ -67,6 +68,7 @@ const LOOPBACK_HOST = "127.0.0.1";
 export interface AttachTarget {
   readonly pid: number;
   readonly port: number;
+  readonly environmentId: string;
   readonly serviceManaged: boolean;
   readonly serverVersion: string;
   readonly httpBaseUrl: URL;
@@ -86,15 +88,15 @@ type LocalAuth = DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Servic
 class ServiceAttachHook extends Context.Reference<{
   readonly beforeStart: Effect.Effect<AttachDecision>;
   /** Upstream's sign-in, able to replace a one-time credential the server rejects. */
-  readonly signIn: (upstream: LocalAuth) => LocalAuth;
+  readonly signIn: (upstream: LocalAuth, bootstrap: LocalAuth["getBearerToken"]) => LocalAuth;
 }>("@t3tools/desktop/banneret/ServiceAttachHook", {
   defaultValue: () => ({ beforeStart: Effect.undefined, signIn: (upstream) => upstream }),
 }) {}
 
 export const beforeStart = Effect.flatMap(ServiceAttachHook, (hook) => hook.beforeStart);
 
-export const withServiceSignIn = (upstream: LocalAuth) =>
-  Effect.map(ServiceAttachHook, (hook) => hook.signIn(upstream));
+export const withServiceSignIn = (upstream: LocalAuth, bootstrap: LocalAuth["getBearerToken"]) =>
+  Effect.map(ServiceAttachHook, (hook) => hook.signIn(upstream, bootstrap));
 
 const isInvalidCredential = Schema.is(EnvironmentAuthInvalidError);
 
@@ -124,9 +126,11 @@ type AttachCredential =
   | { readonly desktopBootstrapSecret: string }
   | { readonly desktopBootstrapToken: string };
 
+type AttachAuth = AttachCredential | { readonly bearerToken: string };
+
 interface Attachment {
   readonly target: AttachTarget;
-  readonly credential: AttachCredential;
+  readonly auth: AttachAuth;
   readonly watch: ServiceWatch.Watch;
 }
 
@@ -143,6 +147,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
+  const sessionFile = yield* makeDesktopAttachSessionFile;
   const dialog = yield* ElectronDialog.ElectronDialog;
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
@@ -161,8 +166,6 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   /** The open dialog with the two choices, at most one. Aborting it closes the box. */
   const offering = yield* Ref.make(Option.none<AbortController>());
   const watching = yield* Ref.make(false);
-  /** The access token the app last signed in with. Never logged or stored. */
-  const accessToken = yield* Ref.make(Option.none<string>());
   const signingIn = yield* Semaphore.make(1);
 
   const readOwner = DesktopHomeOwner.readLiveHomeOwner().pipe(Effect.provide(ownerContext));
@@ -245,6 +248,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     return {
       pid: owner.pid,
       port: owner.port,
+      environmentId: descriptor.environmentId,
       serviceManaged: owner.serviceManaged === true,
       serverVersion: descriptor.serverVersion,
       httpBaseUrl,
@@ -384,8 +388,32 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     }
   });
 
+  const checkSession = (target: AttachTarget, bearerToken: string) =>
+    fetchRemoteSessionState({
+      httpBaseUrl: target.httpBaseUrl.href,
+      bearerToken,
+      timeoutMs: Duration.toMillis(PROBE_TIMEOUT),
+    }).pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.map((session) => session.authenticated),
+    );
+
+  const restoreAuth = Effect.fnUntraced(function* (target: AttachTarget) {
+    const saved = yield* sessionFile.read;
+    if (Option.isSome(saved) && saved.value.environmentId === target.environmentId) {
+      const { bearerToken } = saved.value;
+      const accepted = yield* checkSession(target, bearerToken).pipe(
+        Effect.mapError(
+          () => new ServiceAttachError({ reason: "Could not check this app's saved sign-in." }),
+        ),
+      );
+      if (accepted) return { bearerToken };
+    }
+    return yield* mintCredential(target);
+  });
+
   const attach = Effect.fn("banneret.serviceAttach.attach")(function* (target: AttachTarget) {
-    const credential = yield* mintCredential(target);
+    const auth = yield* restoreAuth(target);
     // The terminal command points into the app, and an update may have moved it.
     yield* DesktopCliShim.install.pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -393,7 +421,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     );
     yield* SubscriptionRef.set(
       attachment,
-      Option.some({ target, credential, watch: ServiceWatch.connected }),
+      Option.some({ target, auth, watch: ServiceWatch.connected }),
     );
     yield* logInfo("using the server that holds this home", {
       pid: target.pid,
@@ -498,23 +526,6 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     yield* electronApp.quit;
   });
 
-  /** Whether the server still accepts the token the app signed in with. */
-  const isSignedIn = Effect.fn("banneret.serviceAttach.isSignedIn")(function* (
-    target: AttachTarget,
-  ) {
-    const token = yield* Ref.get(accessToken);
-    if (Option.isNone(token)) return false;
-    return yield* fetchRemoteSessionState({
-      httpBaseUrl: target.httpBaseUrl.href,
-      bearerToken: token.value,
-      timeoutMs: Duration.toMillis(PROBE_TIMEOUT),
-    }).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-      Effect.map((session) => session.authenticated),
-      Effect.orElseSucceed(() => false),
-    );
-  });
-
   /**
    * Replaces the attachment's credential, only while the server that holds the home still
    * answers at the address the app uses. False leaves it as it was.
@@ -525,9 +536,14 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     const owner = yield* readOwner;
     if (Option.isNone(owner) || owner.value.port !== current.value.target.port) return false;
     return yield* probe(owner.value).pipe(
-      Effect.flatMap(mintCredential),
-      Effect.flatMap((credential) =>
-        updateAttachment((value) => ({ ...value, credential })).pipe(Effect.as(true)),
+      Effect.flatMap((target) =>
+        target.environmentId === current.value.target.environmentId
+          ? mintCredential(target).pipe(
+              Effect.flatMap((auth) =>
+                updateAttachment((value) => ({ ...value, auth })).pipe(Effect.as(true)),
+              ),
+            )
+          : Effect.succeed(false),
       ),
       Effect.catch((error) =>
         logWarning("could not renew this app's sign-in", { reason: error.message }).pipe(
@@ -542,21 +558,31 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
    * unused, upstream's exchange is rejected: one new credential, one more try. A later call
    * does the same, so the app does not stay signed out. The app's own server is left alone.
    */
-  const signIn = (upstream: LocalAuth): LocalAuth => ({
+  const signIn = (upstream: LocalAuth, bootstrap: LocalAuth["getBearerToken"]): LocalAuth => ({
     getBearerToken: signingIn.withPermits(1)(
-      upstream.getBearerToken.pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            const rejected =
-              error._tag === "DesktopLocalEnvironmentAuthSessionBootstrapError" &&
-              isInvalidCredential(error.cause) &&
-              error.cause.reason === "invalid_credential";
-            if (!rejected || !(yield* renewCredential)) return yield* error;
-            return yield* upstream.getBearerToken;
-          }),
-        ),
-        Effect.tap((token) => Ref.set(accessToken, Option.some(token))),
-      ),
+      Effect.gen(function* () {
+        const current = yield* SubscriptionRef.get(attachment);
+        if (Option.isNone(current)) return yield* upstream.getBearerToken;
+        if ("bearerToken" in current.value.auth) return current.value.auth.bearerToken;
+        const bearerToken = yield* bootstrap.pipe(
+          Effect.catch(
+            Effect.fnUntraced(function* (error) {
+              const rejected =
+                error._tag === "DesktopLocalEnvironmentAuthSessionBootstrapError" &&
+                isInvalidCredential(error.cause) &&
+                error.cause.reason === "invalid_credential";
+              if (!rejected || !(yield* renewCredential)) return yield* error;
+              return yield* bootstrap;
+            }),
+          ),
+        );
+        yield* updateAttachment((value) => ({ ...value, auth: { bearerToken } }));
+        yield* sessionFile.write({
+          environmentId: current.value.target.environmentId,
+          bearerToken,
+        });
+        return bearerToken;
+      }),
     ),
   });
 
@@ -631,7 +657,7 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   const poll = Effect.gen(function* () {
     const current = yield* SubscriptionRef.get(attachment);
     if (Option.isNone(current) || (yield* Ref.get(state.quitting))) return;
-    const { target } = current.value;
+    const { target, auth } = current.value;
     const observation = yield* observeHome(current.value);
     const next = observation._tag === "Answering" ? observation.target : target;
     const moved = next.port !== target.port;
@@ -641,10 +667,19 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
     // A server that came back without the app's session may never have received the last
     // credential. A new one is made before the watch says connected, so whoever waits for that
     // reads it.
-    const credential =
-      cameBack && !(yield* isSignedIn(next))
-        ? yield* mintCredential(next).pipe(Effect.option)
-        : Option.none<AttachCredential>();
+    let replacement: AttachCredential | undefined;
+    if (cameBack) {
+      const accepted =
+        "bearerToken" in auth && next.environmentId === target.environmentId
+          ? yield* checkSession(next, auth.bearerToken).pipe(Effect.option)
+          : Option.some(false);
+      if (Option.isNone(accepted)) return;
+      if (!accepted.value) {
+        const renewed = yield* mintCredential(next).pipe(Effect.option);
+        if (Option.isNone(renewed)) return;
+        replacement = renewed.value;
+      }
+    }
     const now = yield* Clock.currentTimeMillis;
     // One atomic step: a choice made while the home was being read is not overwritten.
     const step = yield* SubscriptionRef.modify(attachment, (latest) => {
@@ -654,7 +689,10 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
         result,
         Option.some({
           target: next,
-          credential: Option.getOrElse(credential, () => value.credential),
+          auth:
+            value.auth === auth || next.environmentId !== target.environmentId
+              ? (replacement ?? value.auth)
+              : value.auth,
           watch: result.watch,
         }),
       ];
@@ -670,7 +708,8 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
       yield* logInfo("reconnected to the server on this home", { port: next.port });
       yield* announceReady(next);
       // The window read the old address when it loaded.
-      if (moved) yield* desktopWindow.runMainContentsCommand("reload");
+      if (moved || ("bearerToken" in auth && replacement !== undefined))
+        yield* desktopWindow.runMainContentsCommand("reload");
     }
     if (step.action === "offer" && Option.isNone(yield* Ref.get(offering))) {
       const box = yield* Effect.sync(() => new AbortController());
@@ -695,14 +734,16 @@ export const make = Effect.fn("banneret.serviceAttach.make")(function* (
   });
 
   const attachedConfig = Effect.fnUntraced(function* (value: Attachment) {
-    const credential = value.credential;
+    const credential = value.auth;
     const token =
       "desktopBootstrapSecret" in credential
         ? yield* currentDesktopBootstrapToken(
             credential.desktopBootstrapSecret,
             yield* Clock.currentTimeMillis,
           ).pipe(Effect.provide(NodeCrypto.layer))
-        : credential.desktopBootstrapToken;
+        : "desktopBootstrapToken" in credential
+          ? credential.desktopBootstrapToken
+          : "";
     return {
       executablePath,
       entryPath: environment.backendEntryPath,

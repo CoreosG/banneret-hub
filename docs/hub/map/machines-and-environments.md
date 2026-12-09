@@ -165,10 +165,13 @@ from `banneret pair` on the seat [docs/banneret/enterprise.md:48-52].
 
 Open **Settings → Sharing & access** and select a connected machine. The machine’s own desktop app can
 confirm or revoke unconfirmed pairings, including when it attaches to the local background service. The
-list shows each device’s name, OS, IP address and last activity when available. **Revoke stale** removes
-inactive, unconfirmed pairings after seven days. A device without confirmation authority sees where to
-confirm. The host owner can also [confirm a device from a terminal](desktop-service-cli.md#cli). Mobile
-shows how many pairings are waiting and displays the selected device’s terminal confirmation code.
+list groups unconfirmed pairings with the same name and shows each device’s OS, IP address and last activity
+when available. Confirming a pairing shows a success message. **Revoke stale** asks for confirmation and removes
+inactive, unconfirmed pairings after seven days. A device without confirmation authority sees where to confirm.
+When a host owner [opens a confirmation from a terminal](desktop-service-cli.md#cli), Sharing & access on the
+selected device shows the host and code while the challenge is open, including when the page currently
+shows another connected machine. Mobile shows how many pairings are waiting and displays the selected
+device’s terminal confirmation code. [apps/web/src/banneret/PairedDevices.tsx] [apps/server/src/banneret/personSession.ts]
 
 ### Worktrees
 

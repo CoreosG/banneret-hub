@@ -14,7 +14,18 @@ import { useEffect, useState } from "react";
 
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "../components/settings/itemRows";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+import { settingsScopeEnvironmentLabel } from "../components/settings/settingsScopeAxis";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
+import { toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { authEnvironment } from "~/state/auth";
@@ -24,6 +35,7 @@ import { FIRST_DEVICE_COMMAND, useFirstDeviceStatus } from "./firstDeviceStatus"
 import { PeerGrantsSection } from "./CrossWorkspaceAccess";
 
 const deviceTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+type PairedDevice = PersonDeviceStates["devices"][number];
 
 const devices = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:banneret:person-devices",
@@ -58,13 +70,126 @@ export function AccessDevices({
   readonly environmentId: EnvironmentId | null;
   readonly primary: EnvironmentId | null;
 }) {
+  const { candidates } = useAccessEnvironment(environmentId);
   return (
     <>
+      {candidates
+        .filter(
+          (other) =>
+            other.environmentId !== environmentId && other.connection.phase === "connected",
+        )
+        .map((other) => (
+          <OtherMachineCode
+            key={other.environmentId}
+            environmentId={other.environmentId}
+            label={settingsScopeEnvironmentLabel(other, candidates)}
+          />
+        ))}
       <PairedDevices environmentId={environmentId} />
       {environmentId !== null && environmentId !== primary ? (
         <PeerGrantsSection key={environmentId} environmentId={environmentId} />
       ) : null}
     </>
+  );
+}
+
+function DeviceConfirmationCode({ label, code }: { label: string; code: string }) {
+  return (
+    <SettingsRow
+      role="status"
+      title={`Code to confirm this device on ${label}`}
+      description={<code className="font-mono text-lg font-semibold text-foreground">{code}</code>}
+    />
+  );
+}
+
+function OtherMachineCode({
+  environmentId,
+  label,
+}: {
+  environmentId: EnvironmentId;
+  label: string;
+}) {
+  const canRead = useAtomValue(devices.permissionAtom(environmentId));
+  const challenge = useFirstDeviceStatus(environmentId)?.challenge;
+  const [loaded, setLoaded] = useState<{ challenge: string; code: string | null } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the selected session's code while its challenge is open
+  useEffect(() => {
+    if (!canRead || !challenge) return;
+    let active = true;
+    void askDevices(environmentId, { action: "list" }).then((reply) => {
+      if (active) setLoaded({ challenge, code: reply?.firstDeviceCode ?? null });
+    });
+    return () => {
+      active = false;
+    };
+  }, [canRead, challenge, environmentId]);
+  if (!canRead || loaded?.challenge !== challenge || !loaded?.code) return null;
+  return (
+    <SettingsSection title="Device confirmation" hideTitle>
+      <DeviceConfirmationCode label={label} code={loaded.code} />
+    </SettingsSection>
+  );
+}
+
+function PairedDeviceRow({
+  device,
+  grouped,
+  busy,
+  confirm,
+  revoke,
+}: {
+  device: PairedDevice;
+  grouped?: boolean;
+  busy: string | null;
+  confirm: (device: PairedDevice) => Promise<void>;
+  revoke: (sessionId: PairedDevice["sessionId"]) => Promise<void>;
+}) {
+  return (
+    <div className={ITEM_ROW_CLASSNAME}>
+      <div className={ITEM_ROW_INNER_CLASSNAME}>
+        <div className="min-w-0 flex-1 space-y-1">
+          {!grouped || device.current ? (
+            <h3 className="truncate text-sm font-medium text-foreground">
+              {device.label}
+              {device.current ? " (this device)" : ""}
+            </h3>
+          ) : null}
+          <p className="break-words text-xs text-muted-foreground">
+            {[
+              device.detail,
+              device.lastSeen === undefined
+                ? ""
+                : `Last seen ${deviceTime.format(device.lastSeen)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <p className="text-xs text-warning-foreground">
+            {device.linkedDevice === "organization"
+              ? "Confirmation recognizes the threads it started and lets its main orchestrator organize this machine."
+              : device.linkedDevice === "ownership"
+                ? "Confirmation recognizes the threads it started as yours."
+                : "Not confirmed: can't approve or change settings."}
+          </p>
+        </div>
+        {device.current ? null : (
+          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+            <Button size="xs" disabled={busy !== null} onClick={() => void confirm(device)}>
+              {busy === device.sessionId ? "Confirming…" : "Confirm"}
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              disabled={busy !== null}
+              onClick={() => void revoke(device.sessionId)}
+            >
+              Revoke
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -78,6 +203,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
   const [states, setStates] = useState<PersonDeviceStates | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [revokeStaleOpen, setRevokeStaleOpen] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the machine which devices count
   useEffect(() => {
     if (!canRead) return;
@@ -92,25 +218,27 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
       current = false;
     };
   }, [canRead, environmentId, status]);
-  const waiting = states?.devices.filter((device) => device.confirmable) ?? [];
   if (!canRead || states === null) return null;
+  const machine = label ?? "this machine";
+  const code =
+    status?.challenge === null || states.firstDeviceCode === null ? null : (
+      <DeviceConfirmationCode label={machine} code={states.firstDeviceCode} />
+    );
   if (states.firstDeviceAvailable)
     return (
       <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
         <SettingsRow
-          title={`No confirmed device on ${label ?? "this machine"}.`}
+          title={`No confirmed device on ${machine}.`}
           description={`Run \`${FIRST_DEVICE_COMMAND}\` on that machine.`}
         >
           <Button size="xs" onClick={() => copyToClipboard(FIRST_DEVICE_COMMAND, undefined)}>
             {isCopied ? "Copied" : "Copy command"}
           </Button>
         </SettingsRow>
-        {states.firstDeviceCode === null ? null : (
-          <SettingsRow title="Device confirmation code" description={states.firstDeviceCode} />
-        )}
+        {code}
       </SettingsSection>
     );
-  if (states.unconfirmed === 0) return null;
+  if (states.unconfirmed === 0 && code === null) return null;
   if (!states.canConfirm)
     return (
       <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
@@ -122,17 +250,15 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
           }
           description={
             states.confirmFrom
-              ? `Open Sharing & access from ${states.confirmFrom} for ${label ?? "this machine"}.`
-              : `On ${label ?? "this machine"}, open the desktop app or run \`banneret device list\` and \`banneret device confirm <id>\` in a terminal.`
+              ? `Open Sharing & access from ${states.confirmFrom} for ${machine}.`
+              : `On ${machine}, open the desktop app or run \`banneret device list\` and \`banneret device confirm <id>\` in a terminal.`
           }
         />
-        {states.firstDeviceCode === null ? null : (
-          <SettingsRow title="Device confirmation code" description={states.firstDeviceCode} />
-        )}
+        {code}
       </SettingsSection>
     );
 
-  const confirm = async (sessionId: PersonDeviceStates["devices"][number]["sessionId"]) => {
+  const confirm = async ({ sessionId, label }: PairedDevice) => {
     setBusy(sessionId);
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, devices, {
@@ -140,10 +266,12 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
       input: { action: "confirm", sessionId, confirmed: true },
     });
     setBusy(null);
-    if (reply._tag === "Success") setStates(reply.value);
-    else setProblem(failure(reply.cause, "Could not confirm this device."));
+    if (reply._tag === "Success") {
+      setStates(reply.value);
+      toastManager.add({ type: "success", title: `${label} confirmed` });
+    } else setProblem(failure(reply.cause, "Could not confirm this device."));
   };
-  const revoke = async (sessionId: PersonDeviceStates["devices"][number]["sessionId"]) => {
+  const revoke = async (sessionId: PairedDevice["sessionId"]) => {
     setBusy(sessionId);
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, authEnvironment.revokeClient, {
@@ -160,6 +288,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
   };
 
   const removeUnused = async () => {
+    setRevokeStaleOpen(false);
     setBusy("remove-unused");
     setProblem(null);
     const reply = await runAtomCommand(appAtomRegistry, devices, {
@@ -170,9 +299,17 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     if (reply._tag === "Success") setStates(reply.value);
     else setProblem(failure(reply.cause, "Could not remove unused devices."));
   };
+  const waiting = new Map<string, PairedDevice[]>();
+  for (const device of states.devices) {
+    if (!device.confirmable) continue;
+    const group = waiting.get(device.label);
+    if (group) group.push(device);
+    else waiting.set(device.label, [device]);
+  }
 
   return (
     <SettingsSection id="paired-devices-to-confirm" title="Paired devices to confirm">
+      {code}
       <SettingsRow
         title="Confirm a device only if it is yours."
         description={
@@ -186,65 +323,63 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
             size="xs"
             variant="outline"
             disabled={busy !== null}
-            onClick={() => void removeUnused()}
+            onClick={() => setRevokeStaleOpen(true)}
           >
             {busy === "remove-unused" ? "Revoking…" : "Revoke stale"}
           </Button>
         ) : null}
       </SettingsRow>
-      {waiting.map((device) => (
-        <div key={device.sessionId} className={ITEM_ROW_CLASSNAME}>
-          <div className={ITEM_ROW_INNER_CLASSNAME}>
-            <div className="min-w-0 flex-1 space-y-1">
-              <h3 className="truncate text-sm font-medium text-foreground">
-                {device.label}
-                {device.current ? " (this device)" : ""}
-              </h3>
-              <p className="break-words text-xs text-muted-foreground">
-                {[
-                  device.detail,
-                  device.lastSeen === undefined
-                    ? ""
-                    : `Last seen ${deviceTime.format(device.lastSeen)}`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              <p className="text-xs text-warning-foreground">
-                {device.linkedDevice === "organization"
-                  ? "Confirmation recognizes the threads it started and lets its main orchestrator organize this machine."
-                  : device.linkedDevice === "ownership"
-                    ? "Confirmation recognizes the threads it started as yours."
-                    : "Not confirmed: can't approve or change settings."}
-              </p>
+      {Array.from(waiting, ([name, group]) => {
+        const [device, ...duplicates] = group;
+        if (!device) return null;
+        return duplicates.length === 0 ? (
+          <PairedDeviceRow
+            key={name}
+            device={device}
+            busy={busy}
+            confirm={confirm}
+            revoke={revoke}
+          />
+        ) : (
+          <details key={name}>
+            <summary className="cursor-pointer break-words px-3 py-3 text-sm font-medium sm:px-4">
+              {name} <span className="text-muted-foreground">({group.length} pairings)</span>
+            </summary>
+            <div className="ml-3 border-l border-border sm:ml-4">
+              {group.map((entry) => (
+                <PairedDeviceRow
+                  key={entry.sessionId}
+                  device={entry}
+                  grouped
+                  busy={busy}
+                  confirm={confirm}
+                  revoke={revoke}
+                />
+              ))}
             </div>
-            <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-              {!device.current ? (
-                <Button
-                  size="xs"
-                  disabled={busy !== null}
-                  onClick={() => void confirm(device.sessionId)}
-                >
-                  {busy === device.sessionId ? "Confirming…" : "Confirm"}
-                </Button>
-              ) : null}
-              {device.current ? null : (
-                <Button
-                  size="xs"
-                  variant="destructive-outline"
-                  disabled={busy !== null}
-                  onClick={() => void revoke(device.sessionId)}
-                >
-                  Revoke
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      ))}
+          </details>
+        );
+      })}
       {problem === null ? null : (
         <SettingsRow title="That did not work" description={problem} role="alert" />
       )}
+      <AlertDialog open={revokeStaleOpen} onOpenChange={setRevokeStaleOpen}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke stale pairings?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Unconfirmed devices on {machine} that have been inactive for at least 7 days will need
+              to pair again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <Button variant="destructive" onClick={() => void removeUnused()}>
+              Revoke pairings
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </SettingsSection>
   );
 }
