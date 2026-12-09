@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Watch the server's runtime state with synchronous registration.
 import * as NodeFS from "node:fs";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthOrchestrationOperateScope,
@@ -14,6 +15,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   ProjectId,
+  WsRpcGroup,
   type AuthClientSession,
   type Project,
 } from "@t3tools/contracts";
@@ -28,20 +30,27 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import {
   Etag,
   FetchHttpClient,
+  HttpBody,
   HttpClient,
   HttpClientRequest,
   HttpClientResponse,
   HttpRouter,
+  HttpServer,
   HttpServerRequest,
   HttpServerRespondable,
   HttpServerResponse,
 } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as NetAddress from "effect/net/NetAddress";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import { Socket } from "effect/socket";
 import { vi } from "vite-plus/test";
 import {
   EnvironmentAuth,
@@ -69,6 +78,7 @@ import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerRuntimeStartup } from "../serverRuntimeStartup.ts";
+import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { runServer } from "../server.ts";
 import { httpDispatchLayer, HttpDispatchRoutes } from "./httpDispatch.ts";
@@ -78,56 +88,114 @@ import { peerApprovalHeader, PeerWriteProof } from "./peerApproval.ts";
 import { pairingTransport } from "./peerPairingDispatch.ts";
 import { knownDispatch } from "./sensitiveActions.ts";
 import { registerSensitiveCards, type SensitiveCard } from "./sensitiveCards.ts";
+import * as Workspaces from "./Workspaces.ts";
 
-const RawHttpRegistrations = Context.Reference<string[] | null>(
-  "banneret/test/RawHttpRegistrations",
-  { defaultValue: () => null },
-);
-
-const observeUnderlyingRouter = Layer.effect(
-  HttpRouter.HttpRouter,
-  Effect.gen(function* () {
-    const router = yield* HttpRouter.HttpRouter;
-    const mounted = yield* RawHttpRegistrations;
-    if (!mounted) return router;
-    const qualified = (path: string, prefix: string) =>
-      prefix ? HttpRouter.prefixPath(path, prefix) : path;
-    const observe = (target: HttpRouter.HttpRouter, prefix = ""): HttpRouter.HttpRouter => ({
+const observeUnderlyingRouter = (registrations: Map<HttpRouter.HttpRouter, string[]>) => {
+  // Effect's public layer type hides the build hook used by serve on this version.
+  const layer = HttpRouter.layer as typeof HttpRouter.layer & {
+    build(
+      memo: Layer.MemoMap,
+      scope: Scope.Scope,
+    ): Effect.Effect<Context.Context<HttpRouter.HttpRouter>>;
+  };
+  const build = layer.build;
+  const observe = (
+    target: HttpRouter.HttpRouter,
+    mounted: string[],
+    prefix = "",
+  ): HttpRouter.HttpRouter => {
+    const qualify = (path: string) => (prefix ? HttpRouter.prefixPath(path, prefix) : path);
+    return {
       ...target,
-      prefixed: (path) => observe(target.prefixed(path), qualified(path, prefix)),
+      prefixed: (path) => observe(target.prefixed(path), mounted, qualify(path)),
       add: (method, path, handler, options) =>
         target
           .add(method, path, handler, options)
-          .pipe(
-            Effect.tap(() =>
-              Effect.sync(() => mounted.push(`${method} ${qualified(path, prefix)}`)),
-            ),
-          ),
+          .pipe(Effect.tap(() => Effect.sync(() => mounted.push(`${method} ${qualify(path)}`)))),
       addAll: (routes) =>
         target.addAll(routes).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
-              for (const { method, path } of routes)
-                mounted.push(`${method} ${qualified(path, prefix)}`);
+              for (const { method, path } of routes) mounted.push(`${method} ${qualify(path)}`);
             }),
           ),
         ),
-    });
-    return observe(router);
-  }),
-);
-
-vi.mock(import("effect/http"), async (load) => {
-  const actual = await load();
-  const serve: typeof actual.HttpRouter.serve = <A, E, R, HE, HR>(
-    app: Layer.Layer<A, E, R>,
-    options?: Parameters<typeof actual.HttpRouter.serve<A, E, R, HE, HR>>[1],
-  ) => {
-    const observedApp = app.pipe(Layer.provide(observeUnderlyingRouter));
-    return actual.HttpRouter.serve<A, E, R | HttpRouter.HttpRouter, HE, HR>(observedApp, options);
+    };
   };
-  return { ...actual, HttpRouter: { ...actual.HttpRouter, serve } };
-});
+  return vi.spyOn(layer, "build").mockImplementation((memo, scope) =>
+    Effect.tap(build(memo, scope), (context) =>
+      Effect.sync(() => {
+        const router = Context.get(context, HttpRouter.HttpRouter);
+        if (registrations.has(router)) return;
+        const mounted: string[] = [];
+        registrations.set(router, mounted);
+        // Explicit providers can reuse the router that serve built from this layer.
+        Object.assign(router, observe({ ...router }, mounted));
+      }),
+    ),
+  );
+};
+
+const activatePlugin = Effect.fnUntraced(function* (origin: string, bootstrap: string) {
+  const manifest = {
+    source: "fixture",
+    description: "Fixture plugin",
+    capabilities: ["health"],
+    auth: "service",
+  };
+  const fixture = yield* Layer.build(
+    HttpServer.serve(Effect.succeed(HttpServerResponse.jsonUnsafe(manifest))).pipe(
+      Layer.provideMerge(NodeHttpServer.layerTest),
+    ),
+  );
+  const endpoint = HttpServer.formatAddress(Context.get(fixture, HttpServer.HttpServer).address);
+  const { access_token: bearer } = yield* HttpClient.post(`${origin}/oauth/token`, {
+    body: HttpBody.urlParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token: bootstrap,
+      subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+      requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    }),
+  }).pipe(
+    Effect.flatMap(
+      HttpClientResponse.schemaBodyJson(Schema.Struct({ access_token: Schema.String })),
+    ),
+  );
+  const { ticket } = yield* HttpClient.post(`${origin}/api/auth/websocket-ticket`, {
+    headers: {
+      authorization: `Bearer ${bearer}`,
+      [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+    },
+  }).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
+  );
+  const url = new URL("/ws", origin.replace("http:", "ws:"));
+  url.searchParams.set("orchestrationProtocol", ORCHESTRATION_PROTOCOL_VERSION_TEXT);
+  url.searchParams.set("wsTicket", ticket);
+  const protocol = RpcClient.layerProtocolSocket().pipe(
+    Layer.provide(
+      Socket.layerWebSocket(url.href).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    ),
+    Layer.provide(RpcSerialization.layerJson),
+  );
+  const workspaceId = "fixture-solo";
+  yield* Workspaces.put({
+    workspaces: [
+      {
+        id: workspaceId,
+        name: "Fixture workspace",
+        kind: "solo",
+        updatedAt: "2026-01-01T00:00:00Z",
+        projectKeys: [],
+      },
+    ],
+  });
+  const installed = yield* Effect.gen(function* () {
+    const client = yield* RpcClient.make(WsRpcGroup);
+    return yield* client["plugins.add"]({ workspaceId, endpoint, token: Redacted.make("") });
+  }).pipe(Effect.provide(protocol));
+  expect(installed).toMatchObject([{ source: manifest.source }]);
+}, Effect.provide(FetchHttpClient.layer));
 
 const here = EnvironmentId.make("fixture-local");
 const decodeProof = Schema.decodeUnknownEffect(PeerWriteProof);
@@ -161,7 +229,7 @@ const testServices = Layer.mergeAll(
   Etag.layerWeak,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-it.live("classifies the HTTP, peer and plugin routes assembled by the server", () =>
+it.live("classifies the server's HTTP routes after activating a plugin", () =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const console = yield* Console.Console;
@@ -178,12 +246,15 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
       ),
       (watcher) => Effect.sync(() => watcher.close()),
     );
-    const mounted: string[] = [];
+    const registrations = new Map<HttpRouter.HttpRouter, string[]>();
     const guarded: string[] = [];
+    using _observer = observeUnderlyingRouter(registrations);
+    const bootstrap = "fixture-desktop-bootstrap";
     const server = yield* runServer.pipe(
       Effect.provideService(ServerConfig.ServerConfig, {
         ...config,
         host: "127.0.0.1",
+        desktopBootstrapToken: bootstrap,
         noBrowser: true,
         shellEnvironmentPrepared: true,
       }),
@@ -192,7 +263,6 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
         HOME: config.baseDir,
         PATH: hostEnvironment.PATH,
       }),
-      Effect.provideService(RawHttpRegistrations, mounted),
       Effect.provideService(HttpDispatchRoutes, (route) => {
         guarded.push(route);
       }),
@@ -202,6 +272,13 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
       Effect.raceFirst(Fiber.join(server)),
       Effect.timeout("15 seconds"),
     );
+    const runtime = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath).pipe(
+      Effect.flatMap(Effect.fromOption),
+    );
+    yield* activatePlugin(runtime.origin, bootstrap);
+    expect(registrations.size).toBe(1);
+    const [mounted] = registrations.values();
+    assert(mounted);
     expect(mounted.toSorted()).toEqual(guarded.toSorted());
     expect(mounted.filter((route) => !knownDispatch("http", route))).toEqual([]);
     expect(mounted).toEqual(
@@ -221,30 +298,39 @@ it.live("classifies the HTTP, peer and plugin routes assembled by the server", (
   }).pipe(Effect.scoped, Effect.provide(testServices)),
 );
 
-it.effect("sees registrations outside the dispatch guard", () =>
+it.effect("sees registrations that provide the underlying router directly", () =>
   Effect.gen(function* () {
-    const mounted: string[] = [];
+    const registrations = new Map<HttpRouter.HttpRouter, string[]>();
     const guarded: string[] = [];
+    using _observer = observeUnderlyingRouter(registrations);
     const app = Layer.merge(
       HttpRouter.add("GET", "/api/projects", HttpServerResponse.empty()).pipe(
         Layer.provide(httpDispatchLayer),
       ),
       HttpRouter.use((router) =>
-        router.prefixed("/fixture").add("POST", "/unguarded", HttpServerResponse.empty()),
+        router.prefixed("/fixture").add("GET", "/direct", HttpServerResponse.empty()),
+      ).pipe(Layer.provide(HttpRouter.layer)),
+    );
+    yield* Layer.build(HttpRouter.serve(app, { disableLogger: true, disableListenLog: true })).pipe(
+      Effect.provide(
+        Layer.merge(
+          Layer.mock(EnvironmentAuth)({}),
+          Layer.mock(HttpServer.HttpServer)({
+            address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 0),
+            serve: () => Effect.void,
+          }),
+        ),
       ),
-    ).pipe(Layer.provide(observeUnderlyingRouter));
-    yield* HttpRouter.toHttpEffect(app).pipe(
-      Effect.provide(Layer.mock(EnvironmentAuth)({})),
-      Effect.provideService(RawHttpRegistrations, mounted),
       Effect.provideService(HttpDispatchRoutes, (route) => {
         guarded.push(route);
       }),
       Effect.asVoid,
     );
+    expect(registrations.size).toBe(1);
+    const [mounted] = registrations.values();
+    assert(mounted);
     expect(guarded).toContain("GET /api/projects");
-    expect(mounted.filter((route) => !guarded.includes(route))).toEqual([
-      "POST /fixture/unguarded",
-    ]);
+    expect(mounted.filter((route) => !guarded.includes(route))).toEqual(["GET /fixture/direct"]);
   }).pipe(Effect.provide(testServices)),
 );
 
