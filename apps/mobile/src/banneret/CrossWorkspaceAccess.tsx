@@ -154,7 +154,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
           : {
               kind: "ready",
-              grantsEnabled: reply.value.grantsEnabled,
+              grantsEnabled: reply.value.grantsEnabled ?? true,
               grants: reply.value.grants,
               person: reply.value.person,
               waiting: reply.value.waiting,

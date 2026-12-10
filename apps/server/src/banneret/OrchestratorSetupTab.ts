@@ -105,7 +105,9 @@ export const makeSetupTab = (sources: SetupSources) => {
       ...grants.map((grant): SetupAccess => ({
         direction: "reached",
         ref: { type: "grant", linkId: grant.linkId, threadId: grant.threadId },
-        title: grant.title ?? grant.threadId,
+        title:
+          grant.title ??
+          `${grant.environmentLabel ?? grant.linkLabel ?? "Host unavailable"} · ${grant.threadId}`,
         access: null,
         expiresAt: null,
         state: "active",

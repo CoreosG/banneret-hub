@@ -127,7 +127,7 @@ export function IncomingLinks({
   return (
     <section className="space-y-1">
       <h4 className="font-medium text-foreground">Incoming links</h4>
-      {loaded.grantsEnabled ? (
+      {loaded.grantsEnabled !== false ? (
         <p className="text-muted-foreground">
           A cross-workspace grant here applies to an incoming link and one thread calling through
           it.
@@ -197,7 +197,8 @@ export function PeerGrantsSection({ environmentId }: { readonly environmentId: E
   // Hidden until the machine says grants are on, so a machine without them never flashes it.
   const answered =
     loadedSnapshot?.environmentId === environmentId ? loadedSnapshot.value : undefined;
-  if (!canRead || !answered || (answered.kind === "ready" && !answered.grantsEnabled)) return null;
+  if (!canRead || !answered || (answered.kind === "ready" && answered.grantsEnabled === false))
+    return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
     const key = `${grant.linkId}/${grant.threadId}`;
