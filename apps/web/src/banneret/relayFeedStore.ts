@@ -182,6 +182,7 @@ export interface EnvironmentFeed {
   readonly dashboards?: BanneretFeedState["dashboards"];
   readonly leaseClocks?: BanneretFeedState["leaseClocks"];
   readonly leaseTakeover?: BanneretFeedState["leaseTakeover"];
+  readonly feedbackUrl?: BanneretFeedState["feedbackUrl"];
   readonly pool?: BanneretFeedState["pool"];
   /** The workflow document's release reasons; absent means the shipped list. */
   readonly releaseReasons?: BanneretFeedState["releaseReasons"];
@@ -513,6 +514,7 @@ function applyState(target: RelayTarget, state: BanneretFeedState) {
     dashboards: state.dashboards,
     leaseClocks: state.leaseClocks,
     leaseTakeover: state.leaseTakeover,
+    feedbackUrl: state.feedbackUrl,
     pool: state.pool,
     // The same array while the list is unchanged, so what reads only the reasons does not re-render.
     releaseReasons:

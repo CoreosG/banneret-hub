@@ -1,4 +1,4 @@
-import { NamedRolePermissions } from "@t3tools/contracts";
+import { NamedRolePermissions, type PermissionKey } from "@t3tools/contracts";
 
 export interface RoleWrite {
   name: string;
@@ -47,6 +47,20 @@ export const templates: Record<string, RoleWrite> = {
     },
   },
 };
+
+/** The one role of a relay whose template pack is off: every key in the catalog, at its widest. */
+export function everyPermissionRole(catalog: ReadonlyArray<PermissionKey>): RoleWrite {
+  return {
+    name: "Admin",
+    forOutside: false,
+    permissions: Object.fromEntries(
+      catalog.map(({ id, type, values }) => [
+        id,
+        type === "flag" ? true : type === "boards" ? "all" : values![0]!.value,
+      ]),
+    ),
+  };
+}
 
 export function chatPolicyTemplates(): Record<string, RoleWrite> {
   const withoutOutsideDm = ({ permissions, ...role }: RoleWrite) => {

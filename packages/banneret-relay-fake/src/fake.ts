@@ -10,10 +10,17 @@ import {
   type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
+  type PermissionKey,
   type PersonaCommand,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
+import {
+  chatPolicyTemplates,
+  everyPermissionRole,
+  namedPermissions,
+  templates,
+  type RoleWrite,
+} from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -286,7 +293,10 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     locked: boolean;
   }>;
   readonly memory?: Pick<MemoryCopyCapability, "personalRepo" | "relayCopy">;
-  readonly roles?: { default?: string; outsideDefault?: string };
+  /** `templatePack: false` creates no role templates, only one `admin` role for the first person. */
+  readonly roles?: { default?: string; outsideDefault?: string; templatePack?: boolean };
+  /** The workflow review's address, served to enrolled callers. Omit to publish none. */
+  readonly feedback?: { url: string };
   readonly pauseResource?: boolean;
   /** Omit to keep the catalog and persona operations unavailable. */
   readonly personas?: FakePersonaOptions;
@@ -1337,21 +1347,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const startedAt = Date.now();
   const log = options.log ?? (() => undefined);
   const autoApprove = options.autoApprove ?? true;
+  const templatePack = options.roles?.templatePack ?? true;
   const defaultPerson: PersonInput = options.defaultPerson ?? {
     login: "ada-example",
-    role: "founder",
+    ...(templatePack && { role: "founder" }),
   };
   const retryAfterMs = options.retryAfterMs ?? 2000;
   const identityHeader = options.networkIdentityHeader;
 
-  const roleTemplates = reviewPolicy ? chatPolicyTemplates() : templates;
+  const roleTemplates = !templatePack ? {} : reviewPolicy ? chatPolicyTemplates() : templates;
   const roles = new Map(Object.entries(roleTemplates));
-  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
+  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<PermissionKey> };
   const personaPermissionVisible = (permission: string) =>
     !!options.personas || !permission.startsWith("persona.");
   const roleCatalog = catalog.filter(
     ({ id }) => (reviewPolicy || id !== "agents.autoAccepted") && personaPermissionVisible(id),
   );
+  if (!templatePack) roles.set("admin", everyPermissionRole(roleCatalog));
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -1565,9 +1577,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...(input.displayName && { displayName: input.displayName }),
       role:
         input.role ??
-        (input.admission === "outside"
-          ? (options.roles?.outsideDefault ?? "outside")
-          : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
+        (!templatePack && people.size === 0
+          ? "admin"
+          : input.admission === "outside"
+            ? (options.roles?.outsideDefault ?? "outside")
+            : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
       ...(input.repoKeys && { repoKeys: input.repoKeys }),
       admission: input.admission ?? "member",
       ...(input.outsideReason && { outsideReason: input.outsideReason }),
@@ -3672,7 +3686,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     channels.set(channel.id, channel);
     return channel;
   });
-  if (!options.officeFixture) personFor({ login: "cy-example", role: "staff" });
+  if (!options.officeFixture && templatePack) personFor({ login: "cy-example", role: "staff" });
   const visible = (c: Channel, id: string) => {
     const p = people.get(id);
     return (
@@ -4796,6 +4810,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           ...(personas && { personas: personas.capability }),
           ...(options.skills && { skills: { registry: true } }),
+          ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
           me: {
             id: caller.person.id,

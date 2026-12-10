@@ -607,6 +607,25 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live.each([
+    ["https://example.test/report", "https://example.test/report"],
+    ["", ""],
+    ["http://example.test/report", ""],
+  ])("passes on the relay's feedback address %j as %j", ([url, shown]) =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const client = yield* subscribe;
+            yield* join(fake, relay);
+            const state = yield* client.next((event) => event.sectionsKnown, "capabilities");
+            expect(state.feedbackUrl).toBe(shown);
+          }),
+        ),
+      { feedback: { url: url! } },
+    ),
+  );
+
   it.live("keeps a board whose channel this person cannot find, with no name", () =>
     withFake(
       (fake, relay) =>

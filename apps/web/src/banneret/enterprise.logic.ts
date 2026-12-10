@@ -71,7 +71,7 @@ const outsideReasons: Readonly<Record<string, string>> = {
 export function outsideRefusal(view: BanneretEnrolmentView) {
   const reason = outsideReasons[view.reason ?? ""];
   return typeof reason === "string"
-    ? `Signed in as ${view.refusedLogin ?? view.me?.login ?? "an unknown account"}. Access refused. ${reason} Ask a founder.`
+    ? `Signed in as ${view.refusedLogin ?? view.me?.login ?? "an unknown account"}. Access refused. ${reason} Ask a company admin.`
     : null;
 }
 
@@ -85,7 +85,7 @@ export function lastResultMessage(view: BanneretEnrolmentView | null): string | 
     case "cancelled":
       return "Joining was cancelled.";
     case "declined":
-      return `A founder declined this machine. ${account}`;
+      return `An approver declined this machine. ${account}`;
     case "not_org_member":
       return `The account is not an organization member. ${account}`;
     case "not_staff":
@@ -99,7 +99,7 @@ export function lastResultMessage(view: BanneretEnrolmentView | null): string | 
     case "too_many_attempts":
       return "Too many wrong codes were typed. Join again.";
     case "approval_expired":
-      return "No founder approved this machine within 7 days. Join again.";
+      return "No approver approved this machine in time. Join again.";
     case "not_found":
       return "The relay no longer knows this request. Join again.";
     case "token_lost":
@@ -111,7 +111,7 @@ export function lastResultMessage(view: BanneretEnrolmentView | null): string | 
     case "unknown_machine":
       return view.message ?? unknownMachineText(undefined);
     case "forgotten":
-      return "This machine was forgotten here. A founder must still remove it on the relay.";
+      return "This machine was forgotten here. A company admin must still remove it on the relay.";
     default:
       return view.message ?? "Joining did not finish. Try again.";
   }
@@ -215,7 +215,7 @@ export function joinLine(view: BanneretEnrolmentView): EnrolmentLine {
     case "requested":
       return { tone: "warn", text: withCode("Waiting for sign-in", view) };
     case "awaiting_approval":
-      return { tone: "warn", text: withCode("Waiting for a founder to approve", view) };
+      return { tone: "warn", text: withCode("Waiting for an approver", view) };
     case "approved":
       return view.health === undefined
         ? { tone: "muted", text: "Finishing setup…" }
@@ -305,7 +305,7 @@ export function canJoinAgain(view: BanneretEnrolmentView | null): boolean {
 export function forgetNotice(view: BanneretEnrolmentView | null): string | null {
   if (!canForget(view)) return null;
   const then =
-    "You can forget this machine here instead; a founder must then remove it on the relay.";
+    "You can forget this machine here instead; a company admin must then remove it on the relay.";
   switch (view?.health) {
     case "refused":
       return `The relay refused this machine, so it cannot confirm that it left. Relay account: ${view.me?.login ?? "Not available"}. ${then}`;

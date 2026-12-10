@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built. The contract makes no promise about minor versions or older relays
+(R1) and states the current-shape rule once (R2). R3–R8 are not built.
 
 ## Current behaviour
 
