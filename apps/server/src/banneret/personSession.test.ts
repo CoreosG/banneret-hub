@@ -745,7 +745,8 @@ it.effect("only a person can enter or leave outside sandbox control", () =>
     expect(yield* Effect.flip(setting("agent")({ kind: "set", control: "outside" }))).toMatchObject(
       refusal,
     );
-    expect(yield* bookingControl(undefined, person("agent"))).toBe("inside");
+    // Nothing saved: the booking is left to the company's default.
+    expect(yield* bookingControl(undefined, person("agent"))).toBeUndefined();
     expect(yield* bookingControl("outside", person("person"))).toBe("outside");
     expect(yield* setting("person")({ kind: "read" })).toBe("inside");
 

@@ -227,7 +227,10 @@ function PersonalPoolSettings({
         </SettingsSection>
       )}
       {(companyMode || local?.configured) && (
-        <SandboxControlSettings environmentId={environmentId} />
+        <SandboxControlSettings
+          environmentId={environmentId}
+          relayOrigin={companyTarget?.relayOrigin}
+        />
       )}
     </>
   );
