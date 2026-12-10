@@ -1,0 +1,94 @@
+{
+  "name": "takeover-agent-comment",
+  "description": "A comment on the holder's login before the deadline cancels the takeover of an agent claim.",
+  "input": {
+    "comments": [
+      {
+        "id": "1",
+        "author": "holder",
+        "createdAt": "2026-03-10T10:00:00Z",
+        "body": "claim: holder/codex-1a2b"
+      },
+      {
+        "id": "2",
+        "author": "taker",
+        "createdAt": "2026-03-10T11:00:00Z",
+        "body": "takeover: taker/person",
+        "takeoverAttestation": {
+          "commentId": "2",
+          "acceptedAt": "2026-03-10T11:00:00Z",
+          "deadline": "2026-03-11T11:00:00.000Z",
+          "policy": {
+            "agent": {
+              "heartbeatSeconds": 300,
+              "staleSeconds": 1200,
+              "expirySeconds": 7200
+            },
+            "person": {
+              "staleDays": 3,
+              "expiryDays": 7,
+              "weekdays": [1, 2, 3, 4, 5],
+              "timeZone": "UTC"
+            },
+            "objectionSeconds": 86400
+          }
+        }
+      },
+      {
+        "id": "3",
+        "author": "holder",
+        "createdAt": "2026-03-10T13:00:00Z",
+        "body": "Still working."
+      }
+    ],
+    "assignees": ["holder"],
+    "labels": ["claimed"],
+    "founders": [],
+    "now": "2026-03-11T11:10:00Z",
+    "leaseTakeover": {
+      "agent": {
+        "heartbeatSeconds": 300,
+        "staleSeconds": 1200,
+        "expirySeconds": 7200
+      },
+      "person": {
+        "staleDays": 3,
+        "expiryDays": 7,
+        "weekdays": [1, 2, 3, 4, 5],
+        "timeZone": "UTC"
+      },
+      "objectionSeconds": 86400
+    }
+  },
+  "expected": {
+    "lease": {
+      "holder": "holder",
+      "state": "expired",
+      "since": "2026-03-10T10:00:00Z",
+      "claimants": ["holder"]
+    },
+    "lastRelease": null,
+    "releases": [],
+    "timing": {
+      "kind": "agent",
+      "agent": "codex-1a2b",
+      "lastSignalAt": 1773147600000,
+      "staleAt": 1773148800000,
+      "expiresAt": 1773154800000
+    },
+    "takeoverEvents": [
+      {
+        "id": "2",
+        "kind": "takeover_notice",
+        "by": "taker",
+        "at": "2026-03-10T11:00:00Z"
+      },
+      {
+        "id": "2",
+        "kind": "takeover_objection",
+        "by": "holder",
+        "at": "2026-03-10T13:00:00Z"
+      }
+    ]
+  }
+}

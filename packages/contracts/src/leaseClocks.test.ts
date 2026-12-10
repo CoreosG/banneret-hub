@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { foldLease } from "./leaseProtocol.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -134,5 +135,48 @@ describe("board lease clocks", () => {
     expect(
       readLeaseClockPolicy({ ...policy, person: { ...person, weekdays: [] } }),
     ).toBeUndefined();
+  });
+});
+
+describe("takeover of an agent claim", () => {
+  const notice = (at: string) => ({
+    comments: [
+      {
+        id: "1",
+        author: "holder",
+        createdAt: "2026-03-10T10:00:00Z",
+        updatedAt: "2026-03-10T10:00:00Z",
+        body: "claim: holder/codex-1a2b",
+      },
+      {
+        id: "2",
+        author: "taker",
+        createdAt: at,
+        updatedAt: at,
+        body: "takeover: taker/person",
+        takeoverAttestation: {
+          commentId: "2",
+          acceptedAt: at,
+          deadline: DateTime.formatIso(DateTime.makeUnsafe(ms(at) + 86_400_000)),
+          policy,
+        },
+      },
+    ],
+    assignees: ["holder"],
+    labels: ["claimed"],
+    founders: [],
+    now: "2026-03-10T12:00:00Z",
+    leaseTakeover: policy,
+  });
+
+  it("counts a notice only once the agent clock has run out", () => {
+    expect(foldLease(notice("2026-03-10T10:19:00Z")).takeover).toBeUndefined();
+    expect(foldLease(notice("2026-03-10T10:20:00Z")).takeover?.by).toBe("taker");
+  });
+
+  it("reads the company's claim label instead of `claimed`", () => {
+    const input = { ...notice("2026-03-10T10:19:00Z"), labels: ["in-progress"] };
+    expect(foldLease(input).lease?.state).toBe("incomplete");
+    expect(foldLease({ ...input, claimLabel: "in-progress" }).lease?.state).toBe("expired");
   });
 });

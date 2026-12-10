@@ -1,5 +1,7 @@
 // @effect-diagnostics globalDate:off - the shared fold converts supplied timestamps without reading a clock.
 export const LEASE_TAKEOVER_FLAG = "lease_takeover";
+/** The relay judges agent claims by its heartbeat facts, so it accepts takeovers of them too. */
+export const LEASE_TAKEOVER_AGENT_FLAG = "lease_takeover_agent";
 export const LEASE_TAKEOVER_PERMISSION = "leases.takeover";
 export const LEASE_TAKEOVER_TOOL = "tasks_takeover";
 
