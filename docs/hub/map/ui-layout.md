@@ -352,9 +352,11 @@ Both modes draw full-height text tabs; the active one is underlined on the bar's
 - The active tab shows only the amber mark. Page and team chat tabs have no mark.
 - Marks are read from the threads' current state, so opening or answering clears them, with notifications on or
   off [apps/web/src/banneret/tabs/useTabSignals.tsx].
-- In Workspaces mode the bar follows Needs you for every joined company, not only the active one, unless that
-  workspace has Needs you off. Following it in the background shows no chat notification
-  [apps/web/src/banneret/relayFeedStore.ts].
+- A workspace tab counts the relay's items only for the company on screen. Following every joined company's
+  Needs you in Workspaces mode is off by default; a browser turns it on by setting
+  `banneret:workspace-tabs:follow-company-needs` to `1` in its storage and reloading. A company with Needs you
+  off is not followed, and a followed one that is not on screen shows no chat notification
+  [apps/web/src/banneret/tabs/useTabSignals.tsx] [apps/web/src/banneret/relayFeedStore.ts].
 - When the tabs don't fit, the right edge fades and a button there carries the strongest mark among the tabs out
   of view (amber with how many wait). It scrolls to that tab [apps/web/src/banneret/tabs/TabOverflow.tsx].
 - **Agent decision, pending approval.** The marks cover agents only: guest messages, and the relay's mentions,

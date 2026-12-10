@@ -1,6 +1,6 @@
 // Banneret Hub: the live signals behind both tabs bars. A chat tab reads its own thread. A workspace
-// tab collects its threads on every connected machine and, for a company, what the company's relay
-// lists, which the bar follows for every joined company, not only the one on screen.
+// tab collects its threads on every connected machine and, for the company on screen, what the
+// company's relay lists. Following every joined company's relay is off by default.
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
@@ -16,8 +16,8 @@ import { relayKey, useEnrolmentViews } from "../enrolmentStore";
 import { featureEnabled, useFeatureChoices, useRelayFeature } from "../featuresStore";
 import { useRelayFeedStore, watchFeed } from "../relayFeedStore";
 import { useScratchOwners } from "../scratchOwnership";
-import { workspaceIdForThread } from "../workspaces.logic";
-import { useWorkspaces } from "../workspacesStore";
+import { effectiveWorkspaceId, workspaceIdForThread } from "../workspaces.logic";
+import { useWorkspaces, useWorkspacesStore } from "../workspacesStore";
 import {
   collectTabSignals,
   relayNeedEntries,
@@ -26,6 +26,17 @@ import {
   threadMark,
 } from "./tabSignals.logic";
 import { tabKeyOf } from "./workspaceTabs.logic";
+
+/** Set to "1" in this browser's storage to follow companies that are not on screen. */
+const FOLLOW_COMPANIES_KEY = "banneret:workspace-tabs:follow-company-needs";
+
+function followsCompanies() {
+  try {
+    return localStorage.getItem(FOLLOW_COMPANIES_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 const keyOf = (thread: EnvironmentThreadShell) =>
   threadKey({ environmentId: thread.environmentId, threadId: thread.id });
@@ -78,6 +89,9 @@ export function useWorkspaceTabSignals() {
   const choices = useFeatureChoices((state) => (machine ? state[machine] : undefined));
   const feeds = useRelayFeedStore((state) => state.feeds);
   const relays = useCompanyRelays();
+  const activeId = useWorkspacesStore((state) => state.activeId);
+  const onScreen = effectiveWorkspaceId(activeId, workspaces);
+  const follows = followsCompanies();
 
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
@@ -100,6 +114,8 @@ export function useWorkspaceTabSignals() {
     if (mark !== null) entries.push({ tab, source: key, mark });
   }
   for (const { environmentId, relayOrigin, workspaceId } of relays) {
+    // A feed nothing follows still holds what it last read, which may have been answered since.
+    if (!follows && workspaceId !== onScreen) continue;
     const feed = feeds[relayKey({ environmentId, relayOrigin })];
     const featureOn = (feature: Parameters<typeof featureEnabled>[2]) =>
       featureEnabled(choices, workspaceId, feature);
@@ -132,9 +148,11 @@ function CompanyNeedsWatch(props: { environmentId: EnvironmentId; relayOrigin: s
   return null;
 }
 
-/** Follows every joined company's Needs you while the workspace tabs are up. */
+/** When turned on, follows every joined company's Needs you while the workspace tabs are up. */
 export function CompanyNeedsWatchers() {
-  return useCompanyRelays().map((relay) => (
+  const relays = useCompanyRelays();
+  if (!followsCompanies()) return null;
+  return relays.map((relay) => (
     <CompanyNeedsWatch
       key={relay.relayOrigin}
       environmentId={relay.environmentId}
