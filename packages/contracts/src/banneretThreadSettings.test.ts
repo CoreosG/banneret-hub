@@ -13,16 +13,18 @@ import {
 const tool = { kind: "tool" as const, company: undefined, takesDefaults: true };
 
 describe("resolveSetting", () => {
-  it("falls back to Ask first, and a tool row follows the Relay row", () => {
+  const off = { value: "off" as const, locked: true };
+
+  it("runs on its own by default, and a tool row follows the Relay row", () => {
     expect(resolveSetting({ kind: "relay", company: undefined, takesDefaults: true })).toEqual({
-      value: "ask",
+      value: "auto",
       source: "builtin",
     });
     expect(resolveSetting({ ...tool, relay: "ask" })).toEqual({ value: "ask", source: "relay" });
-    expect(resolveSetting({ ...tool, relay: "auto" })).toEqual({ value: "auto", source: "relay" });
+    expect(resolveSetting(tool)).toEqual({ value: "auto", source: "relay" });
   });
 
-  it("takes each layer in order: lock, thread, personal, company default, built-in", () => {
+  it("takes each layer in order: Off lock, role list, thread, personal, company Off default", () => {
     const all = {
       ...tool,
       relay: "ask" as const,
@@ -39,16 +41,14 @@ describe("resolveSetting", () => {
       value: "off",
       source: "company",
     });
-    expect(resolveSetting({ ...all, company: { value: "auto", locked: true } })).toEqual({
-      value: "auto",
+    expect(resolveSetting({ ...all, thread: "auto", asksFirst: true })).toEqual({
+      value: "ask",
       source: "lock",
     });
-  });
-
-  it("lets a row's company default beat a thread-level Allow on the Relay row", () => {
-    expect(
-      resolveSetting({ ...tool, relay: "auto", company: { value: "ask", locked: false } }),
-    ).toEqual({ value: "ask", source: "company" });
+    expect(resolveSetting({ ...all, company: off, asksFirst: true })).toEqual({
+      value: "off",
+      source: "lock",
+    });
   });
 
   it("fails closed on an unreadable policy or an unknown workspace", () => {
@@ -62,8 +62,8 @@ describe("resolveSetting", () => {
     const delegated = {
       ...tool,
       takesDefaults: false,
-      personal: "auto" as const,
-      company: { value: "auto" as const, locked: false },
+      personal: "off" as const,
+      company: { value: "off" as const, locked: false },
       relay: "ask" as const,
     };
     expect(resolveSetting(delegated)).toEqual({ value: "ask", source: "relay" });
@@ -71,51 +71,21 @@ describe("resolveSetting", () => {
       value: "auto",
       source: "thread",
     });
-    expect(resolveSetting({ ...delegated, company: { value: "auto", locked: true } })).toEqual({
-      value: "auto",
-      source: "lock",
-    });
-  });
-
-  it("always asks for a sensitive tool unless the company locks it off", () => {
-    const sensitive = { ...tool, sensitive: true, thread: "auto" as const, relay: "auto" as const };
-    expect(resolveSetting(sensitive)).toEqual({ value: "ask", source: "sensitive" });
-    expect(resolveSetting({ ...sensitive, company: { value: "auto", locked: true } })).toEqual({
-      value: "ask",
-      source: "sensitive",
-    });
-    expect(resolveSetting({ ...sensitive, company: { value: "off", locked: true } })).toEqual({
+    expect(resolveSetting({ ...delegated, company: off })).toEqual({
       value: "off",
       source: "lock",
     });
-    expect(settingChoices("tool", true)).toEqual([]);
   });
 
-  it("never lets a plugin tool run on Auto", () => {
-    const plugin = { kind: "plugin" as const, company: undefined, takesDefaults: true };
-    expect(resolveSetting({ ...plugin, thread: "auto" })).toEqual({
+  it("keeps the Relay row to Ask first or Allow, whatever a company rule says", () => {
+    const relay = { kind: "relay" as const, company: off, takesDefaults: true };
+    expect(resolveSetting(relay)).toEqual({ value: "auto", source: "builtin" });
+    expect(resolveSetting({ ...relay, thread: "off" })).toEqual({
       value: "ask",
       source: "thread",
     });
-    expect(resolveSetting({ ...plugin, company: { value: "auto", locked: true } })).toEqual({
-      value: "ask",
-      source: "lock",
-    });
-    expect(resolveSetting({ ...plugin, thread: "off" })).toEqual({
-      value: "off",
-      source: "thread",
-    });
-    expect(settingChoices("plugin")).toEqual(["ask", "off"]);
-  });
-
-  it("keeps the Relay row to Ask first or Allow", () => {
-    expect(
-      resolveSetting({
-        kind: "relay",
-        company: { value: "off", locked: true },
-        takesDefaults: true,
-      }),
-    ).toEqual({ value: "ask", source: "lock" });
+    expect(settingChoices("relay")).toEqual(["ask", "auto"]);
+    expect(settingChoices("plugin")).toEqual(["auto", "ask", "off"]);
   });
 });
 
@@ -143,13 +113,11 @@ describe("threadChanges", () => {
 
 describe("readBanneretFeaturePolicy", () => {
   const body = (workflow: unknown) => ({ featureSwitchLocks: true, workflow });
-  it("carries the company's tool rules with the locks", () => {
-    expect(
-      readBanneretFeaturePolicy(
-        body({ featureLocks: {}, toolPolicy: { relay: { value: "ask", locked: true } } }),
-        0,
-      ),
-    ).toEqual({ tools: { relay: { value: "ask", locked: true } } });
+  it("carries only the company's Off rules: what asks first is set per role", () => {
+    const toolPolicy = { x: { value: "off", locked: true }, y: { value: "ask", locked: true } };
+    expect(readBanneretFeaturePolicy(body({ featureLocks: {}, toolPolicy }), 0)).toEqual({
+      tools: { x: { value: "off", locked: true } },
+    });
   });
   it("carries the company's Memory rules, and a malformed one makes the policy unreadable", () => {
     expect(
@@ -176,31 +144,6 @@ describe("readBanneretFeaturePolicy", () => {
     expect(
       readBanneretFeaturePolicy(body({ featureLocks: {}, toolPolicy: { x: { value: "yes" } } }), 0),
     ).toBeNull();
-  });
-  it("reads the deprecated workspaceRelayAllow off as a Relay row locked to Ask first", () => {
-    const policy = readBanneretFeaturePolicy(
-      body({
-        featureLocks: { workspaceRelayAllow: { enabled: false } },
-        toolPolicy: { relay: { value: "auto", locked: false }, x: { value: "off", locked: true } },
-      }),
-      0,
-    );
-    expect(policy?.tools).toEqual({
-      relay: { value: "ask", locked: true },
-      x: { value: "off", locked: true },
-    });
-    expect(
-      readBanneretFeaturePolicy(
-        body({ featureLocks: { workspaceRelayAllow: { enabled: false } } }),
-        0,
-      )?.tools,
-    ).toEqual({ relay: { value: "ask", locked: true } });
-    expect(
-      readBanneretFeaturePolicy(
-        body({ featureLocks: { workspaceRelayAllow: { enabled: true } } }),
-        0,
-      )?.tools,
-    ).toBeUndefined();
   });
 });
 

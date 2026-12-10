@@ -127,16 +127,15 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
     name: string,
     group: string,
     kind: "relay" | "tool" | "plugin",
-    sensitive = false,
     relay?: ToolSettingValue,
   ): SettingRow => {
-    const all = { ...layers(id), kind, sensitive, relay };
+    const all = { ...layers(id), kind, relay };
     const resolved = resolveSetting(all);
     return {
       id,
       name,
       group,
-      choices: settingChoices(kind, sensitive),
+      choices: settingChoices(kind),
       ...resolved,
       ...(resolved.source === "thread" && {
         resetTo: resolveSetting({ ...all, thread: undefined }).value,
@@ -149,10 +148,10 @@ function stateOf(world: World, forThread: boolean): BanneretSettingsState {
     rows: [
       relay,
       ...TOOLS.filter(([id]) => sent(id)).map(([id, name]) =>
-        row(id, name, "banneret", "tool", false, relay.value),
+        row(id, name, "banneret", "tool", relay.value),
       ),
       ...(sent("banneret_skill_delete")
-        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", true, relay.value)]
+        ? [row("banneret_skill_delete", "Delete a skill", "banneret", "tool", relay.value)]
         : []),
       row("tracker_issue_create", "Issue create", "plugin:tracker", "plugin"),
     ],
@@ -300,11 +299,9 @@ it("switches sections from the rail, with a dot on a section this thread changed
   expect(row("banneret_chat_reply")?.textContent).toContain("Reply in a channel thread");
   expect(row("banneret_chat_reply")?.textContent).toContain("banneret_chat_reply");
   expect(row("banneret_chat_reply")?.textContent).toContain("Follows Relay");
-  // A sensitive tool always asks, with no choice; a plugin tool offers Ask and Off only.
-  expect(row("banneret_skill_delete")?.textContent).toContain("Always ask");
-  expect(row("banneret_skill_delete")?.querySelector('[role="radio"]')).toBeNull();
+  // Every tool row, a plugin's included, offers the same choices.
   const plugin = page.getByRole("radiogroup", { name: "Issue create" });
-  await expect.element(plugin.getByRole("radio", { name: "Auto" })).not.toBeInTheDocument();
+  await expect.element(plugin.getByRole("radio", { name: "Auto" })).toBeVisible();
   await expect.element(plugin.getByRole("radio", { name: "Off" })).toBeVisible();
   await expect.element(page.getByRole("switch", { name: "Tracker in this thread" })).toBeChecked();
 });

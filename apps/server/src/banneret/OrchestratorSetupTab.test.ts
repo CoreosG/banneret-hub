@@ -330,11 +330,11 @@ it.effect(
     ),
 );
 
-it.effect("lists and removes a grant that policy turns on for its thread alone", () =>
+// A link's grant names a thread on the other machine, which has no workspace here.
+it.effect("lists and removes a link's grant while any joined company asks for grants", () =>
   Effect.gen(function* () {
     yield* seedLink;
     const stored = yield* crossWorkspaceGrants;
-    yield* stored.grant(ThreadId.make("ungoverned"), "peer");
     const handlers = yield* crossWorkspaceRpcHandlers(yes);
     expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grantsEnabled).toBe(true);
 
@@ -349,8 +349,8 @@ it.effect("lists and removes a grant that policy turns on for its thread alone",
     expect(yield* stored.hasLink("peer", remote)).toBe(false);
   }).pipe(
     Effect.provide(live),
-    Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
-      threadId === remote ? { crossWorkspaceGrants: true } : undefined,
+    Effect.provideService(WorkspacePolicySource, ({ anyWorkspace }) =>
+      anyWorkspace ? { crossWorkspaceGrants: true } : undefined,
     ),
   ),
 );
