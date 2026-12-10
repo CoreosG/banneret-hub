@@ -34,10 +34,10 @@ import { REQUIRED } from "./filters.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
-import { everyToolAsks } from "../safeguards.testkit.ts";
+import { listAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: everyToolAsks,
+  approvals: listAsks("fixture_chat_post", "fixture_tasks_claim", "fixture_repoAccess_grant"),
   deviceConfirmation: true,
 }));
 

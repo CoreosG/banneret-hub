@@ -13,7 +13,13 @@ import {
   type PersonaCommand,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
+import {
+  chatPolicyTemplates,
+  memberSafeguards,
+  namedPermissions,
+  templates,
+  type RoleWrite,
+} from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -206,6 +212,7 @@ type ErrorCode =
   | "chat_agent_capped"
   | "role_in_use"
   | "role_not_for_outside"
+  | "invalid_safeguards"
   | "chat_request_closed"
   | "unavailable"
   | "internal";
@@ -797,6 +804,7 @@ const STATUS: Record<ErrorCode, number> = {
   chat_agent_capped: 403,
   role_in_use: 409,
   role_not_for_outside: 409,
+  invalid_safeguards: 400,
   chat_request_closed: 409,
   unavailable: 503,
   internal: 500,
@@ -1017,6 +1025,26 @@ const parseJson = (body: Buffer, schema: SchemaName, strict = false): unknown =>
     });
   }
   return value;
+};
+
+/** A role write: `safeguards` left out keeps the stored value, `{}` clears it, `null` is refused. */
+const parseRoleWrite = (body: Buffer, stored: RoleWrite | undefined): RoleWrite => {
+  let sent: unknown;
+  try {
+    sent = JSON.parse(body.toString("utf8"));
+  } catch {
+    sent = undefined;
+  }
+  if (
+    typeof sent === "object" &&
+    sent !== null &&
+    "safeguards" in sent &&
+    spec.check("RoleSafeguards", sent.safeguards) !== null
+  )
+    throw new RelayError("invalid_safeguards", "The safeguards are not valid.");
+  const { safeguards, ...role } = parseJson(body, "RoleWrite") as RoleWrite;
+  const next = safeguards ?? stored?.safeguards;
+  return { ...role, ...(next && Object.keys(next).length > 0 && { safeguards: next }) };
 };
 
 export interface FakeRelay {
@@ -4787,6 +4815,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             ...(featureLocks !== undefined && { featureLocks }),
             ...(featureLocks !== undefined && toolPolicy !== undefined && { toolPolicy }),
             ...(featureLocks !== undefined && memoryPolicy !== undefined && { memoryPolicy }),
+            safeguards: memberSafeguards(roleOf(caller.person)),
             ...(poolConfig?.queue_policy && {
               pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
             }),
@@ -5519,7 +5548,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         } else {
           const role =
             method === "PUT" && !action
-              ? (parseJson(body, "RoleWrite") as RoleWrite)
+              ? parseRoleWrite(body, roles.get(id))
               : method === "POST" && action === "reset" && Object.hasOwn(roleTemplates, id)
                 ? roleTemplates[id]
                 : undefined;

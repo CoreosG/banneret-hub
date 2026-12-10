@@ -176,7 +176,6 @@ test("Needs you lists every thread's held calls until each is decided or expires
   const masked = store.hold({ ...call, threadId: "b", args: JSON.stringify({ text: token }) });
   const denied = store.hold({ ...call, threadId: "c" });
   const lapsed = store.hold({ ...call, threadId: "d" });
-  store.hold({ ...call, threadId: "e" }, call.args, true);
   store.decide(denied.id, "refuse", "Ana", "");
   store.expire(lapsed.id);
   expect(store.list().map((row) => row.id)).toEqual([move.id, masked.id]);

@@ -6991,7 +6991,7 @@ components:
                 persona_decision_closed and persona_grant_condition_failed (409).
                 Memory copy codes: revision_mismatch (412), revision_required (428).
                 Approval request codes: approval_already_decided, approval_binding_changed, approval_head_changed (409).
-                Role and chat codes: secret_detected (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
+                Role and chat codes: secret_detected (400), invalid_safeguards (400), role_permission_missing, role_in_use, role_not_for_outside, chat_outsiders_not_allowed,
                 chat_request_closed, chat_manage_restricted, chat_dm_restricted, chat_agent_capped, chat_post_restricted, chat_invite_restricted, chat_not_member.
                 Agent work codes: agent_ask_off, agent_ask_paused, agent_ask_capped, agent_ask_depth, agent_ask_cycle,
                 agent_ask_circle, agent_ask_declined_recently, agent_ask_no_home, auto_accept_scope, review_same_owner, review_rounds_capped,

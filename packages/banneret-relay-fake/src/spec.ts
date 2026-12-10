@@ -28,6 +28,7 @@ export type SchemaName =
   | "OrchestratorDesignation"
   | "OrchestratorDesignations"
   | "RoleWrite"
+  | "RoleSafeguards"
   | "RoleDetail"
   | "Roles"
   | "RoleAssignment"

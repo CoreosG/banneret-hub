@@ -44,10 +44,10 @@ import {
 } from "./tokens.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
-import { everyToolAsks } from "../safeguards.testkit.ts";
+import { listAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: everyToolAsks,
+  approvals: listAsks("fixture_tasks_claim"),
   deviceConfirmation: true,
 }));
 

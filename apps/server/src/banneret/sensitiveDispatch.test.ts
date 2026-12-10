@@ -71,10 +71,15 @@ import { approveUpstreamCall, gatewayAction } from "./upstreamMcpApproval.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
-import { everyToolAsks } from "./safeguards.testkit.ts";
+import { everyToolAsks, listAsks } from "./safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   approvals: everyToolAsks,
+  deviceConfirmation: true,
+}));
+/** A role that lists something these calls are not. */
+const listsAnotherTool = Effect.provideService(WorkspacePolicySource, () => ({
+  approvals: listAsks("t3_project_delete"),
   deviceConfirmation: true,
 }));
 
@@ -355,7 +360,7 @@ it.live("ordinary own-link MCP calls skip the approval machine at the source", (
         ),
       ).toEqual(result);
     }
-  }).pipe(withCompanyPolicy),
+  }).pipe(listsAnotherTool),
 );
 
 it.live.each([
@@ -635,7 +640,10 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(HttpClient.HttpClient, raw),
-              Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
+              Layer.mock(ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(here),
+                getDescriptor: Effect.succeed(descriptorOf(here, "This Hub")),
+              }),
               Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
               Layer.mock(ThreadManagementService)({}),
               Layer.mock(ThreadLaunchService)({}),
@@ -668,7 +676,7 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
         .pipe(approvalDeadline);
     }
     expect(calls).toEqual(["t3_thread_send", "t3_thread_launch"]);
-  }).pipe(withCompanyPolicy),
+  }).pipe(listsAnotherTool),
 );
 
 it.live("the receiving MCP server admits ordinary sends and protects a linked thread move", () =>

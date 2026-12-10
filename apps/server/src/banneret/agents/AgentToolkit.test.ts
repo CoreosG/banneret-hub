@@ -38,7 +38,7 @@ import { RelayCallError } from "../relay/RelayClient.ts";
 import { answeringAsk } from "../chat/AnswerTurn.ts";
 import { answerPolicy } from "../chat/turnPolicy.ts";
 import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
-import { approvalMachine } from "../plugins/approvals.ts";
+import { approvalLifecycle, approvalMachine } from "../plugins/approvals.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import * as Activity from "../../preview/PreviewAgentActivity.ts";
 import { setLevel, toolkitSource } from "../plugins/levels.ts";
@@ -51,7 +51,7 @@ import { sourcesFor } from "../sources/ThreadSources.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-facts.json" with { type: "json" };
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
@@ -124,7 +124,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Tool, Toolkit } from "effect/ai";
+import { McpServer, Tool, Toolkit } from "effect/ai";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -202,7 +202,7 @@ import { skillCatalog } from "../skills/catalog.ts";
 import { raiseSensitiveCard } from "../sensitiveCards.ts";
 import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
-import { everyToolAsks } from "../safeguards.testkit.ts";
+import { everyToolAsks, installTestPolicy, listAsks } from "../safeguards.testkit.ts";
 
 // The peer's normal authenticator and the production toolkit share one fixture database.
 vi.mock("../../persistence/Sqlite.ts", async (original) => {
@@ -302,23 +302,25 @@ const threadsLayer = (beforeThreadShell: Effect.Effect<void>) => {
   );
 };
 
-/** Threads whose active turn was started by a message with this origin. */
-vi.mock(import("../workspacePolicy.ts"), async (load) => {
-  const policy = await load();
-  const { provideService, succeed } = await import("effect/Effect");
-  const companyPolicy = provideService(policy.WorkspacePolicySource, () => ({
-    approvals: everyToolAsks,
-    deviceConfirmation: true,
-    crossWorkspaceGrants: true,
-  }));
-  return {
-    ...policy,
-    hasWorkspacePolicy: succeed(true),
-    resolveWorkspacePolicy: (...args: Parameters<typeof policy.resolveWorkspacePolicy>) =>
-      policy.resolveWorkspacePolicy(...args).pipe(companyPolicy),
-  };
+/** What the company role lists for the running test: every tool, unless it narrows the list. */
+let roleList = everyToolAsks.asksFirst;
+const roleLists = (...tools: ReadonlyArray<string>) =>
+  Effect.sync(() => {
+    roleList = listAsks(...tools).asksFirst;
+  });
+/** A role that lists something else, so approvals stay on and these tools run on their own. */
+const roleListsAnotherTool = roleLists("t3_project_delete");
+afterEach(() => {
+  roleList = everyToolAsks.asksFirst;
 });
 
+installTestPolicy({
+  approvals: { ...everyToolAsks, asksFirst: (tool) => roleList(tool) },
+  deviceConfirmation: true,
+  crossWorkspaceGrants: true,
+});
+
+/** Threads whose active turn was started by a message with this origin. */
 const approvalRunId = (id: ThreadId) => RunId.make(`active:${id}`);
 
 const turnStartedBy = (
@@ -1387,6 +1389,7 @@ describe("agent toolkit listing", () => {
   it.live("lists, reads and sends across workspaces on the confirmed linked environment", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        yield* roleListsAnotherTool;
         const source = descriptorOf("env-source", "Source");
         const target = descriptorOf(ENVIRONMENT, "Destination");
         const baseDir = yield* tempDir;
@@ -1446,11 +1449,17 @@ describe("agent toolkit listing", () => {
         const targetHttp = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
         const destination = yield* servePeer(
           target,
-          Layer.mergeAll(McpHttpServer.layerOrchestratorToolkit, AgentMcp.sensitiveTools).pipe(
+          Layer.mergeAll(
+            McpHttpServer.layerOrchestratorToolkit,
+            AgentMcp.sensitiveTools,
+            // Answers whether the calling device is confirmed.
+            approvalLifecycle(McpServer.McpServer),
+          ).pipe(
             Layer.provide(scopedThreads),
             Layer.provide(
               Layer.mergeAll(
                 local,
+                Activity.layer,
                 enrolmentStub,
                 FeatureSettings.layer.pipe(Layer.provide(local), Layer.provide(enrolmentStub)),
                 ToolFailures.layer,
@@ -1912,7 +1921,6 @@ describe("agent toolkit listing", () => {
         });
         const caller = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(source.environmentId);
-        yield* personal.setSetting("scratch-solo", "banneret_thread_move", "auto");
         const confirmCall = (id: string) =>
           personal.decideApproval(true, { id, choice: "once", reason: "" });
         const approve = <A, E, R>(call: Effect.Effect<A, E, R>) =>
@@ -2095,7 +2103,6 @@ describe("agent toolkit listing", () => {
         expect(revoked.result).toMatchObject({ isError: true });
         expect(own.moves).toBe(0);
         revokeCompanyWrites = false;
-        yield* personal.setSetting("scratch-solo", "banneret_orchestrator", "auto");
         revokeCompanyDesignation = true;
         const revokedDesignation = yield* changeFeaturePolicy({
           linkedOrchestratorWrites: { enabled: true },
@@ -2161,7 +2168,6 @@ describe("agent toolkit listing", () => {
           main: null,
           projects: { "project-solo": "thread-solo" },
         });
-        yield* personal.setSetting("scratch-solo", "banneret_orchestrator", "ask");
         expect((yield* onTarget(readDesignations)).personal).toMatchObject({
           main: "scratch-main",
           projects: { "project-solo": "thread-solo", "project-no-longer-visible": unrelated },
@@ -2179,7 +2185,6 @@ describe("agent toolkit listing", () => {
           main: null,
           projects: { "project-solo": "thread-solo" },
         });
-        yield* personal.setSetting("scratch-solo", "banneret_thread_move", "ask");
         const heldMove = yield* move().pipe(Effect.forkScoped);
         const waitMoveCard = Effect.raceFirst(
           firstHeld(approvals),
@@ -2547,6 +2552,7 @@ describe("agent toolkit listing", () => {
 
   /** `thread-solo` asks to move itself into No project; the call returns while its turn runs. */
   const keepOwnMove = Effect.gen(function* () {
+    yield* roleListsAnotherTool;
     const solo = yield* (yield* mcpSessions)("solo");
     const call = yield* solo
       .call("banneret_thread_move", { action: "move", projectId: null })
@@ -2702,6 +2708,7 @@ describe("agent toolkit listing", () => {
         Effect.gen(function* () {
           // The machine's workspaces.json also holds `ent-unjoined`: an Enterprise entry with a relay
           // origin whose enrolment never started.
+          yield* roleListsAnotherTool;
           const { settingsFeed } = yield* serveAgents({});
           const listed = (yield* (yield* (yield* mcpSessions)("scratch-solo")).tools).filter(
             (name) => name !== "upstream_tool",
@@ -2740,6 +2747,7 @@ describe("agent toolkit listing", () => {
   it.live("a tool row on Auto runs without a card, Ask holds and Off refuses", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        yield* roleListsAnotherTool;
         const { setSetting } = yield* serveAgents({
           threadServices: turnStartedBy("user", "web"),
           verifiedTurns: true,
@@ -2747,7 +2755,8 @@ describe("agent toolkit listing", () => {
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
 
-        // Built in, the row follows Relay on Ask first.
+        // The row follows Relay, here set to Ask first.
+        yield* setSetting("scratch-solo", "relay", "ask");
         const held = yield* clearCall(personal);
         const row = yield* firstHeld(approvals);
         expect(row).toMatchObject({ name: ordinaryTool, state: "pending" });
@@ -2820,14 +2829,13 @@ describe("agent toolkit listing", () => {
       ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("holds project role changes on Auto until the exact card is approved", () =>
+  it.live("holds a listed project role change until the exact card is approved", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const account = yield* serveAgents({
           threadServices: turnStartedBy("user", "web"),
           verifiedTurns: true,
         });
-        yield* account.setSetting("scratch-solo", "banneret_orchestrator", "auto");
         const client = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
         const call = yield* client
@@ -2849,10 +2857,11 @@ describe("agent toolkit listing", () => {
   );
 
   it.live(
-    "a person approves each main set or clear, regardless of Auto and existing Always rules",
+    "a person approves each listed main set or clear, regardless of existing Always rules",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
+          yield* roleLists("banneret_orchestrator");
           const { setSetting, setPersonalDesignations, readOrchestrators, decideApproval } =
             yield* serveAgents({
               threadServices: turnStartedBy("user", "web"),
@@ -2862,10 +2871,10 @@ describe("agent toolkit listing", () => {
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
           const priorMain = ThreadId.make("previous-personal-main");
           yield* setPersonalDesignations({ main: priorMain, projects: {} });
+          yield* setSetting("scratch-solo", ordinaryTool, "ask");
           const ordinary = yield* clearCall(personal);
           yield* approvals.decide((yield* firstHeld(approvals)).id, "always", "Desk", "");
           yield* Fiber.join(ordinary);
-          yield* setSetting("scratch-solo", "banneret_orchestrator", "auto");
           const set = yield* personal
             .call("banneret_orchestrator", {
               action: "set",
@@ -2887,7 +2896,6 @@ describe("agent toolkit listing", () => {
             main: "scratch-solo",
           });
 
-          yield* setSetting("scratch-solo", "banneret_orchestrator", "ask");
           const clear = yield* personal
             .call("banneret_orchestrator", { action: "clear" })
             .pipe(Effect.forkScoped);
@@ -2903,19 +2911,18 @@ describe("agent toolkit listing", () => {
   );
 
   it.live.each(["switch", "undo"] as const)(
-    "a usage %s still raises a card when its tool row is on Auto",
+    "a listed usage %s raises a card, and its preview does not",
     (action) => {
       const calls: string[] = [];
       return Effect.scoped(
         Effect.gen(function* () {
-          const { setSetting } = yield* serveAgents({
+          yield* serveAgents({
             threadServices: turnStartedBy("user", "web"),
             verifiedTurns: true,
           });
           const personal = yield* (yield* mcpSessions)("scratch-solo");
           const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
-          yield* setSetting("scratch-solo", "banneret_usage_switch", "auto");
-          // Auto lets a preview through, and a preview changes nothing.
+          // A preview changes nothing.
           yield* personal.call("banneret_usage_switch", { action: "preview" });
           expect(yield* approvals.list()).toEqual([]);
           const held = yield* personal
@@ -2935,13 +2942,15 @@ describe("agent toolkit listing", () => {
   it.live("an Always allow rule does not run a call once a guest shares the thread", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        yield* roleListsAnotherTool;
         const others = { guestShared: new Set<string>(), linked: new Set<string>() };
-        yield* serveAgents({
+        const { setSetting } = yield* serveAgents({
           threadServices: turnStartedBy("user", "web", "turn-message", others),
           verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        yield* setSetting("scratch-solo", ordinaryTool, "ask");
         const first = yield* clearCall(personal);
         yield* approvals.decide((yield* firstHeld(approvals)).id, "always", "Desk", "");
         yield* Fiber.join(first);
@@ -2963,12 +2972,14 @@ describe("agent toolkit listing", () => {
   it.live("a held call does not run once its row is Off, even after a person approves it", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        yield* roleListsAnotherTool;
         const { setSetting } = yield* serveAgents({
           threadServices: turnStartedBy("user", "web"),
           verifiedTurns: true,
         });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
+        yield* setSetting("scratch-solo", ordinaryTool, "ask");
         const held = yield* clearCall(personal);
         const row = yield* firstHeld(approvals);
         yield* setSetting("scratch-solo", ordinaryTool, "off");
@@ -3011,13 +3022,10 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("Auto still holds a write in a turn another person started", () =>
+  it.live("a listed write is held in a turn no person started", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { setSetting } = yield* serveAgents({
-          threadServices: turnStartedBy("agent", "server"),
-        });
-        yield* setSetting("scratch-solo", "banneret_orchestrator", "auto");
+        yield* serveAgents({ threadServices: turnStartedBy("agent", "server") });
         const personal = yield* (yield* mcpSessions)("scratch-solo");
         const approvals = yield* approvalMachine(EnvironmentId.make(ENVIRONMENT));
         const held = yield* clearCall(personal);

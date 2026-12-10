@@ -59,7 +59,7 @@ import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { approvalTimeoutMessage, raiseSensitiveCard } from "../sensitiveCards.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
-import { everyToolAsks } from "../safeguards.testkit.ts";
+import { everyToolAsks, listAsks } from "../safeguards.testkit.ts";
 
 const waitMs = 10 * 60_000;
 const timeoutMessage = approvalTimeoutMessage(waitMs);
@@ -622,8 +622,10 @@ it.live.each([true, false])(
         const stored = (yield* workspacesFilePath).replace(/workspaces\.json$/, "approvals.sqlite");
         {
           using db = new NodeSqlite.DatabaseSync(stored);
-          db.prepare("UPDATE calls SET created=created-? WHERE id=?").run(
-            30 * 86_400_000,
+          const age = 30 * 86_400_000;
+          db.prepare("UPDATE calls SET created=created-?, expires=expires-? WHERE id=?").run(
+            age,
+            age,
             fourth.id,
           );
         }
@@ -719,8 +721,9 @@ it.live.each([true, false])(
         Layer.merge(featureLayer.pipe(Layer.provideMerge(layers)), NodeHttpServer.layerTest),
       ),
       Effect.provideService(WorkspacePolicySource, (target) =>
-        approvalPolicy && (target.threadId === threadId || target.workspaceId === "solo")
-          ? { approvals: everyToolAsks, deviceConfirmation: true }
+        approvalPolicy &&
+        (target.anyWorkspace || target.threadId === threadId || target.workspaceId === "solo")
+          ? { approvals: listAsks("delete_issue", "t3_project_delete"), deviceConfirmation: true }
           : undefined,
       ),
     ),

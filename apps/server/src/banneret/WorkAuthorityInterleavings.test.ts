@@ -294,10 +294,16 @@ it.effect("a direct thread write revokes the bound schedule before it fires", ()
       Effect.gen(function* () {
         const tasks = yield* Schedules.ScheduledTaskService;
         yield* tasks.upsert(w.schedule).pipe(person);
-        const fire = TestClock.adjust("65 seconds").pipe(
-          Effect.andThen(Effect.flatten(Ref.get(w.scheduledTick))),
-          Effect.andThen(w.queued),
-        );
+        const fire = Effect.gen(function* () {
+          const previous = (yield* w.latest)?.id;
+          yield* TestClock.adjust("65 seconds");
+          yield* Effect.flatten(Ref.get(w.scheduledTick));
+          // The tick starts the run in the background.
+          while ((yield* w.latest)?.id === previous) {
+            yield* TestClock.withLive(Effect.sleep("10 millis"));
+          }
+          return yield* w.queued;
+        });
         expect(yield* fire).toMatchObject({ personVerified: true });
         const first = yield* w.latest;
         yield* w.directMove;

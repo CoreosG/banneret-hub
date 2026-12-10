@@ -46,7 +46,7 @@ import { forward, type StoredTransport } from "./transport.ts";
 import { rpcResponse } from "./catalog.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
-import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
+import { localMachineLabel, unconfirmedPeer } from "../deviceConfirmationRefusal.ts";
 import { wasConfirmedDevice } from "../personSession.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
@@ -428,8 +428,11 @@ export const sensitiveMcpDispatch = (server: typeof McpServer) =>
             machines.get(scope.environmentId)?.confirmedDevice(scope.client.sessionId) ??
             Effect.succeed(false)
           ))
-        )
-          return yield* error(deviceConfirmationRefusal(yield* localMachineLabel).message);
+        ) {
+          const refusal = unconfirmedPeer(yield* localMachineLabel);
+          // The shape a linked machine reads the refusal's code from.
+          return resultError(JSON.stringify({ code: refusal.code, message: refusal.message }));
+        }
         if (scope?.client?.linked && peerKind === "safe") {
           if (scope.client.access === "read-only") return yield* error("This link is read only.");
           return yield* effect;

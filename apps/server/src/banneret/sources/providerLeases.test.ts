@@ -75,10 +75,10 @@ import { linkFor, transition } from "./taskLink.ts";
 import { applyCredential } from "./tokens.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
-import { everyToolAsks } from "../safeguards.testkit.ts";
+import { listAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: everyToolAsks,
+  approvals: listAsks("fixture_tasks_claim", "fixture_tasks_release"),
   deviceConfirmation: true,
 }));
 
@@ -1342,7 +1342,7 @@ describe("linking a thread to the task its agent claimed", () => {
       ).pipe(
         Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
           approvalsEnabled && threadId === "provider-link"
-            ? { approvals: everyToolAsks, deviceConfirmation: true }
+            ? { approvals: listAsks("fixture_tasks_claim", "fixture_tasks_release"), deviceConfirmation: true }
             : undefined,
         ),
       ),
