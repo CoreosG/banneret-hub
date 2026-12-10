@@ -19,6 +19,12 @@ a thread into a project of another workspace, pick that project.
 When you choose a project with a different folder and the thread has a worktree or files in its own folder, Enter
 reads **Copy here**. The copy starts from the conversation and the original stays where it is.
 
+## Thread groups and workspaces
+
+With **Settings → Labs → Thread groups** on, a group stays inside one workspace. **Add to group** lists only the
+active workspace's groups, and a thread you move or copy to another workspace leaves its group. An agent in a
+company workspace does not group threads on a linked machine.
+
 ## A Default thread arriving from a company's machine
 
 A machine that a company relay lists cannot prove a thread is Default. Into a project, that thread is refused:

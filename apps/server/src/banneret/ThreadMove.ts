@@ -5,6 +5,7 @@ import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOw
 import { withScratchWorkspace } from "./scratchCreation.ts";
 import { cleanUpThreadScratchFolder, threadFolderMark } from "./scratchFolderCleanup.ts";
 import { clearScratchOwner, moveScratchOwner, readScratchOwners } from "./ScratchOwnership.ts";
+import { leaveForeignGroup } from "./threadGroupWorkspaces.ts";
 import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
@@ -438,6 +439,7 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
       : workspace === target.workspaceId && role.project === projectId,
   ).pipe(Effect.mapError(failed("The thread moved, but its roles could not be updated.")));
   if (projectId !== thread.projectId) yield* moveTasks(thread.id, projectId);
+  yield* leaveForeignGroup(thread.id);
   return { threadId: thread.id };
 });
 
@@ -518,6 +520,7 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
   }
   if (!target.scratch) yield* clearScratchOwner(thread.id);
   yield* moveTasks(thread.id, target.projectId);
+  yield* leaveForeignGroup(thread.id);
 });
 
 /**
@@ -615,6 +618,19 @@ export const moveLocked = (...args: Parameters<typeof moveWithAccess>) => {
 export const move = (input: ThreadMoveInput, session?: MoveSession) =>
   designationLock.withPermits(1)(moveLocked(input, undefined, session));
 
+const ungroup = Effect.fn("BanneretThreadMove.ungroup")(function* (threadId: ThreadId) {
+  if (!(yield* readThread(threadId)).group) return;
+  const random = yield* SecureRandom.SecureRandom;
+  yield* (yield* ThreadManagementService)
+    .dispatch({
+      type: "thread.group.set",
+      commandId: CommandId.make(`thread-copy-ungroup:${yield* random.uuidV4()}`),
+      threadId,
+      group: null,
+    })
+    .pipe(Effect.ignoreCause({ log: true }));
+});
+
 const deleteCopy = Effect.fn("BanneretThreadMove.deleteCopy")(function* (threadId: ThreadId) {
   const random = yield* SecureRandom.SecureRandom;
   yield* (yield* ThreadManagementService).dispatch({
@@ -674,6 +690,8 @@ export const copy = Effect.fn("BanneretThreadMove.copy")(function* (
     // A copy that stays in the old project would be a stray duplicate, so remove it.
     Effect.tapError(() => deleteCopy(copyId).pipe(Effect.ignore)),
   );
+  // The fork put the original in a new group with the copy. A copy that left takes that with it.
+  if (!thread.group && !(yield* readThread(copyId)).group) yield* ungroup(thread.id);
   return { threadId: copyId };
 });
 
