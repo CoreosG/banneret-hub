@@ -590,14 +590,17 @@ calling-thread grant.
 
 Cross-workspace thread access with the grant mechanism enabled depends on who is calling:
 
-- **A thread a person granted.** `thread cross-workspace grant <thread>` asks for it; once a person confirms, that
-  one thread can list, read, message and wait on threads in every workspace here, and take every other thread action
-  the workspace check guards, such as interrupt, fork and merge back. `revoke <thread>` asks to take it back and
-  `list` shows the granted threads. The command is not shown in `thread --help`. It is off for every thread until a
-  person confirms a grant. Grants are rows in the server's database, and each grant or revoke is one statement, so a
-  revoke that reports success is never undone by a grant running at the same time. No MCP tool grants or revokes.
-  Threads the granted thread starts or delegates to are not granted. If the grants cannot be read, nothing is
-  granted and each thread keeps its own workspace.
+- **A thread a person granted.** `thread cross-workspace grant <thread>` asks for access. A confirmed device signs
+  the exact request in Settings → Environments → Cross-workspace access. An operator enrolls the device's public
+  key with the separate grant authority; the browser keeps the private key. Every read verifies the approval
+  against the enrolled key and the authority's current revision, so a row written straight into the server's
+  database gives no access. Unsigned or invalid rows show as **Unconfirmed**. A signed grant lets that one thread
+  list, read, message and wait on threads in every workspace here, and take every other thread action the workspace
+  check guards, such as interrupt, fork and merge back. `thread cross-workspace revoke <thread>` removes access at
+  once, and `list` shows the active grants. The command is not shown in `thread --help`. No MCP tool grants or
+  revokes. Threads the granted thread starts or delegates to are not granted. If the grants cannot be read or
+  verified, nothing is granted and each thread keeps its own workspace
+  [apps/server/src/banneret/crossWorkspace.ts; docs/banneret/grant-authority.md].
 - **The local CLI.** `thread list`, `thread show` and `thread send` reach local threads in Default and company
   workspaces. Enterprise access and MCP launches into Enterprise projects require a current member response
   from the enrolled relay. The CLI resolves an existing thread's workspace from its project or its No project
@@ -614,43 +617,53 @@ Cross-workspace thread access with the grant mechanism enabled depends on who is
   minute while the command runs and revoked at the end. `workflow`, `feedback`, other MCP clients and peer links
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
-- **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
-  Default and company workspaces. The sending Hub signs the request and its thread assertion with the host
-  key recorded at pairing, and the receiver checks the signature and confirms the incoming link. Confirmation
-  belongs to the exact incoming link: a
-  [signed owner decision](machines-and-environments.md#confirmed-devices) applies to that pairing, and the link
-  proves possession of its signing key. Desktop and browser confirmations apply to matching device proof keys.
-  The Hub rechecks sends under the thread write lock. A linked wait checks its grant immediately before releasing
-  the result. Unassigned scratch and private setup threads stay hidden.
+- **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send,
+  wait and interrupt a running turn in Default and company workspaces. Interrupts respect the target's runtime and
+  interaction mode limits. The sending Hub signs the request and its thread assertion with the host key recorded at
+  pairing, and the receiver checks the signature and confirms the incoming link. Confirmation belongs to the exact
+  incoming link: a [signed owner decision](machines-and-environments.md#confirmed-devices) applies to that pairing,
+  and the link proves possession of its signing key. Desktop and browser confirmations apply to matching device
+  proof keys. The Hub rechecks sends under the thread write lock. A linked wait checks its grant immediately before
+  releasing the result. It needs no cross-workspace grant or grant authority. Unassigned scratch and private setup
+  threads stay hidden.
 
-**Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and
-the command prints "Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows each
-open request as **Waiting for you** with **Confirm** and **Decline**. A request is `pending` and ends `confirmed`,
-`declined` or `expired` (24 hours after it was made), and then never changes. Confirming applies the grant or revoke in
-the same database transaction that marks the request confirmed, so nothing is half applied, and two confirmations at
-once apply it once. Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how
-many requests wait, not a grant, request, link, environment or thread name. A decision names the action, thread and
-link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
-read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
-The view reads the thread title and host from the server or its confirmed Full-access link. It retains the last
-known names. A grant or request with no title shows its host and thread ID. Once a link is revoked or expires, the
-app stops listing its grants and pending requests. A person reading the list there deletes them, with their withdrawal
-receipt files, once the link is revoked. **Agent decision.** An expired link's are deleted only a week after the
-expiry, so a host clock that jumps less than a week past it and is then set back loses no grant. `revoke --link`
-follows the same rule for the link it names, without a confirmation, and refuses an id that no incoming link session
-has. A grant or request is listed, in the app and by `thread cross-workspace list`, only while workspace policy turns grants on for
-its thread or link. When the app lists nothing and policy does not turn them on for the machine, Settings shows no
-Cross-workspace access section; grants on live links are kept
-[apps/server/src/banneret/crossWorkspacePeers.ts].
+**Asking a person.** `grant` records a request (`banneret_person_requests`) and changes nothing; the command prints
+"Waiting for confirmation in the app". Settings → Environments → Cross-workspace access shows it as **Waiting for
+you** with **Confirm** and **Decline**. It is `pending` and ends `confirmed`, `declined`, `withdrawn` or `expired`
+(24 hours after it was made), and then never changes. Confirming needs the device's signature, and applies the grant
+in the same database transaction that marks the request confirmed, so two confirmations at once apply it once.
+Asking again while one is open is the same request.
+
+`revoke` removes access at once, with no signature, and records a request the person confirms or answers with
+**Restore**, which takes a new signature. A revoke of a grant that was never signed creates no request. The Hub
+reports success only after the grant authority has recorded the revocation, using the authority identity in the
+saved grant proof. If the authority is unavailable, or the socket belongs to another one, the Hub keeps the proof
+with the pending revocation and retries before it accepts another proof for that target. The authority refuses
+older grants even after the Hub database is rolled back. Restore is offered only when the authority records that the
+revoke removed an active grant.
+
+Only a person's session (`personSession.ts`) may decide, and a session that is not one sees how many requests wait,
+not a grant, request, link, environment or thread name. A decision names the action, thread and link the person was
+shown, and a request that is not exactly that is refused. Whether a request is still open is read at the moment of
+the update, so a slow check cannot confirm it past its time. The request holds IDs. The view reads the thread title
+and host from the server or its confirmed Full-access link, and retains the last known names. A grant or request
+with no title shows its host and thread ID. A linked grant needs a verified title and a live link before it can be
+confirmed, and a local one a live local thread. A confirmation that cannot be checked is held back and the request
+stays pending.
+
+Once a link is revoked or expires, the app stops listing its grants and pending requests. A person reading the list
+there deletes them, with their signatures and withdrawal receipt files, once the link is revoked.
+**Agent decision.** An expired link's are deleted only a week after the expiry, so a host clock that jumps less than
+a week past it and is then set back loses no grant. `revoke --link` follows the same rule for a link that is no
+longer live, and refuses an id that no incoming link session has. A grant or request is listed, in the app and by
+`thread cross-workspace list`, only while workspace policy turns grants on for its thread or link. When the app
+lists nothing and policy does not turn them on for the machine, Settings shows no Cross-workspace access section;
+grants on live links are kept [apps/server/src/banneret/crossWorkspacePeers.ts].
 **Limit.** A call is checked against policy for the thread it reaches, but a grant names only the calling thread and
 link. A policy on for the reached thread alone enforces grants that neither list shows.
 **Agent decision.** On mobile, where that section also carries device confirmation, its device notes and
-**Remove confirmation here** still show when grants are off, headed **Device confirmation**: device confirmation has
+**Remove confirmation** still show when grants are off, headed **Device confirmation**: device confirmation has
 its own policy.
-A linked grant needs a verified title and a live link before it can be confirmed. A confirmation is held back, and the request stays pending,
-when the thread is not live here or the link session has ended, and when that cannot be checked: it fails closed. Asking again while one is open is the same request.
-**Agent decision.** An agent that can read and write the server's database can still edit the grants table
-directly: this closes the CLI path, not raw access to the database.
 
 Thread search through MCP uses the same check: a caller finds only the threads it could read, by title or by
 message. Hidden threads cannot use up the message results: when the first search's message hits are cut off, it
@@ -670,8 +683,8 @@ apps/server/src/banneret/scopedRelatedThreads.ts]:
   its thread's workspace, and a local grant naming that thread does not widen it. **Agent decision.** A launch does
   not record the linked thread that asked for it, so no link grant applies to such an agent.
 
-A local grant names a local thread. An agent with shell access can run the grant CLI, which asks for the person's
-confirmation in the app.
+A local grant names a local thread. An agent with shell access can run the grant CLI, which can only ask for a
+person's signature in the app, or revoke.
 
 **Grants for linked threads.** A linked thread's grant names the link session on this machine that a person here
 approved at pairing, and the thread calling through it (`T3-Sender-Thread` names the thread, within that link
@@ -698,16 +711,16 @@ a link bearer reaches only work started through the link. A wait checks access a
 [docs/banneret/peer-thread-credentials.md] Settings
 → Access lists the grants, their revoke action, and requests waiting for a confirmed device.
 
-The CLI that first creates a request saves its receipt under the Hub state directory's private `receipts/`
+The CLI that first creates a grant request saves its receipt under the Hub state directory's private `receipts/`
 directory. The creator can withdraw it with `thread cross-workspace grant --cancel --receipt-file <path>`
-or the matching `revoke` command. Either command also reads the receipt from redirected stdin. Duplicate
+or supply the receipt through redirected stdin. Duplicate
 asks do not create a receipt file. Successful withdrawal removes the saved receipt. The person can withdraw
-any pending request using its id and a verified device bearer session. Withdrawal changes no access. It
+a pending grant request using its id and a verified device bearer session. Withdrawal changes no access. It
 competes with confirmation at the same pending transition, so a request that has already been answered or
 expired cannot be withdrawn.
 
-For agent list, read, send and wait outside the link's own threads, a refusal names the destination and points to
-confirmation in **Settings → Sharing & access**, or asks to pair with Full access. For other actions, a Full access
+For agent list, read, send, wait and interrupt outside the link's own threads, a refusal names the destination
+and points to confirmation in **Settings → Sharing & access**, or asks to pair with Full access. For other actions, a Full access
 link needs a grant for the incoming link and authenticated calling thread to cross this boundary. A grant that
 cannot be read grants nothing. Cross-workspace grant checks log
 `Granted cross-workspace access` or `Denied cross-workspace access` (link, caller environment and thread, target

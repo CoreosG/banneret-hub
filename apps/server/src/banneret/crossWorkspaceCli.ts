@@ -1,6 +1,7 @@
 import { hasWorkspacePolicy, resolveWorkspacePolicy } from "./workspacePolicy.ts";
-// Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
-// `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
+// Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` only
+// records a request that a confirmed device signs in the app (personRequests.ts), and no MCP tool grants.
+// `revoke` removes access at once and says whether the grant authority recorded it.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
 import { AuthAccessWriteScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -346,6 +347,11 @@ function requestChange(
       if (!(yield* hasWorkspacePolicy))
         return yield* Console.log("Cross-workspace approval is disabled.");
       if (flags.cancel) {
+        if (action === "revoke")
+          return yield* new CrossWorkspaceError({
+            detail:
+              "Revocations take effect immediately. Restore access from a confirmed device in Settings.",
+          });
         if (Option.isSome(flags.thread) || Option.isSome(flags.from) || Option.isSome(flags.link))
           return yield* new CrossWorkspaceError({
             detail: "Use --cancel without a thread, --from or --link.",
@@ -390,7 +396,7 @@ function requestChange(
           });
         const state = yield* requests.linkState(linkId);
         if (state !== "live") {
-          const held = yield* grants.hasLink(linkId, threadId);
+          const held = yield* grants.storesLink(linkId, threadId);
           if (state === "ended") yield* requests.deleteLink(linkId, config.stateDir);
           if (!held)
             return yield* new CrossWorkspaceError({
@@ -409,6 +415,20 @@ function requestChange(
         action === "revoke" && Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
           : yield* resolveLink(links, flags);
+      if (action === "revoke") {
+        const revoked = yield* requests.askFromCli("revoke", threadId, link?.linkId);
+        if (revoked.revocation === "pending")
+          return yield* new CrossWorkspaceError({
+            detail:
+              "Access was removed locally. The grant authority has yet to record the revocation.",
+          });
+        yield* Console.log(
+          revoked.revocation === "revoked"
+            ? `Revoked ${named(threadId, link)}. Confirm or restore it in Settings.`
+            : `No active grant for ${named(threadId, link)}.`,
+        );
+        return;
+      }
       const receiptPath = yield* saveRequestReceipt(
         requests,
         action,
@@ -416,11 +436,7 @@ function requestChange(
         link?.linkId,
         config.stateDir,
       );
-      const what =
-        action === "grant"
-          ? `grant ${named(threadId, link)} access to every workspace here`
-          : `return ${named(threadId, link)} to its own workspace`;
-      yield* waiting(what, receiptPath);
+      yield* waiting(`grant ${named(threadId, link)} access to every workspace here`, receiptPath);
     }),
   );
 }
@@ -434,12 +450,11 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
       Effect.gen(function* () {
         const from = yield* decodeFrom(flags.from);
         const governed = yield* hasWorkspacePolicy;
-        const local = governed
-          ? yield* Effect.filter(yield* grants.list, (threadId) =>
-              grantsOnFor({ threadId, linkId: null }),
-            )
-          : [];
-        const linked = governed ? yield* Effect.filter(yield* grants.listLinks, grantsOnFor) : [];
+        const inspected = governed ? yield* grants.inspect : { local: [], links: [] };
+        const local = yield* Effect.filter(inspected.local, (threadId) =>
+          grantsOnFor({ threadId, linkId: null }),
+        );
+        const linked = yield* Effect.filter(inspected.links, grantsOnFor);
         const grantsEnabled =
           (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
           local.length + linked.length > 0;

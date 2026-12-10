@@ -194,6 +194,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             : (yield* savedTitles(row.threadId, row.linkId)).find((candidate) =>
                 candidate.title?.trim(),
               )?.title;
+        const approval = yield* grants.challenge(row, row.action === "revoke" ? row.id : undefined);
         return {
           id: row.id,
           action: row.action,
@@ -211,6 +212,13 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           environmentId: session?.environmentId ?? null,
           createdAt: isoOf(row.createdAt),
           expiresAt: isoOf(row.expiresAt),
+          ...(approval === undefined
+            ? {}
+            : {
+                approval: { authority: approval.authority, revision: approval.revision },
+                ...(approval.canRestore ? { canRestore: true } : {}),
+              }),
+          ...(row.appRevoke ? { appRevoke: true } : {}),
         } satisfies BanneretPersonRequest;
       }),
     );
@@ -253,18 +261,23 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
               grantsOnFor,
             )
           : [];
-        const rows = governed
-          ? yield* Effect.filter(
-              (yield* grants.ready.pipe(Effect.andThen(grants.listLinks))).filter(({ linkId }) =>
-                live.has(linkId),
-              ),
-              grantsOnFor,
-            )
-          : [];
+        const inspected = governed
+          ? yield* grants.ready.pipe(Effect.andThen(grants.inspect))
+          : { links: [], unconfirmed: [] };
+        const rows = yield* Effect.filter(
+          inspected.links.filter(({ linkId }) => live.has(linkId)),
+          grantsOnFor,
+        );
+        // Rows no signature vouches for give no access, and stay listed so a person can remove them.
+        const unconfirmed = yield* Effect.filter(
+          inspected.unconfirmed.filter(({ linkId }) => linkId === null || live.has(linkId)),
+          grantsOnFor,
+        );
         const grantsEnabled =
           (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
           open.length > 0 ||
-          rows.length > 0;
+          rows.length > 0 ||
+          unconfirmed.length > 0;
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
           return {
@@ -318,6 +331,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           requests: requestRows,
           incoming,
           waiting: requestRows.length,
+          ...(unconfirmed.length === 0 ? {} : { unconfirmed }),
         };
       },
       Effect.mapError(failed("Could not read the cross-workspace grants.")),
@@ -331,10 +345,15 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           message: "Only a person can do this, from the Hub on their device.",
         });
       if (input.kind === "revoke") {
-        yield* grants.ready.pipe(
-          Effect.andThen(grants.revoke(input.threadId, input.linkId)),
+        const request = yield* requests.ready.pipe(
+          Effect.andThen(requests.askFromCli("revoke", input.threadId, input.linkId, "app")),
           Effect.mapError(failed("Could not revoke the grant.")),
         );
+        if (request.revocation === "pending")
+          return yield* new BanneretCrossWorkspaceError({
+            message:
+              "Access was removed locally. The grant authority has yet to record the revocation.",
+          });
         return null;
       }
       yield* requests.ready.pipe(Effect.mapError(failed("Could not read the requests.")));
@@ -343,7 +362,15 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
           input.id,
           input.decision,
           { action: input.action, threadId: input.threadId, linkId: input.linkId },
-          check,
+          (request) =>
+            Effect.gen(function* () {
+              const refusal = yield* check(request);
+              if (refusal !== undefined) return refusal;
+              return (yield* personSession)
+                ? undefined
+                : "Only a confirmed device can approve this.";
+            }),
+          input.proof,
         )
         .pipe(Effect.mapError(failed("Could not record that answer.")));
       if (decided === undefined)

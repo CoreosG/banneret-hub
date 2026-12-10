@@ -39,6 +39,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { layerTest as settingsLayer } from "../serverSettings.ts";
@@ -399,11 +400,12 @@ it.live("relays exact owner decisions through a host with no matching pairing", 
     const access = yield* Effect.gen(function* () {
       const grants = yield* crossWorkspaceGrants;
       yield* grants.ready;
-      yield* grants.grant(ThreadId.make("release-planning"), aOnB);
+      const sender = ThreadId.make("release-planning");
+      yield* grants.grant(sender, aOnB, seededGrant(sender, aOnB));
       return (yield* crossWorkspaceRpcHandlers(Effect.succeed(true)))[
         CROSS_WORKSPACE_WS_METHODS.list
       ];
-    }).pipe(Effect.provideContext(b.context));
+    }).pipe(Effect.provide(Layer.merge(Layer.succeedContext(b.context), testAuthority)));
     const listed = access().pipe(
       Effect.provide(transport(hosts)),
       Effect.provideContext(b.context),

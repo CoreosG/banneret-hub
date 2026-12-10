@@ -60,6 +60,7 @@ vi.mock("../features/settings/EnvironmentRoutesSection", () => ({
 vi.mock("../features/settings/OutdatedServerUpdateSection", () => ({
   OutdatedServerUpdateSection: () => null,
 }));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: async () => {} }));
 vi.mock("../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 vi.mock("../state/presentation", () => ({
   environmentPresentations: { presentationAtom: () => Atom.make(null) },
@@ -93,7 +94,10 @@ vi.mock("../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  createEnvironmentRpcSubscriptionAtomFamily: () => () => Atom.make(AsyncResult.initial()),
+  createEnvironmentRpcSubscriptionAtomFamily: (() => {
+    const initial = Atom.make(AsyncResult.initial());
+    return () => () => initial;
+  })(),
   createEnvironmentRpcCommand: (_runtime: unknown, options: { tag: string }) => ({
     tag: options.tag,
     permissionAtom: () =>
@@ -235,7 +239,7 @@ describe("CrossWorkspaceAccess", () => {
     );
     await render();
     expect(Array.from(container.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
-      "Remove confirmation here",
+      "Remove confirmation",
     ]);
   });
 
@@ -321,7 +325,7 @@ describe("CrossWorkspaceAccess", () => {
     expect(container.querySelector("button")).toBeNull();
   });
 
-  it("says how many requests from a terminal wait for a person", async () => {
+  it("says how many requests wait for a confirmed device", async () => {
     mocks.list.mockResolvedValue(
       AsyncResult.success({
         grantsEnabled: true,
@@ -332,7 +336,7 @@ describe("CrossWorkspaceAccess", () => {
       }),
     );
     await render();
-    expect(container.textContent).toContain("2 requests from a terminal wait for a person");
+    expect(container.textContent).toContain("2 requests waiting for a confirmed device");
   });
 
   it("names no grant to a session that is not a person's", async () => {
@@ -346,7 +350,7 @@ describe("CrossWorkspaceAccess", () => {
       }),
     );
     await render();
-    expect(container.textContent).toContain("1 request from a terminal wait for a person");
+    expect(container.textContent).toContain("1 request waiting for a confirmed device");
     expect(container.textContent).toContain("show on a device the person has confirmed");
     expect(container.textContent).not.toContain("No thread on another machine");
     expect(container.querySelector("button")).toBeNull();
@@ -368,16 +372,26 @@ describe("CrossWorkspaceAccess", () => {
     expect(container.querySelector("button")).toBeNull();
   });
 
-  it("removes the row after a successful revoke", async () => {
-    mocks.list.mockResolvedValue(
-      AsyncResult.success({
-        grantsEnabled: true,
-        person: true,
-        grants: [grant],
-        requests: [],
-        waiting: 0,
-      }),
-    );
+  it("refreshes the grants after a successful revoke", async () => {
+    mocks.list
+      .mockResolvedValueOnce(
+        AsyncResult.success({
+          grantsEnabled: true,
+          person: true,
+          grants: [grant],
+          requests: [],
+          waiting: 0,
+        }),
+      )
+      .mockResolvedValue(
+        AsyncResult.success({
+          grantsEnabled: true,
+          person: true,
+          grants: [],
+          requests: [],
+          waiting: 0,
+        }),
+      );
     mocks.revoke.mockResolvedValue(AsyncResult.success(undefined));
     await render();
     await act(async () => revokeButton().click());

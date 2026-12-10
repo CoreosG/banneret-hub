@@ -323,7 +323,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
-    const owner = op !== "command" && op !== "interrupt" && (yield* ownerLink(caller));
+    const owner = op !== "command" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) {

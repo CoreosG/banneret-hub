@@ -12,6 +12,7 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { makePeerReach } from "./crossWorkspacePeers.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { pairingRedirect } from "./linkedOrchestratorProof.ts";
 import { isPairedAgentSender, signPeerAgentRequest } from "./peerAgentSender.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
@@ -89,7 +90,7 @@ it.effect("checks the live grant at wait release without writing the display tit
   Effect.gen(function* () {
     const grants = yield* crossWorkspaceGrants;
     yield* grants.ready;
-    yield* grants.grant(sender, link.sessionId);
+    yield* grants.grant(sender, link.sessionId, seededGrant(sender, link.sessionId));
     const credential = Buffer.alloc(32, 13).toString("base64url");
     const digest = Buffer.from(
       yield* Effect.promise(() =>
@@ -116,14 +117,14 @@ it.effect("checks the live grant at wait release without writing the display tit
     );
     expect(yield* release).toBe(true);
     expect((yield* grants.listLinks)[0]?.title).toBeNull();
-    yield* grants.revoke(sender, link.sessionId);
+    yield* grants.revoke({ id: "wait-revoke", threadId: sender, linkId: link.sessionId });
     expect(yield* release).toBe(false);
     // With no workspace policy the grant is not consulted.
     expect(yield* release.pipe(Effect.provideService(WorkspacePolicySource, () => undefined))).toBe(
       true,
     );
   }).pipe(
-    Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Effect.provide(Layer.merge(NodeSqliteClient.layer({ filename: ":memory:" }), testAuthority)),
     Effect.provideService(WorkspacePolicySource, () => ({ crossWorkspaceGrants: true })),
   ),
 );
