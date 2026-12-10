@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -14,10 +15,24 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { EnvironmentId, ProjectId, type OrchestrationProjectShell } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type AssetResource,
+  type OrchestrationProjectShell,
+} from "@t3tools/contracts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Workspaces from "../banneret/Workspaces.ts";
+import { issueAssetUrl } from "../assets/AssetAccess.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as NativeAppIconResolver from "../assets/NativeAppIconResolver.ts";
+import * as WorkspacePreviewRevisions from "../assets/WorkspacePreviewRevisions.ts";
+import { layerAssetRoute } from "../http.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DirectoryProjects from "../banneret/files/DirectoryProjects.ts";
@@ -156,13 +171,37 @@ const layerFileRpcRoute = HttpRouter.add(
   ),
 );
 
+// Signs one of upstream's asset links, as `assets.createUrl` does once it knows the workspace.
+const layerAssetUrlRoute = HttpRouter.add(
+  "POST",
+  "/test-asset-url",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const input = (yield* request.json) as unknown as Parameters<typeof issueAssetUrl>[0];
+    return HttpServerResponse.jsonUnsafe(yield* issueAssetUrl(input));
+  }),
+);
+
+// What upstream's asset route needs beyond the transfer's own services.
+const layerAssetServices = Layer.mergeAll(
+  NodeHttpPlatform.layer,
+  WorkspacePreviewRevisions.layer,
+  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
+  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+  Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({}),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+);
+
 const app = HttpRouter.toWebHandler(
   Layer.mergeAll(
     layerRpcRoute,
     layerFileRpcRoute,
+    layerAssetUrlRoute,
+    layerAssetRoute,
     WorkspaceFiles.layerUploadRoute,
     WorkspaceFiles.layerDownloadRoute,
-  ).pipe(Layer.provideMerge(layerServices)),
+  ).pipe(Layer.provideMerge(layerAssetServices), Layer.provideMerge(layerServices)),
   { disableLogger: true },
 );
 
@@ -327,6 +366,85 @@ describe("a company's file transfer lock", () => {
       });
       expect((await app.handler(new Request(base + signed.result!.relativeUrl))).status).toBe(403);
     } finally {
+      reset();
+    }
+  });
+
+  // One link per way upstream's asset route serves a file from disk.
+  const assetLinks = async (root: string) => {
+    for (const name of ["shot.png", "page.html", "page.css"]) {
+      NodeFS.writeFileSync(NodePath.join(root, name), name);
+    }
+    const sign = async (resource: AssetResource) => {
+      const signed = await app.handler(
+        new Request(base + "/test-asset-url", {
+          method: "POST",
+          body: JSON.stringify({ resource, workspaceRoot: root }),
+        }),
+      );
+      return ((await signed.json()) as { relativeUrl: string }).relativeUrl;
+    };
+    const threadId = ThreadId.make("asset-thread");
+    const page = await sign({ _tag: "workspace-file", threadId, path: "page.html" });
+    return {
+      download: await sign({
+        _tag: "draft-workspace-file",
+        cwd: root,
+        path: "shot.png",
+        disposition: "attachment",
+      }),
+      inlineMediaFile: await sign({
+        _tag: "media-file",
+        threadId,
+        path: NodePath.join(root, "shot.png"),
+      }),
+      workspaceFile: await sign({ _tag: "workspace-file", threadId, path: "shot.png" }),
+      page,
+      pageStylesheet: page.replace(/page\.html$/, "page.css"),
+    };
+  };
+  const statuses = async (links: Record<string, string>) =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.entries(links).map(async ([name, url]) => {
+          const response = await app.handler(new Request(base + url));
+          await response.arrayBuffer();
+          return [name, response.status] as const;
+        }),
+      ),
+    );
+  const every = (status: number) => ({
+    download: status,
+    inlineMediaFile: status,
+    workspaceFile: status,
+    page: status,
+    pageStylesheet: status,
+  });
+
+  it("covers upstream's asset links, downloads and previews alike", async () => {
+    try {
+      const company = await assetLinks((await signIn()).cwd);
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      expect(await statuses(company)).toEqual(every(200));
+      companyTransfersOn = false;
+      expect(await statuses(company)).toEqual(every(404));
+      Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+      expect(await statuses(company)).toEqual(every(200));
+    } finally {
+      reset();
+    }
+  });
+
+  it("leaves files no company owns alone, whatever the person's own switch says", async () => {
+    try {
+      await signIn();
+      const own = await assetLinks(cwd);
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      companyTransfersOn = false;
+      transfersOn = false;
+      expect(await statuses(own)).toEqual(every(200));
+    } finally {
+      transfersOn = true;
       reset();
     }
   });
