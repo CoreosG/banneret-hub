@@ -535,6 +535,12 @@ capabilities for every user of that machine [docs/user/managed-policy.md:1-12]. 
 `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430;
 relay-v1/examples/facts-request.json].
 
+A company can also publish a **signed machine policy**, signed with an admin key the relay never holds; a
+machine gets the public half when it joins. Today it carries sandbox image pins only, and its fingerprint
+replaces the managed policy's in `policyFingerprint`. A document that fails verification turns the workspace's
+company features off on that machine until one verifies. Without an admin key at join, nothing changes
+[apps/server/src/banneret/relay/MachinePolicy.ts; relay-v1/README.md, "Signed machine policy"].
+
 ### Outside clients
 
 - **Outside MCP clients** (an agent in a terminal, ChatGPT) connect to a machine over T3's MCP endpoint after an
@@ -677,8 +683,8 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
 
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- The signed machine policy with sandbox image pins is not built:
-  [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
+- The signed machine policy has no relay side yet, sets no managed-policy limit and has no `policy outdated`
+  label in the UI: [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 - A supervised shell limits only the company's own threads. A Full access thread of another workspace on the

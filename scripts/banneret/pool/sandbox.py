@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from relay import save
+from relay import allows_image, save
 import sandbox_network
 import throwaway
 from outside_control import INSIDE, OUTSIDE, control_facts, offer_mode, runtime_arguments, verify_outside
@@ -453,6 +453,8 @@ class Bookings:
         self.jobs = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.config, self.runtime, self.report, self.boot, self.now = config, runtime, report, boot, now
         self.personal_owner = personal_owner
+        # What the host holds of the company's signed machine policy; empty without one.
+        self.machine_policy = {}
         self.network_allow = (
             sandbox_network.networks(config["runner"].get("network_allow", []))
             if personal_owner is not None else []
@@ -511,6 +513,8 @@ class Bookings:
         if body["hostId"] != host["id"] or policy["limits"]["id"] != host["id"] or body["size"] != size:
             return
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest) or digest not in cfg["images"]:
+            return
+        if not allows_image(self.machine_policy, digest):
             return
         if sum(j["size"] == size for j in self.jobs.values()) >= min(
                 policy["limits"]["sandbox_slots"].get(size, 0), host["sandbox_slots"].get(size, 0)):

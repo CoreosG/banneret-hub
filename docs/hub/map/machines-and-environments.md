@@ -350,8 +350,8 @@ Remove flow:
 - `docs/user/project-settings.md` says cleanup is off by default.
 - `docs/banneret/enterprise.md:434-436` says an Enterprise workspace refuses agent links between machines of
   different owners. No code does this.
-- `policyFingerprint` and `sandbox` are always null/off from a personal server; the signed machine policy is not
-  built: [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
+- `sandbox` is always off from a personal server. No relay publishes the signed machine policy yet:
+  [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - Fork docs and the relay README name a role as the one that sees and removes any machine; the code checks the
   permission `relay.admin`.
 - Setup that updates between turns with drift reports is MEM's [skills-and-instructions.md](skills-and-instructions.md).

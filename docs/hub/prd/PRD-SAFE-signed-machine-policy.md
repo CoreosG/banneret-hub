@@ -2,9 +2,12 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. The signed document is not built. Key rotation is designed (below) and built for the
-relay's own capabilities key, which this policy does not use. One narrow company limit on permission modes is
-built, and so is the Hub's side of relay-issued tokens for company servers (both below).
+Approved PRD · 2026-12-01. Partly built. The Hub and the pool host verify a signed policy, report it and apply its
+sandbox image pins (R2, R5), and the Hub carries `policy outdated` as data
+[docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side, managed-policy keys (R1, R3,
+R6, acceptance 2), the label in the Machines list (R4) and rotation of the admin key (designed below). Rotation of
+the relay's own capabilities key is built; this policy does not use that key. One narrow company limit on permission
+modes is also built, and so is the Hub's side of relay-issued tokens for company servers (both below).
 
 ## Built: Hub side of relay-issued tokens for company servers
 
@@ -58,9 +61,8 @@ does not grey out the refused modes (needs a mockup).
 
 - Each machine has T3's local **managed policy** (a file or OS policy) and reports its fingerprint to the relay as
   `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430; docs/user/managed-policy.md].
-- The relay publishes no policy and no sandbox image pins. The fork docs describe it as not built
-  [docs/banneret/enterprise.md:422-424].
-- Nothing tells a person or an admin that a machine runs a different policy than the company wants.
+- No relay publishes a signed policy yet. A machine whose join offered no admin key behaves as if there were none.
+- Nothing on screen tells a person or an admin that a machine runs a different policy than the company wants.
 
 ## Requirements
 
@@ -86,6 +88,22 @@ does not grey out the refused modes (needs a mockup).
 3. A policy signed with the relay's own key, or altered after signing, is refused by every machine.
 4. After the admin publishes a new policy, a machine that has not fetched it shows `policy outdated`.
 5. A sandbox request for an image that is not pinned is refused when pins are set.
+
+## Agent decisions
+
+- Agent decision, pending review: the document carries sandbox image pins only; one with any other key,
+  managed-policy keys included, is refused until the Hub can enforce them per workspace.
+- Agent decision, pending review: the applied fingerprint goes in the existing `policyFingerprint` fact, in place of
+  the local managed policy's.
+- Agent decision, pending review: no feature flag, since nothing runs unless a join approval offers an admin key.
+- Agent decision, pending review: a policy that fails verification turns the workspace's company features off until
+  one verifies; a 404 or an unreachable relay keeps the applied policy.
+- Agent decision, pending review: joining again keeps the applied policy; a different admin key replaces it, and
+  leaving the workspace drops it.
+- Agent decision, pending review: an approval that offers the relay's own key as the admin key is refused.
+- Agent decision, pending review: the Hub does not apply image pins to bookings on personal hosts.
+- Agent decision, pending review: an outdated Hub books no shared sandbox, and a pool host that has the key but no
+  clear answer yet starts none.
 
 ## Mechanism vs default
 

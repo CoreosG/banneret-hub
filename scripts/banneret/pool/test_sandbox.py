@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from relay import receive_machine_policy
 from sandbox import Bookings, Podman, pin_mount
 from sandbox_network import bridge_name, rules
 
@@ -45,6 +46,31 @@ class SandboxTest(unittest.TestCase):
     def accept(self):
         self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
         return next(iter(self.jobs.jobs))
+
+    def test_signed_machine_policy_pins_the_images_a_host_starts(self):
+        admin = Ed25519PrivateKey.generate()
+        b64 = lambda data: base64.b64encode(data).decode()
+        public = admin.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        state = dict(origin="https://relay.example", machinePolicyPublicKey=b64(public))
+
+        def serve(held, revision, image, key=admin):
+            data = json.dumps(dict(schemaVersion=1, revision=revision, sandboxImages=[image])).encode()
+            signature = key.sign(b"relay/v1/machine-policy\nhttps://relay.example\n" + data)
+            return receive_machine_policy(held, state, dict(document=b64(data), signature=b64(signature)))
+
+        pinned = serve({}, 1, "sha256:" + "b"*64)
+        self.jobs.machine_policy = pinned
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+
+        forged = serve(pinned, 2, self.digest, Ed25519PrivateKey.generate())
+        self.assertEqual(forged, {**pinned, "refused": True})
+        self.jobs.machine_policy = forged
+        self.jobs.accept(self.offer, "gpu", self.policy, self.seats)
+        self.assertFalse(self.jobs.jobs)
+
+        self.jobs.machine_policy = serve(forged, 3, self.digest)
+        self.accept()
 
     def test_verify_before_start(self):
         self.offer["counter"]="2"

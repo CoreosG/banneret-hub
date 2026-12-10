@@ -22,6 +22,8 @@ import {
   type BanneretBoard,
   type BanneretEnrolmentView,
   EnvironmentId,
+  MACHINE_POLICY_PATH,
+  machinePolicySignaturePrefix,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -222,6 +224,84 @@ const requestsDuring = (relay: Forwarder, windowMs = 500) =>
   });
 
 describe("BanneretEnrolment", () => {
+  it.live("applies the signed machine policy, pins images and fails closed on a forgery", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        const admin = keyFromSeed(new Uint8Array(32).fill(7));
+        let published: { document: string; signature: string; fingerprint: string } | undefined;
+        const publish = (revision: number, key = admin) => {
+          const bytes = Buffer.from(
+            JSON.stringify({
+              schemaVersion: 1,
+              revision,
+              sandboxImages: [`sha256:${"a".repeat(64)}`],
+            }),
+          );
+          const message = Buffer.concat([
+            Buffer.from(machinePolicySignaturePrefix(relay.origin)),
+            bytes,
+          ]);
+          published = {
+            document: bytes.toString("base64"),
+            signature: NodeCrypto.sign(null, message, key.privateKey).toString("base64"),
+            fingerprint: `sha256:${NodeCrypto.createHash("sha256").update(bytes).digest("hex")}`,
+          };
+          fake.bumpCapabilities();
+        };
+        relay.rewrite = (request, body) =>
+          request.url === "/relay/v1/enroll/poll" && JSON.parse(body).state === "approved"
+            ? JSON.stringify({ ...JSON.parse(body), machinePolicyPublicKey: admin.publicKey })
+            : body;
+        relay.rewriteSignedCapabilities = (body) =>
+          published
+            ? JSON.stringify({
+                ...JSON.parse(body),
+                machinePolicy: { fingerprint: published.fingerprint },
+              })
+            : body;
+        relay.intercept = (request) =>
+          request.url === MACHINE_POLICY_PATH && published
+            ? { status: 200, body: JSON.stringify(published) }
+            : undefined;
+
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        expect((yield* join(fake, relay)).machinePolicy).toBeUndefined();
+
+        publish(1);
+        yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
+        // The heartbeat reports the applied fingerprint, so the machine stops showing as outdated.
+        yield* waitFor(enrolment.machines(relay.origin, undefined), (page) =>
+          page.items.every((machine) => !machine.policyOutdated),
+        );
+
+        const instance = (yield* enrolment.relay(relay.origin))!;
+        const unpinned = yield* Effect.flip(
+          instance.sandbox({
+            kind: "launch",
+            hostId: "dev",
+            size: "small",
+            image: `sha256:${"b".repeat(64)}`,
+          }),
+        );
+        expect(unpinned.code).toBe("image_not_pinned");
+        expect(relay.requests.some((request) => request.url === "/relay/v1/pool/sandboxes")).toBe(
+          false,
+        );
+
+        publish(2, keyFromSeed(new Uint8Array(32).fill(8)));
+        const forged = yield* waitFor(status, (view) => view.machinePolicy?.state === "refused");
+        expect(forged).toMatchObject({
+          featurePolicy: null,
+          machinePolicy: { refusal: "bad_signature" },
+        });
+
+        publish(3);
+        const restored = yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
+        expect(restored.featurePolicy).not.toBeNull();
+      }).pipe(onFreshHub()),
+    ),
+  );
+
   it.live("round-trips an encrypted memory note through the signed relay client", () =>
     withFake(
       (fake, relay) =>

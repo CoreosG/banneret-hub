@@ -1,4 +1,5 @@
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
+import { BanneretMachinePolicyStatus } from "./banneretMachinePolicy.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
   | "server.banneretSettingsWatch"
@@ -182,6 +183,8 @@ export const BanneretEnrolmentView = Schema.Struct({
   message: Schema.optional(Schema.String),
   me: Schema.optional(RelayMe),
   featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
+  /** Absent without a company machine policy. */
+  machinePolicy: Schema.optionalKey(BanneretMachinePolicyStatus),
   staleLogin: Schema.optional(Schema.String),
   replacedLabel: Schema.optional(Schema.String),
   health: Schema.optional(BanneretRelayHealth),
@@ -230,6 +233,8 @@ export const BanneretRelayMachine = Schema.Struct({
   revocable: Schema.Boolean,
   revokedAt: Schema.optional(Schema.String),
   thisMachine: Schema.Boolean,
+  /** This machine has not applied the company's current machine policy. */
+  policyOutdated: Schema.optionalKey(Schema.Literal(true)),
 });
 export type BanneretRelayMachine = typeof BanneretRelayMachine.Type;
 
