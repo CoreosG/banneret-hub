@@ -74,7 +74,10 @@ question or review in the Hub. [apps/web/src/banneret/chat/askEnding.ts:35-36].
 Provider adapters pass the Hub endpoint and a thread-scoped bearer to the agent. The Hub stores the bearer
 hash, its thread and capabilities, and its idle checkpoint in its private secret store. It saves issuance
 and revocation before returning. It saves a new idle checkpoint when activity advances it by a minute. The idle window is 24 hours. An explicit provider stop or credential replacement revokes the old
-bearer. Hub shutdown preserves it so a client still holding it can reconnect.
+bearer. Provider logout revokes bearers for the affected instances. Archiving or deleting a thread revokes
+its bearers when the change commits. Startup discards records for inactive threads. If the wall clock is
+behind a saved checkpoint, startup saves the credential as expired. Hub shutdown preserves valid credentials
+so a client still holding one can reconnect.
 
 | Request after restart                                              | Result                                                                                     |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
@@ -82,7 +85,7 @@ bearer. Hub shutdown preserves it so a client still holding it can reconnect.
 | Unknown, expired, or revoked bearer                                | `401`.                                                                                     |
 
 A tool listing shares the thread's access level, active run, and workspace lookup within that request. Each
-actual tool call checks current policy and thread state.
+actual tool call checks current policy and thread state. Thread search limits results to the caller’s workspace visibility.
 [apps/server/src/banneret/agents/mcpCredentials.ts; apps/server/src/banneret/agents/mcp.ts; apps/server/src/mcp/McpSessionRegistry.ts]
 
 #### Sending while a connection or provider loads

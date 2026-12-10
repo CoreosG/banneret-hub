@@ -91,9 +91,11 @@ const make = Effect.fn("McpCredentialState.make")(function* <State extends Regis
   const monotonicMs = Number((yield* Clock.monotonicTimeNanos) / 1_000_000n);
   const records = new Map(initial.records);
   const saved = new Map<string, AliveMark>();
+  let rolledBack = false;
   if (snapshot?.environmentId === environmentId) {
     for (const record of snapshot.records) {
       const age = wallMs - record.lastAliveWallMs;
+      rolledBack ||= age < 0 && !record.expired;
       // A monotonic reading belongs to the old process. Rebase elapsed wall time and
       // expire a credential if the wall clock moved behind its checkpoint.
       const lastAlive = { wallMs: record.lastAliveWallMs, monotonicMs: monotonicMs - age };
@@ -152,6 +154,7 @@ const make = Effect.fn("McpCredentialState.make")(function* <State extends Regis
       Effect.orDie,
     );
   };
+  if (rolledBack) yield* persist(initial, { records });
   return { ref: yield* SynchronizedRef.make<RegistryState>({ records }), save: persist };
 });
 
@@ -169,6 +172,4 @@ const modify = <A>(
 const update = (state: CredentialState, transition: (current: RegistryState) => RegistryState) =>
   modify(state, (current) => [undefined, transition(current)] as const);
 
-const set = (state: CredentialState, value: RegistryState) => update(state, () => value);
-
-export const McpCredentialState = { make, modify, update, set };
+export const McpCredentialState = { make, modify, update };

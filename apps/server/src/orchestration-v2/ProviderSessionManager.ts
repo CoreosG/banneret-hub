@@ -3915,6 +3915,7 @@ export const layerWithOptions = (
           },
           (effect, instanceId) =>
             effect.pipe(
+              Effect.ensuring(McpSessionRegistry.revokeInstance(mcpSessionRegistry, instanceId)),
               Effect.mapError(
                 (cause) =>
                   new ProviderSessionCloseError({

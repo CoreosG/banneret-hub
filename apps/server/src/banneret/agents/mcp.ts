@@ -1,3 +1,5 @@
+import { ScopedMcpThreadSearch } from "../agentWorkspaceThreads.ts";
+import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
 import { isRecipeSetupThread } from "../chat/recipeSetupPrivacy.ts";
 import { outsideToolVisible } from "../sandbox/OutsideMcp.ts";
 import { requireOutsidePersonTurn } from "../sandbox/OutsideTurn.ts";
@@ -66,26 +68,31 @@ import {
   threadToolNames,
 } from "./threadTools.ts";
 
-export const advertisingServer = (tools: Readonly<Record<string, Tool.Any>>) =>
-  Effect.map(McpServer.McpServer, (server) =>
-    McpServer.McpServer.of({
-      ...server,
-      addTool: Effect.fn("McpServer.McpServer.addTool")((options) =>
-        server.addTool(
-          Object.hasOwn(tools, options.tool.name)
-            ? {
-                ...options,
-                handle: holdWrite(options),
-                tool: new McpSchema.Tool({
-                  ...options.tool,
-                  inputSchema: advertiseMemoryOption(options.tool.name, options.tool.inputSchema),
-                }),
-              }
-            : options,
-        ),
-      ),
+export const advertisingServer = Effect.fn("Banneret.advertisingServer")(function* (
+  tools: Readonly<Record<string, Tool.Any>>,
+) {
+  const server = yield* McpServer.McpServer;
+  const search = yield* ScopedMcpThreadSearch;
+  return McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.McpServer.addTool")((options) => {
+      if (!Object.hasOwn(tools, options.tool.name)) return server.addTool(options);
+      const handle = holdWrite(options);
+      return server.addTool({
+        ...options,
+        // HTTP request services win over registration services. The search must use the scoped view.
+        handle:
+          search === undefined
+            ? handle
+            : (args) => Effect.provideService(handle(args), ThreadSearch, search),
+        tool: new McpSchema.Tool({
+          ...options.tool,
+          inputSchema: advertiseMemoryOption(options.tool.name, options.tool.inputSchema),
+        }),
+      });
     }),
-  );
+  });
+});
 
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 /** Whether a thread's Banneret tool access lets it call one of the toolkit's tools. */

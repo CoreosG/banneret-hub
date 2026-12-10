@@ -5,6 +5,7 @@ import type {
   OrchestrationV2AppThread,
   EnvironmentId,
   ThreadId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -72,6 +73,11 @@ const sessionPlugins = Effect.fn(function* (threadId: ThreadId, environmentId: E
     plugins,
   };
 });
+
+export const revokeInstance = (
+  registry: Registry.McpSessionRegistry["Service"],
+  instanceId: ProviderInstanceId,
+) => registry.revokeMatching((caller) => caller.providerInstanceId === instanceId);
 
 export type McpSessionRegistry = Registry.McpSessionRegistry;
 export const McpSessionRegistry = Effect.gen(function* () {
