@@ -10,7 +10,8 @@ import { moveScratchOwner } from "../ScratchOwnership.ts";
 import { layer as peerMcpClientLayer, PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import { bindPeerLinkEnvironment } from "../peerLinkEnvironment.ts";
 import { scopedThreads } from "../agentWorkspaceThreads.ts";
-import { signLinkedOrganization } from "../linkedOrchestratorProof.ts";
+import { layer as peerDispatchLayer } from "../peerSensitiveDispatch.ts";
+import { pairingRedirect, signLinkedOrganization } from "../linkedOrchestratorProof.ts";
 import { descriptorOf, layerLinkingEnvironment, servePeer } from "../../peer/PeerLinks.testkit.ts";
 import { RemoteDelegation } from "../../peer/RemoteDelegation.ts";
 import { SecretRequests } from "../../secrets/SecretRequests.ts";
@@ -51,6 +52,8 @@ import { sourcesFor } from "../sources/ThreadSources.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Digest from "effect/crypto/Digest";
+import * as Base64Url from "effect/encoding/Base64Url";
 import { describe, expect, it } from "@effect/vitest";
 import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-facts.json" with { type: "json" };
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
@@ -93,6 +96,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2Run,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -1385,7 +1389,7 @@ describe("agent toolkit listing", () => {
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
-  it.live("lists, reads and sends across workspaces on the confirmed linked environment", () =>
+  it.live("handles routine cross-workspace calls on a confirmed Full-access link", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const source = descriptorOf("env-source", "Source");
@@ -1394,7 +1398,19 @@ describe("agent toolkit listing", () => {
         const databaseContext = yield* Layer.build(Sqlite.layerMemory);
         const database = Layer.succeedContext(databaseContext);
         const sourceLinks = yield* Layer.build(layerLinkingEnvironment(source));
-        const peer = Context.get(sourceLinks, PeerMcpClient);
+        // The server's own client, which signs each agent request with this host's key.
+        const dispatch = yield* Layer.build(
+          peerDispatchLayer.pipe(
+            Layer.provide(Layer.succeedContext(sourceLinks)),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(
+              Layer.succeed(ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(source.environmentId),
+              }),
+            ),
+          ),
+        );
+        const peer = Context.get(dispatch, PeerMcpClient);
         const entries = [
           { ...liveThreadShell(COMPANY_THREAD), projectId: ProjectId.make("project-company") },
           {
@@ -1430,6 +1446,7 @@ describe("agent toolkit listing", () => {
             getRunCount: () => Effect.succeed(0),
             getTimelinePage: () =>
               Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+            interruptThread: () => Effect.succeed({ type: "no_active_run" }),
             sendToThread: ({ threadId, text }) =>
               Effect.sync(() => {
                 recordedSends.push({ threadId, text });
@@ -1485,14 +1502,6 @@ describe("agent toolkit listing", () => {
         });
         const [incoming] = yield* destination.linkedSessions;
         if (!incoming) throw new Error("Expected a paired incoming agent session");
-        const sql = Context.get(databaseContext, SqlClient.SqlClient);
-        yield* sql.withTransaction(
-          sql`DELETE FROM banneret_peer_link_orchestrator_keys WHERE session_id = ${incoming.sessionId}`.pipe(
-            Effect.andThen(
-              sql`DELETE FROM banneret_peer_link_sessions WHERE session_id = ${incoming.sessionId}`,
-            ),
-          ),
-        );
         const rootId = AuthSessionId.make("person-on-destination");
         const confirm = personDevicesHandler(
           { sessionId: rootId, scopes: [AuthAccessWriteScope] },
@@ -1553,17 +1562,25 @@ describe("agent toolkit listing", () => {
           arguments: { threadId: COMPANY_THREAD, message: "Wake the company thread" },
           success: OrchestratorMcpThreadSendResult,
         });
+        const interrupt = (limits: Parameters<typeof peer.call>[0]["limits"] = call.limits) =>
+          peer.call({
+            ...call,
+            limits,
+            tool: "t3_thread_interrupt",
+            arguments: { threadId: COMPANY_THREAD },
+            success: OrchestratorMcpThreadInterruptResult,
+          });
         const refused = yield* Effect.all([
           Effect.result(list),
           Effect.result(read),
           Effect.result(send),
+          Effect.result(interrupt()),
         ]);
-        expect(
-          yield* sql`SELECT environment_id FROM banneret_peer_link_sessions WHERE session_id = ${incoming.sessionId}`,
-        ).toEqual([{ environment_id: null }]);
-        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: true }).pipe(
-          Effect.provide(local),
-        );
+        yield* confirm({
+          action: "confirm",
+          sessionId: incoming.sessionId,
+          confirmed: true,
+        }).pipe(Effect.provide(local));
 
         const { sender: _sender, ...outsideCall } = call;
         expect(
@@ -1589,6 +1606,15 @@ describe("agent toolkit listing", () => {
           projectId: "project-company",
         });
         expect(yield* send).toMatchObject({ threadId: COMPANY_THREAD, delivery: "queued" });
+        expect(yield* interrupt()).toMatchObject({
+          threadId: COMPANY_THREAD,
+          status: "no_active_run",
+        });
+        expect(
+          yield* Effect.flip(
+            interrupt({ runtimeMode: "approval-required", interactionMode: "default" }),
+          ),
+        ).toMatchObject({ code: "runtime_mode_escalation_denied" });
         expect(recordedSends).toEqual([
           { threadId: COMPANY_THREAD, text: "Wake the company thread" },
         ]);
@@ -1600,10 +1626,17 @@ describe("agent toolkit listing", () => {
             expect(result.failure.message).toContain("Settings → Sharing & access");
           }
         }
-        yield* confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: false }).pipe(
-          Effect.provide(local),
-        );
+        // A pairing with no recorded host key cannot prove its agent, confirmed or not: it pairs again.
+        const sql = Context.get(databaseContext, SqlClient.SqlClient);
+        yield* sql`DELETE FROM banneret_verified_peer_link_keys WHERE session_id = ${incoming.sessionId}`;
         expect(yield* Effect.flip(read)).toMatchObject({ code: "capability_denied" });
+        yield* confirm({
+          action: "confirm",
+          sessionId: incoming.sessionId,
+          confirmed: false,
+        }).pipe(Effect.provide(local));
+        expect(yield* Effect.flip(read)).toMatchObject({ code: "capability_denied" });
+        expect(yield* Effect.flip(interrupt())).toMatchObject({ code: "capability_denied" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -1861,7 +1894,7 @@ describe("agent toolkit listing", () => {
           pairingCode: pair.credential,
           access: "full-access",
         });
-        const [incoming] = yield* b.linkedSessions;
+        let [incoming] = yield* b.linkedSessions;
         expect(incoming).toBeDefined();
 
         let messageId = "turn-message";
@@ -1981,7 +2014,7 @@ describe("agent toolkit listing", () => {
         }
         refuse(yield* move(), "Only a confirmed device can perform this action on Destination");
 
-        const root = yield* b.auth.listClientSessions(incoming!.sessionId);
+        let root = yield* b.auth.listClientSessions(incoming!.sessionId);
         const rootId = "person-on-destination" as NonNullable<typeof incoming>["sessionId"];
         const localAuth = {
           listClientSessions: (current: typeof rootId) =>
@@ -2031,8 +2064,26 @@ describe("agent toolkit listing", () => {
         expect(
           (yield* onTarget(readDesignations)).personal?.projects["project-solo"],
         ).toBeUndefined();
+        const withdrawn = incoming!.sessionId;
+        expect(
+          yield* Effect.flip(
+            onTarget(confirm({ action: "confirm", sessionId: withdrawn, confirmed: true })),
+          ),
+        ).toMatchObject({ code: "withdrawn" });
+        const newPair = yield* b.auth.issuePairingCredential({
+          access: "full-access",
+          purpose: "peer-link",
+        });
+        yield* Context.get(links, PeerLinks).link({
+          url: b.url,
+          pairingCode: newPair.credential,
+          access: "full-access",
+        });
+        incoming = (yield* b.linkedSessions).find((link) => link.sessionId !== withdrawn);
+        if (!incoming) throw new Error("Missing replacement pairing");
+        root = yield* b.auth.listClientSessions(incoming.sessionId);
         yield* onTarget(
-          confirm({ action: "confirm", sessionId: incoming!.sessionId, confirmed: true }),
+          confirm({ action: "confirm", sessionId: incoming.sessionId, confirmed: true }),
         );
 
         for (const failedDiscovery of ["timeout", "spawn", "invalid"] as const) {
@@ -2468,8 +2519,11 @@ describe("agent toolkit listing", () => {
           auth,
         );
         const paired = yield* Layer.build(
-          Layer.mergeAll(database, ServerConfig.layerTest(process.cwd(), baseDir)).pipe(
-            Layer.provide(NodeServices.layer),
+          ServerSecretStore.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(database, ServerConfig.layerTest(process.cwd(), baseDir)),
+            ),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
         );
         yield* Effect.gen(function* () {
@@ -2477,10 +2531,30 @@ describe("agent toolkit listing", () => {
           yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, client_label,
           issued_at, expires_at) VALUES (${sessionId}, 'mcp-client', '', 'bearer-access-token',
           'Linked device', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z')`;
-          yield* bindPeerLinkEnvironment(sessionId, {
-            peerLink: true,
-            redirectUri: "http://127.0.0.1/t3code-peer-link",
-          });
+          const origin = "http://destination.invalid";
+          const source = descriptorOf("source", "Source device");
+          const proof = yield* pairingRedirect(
+            "http://127.0.0.1/t3code-peer-link",
+            { getDescriptor: Effect.succeed(source) },
+            yield* ServerSecretStore.ServerSecretStore,
+            Effect.fail,
+          )(origin);
+          const digest = yield* Digest.Digest;
+          const codeChallenge = Base64Url.encode(
+            yield* digest
+              .digest(Digest.sha256, new TextEncoder().encode(proof.verifier))
+              .pipe(Effect.orDie),
+          );
+          yield* bindPeerLinkEnvironment(
+            sessionId,
+            {
+              peerLink: true,
+              redirectUri: proof.redirectUri,
+              resource: `${origin}/mcp`,
+              codeChallenge,
+            },
+            proof.verifier,
+          );
         }).pipe(Effect.provideContext(paired));
         const others = {
           guestShared: new Set<string>(),
@@ -2506,7 +2580,7 @@ describe("agent toolkit listing", () => {
         );
         expect(confirmed.devices.find((device) => device.sessionId === sessionId)).toMatchObject({
           counts: false,
-          linkedDevice: "ownership",
+          linkedDevice: "organization",
         });
         const planned = yield* plan;
         expect(planned, JSON.stringify(planned)).toMatchObject({
@@ -2515,17 +2589,21 @@ describe("agent toolkit listing", () => {
         others.guestShared.add("scratch-main");
         expect((yield* plan).result?.content).toEqual(foreign.result?.content);
         others.guestShared.clear();
+        const sql = Context.get(paired, SqlClient.SqlClient);
+        yield* sql`UPDATE auth_sessions SET revoked_at='2026-01-02T00:00:00Z' WHERE session_id=${sessionId}`;
+        expect((yield* plan).result?.structuredContent).toMatchObject({ mode: "move" });
+        yield* sql`UPDATE auth_sessions SET revoked_at=NULL WHERE session_id=${sessionId}`;
+
         yield* confirm({ action: "confirm", sessionId, confirmed: false }).pipe(
           Effect.provideContext(paired),
         );
         expect((yield* plan).result?.content).toEqual(foreign.result?.content);
-
-        yield* confirm({ action: "confirm", sessionId, confirmed: true }).pipe(
-          Effect.provideContext(paired),
-        );
-        const sql = Context.get(paired, SqlClient.SqlClient);
-        yield* sql`UPDATE auth_sessions SET revoked_at='2026-01-02T00:00:00Z' WHERE session_id=${sessionId}`;
-        expect((yield* plan).result?.structuredContent).toMatchObject({ mode: "move" });
+        expect(
+          yield* confirm({ action: "confirm", sessionId, confirmed: true }).pipe(
+            Effect.provideContext(paired),
+            Effect.flip,
+          ),
+        ).toMatchObject({ code: "withdrawn" });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

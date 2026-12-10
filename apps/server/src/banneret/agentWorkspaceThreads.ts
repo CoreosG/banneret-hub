@@ -46,6 +46,7 @@ import {
 import { readScratchOwners } from "./ScratchOwnership.ts";
 import { makePeerReach, peerReachFields, type PeerReachOp } from "./crossWorkspacePeers.ts";
 import { wasConfirmedDevice } from "./personSession.ts";
+import { isPairedAgentSender } from "./peerAgentSender.ts";
 import { isLiveIncomingPeer } from "./peerLinkEnvironment.ts";
 import { PeerThreadCall } from "./peerThreadCall.ts";
 import {
@@ -212,12 +213,18 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     return yield* isLiveIncomingPeer(sql, sessionId).pipe(Effect.orElseSucceed(() => false));
   });
 
+  const verifiedSender = (
+    caller: McpInvocationScope,
+    link: NonNullable<ReturnType<typeof linkOf>>,
+  ) => isPairedAgentSender(link, caller.environmentId).pipe(Effect.provideService(SqlClient, sql));
+
   const ownerLink = Effect.fn("Banneret.ownerThreadLink")(function* (caller: McpInvocationScope) {
     const link = linkOf(caller);
     // Outside MCP clients can forward through the source's bearer, but have no source thread.
     if (link?.access !== "full-access" || !link.senderThread || !(yield* peerCallFor(caller)))
       return false;
-    return yield* confirmedPeerLink(link.sessionId);
+    // Confirmation is policy-gated, so the host signature is read only where a policy asks for it.
+    return (yield* confirmedPeerLink(link.sessionId)) && (yield* verifiedSender(caller, link));
   });
 
   const markPeerRefusal = Effect.fn("Banneret.markPeerThreadRefusal")(function* (
@@ -238,7 +245,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
     if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: link.sessionId })))
       return;
-    if (!link.senderThread && (yield* confirmedPeerLink(link.sessionId)))
+    if ((yield* confirmedPeerLink(link.sessionId)) && !(yield* verifiedSender(caller, link)))
       return yield* Ref.set(call.refusal, "agent");
     yield* Ref.set(call.refusal, "unconfirmed");
   });
@@ -316,7 +323,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     threadId: ThreadId,
     op: PeerReachOp,
   ) {
-    const owner = op !== "command" && op !== "interrupt" && (yield* ownerLink(caller));
+    const owner = op !== "command" && (yield* ownerLink(caller));
     caller = yield* actingFor(caller);
     const target = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
     if (target === null) {
@@ -325,9 +332,10 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     }
     if (owner) {
       const [reachable] = yield* assigned(target.deletedAt === null ? [target] : []);
+      if (op === "wait-result" && reachable && !(yield* ownerLink(caller))) return null;
       return reachable ?? null;
     }
-    if (op === "read" || op === "send" || op === "wait") {
+    if (op === "read" || op === "send" || op === "wait" || op === "wait-result") {
       const selected = yield* localCliWorkspace(caller);
       if (selected !== undefined) {
         const [local] = yield* localCliThreads(caller, selected, [target]);
@@ -678,7 +686,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
         input.threadId,
         Effect.succeed(result),
         notFoundInProject(input),
-        "wait",
+        "wait-result",
       );
     }),
     interruptThread: (input) =>
@@ -753,7 +761,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     }),
   };
   const canWaitOn = (caller: McpInvocationScope, threadId: ThreadId) =>
-    visibleThread(caller, threadId, "wait").pipe(Effect.map((thread) => thread !== null));
+    visibleThread(caller, threadId, "wait-result").pipe(Effect.map((thread) => thread !== null));
 
   return [
     ThreadManagementService.of(management),

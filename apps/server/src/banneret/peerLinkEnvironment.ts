@@ -8,7 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { linkOrchestratorKeyOf } from "./linkedOrchestratorProof.ts";
+import { linkOrchestratorKeyOf, verifiedPairingKey } from "./linkedOrchestratorProof.ts";
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 
 /** Nothing ever listens there: the code comes back in the response. */
 const LINK_REDIRECT = new URL("http://127.0.0.1/t3code-peer-link");
@@ -29,9 +30,16 @@ const ready = (sql: SqlClient.SqlClient) =>
     paired_at TEXT NOT NULL
   )`;
 
+/** The key a pairing named. Nothing proves the peer holds it, so it only counts where no policy asks. */
 const readyOrchestratorKeys = (sql: SqlClient.SqlClient) =>
   sql`CREATE TABLE IF NOT EXISTS banneret_peer_link_orchestrator_keys (
     session_id TEXT PRIMARY KEY NOT NULL, public_key TEXT NOT NULL
+  )`;
+
+/** The key a pairing proved it holds. Device confirmation trusts only these. */
+const readyVerifiedKeys = (sql: SqlClient.SqlClient) =>
+  sql`CREATE TABLE IF NOT EXISTS banneret_verified_peer_link_keys (
+    session_id TEXT PRIMARY KEY NOT NULL, public_key TEXT NOT NULL, challenge TEXT NOT NULL UNIQUE
   )`;
 
 /** Restore the registry entry for a live, verified peer bearer issued before pairings recorded it. */
@@ -67,7 +75,13 @@ export const isLiveIncomingPeer = Effect.fnUntraced(function* (
  */
 export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironment")(function* (
   sessionId: string,
-  pending: { readonly peerLink: boolean; readonly redirectUri: string },
+  pending: {
+    readonly peerLink: boolean;
+    readonly redirectUri: string;
+    readonly resource?: string;
+    readonly codeChallenge?: string;
+  },
+  verifier?: string,
 ) {
   if (!pending.peerLink) return;
   const environmentId = linkEnvironmentOf(pending.redirectUri) ?? null;
@@ -78,6 +92,15 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
   const pairedAt = DateTime.formatIso(yield* DateTime.now);
   const db = sql.value;
   const key = linkOrchestratorKeyOf(pending.redirectUri);
+  const proven =
+    environmentId &&
+    verifiedPairingKey(
+      pending.redirectUri,
+      environmentId,
+      pending.resource,
+      pending.codeChallenge,
+      verifier,
+    );
   yield* db
     .withTransaction(
       Effect.gen(function* () {
@@ -88,6 +111,12 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
           yield* readyOrchestratorKeys(db);
           yield* db`INSERT INTO banneret_peer_link_orchestrator_keys
         (session_id, public_key) VALUES (${sessionId}, ${key})`;
+        }
+        if (proven && pending.codeChallenge) {
+          yield* readyVerifiedKeys(db);
+          yield* db`INSERT INTO banneret_verified_peer_link_keys
+        (session_id, public_key, challenge) VALUES (${sessionId}, ${proven}, ${pending.codeChallenge})
+        ON CONFLICT(challenge) DO NOTHING`;
         }
       }),
     )
@@ -193,7 +222,45 @@ export const linkSessions = Effect.gen(function* () {
   };
 });
 
-/** Live incoming pairings and their optional server signing key. */
+export const recordVerifiedPeerKey = Effect.fn("Banneret.recordVerifiedPeerKey")(function* (
+  sessionId: string,
+  key: string,
+  challenge: string,
+) {
+  const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
+  if (!sql) return false;
+  yield* readyVerifiedKeys(sql);
+  yield* sql`INSERT INTO banneret_verified_peer_link_keys (session_id, public_key, challenge)
+    VALUES (${sessionId}, ${key}, ${challenge}) ON CONFLICT DO NOTHING`;
+  const rows = yield* sql`SELECT 1 FROM banneret_verified_peer_link_keys
+    WHERE session_id = ${sessionId} AND public_key = ${key}`;
+  return rows.length !== 0;
+});
+
+export const hasVerifiedIncomingPeer = Effect.fn("Banneret.hasVerifiedIncomingPeer")(function* (
+  environmentId: EnvironmentId,
+  key: string,
+) {
+  const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
+  if (!sql) return false;
+  yield* ready(sql);
+  yield* readyVerifiedKeys(sql);
+  const rows = yield* sql`SELECT 1 FROM banneret_verified_peer_link_keys AS k
+    JOIN banneret_peer_link_sessions AS l ON l.session_id = k.session_id
+    WHERE l.environment_id = ${environmentId} AND k.public_key = ${key} LIMIT 1`;
+  return rows.length !== 0;
+});
+
+/** Historical thread ownership requires a key proved by the exact pairing. */
+export const hasVerifiedPeerKey = Effect.fn("Banneret.hasVerifiedPeerKey")(function* (id: string) {
+  const sql = (yield* Effect.serviceOption(SqlClient.SqlClient)).valueOrUndefined;
+  if (!sql) return false;
+  yield* readyVerifiedKeys(sql);
+  const rows = yield* sql`SELECT 1 FROM banneret_verified_peer_link_keys WHERE session_id = ${id}`;
+  return rows.length !== 0;
+});
+
+/** Live incoming pairings and their optional server signing key: the proven one under device confirmation. */
 export const linkedOrchestratorDevices = Effect.fn("Banneret.linkedOrchestratorDevices")(function* (
   sessionId?: string,
 ) {
@@ -201,22 +268,34 @@ export const linkedOrchestratorDevices = Effect.fn("Banneret.linkedOrchestratorD
   if (!sql) return [];
   yield* ready(sql);
   yield* readyOrchestratorKeys(sql);
+  yield* readyVerifiedKeys(sql);
   const now = DateTime.formatIso(yield* DateTime.now);
   const rows = yield* sql<
-    LinkRow & { readonly public_key: string | null; readonly scopes: string }
+    LinkRow & {
+      readonly public_key: string | null;
+      readonly proven_key: string | null;
+      readonly scopes: string;
+    }
   >`
-    SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key, s.scopes
+    SELECT s.session_id, s.client_label, e.environment_id, e.paired_at, k.public_key,
+      v.public_key AS proven_key, s.scopes
     FROM auth_sessions s
     JOIN banneret_peer_link_sessions e ON e.session_id = s.session_id
     LEFT JOIN banneret_peer_link_orchestrator_keys k ON k.session_id = s.session_id
+    LEFT JOIN banneret_verified_peer_link_keys v ON v.session_id = s.session_id
     WHERE s.revoked_at IS NULL AND s.expires_at > ${now}
       ${sessionId === undefined ? sql`` : sql`AND s.session_id = ${sessionId}`}
   `;
-  return rows.map((row) => ({
-    sessionId: row.session_id,
-    label: row.client_label ?? "Linked device",
-    environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
-    publicKey: row.public_key,
-    fullAccess: row.scopes.includes(JSON.stringify(AuthSettingsWriteScope)),
-  }));
+  return yield* Effect.forEach(rows, (row) =>
+    Effect.map(
+      resolveWorkspacePolicy("deviceConfirmation", { sessionId: row.session_id }),
+      (proofRequired) => ({
+        sessionId: row.session_id,
+        label: row.client_label ?? "Linked device",
+        environmentId: row.environment_id === null ? null : EnvironmentId.make(row.environment_id),
+        publicKey: proofRequired ? row.proven_key : row.public_key,
+        fullAccess: row.scopes.includes(JSON.stringify(AuthSettingsWriteScope)),
+      }),
+    ),
+  );
 });

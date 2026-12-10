@@ -4,7 +4,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";
-import { confirmationIdentities } from "./ownerConfirmationState.ts";
+import {
+  confirmationIdentities,
+  exactPairingIdentity,
+  recordLocalDecision,
+  signShellWithdrawal,
+} from "./ownerConfirmationState.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { deviceFingerprint, terminalDevices } from "./firstDevice.ts";
 import { pairingLifecycleOf } from "./pairingActivity.ts";
@@ -91,14 +96,27 @@ export const applyDeviceRevocation = Effect.fn("BanneretPersonDevices.applyRevoc
             );
       if (affected.length > 0 && affected.length === counting.length)
         return yield* refusal("Confirm another device before revoking the last confirmed device.");
-      const identity = (yield* confirmationIdentities()).find(
-        (entry) => entry.sessionId === id,
-      )?.identity;
-      if (!(yield* auth.revokeClient(id))) return { value: 0 };
-      if (!identity) return { value: 1 };
+      const identity =
+        (yield* confirmationIdentities()).find((entry) => entry.sessionId === id)?.identity ??
+        exactPairingIdentity(id);
+      const revoke = auth.revokeClient(id).pipe(Effect.asVoid);
+      const withdrawal = state.denied?.includes(identity)
+        ? undefined
+        : yield* signShellWithdrawal(identity);
       const denied = new Set(state.denied);
       denied.add(identity);
-      return { next: { ...state, denied: [...denied] }, value: 1 };
+      const removed = new Set<string>(affected.map((entry) => entry.sessionId));
+      removed.add(id);
+      return {
+        next: {
+          ...state,
+          ...(withdrawal && { ownerDecisions: recordLocalDecision(state, identity, withdrawal) }),
+          denied: [...denied],
+          confirmed: state.confirmed.filter((sessionId) => !removed.has(sessionId)),
+        },
+        value: 1,
+        afterCommit: revoke,
+      };
     }),
   );
 });

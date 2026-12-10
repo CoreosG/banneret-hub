@@ -111,6 +111,7 @@ const device = (
 type State = {
   canConfirm: boolean;
   confirmFrom?: string;
+  confirmationHost?: string;
   firstDeviceAvailable: boolean;
   firstDeviceCode: string | null;
   unconfirmed: number;
@@ -259,6 +260,53 @@ forEachViewport("a device that does not count yet offers Confirm and Revoke", as
   await userEvent.click(desktopGroup);
   await expect.element(page.getByText(/macOS.*127\.0\.0\.1/).first()).toBeVisible();
 });
+
+forEachViewport(
+  "automatically delivers the signed confirmation to another verified host",
+  async (at) => {
+    const state = machine(true);
+    state.confirmationHost = "Local host";
+    const phone = state.devices.find((row) => row.sessionId === id("phone"));
+    if (!phone) throw new Error("Missing test pairing");
+    Object.assign(phone, { confirmationIdentity: "device:phone-key" });
+    access.remote = true;
+    using _toasts = closeToasts();
+    try {
+      await using screen = await render(
+        <ToastProvider timeout={0}>
+          <PairedDevicesSection environmentId={environmentId} />
+        </ToastProvider>,
+      );
+      await screen.getByRole("button", { name: "Confirm" }).first().click();
+      await expect.element(screen.getByText("Pixel 9 confirmed")).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Apply to all my hosts" }))
+        .not.toBeInTheDocument();
+      await at.screenshot();
+      const local = respond.mock.calls.find(
+        ([, , request]) =>
+          request.environmentId === environmentId && request.input.action === "confirm",
+      );
+      expect(local?.[2].input.decision).toMatchObject({
+        signer: "device",
+        signature: expect.any(String),
+        payload: expect.stringContaining('"identity":"device:phone-key"'),
+      });
+      await vi.waitFor(() =>
+        expect(respond).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ tag: PERSON_DEVICE_WS_METHOD }),
+          {
+            environmentId: EnvironmentId.make("remote"),
+            input: { action: "apply-confirmation", decision: local?.[2].input.decision },
+          },
+        ),
+      );
+    } finally {
+      access.remote = false;
+    }
+  },
+);
 
 it("removes unused pairings through the selected environment", async () => {
   machine(true, true);
@@ -530,7 +578,7 @@ forEachViewport(
     await bulk.click();
     await screen.getByRole("button", { name: "Revoke pairings" }).click();
     await expect.element(bulk).not.toBeInTheDocument();
-    await screen.getByRole("button", { name: "Remove confirmation here" }).click();
+    await screen.getByRole("button", { name: "Remove confirmation" }).click();
     await expect
       .element(screen.getByText("Confirmed on Laptop, applied here"))
       .not.toBeInTheDocument();

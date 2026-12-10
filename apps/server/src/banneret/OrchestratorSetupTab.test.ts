@@ -19,6 +19,7 @@ import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { seededGrant, testAuthority } from "./grantAuthority.testkit.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
@@ -282,7 +283,7 @@ const live = Layer.mergeAll(
   Layer.mock(ServerSettingsService)({}),
   // A thread this machine cannot read has no skills: the tab still answers.
   Layer.mock(ThreadManagementService)({ getThreadRecords: () => Effect.fail("gone" as never) }),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, testAuthority)));
 
 const remote = ThreadId.make("remote-orchestrator");
 const seedLink = Effect.gen(function* () {
@@ -299,7 +300,7 @@ const seedLink = Effect.gen(function* () {
   });
   const grants = yield* crossWorkspaceGrants;
   yield* grants.ready;
-  yield* grants.grant(remote, "peer");
+  yield* grants.grant(remote, "peer", seededGrant(remote, "peer"));
 });
 
 it.effect(
@@ -320,7 +321,7 @@ it.effect(
       expect(yield* person.grants).toEqual([]);
       // A grant whose link has ended is deleted when the list is read.
       const stored = yield* crossWorkspaceGrants;
-      yield* stored.grant(remote, "peer");
+      yield* stored.grant(remote, "peer", seededGrant(remote, "peer"));
       yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'peer'`;
       expect(yield* person.grants).toEqual([]);
       expect(yield* stored.hasLink("peer", remote)).toBe(false);
@@ -334,7 +335,8 @@ it.effect("lists and removes a grant that policy turns on for its thread alone",
   Effect.gen(function* () {
     yield* seedLink;
     const stored = yield* crossWorkspaceGrants;
-    yield* stored.grant(ThreadId.make("ungoverned"), "peer");
+    const ungoverned = ThreadId.make("ungoverned");
+    yield* stored.grant(ungoverned, "peer", seededGrant(ungoverned, "peer"));
     const handlers = yield* crossWorkspaceRpcHandlers(yes);
     expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grantsEnabled).toBe(true);
 

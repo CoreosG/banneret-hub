@@ -2,11 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { PersonDeviceError } from "@t3tools/contracts";
+import { PersonDeviceError, SignedOwnerConfirmation } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { lock } from "proper-lockfile";
 import { ServerConfig } from "../config.ts";
+import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 
 export const FIRST_DEVICE_MAX_ATTEMPTS = 5;
 
@@ -30,6 +32,8 @@ const PersonDeviceRecord = Schema.Struct({
   applied: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   denied: Schema.optionalKey(Schema.Array(Schema.String)),
   revision: Schema.optionalKey(Schema.String),
+  verifiedApplied: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  ownerDecisions: Schema.optionalKey(Schema.Array(SignedOwnerConfirmation)),
 });
 export type PersonDeviceRecord = typeof PersonDeviceRecord.Type;
 type State = PersonDeviceRecord;
@@ -62,6 +66,20 @@ function read(file: string): State {
   return "confirmed" in state ? state : { confirmed: state, first: null };
 }
 
+/** Drops confirmations imported on another host's word, which carry no signature to check here. */
+export const withoutUnsignedImports = (state: State): State => {
+  const { applied, ...record } = state;
+  return applied
+    ? { ...record, confirmed: record.confirmed.filter((id) => !Object.hasOwn(applied, id)) }
+    : state;
+};
+
+// Only device confirmation asks for that signature: with no policy the record is read as stored.
+const underPolicy = (state: State) =>
+  Effect.map(resolveWorkspacePolicy("deviceConfirmation"), (proofRequired) =>
+    proofRequired ? withoutUnsignedImports(state) : state,
+  );
+
 export function readPersonDevicesAt(stateDir: string) {
   try {
     return read(fileAt(stateDir));
@@ -70,9 +88,10 @@ export function readPersonDevicesAt(stateDir: string) {
   }
 }
 
-export const readPersonDevices = Effect.map(ServerConfig, ({ stateDir }) =>
-  readPersonDevicesAt(stateDir),
-);
+export const readPersonDevices = Effect.flatMap(ServerConfig, ({ stateDir }) => {
+  const state = readPersonDevicesAt(stateDir);
+  return state ? underPolicy(state) : Effect.succeed(state);
+});
 
 function appendAudit(path: string, entry: object) {
   const { O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK, O_WRONLY } = NodeFS.constants;
@@ -102,8 +121,14 @@ export const auditPairingRemoval = Effect.fn("BanneretPersonDevices.auditRemoval
   }).pipe(Effect.ignore({ log: true }));
 });
 
-export const updatePersonDevices = <A, E, R>(
-  update: (state: State) => Effect.Effect<{ next?: State; value: A }, E, R>,
+export const updatePersonDevices = <A, E, R, AfterE = never, AfterR = never>(
+  update: (
+    state: State,
+  ) => Effect.Effect<
+    { next?: State; value: A; afterCommit?: Effect.Effect<void, AfterE, AfterR> },
+    E,
+    R
+  >,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -120,8 +145,11 @@ export const updatePersonDevices = <A, E, R>(
         (release) =>
           Effect.tryPromise({ try: () => release(), catch: failure }).pipe(Effect.ignore),
       );
-      const record = yield* Effect.try({ try: () => read(file), catch: failure });
-      const { next, value } = yield* update(record);
+      const record = yield* underPolicy(
+        yield* Effect.try({ try: () => read(file), catch: failure }),
+      );
+      const { next, value, afterCommit } = yield* update(record);
+      const platform = yield* HostProcess.Platform;
       if (next)
         yield* Effect.try({
           try: () => {
@@ -142,12 +170,24 @@ export const updatePersonDevices = <A, E, R>(
                 });
               }
               NodeFS.renameSync(temporary, file);
+              if (platform !== "win32") {
+                const directory = NodeFS.openSync(
+                  NodePath.dirname(file),
+                  NodeFS.constants.O_RDONLY,
+                );
+                try {
+                  NodeFS.fsyncSync(directory);
+                } finally {
+                  NodeFS.closeSync(directory);
+                }
+              }
             } finally {
               NodeFS.rmSync(temporary, { force: true });
             }
           },
           catch: failure,
         });
+      if (afterCommit) yield* afterCommit;
       return value;
     }),
   );

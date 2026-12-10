@@ -20,8 +20,22 @@ import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { SessionStore } from "../auth/SessionStore.ts";
 import { bindDeviceIdentity, deviceIdentityChallenge } from "./personDeviceIdentity.ts";
-import { confirmationIdentities } from "./ownerConfirmationState.ts";
-import { linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
+import {
+  applyOwnerConfirmations,
+  confirmationHost,
+  confirmationIdentities,
+  ownerDeviceKeys,
+  localShellIdentity,
+  exactPairingIdentity,
+  ownerShellAuthorization,
+  recordLocalDecision,
+  retainedOwnerDecisions,
+  signShellWithdrawal,
+  verifyLocalDecision,
+  withdrawnPairing,
+} from "./ownerConfirmationState.ts";
+import { OwnerGossip } from "./ownerDecisionGossip.ts";
+import { hasVerifiedPeerKey, linkedOrchestratorDevices } from "./peerLinkEnvironment.ts";
 import {
   isConfirmableDevice,
   pairingActivity,
@@ -38,6 +52,7 @@ import {
   readPersonDevices,
   readPersonDevicesAt,
   updatePersonDevices,
+  withoutUnsignedImports,
 } from "./personDeviceStore.ts";
 
 // Subjects that need no confirmation: the desktop launch and the startup link. A CLI-issued session is a `bot`
@@ -106,6 +121,12 @@ export const isVerifiedPersonSession = Effect.fn("BanneretPersonDevices.verify")
 export const wasConfirmedDevice = (sessionId: string) =>
   Effect.map(readPersonDevices, (state) => state?.confirmed.includes(sessionId) === true);
 
+export const wasConfirmedPeer = Effect.fn("BanneretPersonDevices.wasConfirmedPeer")(function* (
+  sessionId: string,
+) {
+  return (yield* wasConfirmedDevice(sessionId)) && (yield* hasVerifiedPeerKey(sessionId));
+});
+
 /** A request arriving over the link still needs its own live pairing. */
 export const confirmedIncomingDevice = Effect.fn("BanneretPersonDevices.confirmedIncoming")(
   function* (sessionId: string) {
@@ -171,22 +192,32 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   );
   const confirmer = confirmers.find((row) => row.subject === "desktop-bootstrap") ?? confirmers[0];
   const identityChallenge =
-    current && isConfirmableDevice(current)
+    current && (isConfirmableDevice(current) || counting.includes(current))
       ? yield* deviceIdentityChallenge(session.sessionId).pipe(
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
   const links = yield* linkedOrchestratorDevices().pipe(Effect.orElseSucceed(() => []));
   const devices = new Map(links.map((link) => [link.sessionId, link]));
+  const identities = canConfirm
+    ? new Map((yield* confirmationIdentities()).map((row) => [row.sessionId, row.identity]))
+    : new Map<string, string>();
   const duplicates = new Set(
     removablePairings(rows, confirmed, "duplicates", now, session.sessionId, first?.sessionId).map(
       ({ row }) => row.sessionId,
     ),
   );
+  const canSign =
+    canConfirm &&
+    state !== null &&
+    identities.size > 0 &&
+    (yield* ownerDeviceKeys(state)).has(session.sessionId);
+  const shellIdentity = canSign ? yield* localShellIdentity : undefined;
   const listed = rows.map((row) => {
     const counts = countsAsPerson(row, confirmed);
     const { client } = row;
     const linked = devices.get(row.sessionId);
+    const confirmationIdentity = identities.get(row.sessionId);
     return {
       sessionId: row.sessionId,
       current: row.current,
@@ -201,18 +232,35 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         .filter(Boolean)
         .join(" · "),
       counts,
-      ...(state?.applied?.[row.sessionId] && { confirmedOn: state.applied[row.sessionId] }),
+      ...(confirmationIdentity && { confirmationIdentity }),
+      ...(state?.verifiedApplied?.[row.sessionId] && {
+        confirmedOn: state.verifiedApplied[row.sessionId],
+      }),
       ...(duplicates.has(row.sessionId) && { desktopDuplicate: true as const }),
       confirmable: linked ? !confirmed.has(row.sessionId) : !counts && isConfirmableDevice(row),
       ...(linked && {
+        ...(linked.publicKey &&
+          linked.environmentId && {
+            pairingKey: `${linked.environmentId}:${linked.publicKey}`,
+          }),
         linkedDevice:
           linked.publicKey === null ? ("ownership" as const) : ("organization" as const),
       }),
     };
   });
+  const shellAuthorization =
+    state && shellIdentity
+      ? ownerShellAuthorization(state, shellIdentity.slice("shell:".length))
+      : undefined;
   // An unconfirmed device sees only the confirmation route, not other pairings' details.
   return {
     canConfirm,
+    ...(canSign && { confirmationHost: yield* confirmationHost }),
+    ...(state &&
+      shellIdentity && {
+        shellKey: shellIdentity,
+        ...(shellAuthorization && { shellAuthorization }),
+      }),
     ...(canConfirm || !confirmer
       ? {}
       : {
@@ -277,7 +325,8 @@ export const guardRevocation = (
         if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: currentSessionId })))
           return;
         const rows = yield* list(currentSessionId);
-        const confirmed = new Set(readPersonDevicesAt(config.stateDir)?.confirmed);
+        const stored = readPersonDevicesAt(config.stateDir);
+        const confirmed = new Set(stored ? withoutUnsignedImports(stored).confirmed : []);
         const counting = rows.filter(
           (row) => countsAsPerson(row, confirmed) && row.sessionId !== targetSessionId,
         );
@@ -322,7 +371,7 @@ export const personDevicesHandler = (
       );
       if (
         !current ||
-        !isConfirmableDevice(current) ||
+        (!isConfirmableDevice(current) && !(yield* isVerifiedPersonSession(session, auth))) ||
         !(yield* bindDeviceIdentity(session.sessionId, input.proof))
       )
         return yield* refuse("not_confirmable", "Could not identify this paired device.");
@@ -351,6 +400,25 @@ export const personDevicesHandler = (
         const ids = new Set(state.confirmed);
         if (!rows.some((row) => row.current && countsAsPerson(row, ids)))
           return yield* refuse("not_person", "Only a confirmed device can confirm another.");
+        const identities = yield* confirmationIdentities();
+        if (input.action === "apply-confirmation") {
+          const result = yield* applyOwnerConfirmations(
+            state,
+            identities,
+            [input.decision],
+            session.sessionId,
+          );
+          const gossip = (yield* Effect.serviceOption(OwnerGossip)).valueOrUndefined;
+          return {
+            ...(result.state !== state && { next: result.state }),
+            ...(gossip && {
+              afterCommit: Effect.sync(() =>
+                gossip.refresh(retainedOwnerDecisions(result.state, identities), result.accepted),
+              ),
+            }),
+            value: undefined,
+          };
+        }
         const target = rows.find((row) => row.sessionId === input.sessionId);
         if (!target) return yield* refuse("not_found", "That device is no longer paired.");
         const linked =
@@ -359,20 +427,24 @@ export const personDevicesHandler = (
             .length === 1;
         if (!isConfirmableDevice(target) && !linked)
           return yield* refuse("not_confirmable", "Only a paired device can be confirmed.");
-        const identities = yield* confirmationIdentities();
-        const identity = identities.find((row) => row.sessionId === input.sessionId)?.identity;
+        const identity =
+          identities.find((row) => row.sessionId === input.sessionId)?.identity ??
+          (linked ? `link:${input.sessionId}` : exactPairingIdentity(input.sessionId));
+        if (
+          input.confirmed &&
+          (state.denied?.includes(identity) ||
+            state.denied?.includes(exactPairingIdentity(input.sessionId)))
+        )
+          return yield* withdrawnPairing();
         const denied = new Set(state.denied);
-        const applied = { ...state.applied };
+        const applied = { ...state.verifiedApplied };
         const confirmed = new Set(state.confirmed);
-        if (identity) {
-          if (input.confirmed) denied.delete(identity);
-          else {
-            denied.add(identity);
-            for (const row of identities) {
-              if (row.identity !== identity) continue;
-              confirmed.delete(row.sessionId);
-              delete applied[row.sessionId];
-            }
+        if (!input.confirmed) {
+          denied.add(identity);
+          for (const row of identities) {
+            if (row.identity !== identity) continue;
+            confirmed.delete(row.sessionId);
+            delete applied[row.sessionId];
           }
         }
         delete applied[input.sessionId];
@@ -391,13 +463,27 @@ export const personDevicesHandler = (
           state.first.sessionId === input.sessionId
             ? null
             : state.first;
+        const decision = !state.denied?.includes(identity)
+          ? input.decision
+            ? yield* verifyLocalDecision(
+                state,
+                identity,
+                input.confirmed,
+                session.sessionId,
+                input.decision,
+              )
+            : !input.confirmed
+              ? yield* signShellWithdrawal(identity)
+              : undefined
+          : undefined;
         return {
           next: {
             ...state,
             confirmed: [...confirmed],
             first,
-            applied,
+            verifiedApplied: applied,
             denied: [...denied],
+            ...(decision && { ownerDecisions: recordLocalDecision(state, identity, decision) }),
             revision: NodeCrypto.randomUUID(),
           },
           value: undefined,

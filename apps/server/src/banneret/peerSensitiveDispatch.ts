@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -18,10 +19,12 @@ import {
   peerPrepareTool,
   PeerWriteProof,
 } from "./peerApproval.ts";
+import { signPeerAgentRequest } from "./peerAgentSender.ts";
 import { peerSenderCredential } from "./peerSenderIdentity.ts";
 
 const PeerDispatchRequest = Context.Reference<{
   readonly headers: Readonly<Record<string, string>>;
+  readonly destination?: EnvironmentId;
   readonly markUnconfirmed: () => void;
 }>("banneret/PeerDispatchRequest", {
   defaultValue: () => ({ headers: {}, markUnconfirmed: () => {} }),
@@ -41,6 +44,9 @@ const guardPeerDispatch =
         return raw(snapshot).pipe(
           Effect.provideService(PeerDispatchRequest, {
             headers: senderHeaders,
+            ...(snapshot.sender?.environmentId === here
+              ? { destination: snapshot.environmentId }
+              : {}),
             markUnconfirmed: () => {
               unconfirmed = true;
             },
@@ -139,29 +145,35 @@ const guardLayer = Layer.effect(
 
 const approvalTransport = Layer.effect(
   HttpClient.HttpClient,
-  HttpClient.HttpClient.pipe(
-    Effect.map((client) =>
-      client.pipe(
-        HttpClient.mapRequestEffect((request) =>
-          Effect.gen(function* () {
-            if (!request.headers["mcp-session-id"]) return request;
-            const proof = yield* PeerApprovalPhase;
-            return HttpClientRequest.setHeaders(request, {
-              ...(yield* PeerDispatchRequest).headers,
-              ...(proof === undefined ? {} : { [peerApprovalHeader]: proof }),
-            });
-          }),
-        ),
-        HttpClient.tap((response) =>
-          Effect.gen(function* () {
-            if (response.status === 403 && (yield* isDeviceConfirmationResponse(response))) {
-              (yield* PeerDispatchRequest).markUnconfirmed();
-            }
-          }),
-        ),
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const secrets = yield* Effect.serviceOption(ServerSecretStore);
+    return client.pipe(
+      HttpClient.mapRequestEffect((request) =>
+        Effect.gen(function* () {
+          if (!request.headers["mcp-session-id"]) return request;
+          const { destination, headers } = yield* PeerDispatchRequest;
+          const proof = yield* PeerApprovalPhase;
+          const outgoing = HttpClientRequest.setHeaders(request, {
+            ...headers,
+            ...(proof === undefined ? {} : { [peerApprovalHeader]: proof }),
+          });
+          if (destination === undefined || Option.isNone(secrets)) return outgoing;
+          return yield* signPeerAgentRequest(outgoing, destination).pipe(
+            Effect.provideService(ServerSecretStore, secrets.value),
+            Effect.orElseSucceed(() => outgoing),
+          );
+        }),
       ),
-    ),
-  ),
+      HttpClient.tap((response) =>
+        Effect.gen(function* () {
+          if (response.status === 403 && (yield* isDeviceConfirmationResponse(response))) {
+            (yield* PeerDispatchRequest).markUnconfirmed();
+          }
+        }),
+      ),
+    );
+  }),
 );
 
 export const layer = guardLayer.pipe(
