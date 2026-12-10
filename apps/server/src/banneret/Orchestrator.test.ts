@@ -58,6 +58,7 @@ import {
 
 import { isForeignOrganizationTarget, orchestratorHandler } from "./agents/threadHandlers.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import { everyToolAsks } from "./safeguards.testkit.ts";
 
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
   selectOrchestrator(input, asker, session, expectedHolder);
@@ -337,7 +338,7 @@ it.effect("lets an agent designate a project orchestrator in its own unmanaged w
         yield* Effect.flip(
           designate.pipe(
             Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
-              workspaceId === "company" ? { approvals: true } : undefined,
+              workspaceId === "company" ? { approvals: everyToolAsks } : undefined,
             ),
           ),
         ),
@@ -499,7 +500,7 @@ it.effect("only a verified person can set, clear or create Main over RPC", () =>
     .pipe(
       Effect.provideService(WorkspacePolicySource, ({ workspaceId }) =>
         workspaceId === "company"
-          ? { approvals: true, personAuthority: true, deviceConfirmation: true }
+          ? { approvals: everyToolAsks, deviceConfirmation: true }
           : undefined,
       ),
     );

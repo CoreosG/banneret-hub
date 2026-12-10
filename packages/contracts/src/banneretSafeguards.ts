@@ -15,10 +15,13 @@ export const BanneretSafeguardExpiryMinutes = Schema.Literals([2, 5, 10, 30]);
 export type BanneretSafeguardExpiryMinutes = typeof BanneretSafeguardExpiryMinutes.Type;
 export const defaultSafeguardExpiryMinutes: BanneretSafeguardExpiryMinutes = 10;
 
-/** A built-in tool name, `mcp:<server>` or `mcp:<server>/<tool>`. */
-const banneretSafeguardToolKey =
-  /^(banneret_[a-z0-9_]{1,64}|mcp:[a-z0-9][a-z0-9_-]{0,63}(\/[A-Za-z0-9_.-]{1,128})?)$/;
-const maxSafeguardTools = 256;
+/**
+ * A built-in tool name (the Hub's own or one it inherits, such as `t3_mcp_server_update`),
+ * `mcp:<server>` or `mcp:<server>/<tool>`. The relay checks the same shapes.
+ */
+export const banneretSafeguardToolKey =
+  /^([a-z][a-z0-9_]{0,79}|mcp:[a-z0-9][a-z0-9_-]{0,63}(\/[A-Za-z0-9_.-]{1,128})?)$/;
+export const maxSafeguardTools = 256;
 
 export const BanneretSafeguardTools = Schema.Record(
   Schema.String,
@@ -57,20 +60,40 @@ export const BanneretSafeguards = Schema.Struct({
 });
 export type BanneretSafeguards = typeof BanneretSafeguards.Type;
 
-/** A tool as an agent calls it. `server` is set for an MCP server's tool, as the Hub lists it. */
+/** A tool as an agent calls it. `server` is set for an MCP server's tool. */
 export interface SafeguardedTool {
   readonly server?: string | undefined;
   readonly tool: string;
 }
 
-/** The most specific key wins; a tool no key matches runs on its own. */
-export function safeguardToolValue(
+/**
+ * The names the list may know a server by. A company's server runs as `co-<id>` in a thread and is
+ * listed as `mcp:<id>`.
+ */
+export function safeguardServerNames(server: string): ReadonlyArray<string> {
+  const name = server.toLowerCase();
+  return name.startsWith("co-") ? [name.slice(3), name] : [name];
+}
+
+const toolValue = (tools: BanneretSafeguardTools, keys: ReadonlyArray<string>) => {
+  const key = keys.find((candidate) => Object.hasOwn(tools, candidate));
+  return key === undefined ? undefined : tools[key];
+};
+
+/**
+ * Whether the list holds this call. For each name a server goes by, the most specific key wins; the
+ * call asks when any of them says so. A tool no key matches runs on its own. `otherNames` are the
+ * names listed for the same server address.
+ */
+export function safeguardAsksFirst(
   tools: BanneretSafeguardTools,
   { server, tool }: SafeguardedTool,
-): BanneretSafeguardToolValue {
-  const keys = server === undefined ? [tool] : [`mcp:${server}/${tool}`, `mcp:${server}`];
-  const key = keys.find((candidate) => Object.hasOwn(tools, candidate));
-  return key === undefined ? "auto" : tools[key]!;
+  otherNames: ReadonlyArray<string> = [],
+): boolean {
+  if (server === undefined) return toolValue(tools, [tool]) === "ask";
+  return [...safeguardServerNames(server), ...otherNames].some(
+    (name) => toolValue(tools, [`mcp:${name}/${tool}`, `mcp:${name}`]) === "ask",
+  );
 }
 
 export const safeguardAsksAnything = (safeguards: BanneretSafeguards) =>

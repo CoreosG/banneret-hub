@@ -52,9 +52,10 @@ import {
 import { saveDesignations } from "../OrchestratorState.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
 }));
 
@@ -242,9 +243,9 @@ const workspaces = Workspaces.put({
   ],
 });
 
-registerBuiltinTool("banneret_chat_post", false);
-registerBuiltinTool("banneret_lease_release", false);
-registerBuiltinTool("banneret_skill_delete", true);
+registerBuiltinTool("banneret_chat_post");
+registerBuiltinTool("banneret_lease_release");
+registerBuiltinTool("banneret_skill_delete");
 
 const target = (threadId: string | null, projectId?: ProjectId) =>
   threadId === null ? null : { threadId: ThreadId.make(threadId), ...(projectId && { projectId }) };
@@ -266,11 +267,10 @@ const row = (threadId: string | null, id: string, projectId?: ProjectId) =>
       ...(found.resetTo && { resetTo: found.resetTo }),
     };
   });
-const decided = (threadId: string, name = "banneret_chat_post", sensitive = false) =>
+const decided = (threadId: string, name = "banneret_chat_post") =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService;
-    return (yield* callSetting(threads, ThreadId.make(threadId), "banneret", name, sensitive))
-      .value;
+    return (yield* callSetting(threads, ThreadId.make(threadId), "banneret", name)).value;
   });
 
 const run = <A, E>(
@@ -612,7 +612,7 @@ it.effect("a tool the settings do not list asks, whatever the Relay row says", (
       expect(yield* decided("mine", "banneret_never_listed")).toBe("ask");
       const threads = yield* ThreadManagementService;
       expect(
-        yield* callSetting(threads, ThreadId.make("mine"), "plugin:unknown", "write_it", false),
+        yield* callSetting(threads, ThreadId.make("mine"), "plugin:unknown", "write_it"),
       ).toEqual({ value: "ask", source: "unavailable" });
     }),
     { mine: { turn: {} } },

@@ -26,9 +26,10 @@ import {
 import { builtInSecrets } from "../safety/secretScan.ts";
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
 import { makeRecipes, type RecipeRow } from "./Recipes.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
 
 const withApprovalPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
+  approvals: everyToolAsks,
 }));
 
 const origin = "https://relay.example.test";
@@ -509,7 +510,7 @@ it.effect.each([true, false])(
       }),
     ).pipe(
       Effect.provideService(WorkspacePolicySource, () =>
-        approvals ? { approvals: true } : undefined,
+        approvals ? { approvals: everyToolAsks } : undefined,
       ),
     );
   },

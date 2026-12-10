@@ -34,10 +34,11 @@ import { REQUIRED } from "./filters.ts";
 import { sourcesFor } from "./ThreadSources.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
+  deviceConfirmation: true,
 }));
 
 interface Call {

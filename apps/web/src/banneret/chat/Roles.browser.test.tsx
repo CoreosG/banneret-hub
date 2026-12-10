@@ -125,11 +125,12 @@ it("creates an outside role, assigns it, handles role_in_use, then deletes after
   await expect.element(button(/^Reviewer \(/)).not.toBeInTheDocument();
 });
 
-const role = (permissions: Record<string, unknown> = {}) => ({
+const role = (permissions: Record<string, unknown> = {}, safeguards?: unknown) => ({
   id: "helper",
   name: "Helper",
   forOutside: false,
   permissions,
+  ...(safeguards !== undefined && { safeguards }),
   memberCount: 0,
 });
 
@@ -141,15 +142,17 @@ const exampleCatalog: readonly PermissionKey[] = rolesExample.catalog.filter(
 function mockedRelay({
   catalog = exampleCatalog,
   permissions,
+  safeguards,
 }: {
   catalog?: readonly PermissionKey[] | null;
   permissions?: Parameters<typeof role>[0];
+  safeguards?: unknown;
 } = {}) {
   const saved: Extract<ChannelAction, { kind: "roles" }>["action"][] = [];
   const spy = vi.spyOn(chatRpc, "run").mockImplementation(async (_, action) => {
     if (action.kind !== "roles") return {};
     if (action.action.op !== "list") saved.push(action.action);
-    return { items: [role(permissions)], ...(catalog && { catalog }) };
+    return { items: [role(permissions, safeguards)], ...(catalog && { catalog }) };
   });
   return { saved, [Symbol.dispose]: () => spy.mockRestore() };
 }
@@ -287,6 +290,18 @@ it("says to update a relay that sends no catalog, and saves permissions as store
   await expect.poll(() => relay.saved.length).toBe(1);
   expect(relay.saved[0]).toMatchObject({ role: { forOutside: true } });
   expect(relay.saved[0]).toHaveProperty(["role", "permissions"], stored);
+});
+
+it("saves a role without its safeguards, so the relay keeps them", async () => {
+  using relay = mockedRelay({ safeguards: { deviceConfirmation: true } });
+  vi.mocked(useEnterpriseFeed).mockReturnValue(enterpriseFor("w"));
+  await using screen = await render(<WorkspaceRoles />);
+  await openEditor(screen);
+  await screen.getByLabelText("Role name").fill("Helpers");
+  await screen.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => relay.saved.length).toBe(1);
+  expect(relay.saved[0]).toMatchObject({ op: "save", role: { name: "Helpers" } });
+  expect(relay.saved[0]).not.toHaveProperty(["role", "safeguards"]);
 });
 
 it("offers Ask other agents under Agents, and saves it", async () => {

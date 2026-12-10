@@ -86,8 +86,8 @@ import { enrolledAs, ME, ref } from "./lease/leaseTracker.testkit.ts";
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
+  deviceConfirmation: true,
 }));
 
 const selection: typeof selectOrchestrator = (input, asker = "person", session, expectedHolder) =>
@@ -2244,3 +2244,4 @@ describe("a thread handed to another machine keeps its workspace and its task", 
   });
 });
 import { BANNERET_THREAD_MOVE_WS_METHODS } from "@t3tools/contracts";
+import { everyToolAsks } from "./safeguards.testkit.ts";

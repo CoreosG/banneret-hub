@@ -1121,6 +1121,8 @@ export const RoleWrite = Schema.Struct({
 });
 export const RoleDetail = Schema.Struct({
   ...RoleWrite.fields,
+  // Read as sent, so a value this Hub cannot read never breaks the role list.
+  safeguards: Schema.optionalKey(Schema.Unknown),
   ...RoleRef.fields,
   memberCount: Schema.Int,
   template: Schema.optionalKey(RoleId),

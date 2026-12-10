@@ -57,16 +57,18 @@ import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
 import {
-  approvalWaitLimitMs,
-  approvalWaitTimeoutMessage,
+  approvalTimeoutMessage,
   raiseSensitiveCard,
 } from "../sensitiveCards.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
+
+const waitMs = 10 * 60_000;
+const timeoutMessage = approvalTimeoutMessage(waitMs);
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
-  approvals: true,
-  personAuthority: true,
+  approvals: everyToolAsks,
   deviceConfirmation: true,
 }));
 
@@ -167,7 +169,7 @@ const layers = Layer.mergeAll(
 
 it.effect("expires saved held calls on startup and as their deadlines pass without a read", () =>
   Effect.gen(function* () {
-    const now = 2 * approvalWaitLimitMs;
+    const now = 2 * waitMs;
     yield* TestClock.setTime(now);
     const path = yield* Path.Path;
     const dir = path.dirname(yield* workspacesFilePath);
@@ -189,23 +191,27 @@ it.effect("expires saved held calls on startup and as their deadlines pass witho
           context: "{}",
           allowAlways: false,
         });
-        db.prepare("UPDATE calls SET created=? WHERE id=?").run(created, row.id);
+        db.prepare("UPDATE calls SET created=?, expires=? WHERE id=?").run(
+          created,
+          created + waitMs,
+          row.id,
+        );
         return row.id;
       };
-      return [holdAt(now - approvalWaitLimitMs), holdAt(now - approvalWaitLimitMs + 1)] as const;
+      return [holdAt(now - waitMs), holdAt(now - waitMs + 1)] as const;
     });
     yield* Layer.build(approvalLifecycle(McpServer.McpServer));
     const approvals = yield* approvalMachine(environmentId);
     using db = new NodeSqlite.DatabaseSync(file);
     const state = db.prepare("SELECT state, reason FROM calls WHERE id=?");
-    expect(state.get(old)).toEqual({ state: "expired", reason: approvalWaitTimeoutMessage });
+    expect(state.get(old)).toEqual({ state: "expired", reason: timeoutMessage });
     expect(state.get(recent)?.state).toBe("pending");
 
     const updates = yield* approvals.updates.pipe(Stream.toQueue({ capacity: "unbounded" }));
     yield* Queue.take(updates);
     yield* TestClock.adjust("1 millis");
     yield* Queue.take(updates);
-    expect(state.get(recent)).toEqual({ state: "expired", reason: approvalWaitTimeoutMessage });
+    expect(state.get(recent)).toEqual({ state: "expired", reason: timeoutMessage });
     expect(yield* approvals.decide(recent, "once", "Ana", "")).toMatchObject({
       state: "expired",
     });
@@ -223,7 +229,7 @@ it.effect("expires saved held calls on startup and as their deadlines pass witho
       }),
     ).toBe(true);
     yield* Queue.take(updates);
-    yield* TestClock.adjust(approvalWaitLimitMs - 1);
+    yield* TestClock.adjust(waitMs - 1);
     expect(yield* Deferred.isDone(refused)).toBe(false);
     yield* TestClock.adjust(1);
     yield* Deferred.await(refused);
@@ -584,7 +590,7 @@ it.live.each([true, false])(
           yield* Effect.flip(
             decide(true).pipe(
               Effect.provideService(WorkspacePolicySource, (target) =>
-                target.threadId === "other-company-thread" ? { approvals: true } : undefined,
+                target.threadId === "other-company-thread" ? { approvals: everyToolAsks } : undefined,
               ),
             ),
           ),
@@ -715,7 +721,7 @@ it.live.each([true, false])(
       ),
       Effect.provideService(WorkspacePolicySource, (target) =>
         approvalPolicy && (target.threadId === threadId || target.workspaceId === "solo")
-          ? { approvals: true, personAuthority: true }
+          ? { approvals: everyToolAsks, deviceConfirmation: true }
           : undefined,
       ),
     ),

@@ -36,6 +36,7 @@ import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type { McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { agentTools } from "./resolveAgentTools.ts";
+import { everyToolAsks } from "../banneret/safeguards.testkit.ts";
 
 // Live clock throughout: the sign-in's expiry and the handler's refresh check must agree.
 
@@ -318,7 +319,7 @@ const handlerFor = (
       );
       const policy = Context.make(WorkspacePolicySource, ({ threadId }) =>
         options.approvalThread !== undefined && threadId === options.approvalThread
-          ? { approvals: true }
+          ? { approvals: everyToolAsks }
           : undefined,
       );
       return { ...app, handler: (request: Request) => app.handler(request, policy) };

@@ -202,6 +202,7 @@ import { skillCatalog } from "../skills/catalog.ts";
 import { raiseSensitiveCard } from "../sensitiveCards.ts";
 import { recordTestPersonAuthority } from "../workAuthority.testkit.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
+import { everyToolAsks } from "../safeguards.testkit.ts";
 
 // The peer's normal authenticator and the production toolkit share one fixture database.
 vi.mock("../../persistence/Sqlite.ts", async (original) => {
@@ -306,8 +307,7 @@ vi.mock(import("../workspacePolicy.ts"), async (load) => {
   const policy = await load();
   const { provideService, succeed } = await import("effect/Effect");
   const companyPolicy = provideService(policy.WorkspacePolicySource, () => ({
-    approvals: true,
-    personAuthority: true,
+    approvals: everyToolAsks,
     deviceConfirmation: true,
     crossWorkspaceGrants: true,
   }));
