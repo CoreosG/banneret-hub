@@ -319,6 +319,9 @@ Upstream files touched: `orchestration-v2/Orchestrator.ts`, `mcp/spawnGroup.ts`,
 pop up on the main orchestrator thread all the time. Should it be suppressed on orchestrator threads, or
 replace "Agents and chats" there? Agent recommendation: suppress it on orchestrator threads.
 
+**Built, 2026-12-10.** Both parts. The five "keep both" files kept every line of the fork's layer through the
+sync. See [orchestrators](../map/orchestrators.md).
+
 ### 5.6 Input needed, Workflows and Needs you
 
 | Upstream                                     | Arrives | Verdict                                                                                 | Effort                                          |

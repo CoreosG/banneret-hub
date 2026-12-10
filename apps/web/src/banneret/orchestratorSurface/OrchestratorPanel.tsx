@@ -158,6 +158,7 @@ function Panel(props: {
           />
         ) : remembered.tab === "work" ? (
           <WorkTab
+            thread={threadRef}
             work={work}
             chat={enterprise ? { ...chats, open: setChat } : null}
             folded={remembered.folded}
