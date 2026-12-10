@@ -284,6 +284,10 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
     directActiveAgents(registry.get(shells.threadShellsAtom), environments).map(
       (agent) => `${agent.threadId}: ${agent.state}`,
     );
+  const times = () =>
+    directActiveAgents(registry.get(shells.threadShellsAtom), environments).map(
+      (agent) => `${agent.threadId}: ${agent.since ?? "no time"}`,
+    );
   const sidebar = () =>
     registry
       .get(shells.threadShellsAtom)
@@ -308,15 +312,30 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
   expect(today()).toEqual(["This machine: orchestrator", "Build host: builder"]);
 
   // The task asks a question or for approval, so the thread waiting on it is not working either.
+  const started = DateTime.makeUnsafe("2026-12-01T10:00:00.000Z");
+  const asked = DateTime.makeUnsafe("2026-12-01T10:20:00.000Z");
+  const startedTask = { ...task, activityRunStartedAt: started };
   show(there, [
     {
-      ...task,
-      pendingRuntimeRequest: { kind: "user_input", createdAt: now },
+      ...startedTask,
+      pendingRuntimeRequest: { kind: "user_input", createdAt: asked },
     } as unknown as OrchestrationV2ThreadShell,
   ]);
   expect(states()).toEqual(["orchestrator: waiting", "builder: waiting"]);
-  show(there, [task]);
+  // Both have waited since the question, not since the run began.
+  expect(times()).toEqual([
+    "orchestrator: 2026-12-01T10:20:00.000Z",
+    "builder: 2026-12-01T10:20:00.000Z",
+  ]);
+  show(there, [startedTask]);
   expect(states()).toEqual(["orchestrator: working", "builder: working"]);
+  expect(times()).toEqual([
+    "orchestrator: 2026-12-01T10:00:00.000Z",
+    "builder: 2026-12-01T10:00:00.000Z",
+  ]);
+  // A wait with no request has no known start, so no time is made up.
+  show(there, [{ ...startedTask, activityRunStatus: "waiting" }]);
+  expect(times()).toEqual(["orchestrator: no time", "builder: no time"]);
 
   show(there, [shell("builder", finished)]);
   expect(today()).toEqual([]);

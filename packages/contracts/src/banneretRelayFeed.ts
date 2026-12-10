@@ -184,12 +184,17 @@ export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretA
     (activeRunId === null && activityRunStatus == null)
   )
     return null;
-  const waiting =
-    activityRunStatus === "waiting" ||
-    (pendingRuntimeRequest !== null &&
-      pendingRuntimeRequest.blocking !== false &&
-      pendingRuntimeRequest.kind !== "auth_refresh");
-  const started = thread.activityRunStartedAt ?? thread.latestRunStartedAt;
+  const blocking =
+    pendingRuntimeRequest !== null &&
+    pendingRuntimeRequest.blocking !== false &&
+    pendingRuntimeRequest.kind !== "auth_refresh"
+      ? pendingRuntimeRequest
+      : null;
+  const waiting = activityRunStatus === "waiting" || blocking !== null;
+  // A wait began when its request was raised, not when the run started.
+  const since = waiting
+    ? blocking?.createdAt
+    : (thread.activityRunStartedAt ?? thread.latestRunStartedAt);
   return {
     threadId: thread.id,
     title: thread.title,
@@ -200,7 +205,7 @@ export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretA
       key,
     })),
     state: waiting ? "waiting" : "working",
-    ...(started == null || waiting ? {} : { since: DateTime.formatIso(started) }),
+    ...(since == null ? {} : { since: DateTime.formatIso(since) }),
   };
 }
 

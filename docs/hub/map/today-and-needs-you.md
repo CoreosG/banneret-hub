@@ -129,8 +129,15 @@ its rows disappear until the Hub observes new activity there
 [apps/server/src/banneret/linkedAgentActivity.ts].
 
 The relay contributes sessions marked working or waiting and does not add a row for a held claim alone. A relay
-row's `since` is when the relay first saw that state. A running Hub row uses the run's start when available
-[relay internal/hub/relayviews/relayviews.go:297-328] [apps/web/src/banneret/agentActivity.logic.ts].
+row's `since` is when the relay first saw that state. A working Hub row counts from the run's start. A waiting Hub
+row counts from when its blocking question or approval was raised. A thread waiting or working through a task on
+another connected environment counts from when the first such task entered that state. A row with none of these times
+shows no duration
+[relay internal/hub/relayviews/relayviews.go:297-328] [packages/contracts/src/banneretRelayFeed.ts]
+[apps/web/src/banneret/agentActivity.logic.ts].
+
+Agent decision: after a wait is answered, a working row counts from the run's start again. Basis: the thread records
+no time for the resume.
 
 - Title: the task's title, the thread's title from its host, or "Agent session on <machine label>" when neither
   title is available. If there is no machine label, the fallback reads "another machine"
