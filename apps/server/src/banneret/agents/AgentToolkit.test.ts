@@ -350,6 +350,7 @@ const turnStartedBy = (
   const reads = {
     streamDomainEvents: Stream.never,
     getThreadShell: (id: ThreadId) => Effect.succeed(shell(id)),
+    hasUnsettledCheckpointCapture: () => Effect.succeed(false),
     getThreadRecords: (id: ThreadId) =>
       Effect.as(beforeRecords, {
         ...idleThreadProjection(shell(id)),
@@ -454,10 +455,15 @@ const ownTurn = (events: PubSub.PubSub<never>, previousProjectOrchestrator?: Thr
         ),
       ),
     streamDomainEvents: Stream.fromPubSub(events),
+    hasUnsettledCheckpointCapture: () => Effect.succeed(false),
+    getWorkspaceMoveBlocker: () => Effect.succeed(null),
     dispatch: (command: { type: string; projectId?: ProjectId }) =>
       Effect.sync(() => {
         if (command.type === "thread.settle") result.settlements += 1;
-        if (command.type === "thread.project.adopt-folder") {
+        if (
+          command.type === "thread.project.adopt-folder" ||
+          command.type === "thread.workspace.move"
+        ) {
           turn.projectId = command.projectId!;
           result.moves += 1;
           Deferred.doneUnsafe(moved, Effect.void);
