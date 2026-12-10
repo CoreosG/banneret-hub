@@ -280,7 +280,7 @@ it.live("reads a one-way linked host's live threads only after the host confirms
     ]);
     yield* builder.confirm(paired, false);
     expect(yield* read).toEqual([{ environmentId: builder.id, label: builder.id, threads: [] }]);
-  }),
+  }).pipe(withCompanyPolicy),
 );
 
 it.live(

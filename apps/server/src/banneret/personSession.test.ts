@@ -699,11 +699,11 @@ it.effect("every person-only action refuses a session that is not the person's",
   }).pipe(Effect.provide(layer), withCompanyPolicy),
 );
 
-it.effect("every person-only action is wired to the confirmed-person check", () =>
+it.effect("every person-only action is wired to the policy-aware person check", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const rpc = yield* fs.readFileString(new URL("./rpc.ts", import.meta.url).pathname);
-    expect(rpc).not.toContain("isPersonSession");
+    expect(rpc).toMatch(/\bconst\s+person\s*=\s*isVerifiedPersonSession\s*\(/);
     for (const factory of [
       "scratchOwnershipRpcHandlers",
       "scratchContinueRpcHandlers",
@@ -718,13 +718,11 @@ it.effect("every person-only action is wired to the confirmed-person check", () 
     ])
       expect(rpc).toMatch(new RegExp(`${factory.replace(".", "\\.")}\\(person\\)`));
     expect(rpc).toMatch(/personGatedHandlers\(\s*person,/);
-    expect(rpc).toContain("LeaseService.sessionHandlers(session, serverAuth, person)");
-    const lease = yield* fs.readFileString(
-      new URL("./lease/LeaseService.ts", import.meta.url).pathname,
+    expect(rpc).toMatch(
+      /LeaseService\.sessionHandlers\(\s*session\s*,\s*serverAuth\s*,\s*person\s*\)/,
     );
-    // The orchestrator tab acts as the person only for a session that counts.
-    expect(lease).toContain('is ? "person" : "agent"');
-  }).pipe(Effect.provide(layer), withCompanyPolicy),
+    // OrchestratorSetup.test.ts exercises the session handler with and without workspace policy.
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("only a person can enter or leave outside sandbox control", () =>

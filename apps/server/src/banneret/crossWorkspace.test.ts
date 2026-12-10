@@ -1745,12 +1745,16 @@ it.effect("keeps grants revocable and hides unnamed requests when their link end
     const live = yield* requests.ask("grant", remoteOrchestrator, "live");
 
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
-    const result = yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]();
-    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
+    const list = handlers[CROSS_WORKSPACE_WS_METHODS.list];
+    const dormant = yield* list();
+    expect(dormant.requests).toEqual([]);
+    expect(dormant.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
       ["ended", null],
       ["ended", "Plan the release"],
       ["live", null],
     ]);
+    const result = yield* list().pipe(withCompanyPolicy);
+    expect(result.grants).toEqual(dormant.grants);
     expect(result.requests).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: saved, threadTitle: "Plan the release" }),
