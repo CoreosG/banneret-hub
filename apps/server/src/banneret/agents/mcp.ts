@@ -70,7 +70,7 @@ export const advertisingServer = (tools: Readonly<Record<string, Tool.Any>>) =>
   Effect.map(McpServer.McpServer, (server) =>
     McpServer.McpServer.of({
       ...server,
-      addTool: (options) =>
+      addTool: Effect.fn("McpServer.McpServer.addTool")((options) =>
         server.addTool(
           Object.hasOwn(tools, options.tool.name)
             ? {
@@ -83,6 +83,7 @@ export const advertisingServer = (tools: Readonly<Record<string, Tool.Any>>) =>
               }
             : options,
         ),
+      ),
     }),
   );
 
