@@ -75,7 +75,7 @@ export function makeOwnerGossip() {
 }
 
 export class OwnerGossip extends Context.Service<OwnerGossip, ReturnType<typeof makeOwnerGossip>>()(
-  "banneret/OwnerGossip",
+  "t3/banneret/ownerDecisionGossip/OwnerGossip",
 ) {
   static readonly layer = Layer.sync(OwnerGossip, makeOwnerGossip);
 }

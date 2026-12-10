@@ -121,10 +121,14 @@ export const auditPairingRemoval = Effect.fn("BanneretPersonDevices.auditRemoval
   }).pipe(Effect.ignore({ log: true }));
 });
 
-export const updatePersonDevices = <A, E, R>(
+export const updatePersonDevices = <A, E, R, AfterE = never, AfterR = never>(
   update: (
     state: State,
-  ) => Effect.Effect<{ next?: State; value: A; afterCommit?: Effect.Effect<void, E, R> }, E, R>,
+  ) => Effect.Effect<
+    { next?: State; value: A; afterCommit?: Effect.Effect<void, AfterE, AfterR> },
+    E,
+    R
+  >,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {

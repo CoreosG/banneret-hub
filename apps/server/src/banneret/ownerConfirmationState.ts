@@ -194,6 +194,7 @@ export const signShellWithdrawal = Effect.fn("BanneretOwnerConfirmation.shellWit
     const environment = (yield* Effect.serviceOption(ServerEnvironmentIdentity)).valueOrUndefined;
     const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
     if (!environment || !secrets) return;
+    // @effect-diagnostics-next-line globalJsonInEffect:off - these exact bytes are what gets signed.
     const payload = JSON.stringify({
       origin: yield* environment.getEnvironmentId,
       host: yield* confirmationHost,

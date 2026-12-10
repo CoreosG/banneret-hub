@@ -53,7 +53,9 @@ interface GrantRow {
 const keyOf = (threadId: string, linkId: string | null) => JSON.stringify([linkId, threadId]);
 const signedJson = Schema.fromJsonString(SignedCrossWorkspaceApproval);
 const decodeSigned = Schema.decodeUnknownOption(signedJson);
-const encodeSigned = Schema.encodeEffect(signedJson);
+// A signed approval already has its schema's shape, so encoding it cannot fail.
+const encodeSigned = (signed: SignedGrant) =>
+  Schema.encodeEffect(signedJson)(signed).pipe(Effect.orDie);
 
 const signedGrantFor = (raw: string | null, threadId: string, linkId: string | null) => {
   const signed = Option.getOrUndefined(decodeSigned(raw));
