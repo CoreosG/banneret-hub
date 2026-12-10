@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import io
 import json
 import os
 import runpy
@@ -11,9 +14,13 @@ from urllib import request
 from urllib.error import HTTPError
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from facts import collect, quota_rows
-from relay import join
-from provision import DATA, HOMES, checked_seat_policy, filesystem, provision
+from relay import join, revoke_seat_machine, signed_request
+from provision import DATA, HOMES, checked_seat_policy, filesystem, provision, remove_seat
+from sandbox import Bookings
 
 KIT = Path(__file__).resolve().parent
 REPO = KIT.parents[2]
@@ -180,6 +187,135 @@ class PoolKit(unittest.TestCase):
             provision(self.root, self.state, "p_eve", "alice", 1234, 24101, self.config, fake)
         self.assertIn("CPUQuota=400%", (self.root/"etc/systemd/system/user-1234.slice.d/60-banneret.conf").read_text())
 
+    def two_seats(self):
+        """Provision alice and bob against a fake host. Returns the command runner and its call log."""
+        calls, accounts = [], {}
+        homes = self.root / HOMES[1:]
+        homes.mkdir(parents=True)
+        def fake(*args, optional=False):
+            calls.append(args)
+            if args[0] == "findmnt":
+                return "xfs /dev/loop5 rw,prjquota"
+            if args[0] == "losetup":
+                return str(self.root / DATA[1:] / "member-homes.xfs")
+            if args[0] == "getent":
+                return accounts.get(args[-1], "")
+            if args[0] == "useradd":
+                accounts[args[-1]] = f"{args[-1]}:x:{args[3]}:{args[3]}::{homes / args[-1]}:/bin/bash"
+            return ""
+        for name, uid, port in (("alice", 1234, 24101), ("bob", 1235, 24102)):
+            provision(self.root, self.state, "p_" + name, name, uid, port, self.config, fake)
+            (homes / name / "notes").write_text(name)
+        calls.clear()
+        return fake, calls
+
+    def seat_record(self, person):
+        return next(s for s in json.loads((self.state / "seats.json").read_text()) if s["person"] == person)
+
+    def test_removing_a_seat_touches_only_that_seat_and_can_be_repeated(self):
+        fake, calls = self.two_seats()
+        homes, units = self.root / HOMES[1:], self.root / "etc/systemd/system"
+        (homes / "alice").chmod(0o755)
+        bob = [units / "banneret-seat-1235.service", units / "user-1235.slice.d/60-banneret.conf",
+               homes / "bob/notes"]
+        before = [path.read_text() for path in bob], self.seat_record("p_bob")
+        revoked = []
+        def remove():
+            remove_seat(self.root, self.state, "p_alice", call=fake,
+                        revoke=lambda home, uid: revoked.append((home, uid)) or True)
+
+        remove()
+        self.assertIn(("systemctl", "disable", "--now", "banneret-seat-1234.service"), calls)
+        self.assertIn(("usermod", "--lock", "--expiredate", "1", "--shell", "/usr/sbin/nologin", "alice"), calls)
+        self.assertFalse((units / "banneret-seat-1234.service").exists())
+        self.assertFalse((units / "user-1234.slice.d").exists())
+        self.assertEqual((homes / "alice").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((homes / "alice/notes").read_text(), "alice")
+        self.assertEqual(revoked, [(homes / "alice", 1234)])
+        record = self.seat_record("p_alice")
+        self.assertTrue(record["removed"])
+        self.assertFalse(record["ready"])
+        self.assertNotIn("removing", record)
+
+        remove()
+        self.assertEqual(self.seat_record("p_alice"), record)
+        self.assertEqual(([path.read_text() for path in bob], self.seat_record("p_bob")), before)
+        self.assertFalse(any("bob" in str(part) or "1235" in str(part) for call in calls for part in call))
+        self.assertFalse(any(call[0] == "xfs_quota" for call in calls))
+
+        with self.assertRaisesRegex(ValueError, "no seat"):
+            remove_seat(self.root, self.state, "p_eve", call=fake, revoke=lambda *_: True)
+        # The place and the port are free again; the locked account keeps its login and UID.
+        self.config["limits"] = dict(self.config["limits"],
+                                     workspaceLimits=dict(self.config["limits"]["workspaceLimits"], max=2))
+        with self.assertRaisesRegex(ValueError, "identity conflict"):
+            provision(self.root, self.state, "p_carol", "alice", 1236, 24101, self.config, fake)
+        provision(self.root, self.state, "p_carol", "carol", 1236, 24101, self.config, fake)
+
+    def test_purge_waits_for_revocation_and_deletes_only_that_home(self):
+        fake, calls = self.two_seats()
+        homes = self.root / HOMES[1:]
+        def unreachable(*_):
+            raise OSError("relay unreachable")
+        with self.assertRaisesRegex(RuntimeError, "could not be revoked"):
+            remove_seat(self.root, self.state, "p_alice", purge=True, call=fake, revoke=unreachable)
+        self.assertTrue(self.seat_record("p_alice")["removed"])
+        self.assertTrue((homes / "alice/notes").exists())
+        for _ in range(2):
+            remove_seat(self.root, self.state, "p_alice", purge=True, call=fake, revoke=lambda *_: True)
+        self.assertFalse((homes / "alice").exists())
+        self.assertEqual((homes / "bob/notes").read_text(), "bob")
+        self.assertEqual([call[3] for call in calls if call[0] == "xfs_quota"],
+                         [f"project -C -p {homes / 'alice'} 1234", "limit -p bhard=0 1234"])
+        self.assertTrue(self.seat_record("p_alice")["purged"])
+
+    def test_seat_removal_waits_for_the_pool_service_to_end_its_sandboxes(self):
+        fake, calls = self.two_seats()
+        job = dict(id="s1", offer="o1", login="alice", uid=1234, size="small", phase="running",
+                   reason=None, boot="b")
+        other = dict(job, id="s2", offer="o2", login="bob", uid=1235)
+        self.write("var/lib/banneret-pool/bookings.json", json.dumps(dict(one=job, two=other)))
+        with self.assertRaisesRegex(RuntimeError, "still has sandboxes: s1"):
+            remove_seat(self.root, self.state, "p_alice", call=fake, pause=lambda _: None,
+                        revoke=lambda *_: True)
+        self.assertTrue(self.seat_record("p_alice")["removing"])
+        self.assertFalse(any(call[0] in ("usermod", "systemctl", "loginctl") for call in calls))
+        with self.assertRaisesRegex(ValueError, "being removed"):
+            provision(self.root, self.state, "p_alice", "alice", 1234, 24101, self.config, fake)
+
+        class Runtime:
+            def verify(self, job):
+                pass
+        bookings = Bookings(self.state, dict(runner={}), Runtime(), None, "b")
+        bookings.end_accounts({"alice"})
+        self.assertEqual((bookings.jobs["one"]["phase"], bookings.jobs["one"]["reason"]), ("ending", "cancelled"))
+        self.assertEqual(bookings.jobs["two"]["phase"], "running")
+
+        def cleaned(_):
+            self.write("var/lib/banneret-pool/bookings.json", json.dumps(dict(two=other)))
+        remove_seat(self.root, self.state, "p_alice", call=fake, pause=cleaned, revoke=lambda *_: True)
+        self.assertTrue(self.seat_record("p_alice")["removed"])
+
+    def test_removed_seat_leaves_the_host_report(self):
+        origin = "http://127.0.0.1:1"
+        self.config["origin"] = origin
+        self.write("etc/banneret-pool.json", json.dumps(self.config))
+        self.write("var/lib/banneret-pool/credential.json", json.dumps(dict(
+            host=self.config["limits"]["id"], origin=origin)))
+        self.write("var/lib/banneret-pool/seats.json", json.dumps([
+            dict(person="p_alice", name="alice", uid=1234, project=1234, ready=False, removed=True),
+            dict(person="p_bob", name="bob", uid=1235, project=1235, ready=True)]))
+        reported = []
+
+        def post(_state, path, body, enrolled):
+            reported.extend(seat["personId"] for seat in body["workspaces"])
+            return {"warnings": POOL["warnings"], "directives": [], "flags": []}
+
+        argv = [str(KIT/"banneret"), "pool", "agent", "--apply", "--once", "--root", str(self.root)]
+        with patch.object(sys, "argv", argv), patch("relay.post", side_effect=post):
+            runpy.run_path(str(KIT/"banneret"), run_name="__main__")
+        self.assertEqual(reported, ["p_bob"])
+
     def test_ready_seat_keeps_reporting_after_oom_flag_is_disabled(self):
         origin = "http://127.0.0.1:1"
         self.config["origin"] = origin
@@ -210,8 +346,9 @@ class PoolKit(unittest.TestCase):
 
         self.assertEqual(reports, [False, True, False, False])
 
-    def test_founder_join_and_report(self):
-        self.write("fake.json", json.dumps(dict(pool={**POOL, "enabled": True})))
+    def fake_relay(self, config):
+        """Start the loopback relay fake. Returns its origin and a line reader for child processes."""
+        self.write("fake.json", json.dumps(config))
         def stop(proc):
             if proc.poll() is None:
                 proc.terminate()
@@ -225,7 +362,86 @@ class PoolKit(unittest.TestCase):
         relay = subprocess.Popen(["node", "packages/banneret-relay-fake/src/bin.ts", "--quiet",
                                   "--config", self.root/"fake.json"], cwd=REPO, stdout=subprocess.PIPE, text=True)
         self.addCleanup(stop, relay)
-        origin = line(relay)
+        return line(relay), line, stop
+
+    def confirm(self, origin, pairing, code, login, role):
+        body = json.dumps(dict(code=code, person=dict(login=login, role=role))).encode()
+        with request.urlopen(request.Request(origin+"/conformance/v1/pairings/"+pairing+"/confirm",
+                              data=body, headers={"Content-Type":"application/json"})) as response:
+            self.assertEqual(response.status, 200)
+
+    def test_revoked_seat_machine_can_no_longer_call_the_relay(self):
+        origin, _, _ = self.fake_relay({})
+        seed = bytes(range(32))
+        public = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        state = dict(origin=origin, key=base64.b64encode(seed).decode())
+        start = signed_request(state, "POST", "/relay/v1/enroll/start", dict(
+            publicKey=base64.b64encode(public).decode(),
+            machine=dict(environmentId="seat-alice", label="seat", kind="server", hostname="dev", os="Linux",
+                         hubVersion="0.1.1300", policyFingerprint=None, sandbox=dict(enabled=False, image=None))),
+            enrolled=False)
+        self.confirm(origin, start["pairingId"], start["confirmCode"], "alice", "member")
+        approved = signed_request(state, "POST", "/relay/v1/enroll/poll",
+                                  {"pairingId": start["pairingId"]}, enrolled=False)
+        state.update(token=approved["token"], machineId=approved["machineId"])
+        home, uid = self.root / "home", os.getuid()
+        self.assertFalse(revoke_seat_machine(origin, home, uid))
+
+        key_id = hashlib.sha256(origin.encode()).hexdigest()[:16]
+        data = "home/.banneret/userdata/"
+        self.write(data + f"banneret/relays/{key_id}.json",
+                   json.dumps(dict(state="configured", machineId=approved["machineId"], relayOrigin=origin)))
+        self.write(data + f"secrets/banneret-relay-token-{key_id}.bin", approved["token"])
+        (self.root / data / f"secrets/banneret-relay-key-{key_id}.bin").write_bytes(seed)
+        signed_request(state, "GET", "/relay/v1/capabilities")
+        with self.assertRaisesRegex(ValueError, "the seat owns"):
+            revoke_seat_machine(origin, home, uid + 1)
+        self.assertTrue(revoke_seat_machine(origin, home, uid))
+        with self.assertRaises(HTTPError) as refused:
+            signed_request(state, "GET", "/relay/v1/capabilities")
+        self.assertEqual(refused.exception.code, 401)
+        refused.exception.close()
+        # A second run finds the token already revoked.
+        self.assertTrue(revoke_seat_machine(origin, home, uid))
+
+        token = self.root / data / f"secrets/banneret-relay-token-{key_id}.bin"
+        token.unlink()
+        token.symlink_to(self.root / "fake.json")
+        with self.assertRaises(OSError):
+            revoke_seat_machine(origin, home, uid)
+
+    def seat_join(self, origin, **saved):
+        key_id = hashlib.sha256(origin.encode()).hexdigest()[:16]
+        data = "home/.banneret/userdata/"
+        self.write(data + f"banneret/relays/{key_id}.json", json.dumps(dict(relayOrigin=origin, **saved)))
+        self.write(data + f"secrets/banneret-relay-token-{key_id}.bin", "token")
+        (self.root / data / f"secrets/banneret-relay-key-{key_id}.bin").write_bytes(bytes(32))
+
+    def test_seat_joined_at_another_address_is_not_reported_as_never_joined(self):
+        home, uid = self.root / "home", os.getuid()
+        # A Hub that left keeps its file, with no machine in it.
+        self.seat_join("https://old.example.test", state="none")
+        self.assertFalse(revoke_seat_machine("https://relay.example.test", home, uid))
+        self.seat_join("https://relay.example.test:443", state="configured", machineId="m_alice")
+        with self.assertRaisesRegex(ValueError, "an address other than https://relay.example.test"):
+            revoke_seat_machine("https://relay.example.test", home, uid)
+
+    def test_relay_that_no_longer_knows_the_seat_machine_counts_as_revoked(self):
+        origin = "https://relay.example.test"
+        self.seat_join(origin, state="configured", machineId="m_alice")
+        def revoke(status, code):
+            body = io.BytesIO(json.dumps(dict(error=dict(code=code))).encode())
+            with patch("relay.signed_request", side_effect=HTTPError(origin, status, "", {}, body)):
+                return revoke_seat_machine(origin, self.root / "home", os.getuid())
+        for status, code in ((404, "not_found"), (401, "unauthenticated"), (401, "token_revoked")):
+            self.assertTrue(revoke(status, code), code)
+        for status, code in ((401, "clock_skew"), (403, "forbidden"), (503, "unavailable")):
+            with self.assertRaises(HTTPError, msg=code):
+                revoke(status, code)
+
+    def test_founder_join_and_report(self):
+        origin, line, stop = self.fake_relay(dict(pool={**POOL, "enabled": True}))
         self.config["origin"] = origin
         # The relay ceiling is lower than the local offer.
         self.config["limits"] = dict(self.config["limits"], sandbox_slots=dict(small=5, large=2))
@@ -239,11 +455,7 @@ class PoolKit(unittest.TestCase):
         joining = subprocess.Popen(cli("join"), stdout=subprocess.PIPE, text=True)
         self.addCleanup(stop, joining)
         url, code = line(joining).split()[-2:]
-        pairing = url.split("pairing=")[1]
-        body = json.dumps(dict(code=code, person=dict(login="maintainer", role="founder"))).encode()
-        with request.urlopen(request.Request(origin+"/conformance/v1/pairings/"+pairing+"/confirm",
-                              data=body, headers={"Content-Type":"application/json"})) as response:
-            self.assertEqual(response.status, 200)
+        self.confirm(origin, url.split("pairing=")[1], code, "maintainer", "founder")
         self.assertEqual(joining.wait(timeout=15), 0)
         subprocess.run(cli("agent", "--once"), check=True)
         self.assertEqual(json.loads((self.state/"policy.json").read_text())["limits"], POOL["hosts"][0])

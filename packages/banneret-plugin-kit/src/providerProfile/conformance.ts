@@ -4,6 +4,7 @@ import { resolveInstructions } from "./resolve.ts";
 import { commonEvents, type ProviderProfile } from "./schema.ts";
 import { instructionTrees } from "./trees.ts";
 import { parseProviderProfile } from "./load.ts";
+import { adapterDisagreements } from "./hooks.ts";
 
 export interface ConformanceCheck {
   readonly name: string;
@@ -88,18 +89,21 @@ export function checkProviderProfile(data: unknown): {
   }
 
   const problems = hookProblems(profile);
+  const disagreements = adapterDisagreements(profile);
+  const verdictCheck = "hooks: same verdict through the adapter";
   checks.push(
     problems.length === 0
       ? { name: "hooks: maps", status: "pass" }
       : { name: "hooks: maps", status: "fail", hint: problems.join(" ") },
-    {
-      name: "hooks: same verdict through the adapter",
-      status: "skip",
-      hint:
-        "unknown" in profile.hooks.recordedInputs
-          ? "No recorded hook inputs, and the Hub has no hook adapter yet."
-          : "The Hub has no hook adapter yet.",
-    },
+    disagreements === null
+      ? {
+          name: verdictCheck,
+          status: "skip",
+          hint: "No shipped guard can be carried to this provider. Its own permission flow applies.",
+        }
+      : disagreements.length === 0
+        ? { name: verdictCheck, status: "pass" }
+        : { name: verdictCheck, status: "fail", hint: disagreements.join(" ") },
     {
       name: "memory: the Hub applies the off switch",
       status: "skip",

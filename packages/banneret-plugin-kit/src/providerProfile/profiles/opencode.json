@@ -1,0 +1,478 @@
+{
+  "id": "opencode",
+  "name": "OpenCode",
+  "sources": {
+    "instructions-page": {
+      "url": "https://opencode.ai/docs/rules/",
+      "checked": "2026-12-10"
+    },
+    "config-page": {
+      "url": "https://opencode.ai/docs/config/",
+      "checked": "2026-12-10"
+    },
+    "permissions-page": {
+      "url": "https://opencode.ai/docs/permissions/",
+      "checked": "2026-12-10"
+    },
+    "plugins-page": {
+      "url": "https://opencode.ai/docs/plugins/",
+      "checked": "2026-12-10"
+    },
+    "server-plugins-page": {
+      "url": "https://opencode.ai/docs/build/plugins/server/",
+      "checked": "2026-12-10"
+    },
+    "mcp-page": {
+      "url": "https://opencode.ai/docs/mcp-servers/",
+      "checked": "2026-12-10"
+    },
+    "skills-page": {
+      "url": "https://opencode.ai/docs/skills/",
+      "checked": "2026-12-10"
+    },
+    "agents-page": {
+      "url": "https://opencode.ai/docs/agents/",
+      "checked": "2026-12-10"
+    }
+  },
+  "instructions": {
+    "agentsMd": {
+      "value": "native",
+      "from": ["instructions-page"]
+    },
+    "nameSetting": {
+      "value": {
+        "key": "instructions",
+        "set": "An array of file paths, globs or URLs read after the AGENTS.md files.",
+        "honoredIn": ["opencode.json"],
+        "since": null
+      },
+      "from": ["instructions-page"]
+    },
+    "homeFolder": {
+      "unknown": "The pages give ~/.config/opencode and do not say whether a variable moves it.",
+      "from": ["instructions-page", "config-page"]
+    },
+    "managed": {
+      "unknown": "The pages describe a system config folder and no organization instruction file.",
+      "from": ["config-page"]
+    },
+    "user": {
+      "value": {
+        "names": ["AGENTS.md"],
+        "take": "all"
+      },
+      "from": ["instructions-page"],
+      "note": "Without ~/.config/opencode/AGENTS.md it reads ~/.claude/CLAUDE.md."
+    },
+    "project": {
+      "walk": {
+        "unknown": "The search stops at the home folder, or at the project root outside it. The profile shape cannot say that.",
+        "from": ["instructions-page"]
+      },
+      "root": {
+        "unknown": "The page does not say how the project root is found.",
+        "from": ["instructions-page"]
+      },
+      "names": {
+        "value": {
+          "names": ["AGENTS.md"],
+          "take": "all"
+        },
+        "from": ["instructions-page"]
+      },
+      "fallback": {
+        "unknown": "A folder without AGENTS.md reads its CLAUDE.md. The profile shape cannot say that.",
+        "from": ["instructions-page"]
+      }
+    },
+    "subdirectory": {
+      "value": {
+        "load": "onDemand",
+        "names": {
+          "names": ["AGENTS.md"],
+          "take": "all"
+        },
+        "triggers": ["read"],
+        "fallback": null,
+        "foldersBetween": "loaded"
+      },
+      "from": ["instructions-page"]
+    },
+    "sizeCaps": {
+      "user": {
+        "limit": {
+          "unknown": "The page names no limit."
+        },
+        "counts": {
+          "unknown": "The page names no limit."
+        },
+        "over": {
+          "unknown": "The page names no limit."
+        }
+      },
+      "project": {
+        "limit": {
+          "unknown": "The page names no limit."
+        },
+        "counts": {
+          "unknown": "The page names no limit."
+        },
+        "over": {
+          "unknown": "The page names no limit."
+        }
+      },
+      "subdirectory": {
+        "limit": {
+          "unknown": "The page names no limit."
+        },
+        "counts": {
+          "unknown": "The page names no limit."
+        },
+        "over": {
+          "unknown": "The page names no limit."
+        }
+      }
+    },
+    "precedence": {
+      "unknown": "Files are combined nearest folder first. The profile shape cannot say that.",
+      "from": ["instructions-page"]
+    },
+    "rules": {
+      "unknown": "The page describes no rules folder.",
+      "from": ["instructions-page"]
+    },
+    "imports": {
+      "unknown": "The page does not say whether one instruction file can import another.",
+      "from": ["instructions-page"]
+    }
+  },
+  "memory": {
+    "learns": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "onByDefault": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "writesByItself": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "location": {
+      "unknown": "The pages read do not describe a learned memory."
+    },
+    "offAtLaunch": {
+      "unknown": "The pages read do not describe a learned memory."
+    }
+  },
+  "hooks": {
+    "model": {
+      "value": "extension",
+      "from": ["server-plugins-page"],
+      "note": "Hooks are code in a plugin. The Hub installs none; OpenCode asks for approval itself."
+    },
+    "configFiles": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.config/opencode/plugins"
+        },
+        {
+          "level": "project",
+          "path": ".opencode/plugins"
+        }
+      ],
+      "from": ["plugins-page"]
+    },
+    "handlers": {
+      "unknown": "Handlers are plugin callbacks. The page does not list kinds that are skipped.",
+      "from": ["server-plugins-page"]
+    },
+    "events": {
+      "value": [
+        {
+          "native": "evaluate",
+          "common": "toolBefore"
+        },
+        {
+          "native": "execute.after",
+          "common": "toolAfter"
+        },
+        {
+          "native": "prompt",
+          "common": "promptSubmit"
+        },
+        {
+          "native": "compaction",
+          "common": "compactBefore"
+        },
+        {
+          "native": "model.request",
+          "common": "modelRequestBefore"
+        },
+        {
+          "native": "execute.before",
+          "common": null
+        }
+      ],
+      "from": ["server-plugins-page"],
+      "note": "The permission evaluate hook is the one documented to refuse a call. It runs for calls the rules allow or ask about."
+    },
+    "tools": {
+      "value": [
+        {
+          "kind": "shell",
+          "names": ["shell"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "fileEdit",
+          "names": ["edit"],
+          "aliases": [],
+          "paths": {
+            "field": "resources.0",
+            "helper": null
+          }
+        },
+        {
+          "kind": "fileRead",
+          "names": ["read"],
+          "aliases": [],
+          "paths": {
+            "field": "resources.0",
+            "helper": null
+          }
+        },
+        {
+          "kind": "fileSearch",
+          "names": ["glob", "grep"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "webFetch",
+          "names": ["webfetch"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "webSearch",
+          "names": ["websearch"],
+          "aliases": [],
+          "paths": null
+        },
+        {
+          "kind": "subagent",
+          "names": ["subagent"],
+          "aliases": [],
+          "paths": null
+        }
+      ],
+      "from": ["permissions-page"],
+      "note": "These are permission actions. edit covers the edit, write and patch tools. Version 1.x calls shell bash and subagent task."
+    },
+    "mcpToolName": {
+      "value": "{server}_{tool}",
+      "from": ["permissions-page"],
+      "note": "Any character outside letters, digits, _ and - becomes _."
+    },
+    "inputFields": {
+      "value": {
+        "sessionId": "sessionID",
+        "toolName": "action",
+        "shellCommand": "resources.0"
+      },
+      "from": ["server-plugins-page", "permissions-page"]
+    },
+    "blocks": {
+      "value": {
+        "exitCode": null,
+        "decisions": ["permission evaluate: effect deny"]
+      },
+      "from": ["server-plugins-page"]
+    },
+    "ask": {
+      "value": "supported",
+      "from": ["server-plugins-page"]
+    },
+    "whenHookFails": {
+      "unknown": "The page does not say what a permission hook that throws does.",
+      "from": ["server-plugins-page"]
+    },
+    "contextLimit": {
+      "unknown": "The page names no limit."
+    },
+    "trust": {
+      "unknown": "The page describes no trust step."
+    },
+    "cannotCarry": {
+      "value": [
+        {
+          "kind": "event",
+          "name": "sessionStart",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "sessionEnd",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "toolFailed",
+          "why": "execute.after reports failures and successes alike."
+        },
+        {
+          "kind": "event",
+          "name": "permissionRequest",
+          "why": "The permission evaluate hook is mapped to the call itself."
+        },
+        {
+          "kind": "event",
+          "name": "notification",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "stop",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "interrupt",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "subagentStart",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "subagentStop",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "compactAfter",
+          "why": "The documented plugin hooks have no matching event."
+        },
+        {
+          "kind": "event",
+          "name": "modelRequestAfter",
+          "why": "The documented plugin hooks have no matching event."
+        }
+      ],
+      "from": ["server-plugins-page"]
+    },
+    "recordedInputs": {
+      "unknown": "No input has been captured from a real run."
+    }
+  },
+  "skills": {
+    "locations": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.config/opencode/skills"
+        },
+        {
+          "level": "user",
+          "path": "~/.claude/skills"
+        },
+        {
+          "level": "user",
+          "path": "~/.agents/skills"
+        },
+        {
+          "level": "project",
+          "path": ".opencode/skills"
+        },
+        {
+          "level": "project",
+          "path": ".claude/skills"
+        },
+        {
+          "level": "project",
+          "path": ".agents/skills"
+        }
+      ],
+      "from": ["skills-page"]
+    },
+    "entryFile": {
+      "value": "SKILL.md",
+      "from": ["skills-page"]
+    },
+    "sharedAgentsFolder": {
+      "value": true,
+      "from": ["skills-page"]
+    }
+  },
+  "agents": {
+    "locations": {
+      "value": [
+        {
+          "level": "user",
+          "path": "~/.config/opencode/agents",
+          "format": "markdown"
+        },
+        {
+          "level": "project",
+          "path": ".opencode/agents",
+          "format": "markdown"
+        }
+      ],
+      "from": ["agents-page"]
+    }
+  },
+  "mcp": {
+    "configs": {
+      "value": [
+        {
+          "level": "managed",
+          "path": "/etc/opencode/opencode.json",
+          "key": "mcp.servers"
+        },
+        {
+          "level": "user",
+          "path": "~/.config/opencode/opencode.json",
+          "key": "mcp.servers"
+        },
+        {
+          "level": "project",
+          "path": "opencode.json",
+          "key": "mcp.servers"
+        },
+        {
+          "level": "project",
+          "path": ".opencode/opencode.json",
+          "key": "mcp.servers"
+        }
+      ],
+      "from": ["config-page", "mcp-page"],
+      "note": "The managed path is the Linux one. A .jsonc file works too. Version 1.x lists servers directly under mcp."
+    }
+  },
+  "hubNotes": {
+    "unknown": "The pages do not say how a note added to a turn is treated."
+  },
+  "conformance": {
+    "instructionLoads": {
+      "mixed": {
+        "atStart": [],
+        "onDemand": ["/home/ada/work/acme/services/payments/AGENTS.md"],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project"]
+      },
+      "agentsOnly": {
+        "atStart": [],
+        "onDemand": [
+          "/home/ada/work/acme/services/payments/AGENTS.md",
+          "/home/ada/work/acme/services/reports/AGENTS.md"
+        ],
+        "undetermined": [],
+        "unknownLevels": ["managed", "user", "project"]
+      }
+    }
+  }
+}

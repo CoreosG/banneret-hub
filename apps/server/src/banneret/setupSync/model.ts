@@ -2,11 +2,16 @@ import type { FileStamp } from "./adapters.ts";
 import { comparableText } from "./textStyle.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Stable synchronous fingerprints let the comparison remain pure.
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import { setupSyncProviders, type SetupSyncProvider } from "@t3tools/contracts";
 
 export const DEFAULT_BATCH_MS = 5 * 60_000;
 export const PREVIEW_MS = 30_000;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+/** Present means this machine is reference only: the Hub writes no provider file on it. */
+export const referenceMarkerPath = (stateDir: string) =>
+  NodePath.join(stateDir, "banneret", "reference-only");
 
 export type Provider = SetupSyncProvider;
 export type Portable =

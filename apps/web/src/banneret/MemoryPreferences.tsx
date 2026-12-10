@@ -1,17 +1,8 @@
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { Textarea } from "../components/ui/textarea";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useEnvironmentSettings } from "../hooks/useSettings";
 import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -28,7 +19,6 @@ const write = createEnvironmentRpcCommand(connectionAtomRuntime, {
 });
 
 export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) {
-  const generators = useEnvironmentSettings(environmentId).textGenerators;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const state = useChatRead(async () => {
@@ -39,11 +29,7 @@ export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) 
     if (result._tag !== "Success") throw new Error("Could not read memory preferences.");
     return result.value;
   }, [environmentId, threadId].join(":"));
-  const generatorItems = Object.entries(generators)
-    .filter(([, generator]) => generator.enabled)
-    .map(([value, generator]) => ({ value, label: generator.label || generator.baseUrl }));
   if (!state.value) return state.error ? <p role="alert">{state.error}</p> : null;
-  const generator = generatorItems.find(({ value }) => value === state.value?.watcher?.generator);
   return (
     <details className="rounded-lg border border-border p-3 text-sm">
       <summary className="cursor-pointer font-medium">Memory preferences</summary>
@@ -63,8 +49,6 @@ export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) 
                 .filter(Boolean),
               watcher: {
                 enabled: data.has("watcher"),
-                generator: String(data.get("generator") ?? ""),
-                model: String(data.get("model") ?? "").trim(),
                 muted: String(data.get("muted") ?? "")
                   .split(/\s+/)
                   .filter(Boolean),
@@ -98,38 +82,9 @@ export function MemoryPreferences({ environmentId, threadId }: ScopedThreadRef) 
             Rule reminders for this orchestrator
           </label>
           <p className="text-xs text-muted-foreground">
-            The selected generator compares matching activity, Banneret notes and excerpts from
-            provider memory. You choose how to resolve possible contradictions.
+            A memory model from Settings → Memory compares matching activity, Banneret notes and
+            excerpts from provider memory. You choose how to resolve possible contradictions.
           </p>
-          <div className="grid gap-1.5">
-            <span>Text generator</span>
-            <Select
-              name="generator"
-              items={generatorItems}
-              defaultValue={generator?.value ?? null}
-              disabled={saving}
-            >
-              <SelectTrigger aria-label="Text generator">
-                <SelectValue placeholder="Choose a configured text generator" />
-              </SelectTrigger>
-              <SelectPopup>
-                {generatorItems.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
-          <label className="grid gap-1.5">
-            Reminder model
-            <Input
-              name="model"
-              maxLength={128}
-              defaultValue={state.value.watcher?.model}
-              placeholder="Model ID from the generator"
-            />
-          </label>
           <label className="grid gap-1.5">
             Muted rule keys, one per line
             <Textarea name="muted" defaultValue={state.value.watcher?.muted.join("\n")} />

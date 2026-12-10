@@ -4,7 +4,7 @@ A provider profile describes one coding agent: which instruction files it reads,
 
 Profiles are experimental. The shape may change in any release. They are not part of the plugin manifest contract in [Write a Banneret plugin](plugins.md).
 
-The Hub uses profiles for the provider switch notice below. The integration registry tells the composer which providers the Hub supervises. Profiles write no files. This page describes the data and the checks it must pass.
+The Hub uses profiles for the provider switch notice below, and takes from them the instruction, memory and MCP files it reads. The integration registry tells the Hub which providers it supervises. Profiles write no files. This page describes the data and the checks it must pass.
 
 ## The switch notice
 
@@ -28,7 +28,9 @@ The package `@t3tools/banneret-plugin-kit` exports the profile code as `@t3tools
 | Claude Code, driver `claudeAgent`   | [claudeAgent.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json) |
 | Codex, driver `codex`               | [codex.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/codex.json)             |
 | Cursor, driver `cursor`             | [cursor.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/cursor.json)           |
+| OpenCode, driver `opencode`         | [opencode.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/opencode.json)       |
 | The profile with nothing known      | [unknown.json](../../packages/banneret-plugin-kit/src/providerProfile/profiles/unknown.json)         |
+| The hook translator                 | [hooks.ts](../../packages/banneret-plugin-kit/src/providerProfile/hooks.ts)                          |
 | The two fixed file trees            | [trees.ts](../../packages/banneret-plugin-kit/src/providerProfile/trees.ts)                          |
 
 The Hub itself imports only [builtIn.ts](../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts), the list of built-in profiles as plain data. The validator uses zod, which the Hub's single-executable server cannot load. A new built-in profile goes in that list. The kit's tests check the profile. Record a driver's integration status in [the integration registry](../../packages/contracts/src/banneretProviderIntegration.ts).
@@ -99,6 +101,7 @@ The released `banneret-plugin-check.mjs` takes the same options, in releases tha
 | `shape`                                                        | The file matches the schema, and the cited sources and the listed sources are the same set                                                                          |
 | `instructions: mixed tree` and `instructions: agentsOnly tree` | Works out which files your facts say are read from a fixed tree, then compares the list and its order with `conformance.instructionLoads`                           |
 | `hooks: maps`                                                  | No name is mapped twice. With a known event map and `cannotCarry`, each shared event is in exactly one of them. A provider that cannot ask says so in `cannotCarry` |
+| `hooks: same verdict through the adapter`                      | Runs each guard the Hub ships on every mapped tool, directly and through your maps. Both must reach the same decision from the same paths and command               |
 
 Write `conformance.instructionLoads` by hand from the provider's docs. If you copy what the check prints, the check proves nothing. The trees exist only in memory. The check reads your profile file and none of the provider's files.
 
@@ -110,8 +113,7 @@ Each list has four parts:
 
 The trees do not cover every setting. They use each provider's default home folder and default settings, they use the Linux path for an organization's file, and they do not list rule folders.
 
-Two checks show as skipped:
+The adapter check is skipped when your facts let no guard be carried, such as when the provider has no known hooks. The provider's own permissions apply there.
 
-- **Same verdict through the adapter.** The same guard, run directly and through the Hub's hook adapter, must give the same result. The Hub has no adapter yet.
-- **The Hub applies the memory off switch.** The profile checker checks the switch shape. Server tests exercise
-  Claude and Codex session overrides. The provider replies do not confirm effective learned-memory state.
+One check always shows as skipped, **the Hub applies the memory off switch**. The profile checker checks the switch shape. Server tests exercise
+Claude and Codex session overrides. The provider replies do not confirm effective learned-memory state.

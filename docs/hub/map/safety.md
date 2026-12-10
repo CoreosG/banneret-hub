@@ -516,6 +516,10 @@ The CLI's own shell and file tools follow the thread's **permission mode**, set 
   machine, and a company without the mark, are not limited. The mark is saved with the capability owners, so it
   holds while the relay is down [apps/server/src/banneret/sources/shellReach.ts;
   apps/server/src/orchestration-v2/RuntimePolicy.ts].
+- **Per-person token.** A server that asks for each person's own token, pasted or
+  [issued by the relay](plugins-and-capabilities.md#signing-in-to-a-company-source), refuses a shell that has
+  none. This is not a sandbox: the Hub's secrets and machine key are files the person's own OS user can read, so
+  an agent that deliberately reads them can take the token or get its own.
 - A Hub approval card (above) and a CLI permission prompt are separate. Tool levels never change shell or file
   access.
 - The relay has no input path. Each person answers prompts in their own Hub, which shows the CLI's own choices
@@ -529,6 +533,12 @@ capabilities for every user of that machine [docs/user/managed-policy.md:1-12]. 
 [docs/user/managed-policy.md:52]. The machine reports the policy fingerprint to the relay in its facts as
 `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430;
 relay-v1/examples/facts-request.json].
+
+A company can also publish a **signed machine policy**, signed with an admin key the relay never holds; a
+machine gets the public half when it joins. Today it carries sandbox image pins only, and its fingerprint
+replaces the managed policy's in `policyFingerprint`. A document that fails verification turns the workspace's
+company features off on that machine until one verifies. Without an admin key at join, nothing changes
+[apps/server/src/banneret/relay/MachinePolicy.ts; relay-v1/README.md, "Signed machine policy"].
 
 ### Outside clients
 
@@ -665,8 +675,8 @@ See [SAFE-03](../decisions/SAFE-03-approval-request-controls.md).
   ([PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md), H5).
 - The company banner and settings control are missing. Company pause readback and change events depend
   on relay support. [PRD-SAFE-pause-per-person](../prd/PRD-SAFE-pause-per-person.md).
-- The signed machine policy with sandbox image pins is not built:
-  [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
+- The signed machine policy has no relay side yet, sets no managed-policy limit and has no `policy outdated`
+  label in the UI: [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
 - OpenCode and Antigravity do not yet support answer turns. →
   [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 - A supervised shell limits only the company's own threads. A Full access thread of another workspace on the

@@ -2,20 +2,24 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built: the Hub side of R2, R4 and R5, and the data for R6.
 
 ## Current behaviour
 
 - Built: the Hub reads the company layer from `GET /relay/v1/skills` on every catalog call when the relay
-  advertises `skills.registry: true` [apps/server/src/banneret/skills/catalog.ts:76-96]; the contract defines it
-  [docs/banneret/relay-v1/README.md:32].
-- Not built on the relay: relay `1b83753c` has no skills route and does not advertise the registry (no skills
-  code in `internal/hub/enrolment`, `internal/hub/config` or `cmd/hub`).
-- Not built: instructions are not served. `bundle.changed` exists in the contract and the relay can emit it
-  [relay internal/hub/enrolment/events.go:336-339], but the only caller is the conformance hook
-  [relay internal/hub/enrolment/conformance.go:307]. The Hub ignores it [apps/server/src/banneret/relay/RelayFeed.ts:1021-1023]
-  and never reports `bundleSha` in activity facts.
-- Not built: no local setup on machines, no automatic update between turns, no drift report.
+  advertises `skills.registry: true` [apps/server/src/banneret/skills/catalog.ts:76-96] (R3).
+- Built, off until the person turns it on for the machine: install, update between turns, hash check, drift
+  report, take latest and turn off, reached by RPC. The installed `bundleSha` and the machine's setup state go
+  to the relay. Behaviour and states:
+  [map/skills-and-instructions.md](../map/skills-and-instructions.md#served-skills-on-a-machine).
+- Built in the fake relay only: `bundleSha` on `GET /skills`, an admin edit that emits `bundle.changed`, and
+  `setup` on `GET /machines`.
+- Not built on the live relay (follow-up): relay storage for the skills with an admin edit, `bundleSha`,
+  `bundle.changed` on a real change, and `setup` on the facts and machine routes.
+- Not built: instructions in the set (they wait for
+  [PRD-MEM-canonical-instructions-and-shim](PRD-MEM-canonical-instructions-and-shim.md)); every screen (turning
+  it on, the drift card, the team view of each machine's setup state); stopping setup sync from replacing a
+  locked company skill the Hub did not install.
 
 ## Requirements
 
@@ -60,11 +64,21 @@ company ships is its configuration.
 
 Persona bundles and their exact-version rule ([orchestrators](../map/orchestrators.md)); the hook adapter.
 
-## Open points
+## Settled points
 
-- Whether the set lives in a company Git repository read by the relay or in relay storage edited by admins.
-  The rule in [MEM-04](../decisions/MEM-04-one-instructions-source.md) says only "served over the relay".
-- A periodic check interval besides events (an earlier design named 6 hours; never approved).
+- The set lives in relay storage that admins edit.
+
+## Decisions pending review
+
+- Agent decision, pending review: no periodic check; the Hub checks when the relay stream opens, on `bundle.changed` and `reset`, and when a turn ends.
+- Agent decision, pending review: the set is the company skill catalog; instructions join it with the canonical instructions work.
+- Agent decision, pending review: `bundleSha` is the first 40 hex characters of SHA-256, keeping the contract's 40-character field.
+- Agent decision, pending review: writes wait until no turn is running anywhere on the machine, not only for the provider concerned.
+- Agent decision, pending review: one company per machine installs, because provider skill folders are personal and shared by every workspace.
+- Agent decision, pending review: a skill that grants itself tools, adds hooks or runs a command is never installed locally, with no approval path yet.
+- Agent decision, pending review: turning it off restores what was there before; leaving the company stops writes and keeps the installed files.
+- Agent decision, pending review: skills go to the providers installed when the person turns it on; turning it on again picks up a new one.
+- Agent decision, pending review: "keep mine" needs no action, since drift is never overwritten; backups made by "take latest" are not pruned.
 
 ## Folds into
 

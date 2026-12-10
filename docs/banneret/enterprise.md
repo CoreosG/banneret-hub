@@ -456,8 +456,9 @@ through:
 
 An Enterprise workspace shows every machine the company runs agents on: people's computers, servers and
 sandbox hosts. For each one it shows the owner, whether it is online, its Banneret Hub version, its policy
-fingerprint and whether its sandbox is on. Later the relay can publish one signed policy and sandbox image
-pins, which each machine fetches and applies itself.
+fingerprint and whether its sandbox is on. A relay can also publish one
+[signed policy](relay-v1/README.md#signed-machine-policy) with sandbox image pins, which each machine fetches,
+verifies against a company admin's key and applies itself.
 
 - **The relay never runs anything on a machine** and never connects to one. Starting, steering and
   stopping agents stays with T3 Code's own pairing between your app and your machine.

@@ -2,9 +2,51 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. The signed document is not built. Key rotation is designed (below) and built for the
-relay's own capabilities key, which this policy does not use. One narrow company limit on permission modes is
-built (below).
+Approved PRD · 2026-12-01. Partly built. The Hub and the pool host verify a signed policy, report it and apply its
+sandbox image pins (R2, R5), and the Hub carries `policy outdated` as data
+[docs/banneret/relay-v1/README.md, "Signed machine policy"]. Not built: the relay side, managed-policy keys (R1, R3,
+R6, acceptance 2), the label in the Machines list (R4) and rotation of the admin key (designed below). Rotation of
+the relay's own capabilities key is built; this policy does not use that key. One narrow company limit on permission
+modes is also built, and so is the Hub's side of relay-issued tokens for company servers (both below).
+
+## Built: Hub side of relay-issued tokens for company servers
+
+2026-12-10, #601. A relay may set `auth.issuer: relay` on a `bearer_per_person` source. The Hub then gets,
+renews and ends each person's token through the relay, with nothing to paste
+([protocol](../../banneret/relay-v1/README.md#relay-issued-source-tokens),
+[map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). Off when absent.
+
+Limit: the Hub's secrets are files the person's own OS user can read, the machine key among them. A Full access
+shell can no longer just call the server, but an agent that deliberately reads those files can take the token or
+get its own.
+
+Rollout: Hubs update first, then servers enforce introspection, then `hub.json` switches the server to
+`issuer: relay`. Not built: the relay's side, and any company server's introspection check.
+
+- Agent decision, pending review: a new token whose server does not answer the `initialize` check is saved
+  anyway, because issuing it already ended the old one.
+- Agent decision, pending review: after a 401 the Hub gets one new token and sends the same request again; a 401
+  to that token marks the sign-in expired. Which token was the second try is kept in memory only.
+- Agent decision, pending review: after `feature_unavailable` the Hub shows the Sign in card with the relay's
+  message and asks again only when the person presses Sign in, even once the relay turns the feature on.
+- Agent decision, pending review: after `forbidden` the sign-in shows Refused with the relay's message, and only
+  Sign in asks again.
+- Agent decision, pending review: a failed token call waits `Retry-After`, or 30 s without one; an agent's
+  request waits at most 5 s for a new token and uses the old one meanwhile; Sign in ignores the wait.
+- Agent decision, pending review: a saved relay token counts as no sign-in once the source goes back to pasted
+  tokens, and a pasted one counts as none where the relay issues them.
+
+A sign-out the relay does not confirm is saved on the machine and sent again until it does
+([map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). Nothing new is shown to the person.
+
+- Agent decision, pending review: the owed sign-out is a flag on the signed-out record, written before the
+  `DELETE`, so a Hub that stops mid-call still sends it.
+- Agent decision, pending review: only `204` and `404 not_found` settle it. Every other refusal, 403 included, is
+  sent again, with no limit.
+- Agent decision, pending review: the flag outlives a moved or dropped server and leaving the relay, so the Hub
+  asks for no token there until the relay confirms.
+- Agent decision, pending review: the Hub retries only for servers the relay currently names. A dropped server's
+  owed sign-out is sent if the relay names it again; otherwise the token ends within 30 days.
 
 ## Built: supervised shell for network-trusting sources
 
@@ -31,9 +73,8 @@ does not grey out the refused modes (needs a mockup).
 
 - Each machine has T3's local **managed policy** (a file or OS policy) and reports its fingerprint to the relay as
   `policyFingerprint` [apps/server/src/banneret/relay/Facts.ts:74, 420-430; docs/user/managed-policy.md].
-- The relay publishes no policy and no sandbox image pins. The fork docs describe it as not built
-  [docs/banneret/enterprise.md:422-424].
-- Nothing tells a person or an admin that a machine runs a different policy than the company wants.
+- No relay publishes a signed policy yet. A machine whose join offered no admin key behaves as if there were none.
+- Nothing on screen tells a person or an admin that a machine runs a different policy than the company wants.
 
 ## Requirements
 
@@ -59,6 +100,22 @@ does not grey out the refused modes (needs a mockup).
 3. A policy signed with the relay's own key, or altered after signing, is refused by every machine.
 4. After the admin publishes a new policy, a machine that has not fetched it shows `policy outdated`.
 5. A sandbox request for an image that is not pinned is refused when pins are set.
+
+## Agent decisions
+
+- Agent decision, pending review: the document carries sandbox image pins only; one with any other key,
+  managed-policy keys included, is refused until the Hub can enforce them per workspace.
+- Agent decision, pending review: the applied fingerprint goes in the existing `policyFingerprint` fact, in place of
+  the local managed policy's.
+- Agent decision, pending review: no feature flag, since nothing runs unless a join approval offers an admin key.
+- Agent decision, pending review: a policy that fails verification turns the workspace's company features off until
+  one verifies; a 404 or an unreachable relay keeps the applied policy.
+- Agent decision, pending review: joining again keeps the applied policy; a different admin key replaces it, and
+  leaving the workspace drops it.
+- Agent decision, pending review: an approval that offers the relay's own key as the admin key is refused.
+- Agent decision, pending review: the Hub does not apply image pins to bookings on personal hosts.
+- Agent decision, pending review: an outdated Hub books no shared sandbox, and a pool host that has the key but no
+  clear answer yet starts none.
 
 ## Mechanism vs default
 

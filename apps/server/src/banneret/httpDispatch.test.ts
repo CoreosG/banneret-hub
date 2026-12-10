@@ -148,6 +148,7 @@ const activatePlugin = Effect.fnUntraced(function* (origin: string, bootstrap: s
   const manifest = {
     source: "fixture",
     description: "Fixture plugin",
+    contractVersion: 1,
     capabilities: ["health"],
     auth: "service",
   };

@@ -18,10 +18,10 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { pluginsForThread } from "../plugins/session.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { mayCarrySignIn } from "./addresses.ts";
-import { finishSignIn, saveSourceToken, signOut, startSignIn, waitingSignIn } from "./oauth.ts";
+import { finishSignIn, pressSignIn, saveSourceToken, signOut, waitingSignIn } from "./oauth.ts";
 import { ownCopyOf } from "./ownCopies.ts";
 import { sourcesFor, type ThreadSource } from "./ThreadSources.ts";
-import { readCredential, signInChanges, signInState } from "./tokens.ts";
+import { readCredential, signInChanges, signInState, sourceAccess } from "./tokens.ts";
 
 const isTaskError = Schema.is(TaskLeaseError);
 const failure = (error: unknown) =>
@@ -43,14 +43,19 @@ const row = Effect.fn("BanneretSignIn.row")(function* (
   threadId: ThreadId | undefined,
 ) {
   const { relayOrigin, company: published } = source;
-  const { id, title, url, auth, help, check } = published;
+  const { id, title, url, auth, help, issuer, check } = published;
+  // The relay signs the person in without asking, so it is tried before any card says to.
+  if (issuer === "relay") yield* sourceAccess(relayOrigin, published);
+  const credential = auth === "none" ? undefined : yield* readCredential(relayOrigin, id);
   const now = yield* Clock.currentTimeMillis;
   const state =
     auth === "none"
       ? ("network" as const)
       : !mayCarrySignIn(url, relayOrigin, url)
         ? ("refused" as const)
-        : signInState(yield* readCredential(relayOrigin, id), published, now);
+        : signInState(credential, published, now);
+  const problem =
+    state !== "signed_in" && credential && "reason" in credential ? credential.reason : undefined;
   const authorizationUrl = auth === "oauth" ? waitingSignIn(relayOrigin, id, now) : undefined;
   const ownCopy = threadId ? ownCopyOf(threadId, id) : undefined;
   return {
@@ -62,6 +67,8 @@ const row = Effect.fn("BanneretSignIn.row")(function* (
     auth,
     state,
     ...(help ? { help } : {}),
+    ...(issuer ? { issuer } : {}),
+    ...(problem ? { problem } : {}),
     ...(authorizationUrl ? { authorizationUrl } : {}),
     ...(ownCopy ? { ownCopy } : {}),
     ...(check ? { check } : {}),
@@ -115,7 +122,7 @@ const act = Effect.fn("BanneretSignIn.act")(function* (action: SignInAction) {
     });
   switch (action.kind) {
     case "start":
-      yield* startSignIn(action.relayOrigin, action.sourceId);
+      yield* pressSignIn(action.relayOrigin, action.sourceId);
       return;
     case "finish":
       yield* finishSignIn(Redacted.value(action.callbackUrl));

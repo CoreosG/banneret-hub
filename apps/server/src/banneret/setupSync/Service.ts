@@ -13,6 +13,7 @@ import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { builtInSecrets } from "../safety/secretScan.ts";
+import { outsideServedSkills } from "../skills/served.ts";
 import { localAdapters } from "./localAdapters.ts";
 import { nativeFiles } from "./files.ts";
 import { makeSetupSync } from "./engine.ts";
@@ -54,11 +55,12 @@ const layer = Layer.effect(
         }),
       ),
     );
+    const localOnly = outsideServedSkills(stateDir);
     const engine = makeSetupSync(
       stateDir,
       home,
       platform,
-      (root) => nativeFiles(root, platform, invocation),
+      (root) => localOnly(nativeFiles(root, platform, invocation)),
       Date.now,
       translate,
       () =>

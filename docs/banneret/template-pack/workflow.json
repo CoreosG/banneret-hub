@@ -56,6 +56,20 @@
       { "id": "deprioritised", "label": "Deprioritised", "freeToContinueDefault": false }
     ]
   },
+  "sandboxHandoff": {
+    "expiryNoticeSeconds": 120,
+    "procedure": {
+      "task": "If the company requires sandboxes, use only this procedure. Otherwise offer a new sandbox when banneret_sandbox_request is available, and use this procedure if the person chooses it. If already working elsewhere, push and save Goal, Done, Next, branch and commit, then release handing_over with freeToContinue true before joining the line. Read banneret_pool_status and check existing bookings with banneret_sandbox_status. Resume a matching active booking. Otherwise agree on a host, size and image and call banneret_sandbox_request once with taskId. Show place in line. The originating thread receives pairing, running and expiry updates. While waiting, offered or starting, write no claim and start no work.\nWhen running, match the receipt machineId to the person's paired and joined sandbox Hub; ask for pairing or sign-in if needed. If this thread is already on that sandbox, claim here. Otherwise launch a thread in its company project and send the task, booking ID, repository, commit and hand-off note there. In the sandbox thread call banneret_lease_take with taskId and sandboxId; before editing or resuming, require a taken result or confirmation that the claim is active and held by the person on this booking. Keep the Goal, Done and Next note current in the originating orchestrator outside the sandbox. Before expiry or cancellation push work and save the note, then release with sandboxId, out_of_usage or handing_over and freeToContinue true. If the sandbox disappears first, the originating orchestrator must release its still-held sandbox claim with sandboxId and the saved note. End without releasing if the booking ended before a claim.",
+      "join": "For a new sandbox, inspect banneret_pool_status, use banneret_sandbox_request with taskId and report the place in line. Monitor banneret_sandbox_status from the originating Hub. Claim only from the running sandbox Hub with taskId and sandboxId. Save Goal, Done and Next outside the sandbox. Before banneret_sandbox_cancel or expiry, release its claim with handing_over or out_of_usage and freeToContinue true. The originating orchestrator completes the release if the sandbox ends unexpectedly.",
+      "starting": "Ask the owner to pair and join the sandbox Hub using their own sign-ins.",
+      "startingOutside": "This is an outside booking. Keep the agent on the owner's machine while the sandbox starts.",
+      "running": "Route the task and hand-off note to the owner's matching sandbox Hub thread. Take there with taskId and sandboxId.",
+      "runningOutside": "This is an outside booking. Your machine runs the agent. Keep it connected. Wait for outside sandbox tools before claiming or editing files.",
+      "runningOutsideLive": "Open the outside chat from this booking. Take the task there and work with the sandbox tools.",
+      "expiring": "The booking is near expiry. Push work and save Goal, Done and Next outside the sandbox. Release its claim with the saved note, sandboxId, out_of_usage and freeToContinue true.",
+      "closed": "Save the latest hand-off note from this thread. Release the sandbox claim with sandboxId, the note, handing_over or out_of_usage and freeToContinue true. If it never claimed, there is nothing to release."
+    }
+  },
   "needs": {
     "classes": {
       "chat_ask": 1,

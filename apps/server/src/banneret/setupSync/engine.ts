@@ -22,7 +22,14 @@ import { backupPattern } from "./journalRecords.ts";
 import { classifyWrite } from "./markdownFrontmatter.ts";
 import type { Portable } from "./model.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
-import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint, sameStamp } from "./model.ts";
+import {
+  DEFAULT_BATCH_MS,
+  PREVIEW_MS,
+  RETENTION_MS,
+  fingerprint,
+  referenceMarkerPath,
+  sameStamp,
+} from "./model.ts";
 import {
   declaredPath,
   permissionTranslatable,
@@ -253,7 +260,7 @@ export function makeSetupSync(
   const journals = new Map<string, ReturnType<typeof setupJournal>>();
   const disablePending = new Set<string>();
   // Present means this machine is reference only: setup sync never writes a provider file on it.
-  const referenceMarker = NodePath.join(stateDir, "banneret", "reference-only");
+  const referenceMarker = referenceMarkerPath(stateDir);
   let marking = false;
   async function referenceOnly() {
     if (marking) return true;

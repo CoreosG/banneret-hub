@@ -119,6 +119,7 @@ if (json) console.log(JSON.stringify(report));
 else {
   for (const { name, status, hint } of report.checks)
     console.log(status.toUpperCase(), name, hint ?? "");
+  for (const warning of report.warnings ?? []) console.log("WARN", warning);
   console.log(report.passed ? "PASS" : "FAIL");
 }
 process.exitCode = report.passed ? 0 : 1;

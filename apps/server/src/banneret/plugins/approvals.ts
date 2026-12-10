@@ -74,7 +74,7 @@ import { withMemoryOption } from "../memory/creationOption.ts";
 import { withLocalThreadCliCall } from "../localThreadCli.ts";
 import { withPeerThreadCall } from "../peerThreadCall.ts";
 import { contractName, isPersonTool, offeredToThread } from "../sources/filters.ts";
-import { applyCredential, sourceAccess } from "../sources/tokens.ts";
+import { applyCredential, sendAsPerson, sourceAccess } from "../sources/tokens.ts";
 import { followClaim } from "../sources/taskLink.ts";
 import {
   isOrchestratorRead,
@@ -750,23 +750,29 @@ export const approvalLifecycle = (mcp: typeof McpServer.McpServer) =>
           if (access.state !== "ready")
             return yield* error(`You are not signed in to ${plugin.manifest.description}.`);
           yield* requireAuthority;
-          const sent = yield* Effect.tryPromise({
-            try: (signal) =>
-              forward(
-                new Request(plugin.endpoint, { method: "POST", headers: transport.headers }),
-                plugin.endpoint,
-                access.token,
-                signal,
-                transport.body,
-              ),
-            catch: () => error("The plugin did not return a tool result."),
-          });
-          if (sent.status === 401 && plugin.company && plugin.company.auth !== "none") {
-            yield* applyCredential(plugin.relayOrigin, plugin.company.id, {
-              type: "rejected",
-              token: access.token,
-              as: "expired",
+          const send = (bearer: string) =>
+            Effect.tryPromise({
+              try: (signal) =>
+                forward(
+                  new Request(plugin.endpoint, { method: "POST", headers: transport.headers }),
+                  plugin.endpoint,
+                  bearer,
+                  signal,
+                  transport.body,
+                ),
+              catch: () => error("The plugin did not return a tool result."),
             });
+          const answered = plugin.company
+            ? yield* sendAsPerson(plugin.relayOrigin, plugin.company, access.token, send)
+            : { response: yield* send(access.token), token: access.token, undecided: false };
+          const sent = answered.response;
+          if (sent.status === 401 && plugin.company && plugin.company.auth !== "none") {
+            if (!answered.undecided)
+              yield* applyCredential(plugin.relayOrigin, plugin.company.id, {
+                type: "rejected",
+                token: answered.token,
+                as: "expired",
+              });
             return yield* error(`You are not signed in to ${plugin.manifest.description}.`);
           }
           const response = yield* Effect.tryPromise({

@@ -1,0 +1,15 @@
+{
+  "id": "acme-docs",
+  "title": "Acme Docs",
+  "url": "https://mcp.example.test/docs",
+  "provides": [
+    "search"
+  ],
+  "auth": {
+    "kind": "oauth",
+    "issuer": "relay"
+  },
+  "check": {
+    "state": "unchecked"
+  }
+}

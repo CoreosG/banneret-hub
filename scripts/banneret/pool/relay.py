@@ -1,16 +1,21 @@
 """Host credential and signed relay calls."""
 import base64
+import hashlib
 import json
 import os
 import platform
+import re
+import stat
 import tempfile
 import time
 from datetime import datetime, timezone
 from urllib import request
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
 def utc():
@@ -57,7 +62,105 @@ def signed_request(state, method, target, body=None, *, enrolled=True, direct=Fa
                           headers=headers)
     handlers = [NoRedirect, request.ProxyHandler({})] if direct else [NoRedirect]
     with request.build_opener(*handlers).open(req, timeout=15) as response:
-        return json.load(response)
+        reply = response.read()
+        return json.loads(reply) if reply else None
+
+
+def seat_file(path, uid):
+    """Read a file the seat's own account controls, as root: never follow it anywhere else."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+            raise ValueError("The seat's Hub files must be regular files the seat owns")
+        return file.read(65536)
+
+
+def joined_machine(saved):
+    joined = json.loads(saved) if saved is not None else None
+    return joined.get("machineId") if isinstance(joined, dict) else None
+
+
+def revoke_seat_machine(origin, home, uid):
+    """Revoke the seat Hub's machine at this host's relay, signed as that machine (its Leave).
+
+    Returns False when the seat's Hub holds no joined machine. The origin comes from the host file.
+    """
+    key_id = hashlib.sha256(origin.encode()).hexdigest()[:16]
+    data = home / ".banneret/userdata"
+    relays = data / "banneret/relays"
+    saved = seat_file(relays / f"{key_id}.json", uid)
+    if saved is None:
+        # A join saved under another spelling of the address would still be live.
+        for other in relays.glob("*.json"):
+            if joined_machine(seat_file(other, uid)) is not None:
+                raise ValueError(f"The seat's Hub joined a relay at an address other than {origin}. "
+                                 f"Revoke that machine, delete {other}, then run again")
+    machine = joined_machine(saved)
+    if machine is None:
+        return False
+    seed = seat_file(data / f"secrets/banneret-relay-key-{key_id}.bin", uid)
+    token = seat_file(data / f"secrets/banneret-relay-token-{key_id}.bin", uid)
+    # Checked here because the HTTP library repeats a bad header value in its error.
+    if (not isinstance(machine, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", machine)
+            or seed is None or len(seed) != 32
+            or token is None or not re.fullmatch(rb"[!-~]{1,4096}", token)):
+        raise ValueError("The seat's saved relay join is incomplete")
+    state = dict(origin=origin, machineId=machine, key=base64.b64encode(seed).decode(), token=token.decode())
+    try:
+        signed_request(state, "DELETE", "/relay/v1/machines/" + machine)
+    except HTTPError as error:
+        with error:
+            # As the Hub's own Leave: a revoked token, or a relay that no longer knows the machine, is done.
+            if error.code != 404 and (error.code != 401 or json.load(error).get("error", {}).get("code")
+                                      not in ("token_revoked", "unauthenticated")):
+                raise
+    return True
+
+
+def refresh_machine_policy(state, path):
+    """Fetches the company's signed machine policy and returns what this host holds of it."""
+    held = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        reply = signed_request(state, "GET", "/relay/v1/machine-policy")
+    except (URLError, TimeoutError, ValueError) as error:
+        # 404: no policy is published. Any failure keeps the applied one; with none yet and no
+        # clear answer, nothing starts.
+        unpublished = isinstance(error, HTTPError) and error.code == 404
+        return held if held or unpublished else {"refused": True}
+    held = receive_machine_policy(held, state, reply)
+    save(path, held)
+    return held
+
+
+def receive_machine_policy(held, state, reply):
+    """A policy that fails verification keeps the applied one and marks the record refused."""
+    try:
+        data = base64.b64decode(reply["document"], validate=True)
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(state["machinePolicyPublicKey"], validate=True))
+        key.verify(base64.b64decode(reply["signature"], validate=True),
+                   f"relay/v1/machine-policy\n{state['origin']}\n".encode() + data)
+        document = json.loads(data)
+        revision, images = document["revision"], document.get("sandboxImages")
+        if (not set(document) <= {"schemaVersion", "revision", "sandboxImages"}
+                or document["schemaVersion"] != 1 or type(revision) is not int or revision < 1
+                or "sandboxImages" in document and not (isinstance(images, list) and images and all(
+                    re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in images))):
+            raise ValueError("Unsupported machine policy")
+        fingerprint = "sha256:" + hashlib.sha256(data).hexdigest()
+        applied = held.get("revision", 0)
+        if revision < applied or revision == applied and fingerprint != held["fingerprint"]:
+            raise ValueError("Older machine policy")
+    except (InvalidSignature, KeyError, TypeError, ValueError):
+        return {**held, "refused": True}
+    return dict(revision=revision, fingerprint=fingerprint, images=images)
+
+
+def allows_image(held, digest):
+    return not held.get("refused") and (held.get("images") is None or digest in held["images"])
 
 
 def join(file, origin, host, version):
@@ -87,6 +190,8 @@ def join(file, origin, host, version):
         reply = post(state, "enroll/poll", {"pairingId": pairing["pairingId"]})
         if reply["state"] == "approved":
             state.update(token=reply["token"], machineId=reply["machineId"])
+            if "machinePolicyPublicKey" in reply:
+                state["machinePolicyPublicKey"] = reply["machinePolicyPublicKey"]
             del state["pairing"]
             save(file, state)
             return

@@ -31,10 +31,10 @@ Agents reach tools through Banneret Hub on their own machine.
 | Saved owners                            | app server `apps/server/src/banneret/sources/ownership.ts`                                                                     | Saves the last owners per relay in `capability-owners/<relay hash>.json` [apps/server/src/banneret/sources/ownership.ts:108-115]                                               |
 | Thread sources                          | app server `sources/ThreadSources.ts`, `sources/proxyGate.ts`, `sources/filters.ts`                                            | One `co-<source>` server per thread and source; per-thread connection state; tool filtering [apps/server/src/banneret/sources/ThreadSources.ts]                                |
 | Sign-ins to company sources             | app server `sources/oauth.ts`, `sources/tokens.ts`, `sources/signInHandlers.ts`; web `apps/web/src/banneret/SourceSignIns.tsx` | MCP OAuth client, bearer tokens, refresh, sign-out [docs/banneret/agents.md:160-224]                                                                                           |
-| Own-copy guard                          | app server `sources/ownCopies.ts`, `sources/ownCopyGuards.ts`                                                                  | Turns off a person's own copy of a company server in Claude, Codex and Cursor sessions [apps/server/src/banneret/sources/ownCopyGuards.ts:1-2]                                 |
+| Own-copy guard                          | app server `sources/ownCopies.ts`, `sources/ownCopyGuards.ts`                                                                  | Turns off a person's own copy of a company server in Claude, Codex, Cursor and OpenCode sessions [apps/server/src/banneret/sources/ownCopyGuards.ts:1-2]                       |
 | Plugin proxy                            | app server `apps/server/src/banneret/plugins/proxy.ts`, `transport.ts`, `catalog.ts`                                           | Route `/banneret/plugins/:source` that forwards MCP calls with levels and approvals [apps/server/src/banneret/plugins/proxy.ts:212]                                            |
 | Solo plugins                            | app server `plugins/registry.ts`; web `apps/web/src/banneret/SoloPlugins.tsx`                                                  | Add, list and remove plugins for a Solo workspace [apps/server/src/banneret/plugins/registry.ts:105-151]                                                                       |
-| Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude, Codex and Cursor session config [apps/server/src/banneret/plugins/session.ts:61-101]                                                 |
+| Thread MCP server list                  | app server `plugins/session.ts`                                                                                                | Adds plugin and source servers to Claude, Codex, Cursor and OpenCode session config [apps/server/src/banneret/plugins/session.ts:61-101]                                       |
 | Plugin kit                              | `packages/banneret-plugin-kit` (`private` workspace package)                                                                   | Zod schemas for the manifest and the 26 tools, tools of each capability, a fake Hub, provider profiles [packages/banneret-plugin-kit/src/index.ts, company.ts; package.json:3] |
 | Conformance checker                     | `packages/banneret-plugin-kit/checker/*.mjs`; release asset `banneret-plugin-check.mjs`                                        | Runs a plugin through discovery, reads, errors, claims, idempotency [docs/banneret/plugins.md:176-189]                                                                         |
 | Template repository                     | public repo `CoreosG/banneret-plugin-template`                                                                                 | Runnable TypeScript server with task, skills and memory providers; `examples/linear-tasks`, `examples/markdown-memory` [docs/banneret/plugins.md:7]                            |
@@ -74,7 +74,10 @@ Rules for assigning owners and filtering tools
 - An owner value the Hub cannot read, or an external owner with an invalid source id, counts as `off` [packages/contracts/src/banneretCapabilityOwners.ts:110-114].
 - External tasks must say `leases: provider`. Without it the Hub offers no Take or Release and says why [packages/contracts/src/banneretCapabilityOwners.ts:123-125; docs/banneret/agents.md:242-243].
 - The reference relay filters `mcpTools` by capability owner [relay internal/hub/enrolment/agent_tools.go:40-96].
-- Tools are mapped to capabilities by name prefix: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts:50-57].
+- An `mcpTools` entry may name its `capability`, one of the nine. The Hub and the fake relay hide the tool when Banneret does not own that capability, when the value cannot be read, or when it contradicts the capability in the tool's name [docs/banneret/relay-v1/openapi.yaml `McpTool`; apps/server/src/banneret/relay/RelayFeed.ts].
+  Without the field, which is what the reference relay sends, the capability comes from the name: `banneret_board`, `banneret_task`, `banneret_lease_*` are tasks; `banneret_chat_*`, `banneret_agent_ask`, `banneret_agent_answer`, `banneret_handoff_offer` are chat; `banneret_memory_*` memory; `banneret_skills_*` and `skill://` skills; `banneret_kb_search` search; `banneret_changes_*`, `banneret_identity_*` and `banneret_repoaccess_*` the three others [packages/contracts/src/banneretCapabilityOwners.ts `toolCapability`, `mcpToolCapability`].
+  Agent decision, pending review: the name mapping stays until the reference relay sends `capability`, so its tools stay filtered.
+  Agent decision, pending review: while the mapping stays, `capability` can add a gate to a tool but never move it to another owner than its name has.
 - The capability in a tool name is lower case, so the `repoAccess` tools are `repoaccess_*`. The Hub reads the capability in a source's tool name without regard to case [apps/server/src/banneret/sources/filters.ts]; it reads the tools of its own toolkit by their lower-case names.
 - `banneret_needs` and `banneret_team` are relay views. They follow no owner [docs/banneret/agents.md:49].
 - A joined company thread always has `banneret://join`. It names each owner and the `co-<source>` server to use [docs/banneret/agents.md:49-51; apps/server/src/banneret/agents/join.ts:40-62].
@@ -161,7 +164,7 @@ they need write access and approval [apps/server/src/banneret/sources/proxyGate.
 
 ### A person's own copy of a company server
 
-A person's Claude, Codex or Cursor settings may list the same company server. Hub tool levels and approvals would not
+A person's Claude, Codex, Cursor or OpenCode settings may list the same company server. Hub tool levels and approvals would not
 cover that copy, so a chat on one of those providers in the Hub turns it off for its own session. The Hub only reads the
 person's settings and never changes them [docs/banneret/agents.md:121-127].
 
@@ -169,11 +172,12 @@ A server counts as a copy when its address equals the source's address (ignoring
 case), when it is a command with that address as an argument, or when it is named `co-<source>`
 [docs/banneret/agents.md:128-134].
 
-| Agent  | How the copy is turned off                                                                                                                                                                                                                                                                |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex  | The Hub asks Codex which servers it loads at each start, resume and fork, and sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. A Hub server that collides with a Codex server named `co-<source>` is renamed `co-<source>-hub`, then numbered. |
-| Claude | The session's settings deny the company address (`deniedMcpServers`). The Hub reads `.claude.json` and the folder's `.mcp.json` for the card.                                                                                                                                             |
-| Cursor | The SDK leaves out personal, project and plugin settings when the workspace is Enterprise or ownership cannot be resolved. Managed settings remain active. The Hub reads the MCP files named in Cursor’s profile for the card.                                                            |
+| Agent    | How the copy is turned off                                                                                                                                                                                                                                                                |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex    | The Hub asks Codex which servers it loads at each start, resume and fork, and sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. A Hub server that collides with a Codex server named `co-<source>` is renamed `co-<source>-hub`, then numbered. |
+| Claude   | The session's settings deny the company address (`deniedMcpServers`). The Hub reads `.claude.json` and the folder's `.mcp.json` for the card.                                                                                                                                             |
+| Cursor   | The SDK leaves out personal, project and plugin settings when the workspace is Enterprise or ownership cannot be resolved. Managed settings remain active. The Hub reads the MCP files named in Cursor’s profile for the card.                                                            |
+| OpenCode | The Hub reads OpenCode's config and the T3 settings, disconnects the copy (1.x) or denies its tools for the session (OpenCode 2). If the config cannot be read, the chat does not start. OpenCode 1.x on a server URL the person set leaves the copy on and says so.                      |
 
 Sources: [docs/banneret/agents.md:136-147; apps/server/src/banneret/sources/ownCopyGuards.ts:33-38, 149-169].
 Other agent providers are not checked [docs/banneret/agents.md:147]. A **Company servers** card shows what the
@@ -188,14 +192,45 @@ The relay names one auth kind per source. Each person signs in on their own mach
 | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `oauth`             | Sign in in the browser                                          | MCP authorization: 401 with `WWW-Authenticate: Bearer resource_metadata=…`, protected-resource and authorization-server metadata, dynamic client registration, PKCE `S256`, loopback redirect `http://127.0.0.1:<port>/banneret/sources/oauth/callback` |
 | `bearer_per_person` | Paste a personal token; the Hub checks it with one `initialize` | Answer 401 or 403 for a bad token                                                                                                                                                                                                                       |
+| … `issuer: relay`   | Nothing; the Hub gets the token from the relay                  | Ask the relay's introspect route about each token; 401 a missing or inactive one, refuse when the relay is silent, cache `active: true` for 60 s at most                                                                                                |
 | `none`              | Nothing                                                         | Know the caller from the company network                                                                                                                                                                                                                |
 
-Sources: [docs/banneret/plugins.md:71-87; docs/banneret/agents.md:166-176].
+Sources: [docs/banneret/plugins.md; docs/banneret/agents.md; docs/banneret/relay-v1/README.md, "Relay-issued source tokens"].
 
 An agent's shell is on the company network too, so a `none` server can be called around the Hub. The relay may
 mark such a source `supervisedShell`, which keeps that company's threads out of Full access (see
 [safety](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). A per-person sign-in needs no
-mark: agents never get the token.
+mark: the Hub never gives an agent the token.
+
+**Relay-issued tokens** (`auth.issuer: relay`, only with `bearer_per_person`, absent by default). The Hub asks
+the relay with a signed machine call (`POST /relay/v1/sources/{id}/token`, body `{}`) when it has no token,
+including when it lists sign-ins, and again when less than 7 days of the 30 are left. It checks a new token with
+`initialize`. A 401 from the source gets one new token and one resend. Sign out keeps a signed-out record, so
+only the person's **Sign in** gets another, and sends the `DELETE`. `forbidden` and `feature_unavailable` on a
+`POST` show the relay's message on that card; `not_found` re-reads capabilities
+[apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/Enrolment.ts].
+
+A sign-out the relay has not confirmed (`revokePending` on that record):
+
+| From      | Event                                                        | To        |
+| --------- | ------------------------------------------------------------ | --------- |
+| None      | **Sign out**                                                 | Owed      |
+| Owed      | `204`, or `404 not_found`, to the `DELETE`                   | Confirmed |
+| Owed      | Any other answer, or none                                    | Owed      |
+| Owed      | The relay answers the machine and the wait is over           | `DELETE`  |
+| Owed      | **Sign in**: the `DELETE`, then a `POST` that gives a token  | None      |
+| Owed      | **Sign in**, and the relay gives no token                    | Owed      |
+| Owed      | New address, source dropped, leaving the relay, or a restart | Owed      |
+| Confirmed | New address, source dropped, or leaving the relay            | None      |
+
+The wait is `Retry-After`, or 30 seconds, kept in memory. The relay feed retries after a healthy answer, only
+for sources the relay currently names
+[apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/RelayFeed.ts].
+
+Limit: the Hub's secrets are files the person's own OS user can read, the machine key included. A Full access
+shell can no longer just call the server, but an agent that deliberately reads those files can take the token or
+get its own. Rollout: Hubs update, then servers enforce introspection, then the relay's `hub.json` switches the
+source to `issuer: relay` (#601, #602).
 
 Rules for where a sign-in goes:
 
@@ -206,20 +241,22 @@ Rules for where a sign-in goes:
 
 Saved sign-in per relay and source (persistent):
 
-| Saved state                  | Event                                                                       | Next state |
-| ---------------------------- | --------------------------------------------------------------------------- | ---------- |
-| Signed out, Expired, Refused | Sign-in finishes, or the server takes the token                             | Signed in  |
-| Signed out, Expired, Refused | Registration, consent or token refused                                      | Refused    |
-| Signed in                    | A refresh works, a new attempt is refused, or the sign-in service is silent | Signed in  |
-| Signed in                    | Refresh refused, or token ends with nothing to renew                        | Expired    |
-| Signed in                    | Server answers 401 (no retry, no refresh)                                   | Expired    |
-| Signed in                    | Server answers 403 to the first handshake                                   | Refused    |
-| Signed in                    | Server answers 403 to one call                                              | Signed in  |
-| Any                          | Sign out, new address, source dropped, or leaving the relay                 | Signed out |
-| Any                          | Hub restarts                                                                | Unchanged  |
+| Saved state                  | Event                                                                        | Next state |
+| ---------------------------- | ---------------------------------------------------------------------------- | ---------- |
+| Signed out, Expired, Refused | Sign-in finishes, or the server takes the token                              | Signed in  |
+| Signed out, Expired, Refused | Registration, consent or token refused                                       | Refused    |
+| Signed in                    | A refresh works, a new attempt is refused, or the sign-in service is silent  | Signed in  |
+| Signed in                    | Refresh refused, or token ends with nothing to renew                         | Expired    |
+| Signed in                    | Server answers 401 (no retry, no refresh; relay-issued: one new token first) | Expired    |
+| Signed in                    | Server answers 403 to the first handshake                                    | Refused    |
+| Signed in                    | Server answers 403 to one call                                               | Signed in  |
+| Any                          | Sign out, new address, source dropped, or leaving the relay                  | Signed out |
+| Any                          | Hub restarts                                                                 | Unchanged  |
 
 Expired and Refused delete the tokens. An answer about a replaced token changes nothing
-[docs/banneret/agents.md:196-213].
+[docs/banneret/agents.md:196-213]. A relay-issued record has three differences: no record means the Hub gets a
+token; Signed out is kept as a record; and the relay's `forbidden` makes it Refused, `feature_unavailable`
+Signed out. A pasted token is no sign-in on such a source.
 
 Timers: refresh about a minute before expiry, one at a time, 5-second wait; 30-second quiet period after a
 silent sign-in service (in memory); an OAuth attempt lives 10 minutes; each OAuth step times out after 10
@@ -283,14 +320,15 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 
 **Manifest** (`plugin.json`) [docs/banneret/plugins.md:44-61; packages/banneret-plugin-kit/src/index.ts:7-21]:
 
-| Field          | Rule                                                                                                                                                                                               |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`       | 1–64 of `A-Z a-z 0-9 _ -`                                                                                                                                                                          |
-| `description`  | non-empty                                                                                                                                                                                          |
-| `capabilities` | one or more of the nine capabilities; `repoAccess` keeps its capital A. All nine are valid only for a company source; a Solo install takes `tasks`, `skills`, `memory`, `chat`, `search`, `health` |
-| `auth`         | `per-user-token` or `service`                                                                                                                                                                      |
-| `toolPrefix`   | optional, `A-Z a-z 0-9 _ -`; prepended verbatim to tool names                                                                                                                                      |
-| `atomicClaim`  | required when `tasks` is listed; true only if the store guarantees one winner                                                                                                                      |
+| Field             | Rule                                                                                                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contractVersion` | required positive integer; see "Contract version" below                                                                                                                                            |
+| `source`          | 1–64 of `A-Z a-z 0-9 _ -`                                                                                                                                                                          |
+| `description`     | non-empty                                                                                                                                                                                          |
+| `capabilities`    | one or more of the nine capabilities; `repoAccess` keeps its capital A. All nine are valid only for a company source; a Solo install takes `tasks`, `skills`, `memory`, `chat`, `search`, `health` |
+| `auth`            | `per-user-token` or `service`                                                                                                                                                                      |
+| `toolPrefix`      | optional, `A-Z a-z 0-9 _ -`; prepended verbatim to tool names                                                                                                                                      |
+| `atomicClaim`     | required when `tasks` is listed; true only if the store guarantees one winner                                                                                                                      |
 
 **Tools** [docs/banneret/plugins.md:89-149; packages/banneret-plugin-kit/src/index.ts:29-62]:
 
@@ -310,7 +348,7 @@ optional manifest URL and a token [docs/banneret/plugins.md:9-15; apps/web/src/b
 
 Rules:
 
-- **Versionless by shape.** Both sides ignore unknown fields, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md:69].
+- **Unknown fields are ignored**, including nested ones. Validate only required fields and known values [docs/banneret/plugins.md, "Serve MCP calls"].
 - Outputs go in MCP `structuredContent`; failures are MCP tool errors [docs/banneret/plugins.md:67].
 - **`idempotencyKey`**: 1–128 characters, optional. A repeat with the same key, caller and tool is the same call. Servers remember each successful output for at least 10 minutes; the Hub reuses a key for up to 10 minutes [docs/banneret/plugins.md:105-127; apps/server/src/banneret/sources/providerLeases.ts:119].
 - A task plugin keeps the winning `idempotencyKey` in `lease.claim` and the supplied
@@ -333,9 +371,28 @@ Idempotency key states (server side):
 
 Source: [docs/banneret/plugins.md:120-127].
 
+**Contract version** [docs/banneret/plugin-contract-versions.md]. It covers the external plugin contract only; the
+relay contract and provider profiles stay single-version. There is no negotiation. The Hub and the checker each
+publish the versions they accept, today only 1 [apps/server/src/banneret/plugins/registry.ts
+`PLUGIN_CONTRACT_VERSIONS`; packages/banneret-plugin-kit/src/index.ts `contractVersions`]. A deprecated version
+carries a removal date at least 6 months ahead (no notice window is needed before public launch), is accepted with
+a warning through that date and is refused after it.
+
+| Solo plugin                         | Adding it                        | Once saved                                                   |
+| ----------------------------------- | -------------------------------- | ------------------------------------------------------------ |
+| No `contractVersion`                | Refused, naming the field        | Kept and offered to threads (saved before the field existed) |
+| Version in range                    | Accepted                         | Offered to threads                                           |
+| Version deprecated, date not passed | Accepted                         | Offered; the list result carries a warning with the date     |
+| Version outside the range           | Refused, naming it and the range | Listed with the reason and removable; threads do not get it  |
+
+Agent decision, pending review: a Solo plugin saved without `contractVersion` keeps working, so an update does not
+switch off an installed plugin. The Solo plugin list does not yet show the warning on screen, and the relay does
+not check the version of a company source.
+
 **Conformance checker.** `node banneret-plugin-check.mjs --manifest plugin.json -- <command>` or `--url <mcp url>`.
 Tasks need `--task-id`, `BANNERET_CHECK_TOKEN` and `BANNERET_CHECK_PEER_TOKEN`. It exits 1 on failure; `--json`
-gives `{passed, checks}`. For changes, identity and repoAccess it checks only that `tools/list` has the required
+gives `{passed, checks}`, plus `warnings` for a deprecated contract version. A manifest without
+`contractVersion`, or outside the checker's range, fails. For changes, identity and repoAccess it checks only that `tools/list` has the required
 names; optional tools may be absent. Capabilities without behaviour cases are skipped. A pass needs at least one
 tested contract [docs/banneret/plugins.md; packages/banneret-plugin-kit/checker/checks.mjs].
 A task plugin that lists `tasks_release_delegated` also gets cases for refusal, a claim made again, and a
@@ -436,11 +493,14 @@ the thread [docs/banneret/agents.md:264-286].
 | Source auth kind                                               | mechanism  | `oauth`, `bearer_per_person`, `none` | relay config       | [plugins.md:77-84]                                       |
 | Sign-in never sent to the relay; HTTPS or private network only | fixed rule | on                                   | Hub code           | [addresses.ts:28-37]                                     |
 | `memory_person_*` tools hidden from agents                     | safety     | on                                   | Hub code           | [filters.ts]                                             |
-| Own copy of a company server turned off in Hub chats           | safety     | on (Claude, Codex, Cursor)           | Hub code           | [agents.md:121-127]                                      |
+| Own copy of a company server turned off in Hub chats           | safety     | on (Claude, Codex, Cursor, OpenCode) | Hub code           | [agents.md:121-127]                                      |
 | Source connection timeout                                      | safety     | 10 s                                 | Hub code           | [proxyGate.ts:25]                                        |
 | OAuth attempt lifetime                                         | safety     | 10 min                               | Hub code           | [oauth.ts:37]                                            |
 | Refresh wait; quiet period after silence                       | safety     | 5 s; 30 s                            | Hub code           | [tokens.ts:218-219]                                      |
+| Relay-issued source token: life; renewed when less is left     | mechanism  | 30 days; 7 days                      | relay; Hub code    | [relay-v1/README.md; tokens.ts]                          |
 | Provider claim retry key reuse                                 | mechanism  | 10 min                               | Hub code           | [providerLeases.ts:119]                                  |
+| Plugin contract versions accepted                              | mechanism  | 1 to 1                               | Hub code, kit      | [registry.ts; plugin kit index.ts]                       |
+| Deprecation notice window                                      | default    | 6 months                             | fork docs          | [plugin-contract-versions.md]                            |
 | Solo: one plugin per capability                                | mechanism  | on                                   | Hub code           | [registry.ts:137-147]                                    |
 | Solo manifest fetch                                            | safety     | 8 s, 64 KiB, no redirects            | Hub code           | [registry.ts:41-42, 127]                                 |
 | Plugin catalog size cap                                        | safety     | 4 MiB                                | Hub code           | [catalog.ts:6]                                           |
@@ -457,9 +517,10 @@ Product code and documentation use no company-specific names. Providers and host
 - The join text names no owner of changes, identity or repoAccess, and the Hub has no tool of its own for them; agents find the source's tools only in the `co-<source>` server's list. → same PRD R2.
 - The conformance checker has no behaviour cases for changes, identity and repoAccess, so a plugin that provides only those cannot pass. → same PRD R2.
 - The contract's `Login` (in `PersonRef`) has GitHub's login shape, so a person whose login has a dot or an underscore cannot appear on the wire. → same PRD R3.
-- Tools are mapped to capabilities by name prefix, not by a field. → no PRD.
-- The manifest has no `contractVersion` and no deprecation policy. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
-- Company source servers reach Claude, Codex and Cursor sessions. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
+- The reference relay sends no `capability` on `mcpTools`, so the Hub still reads it from the tool name. → no PRD.
+- The relay checks no source's plugin contract version, and the Solo plugin list shows no deprecation warning on screen. → [PRD-PLUG-plugin-contract-versioning](../prd/PRD-PLUG-plugin-contract-versioning.md).
+- A relay-issued token and the machine key are files the person's OS user can read, so an agent that deliberately reads them can use them. → [PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md).
+- Company source servers reach Claude, Codex, Cursor and OpenCode sessions, except OpenCode on a server URL the person set. → [PRD-PLUG-provider-adapters](../prd/PRD-PLUG-provider-adapters.md).
 
 ## Decisions
 

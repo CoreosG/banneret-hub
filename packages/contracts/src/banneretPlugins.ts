@@ -20,6 +20,9 @@ const summary = Schema.Struct({
   capabilities: Schema.Array(Schema.String),
   auth: Schema.String,
   endpoint: Schema.String,
+  contractVersion: Schema.optionalKey(Schema.Number),
+  /** The contract version is deprecated, or this Hub no longer accepts it and threads do not get it. */
+  warning: Schema.optionalKey(Schema.String),
 });
 const result = {
   success: Schema.Array(summary),
@@ -51,7 +54,7 @@ export type CallApproval = typeof CallApproval.Type;
  * it. `off` is false when the Hub could not turn it off.
  */
 export const OwnCopy = Schema.Struct({
-  settings: Schema.Literals(["Claude", "Codex", "Cursor"]),
+  settings: Schema.Literals(["Claude", "Codex", "Cursor", "OpenCode"]),
   off: Schema.Boolean,
 });
 export type OwnCopy = typeof OwnCopy.Type;
@@ -84,6 +87,10 @@ export const SourceSignIn = Schema.Struct({
   state: Schema.Literals(["network", "signed_in", "signed_out", "expired", "refused"]),
   /** Where a person gets a token. */
   help: Schema.optionalKey(Schema.String),
+  /** `relay`: the company relay issues the token, so there is nothing to paste. */
+  issuer: Schema.optionalKey(Schema.Literal("relay")),
+  /** Why the company relay gave no token, in its own words. */
+  problem: Schema.optionalKey(Schema.String),
   /** The sign-in page, while one is waiting. */
   authorizationUrl: Schema.optionalKey(Schema.String),
   /** Only in a thread's rows, and only when the person has such a copy. */

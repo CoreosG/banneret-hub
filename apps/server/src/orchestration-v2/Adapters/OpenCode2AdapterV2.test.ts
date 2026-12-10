@@ -2206,6 +2206,38 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("asks for everything but reading in a read-only turn", () =>
+    Effect.gen(function* () {
+      const permissions = [
+        ...supervisedRules.slice(0, 3),
+        { action: "*", resource: "*", effect: "ask" },
+        { action: "read", resource: "*", effect: "allow" },
+        { action: "read", resource: "*.env", effect: "ask" },
+        { action: "read", resource: "*.env.*", effect: "ask" },
+        { action: "glob", resource: "*", effect: "allow" },
+        { action: "grep", resource: "*", effect: "allow" },
+        ...supervisedRules.slice(3),
+      ];
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.update", { sessionID: SESSION, permissions }),
+          reply("session.update", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { supervised: true },
+      );
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread, bigPickle, "approval-required");
+      yield* runtime.startTurn({
+        ...input,
+        runtimePolicy: { ...input.runtimePolicy, sandboxPolicy: { type: "readOnly" } },
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
   it.effect("keeps 'allow this session' in the session's rules, not OpenCode's saved grants", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed(

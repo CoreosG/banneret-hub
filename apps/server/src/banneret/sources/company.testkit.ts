@@ -61,7 +61,7 @@ export const startTurn = (name: string) => {
 
 export const shellOf = (id: ThreadId) => ({ ...liveThreadShell(id), activeRunId: run });
 
-const layersFor = (threadId: ThreadId) =>
+const layersFor = (threadId: ThreadId, relay: Partial<RelayEnrolment>) =>
   Layer.mergeAll(
     layerMemory,
     Activity.layer,
@@ -113,7 +113,8 @@ const layersFor = (threadId: ThreadId) =>
     Layer.succeed(BanneretEnrolment, {
       ...BanneretEnrolment.defaultValue(),
       // A joined company always has its relay; admission reads the sandbox rule from it.
-      relay: () => Effect.succeed(sandboxPolicyFixture() as unknown as RelayEnrolment),
+      relay: () =>
+        Effect.succeed({ ...sandboxPolicyFixture(), ...relay } as unknown as RelayEnrolment),
       status: () =>
         Effect.succeed({
           state: "configured",
@@ -279,12 +280,17 @@ export const makeHub = (mcp: typeof McpServer.McpServer) =>
     };
   });
 
-export const inThread = <A, E, R>(threadId: ThreadId, body: Effect.Effect<A, E, R>) =>
+/** `relay` adds what a test's relay answers. */
+export const inThread = <A, E, R>(
+  threadId: ThreadId,
+  body: Effect.Effect<A, E, R>,
+  relay: Partial<RelayEnrolment> = {},
+) =>
   body.pipe(
     Effect.scoped,
     Effect.provide(
       Layer.merge(
-        featureLayer.pipe(Layer.provideMerge(layersFor(threadId))),
+        featureLayer.pipe(Layer.provideMerge(layersFor(threadId, relay))),
         NodeHttpServer.layerTest,
       ),
     ),

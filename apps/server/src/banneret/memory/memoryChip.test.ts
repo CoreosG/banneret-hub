@@ -66,6 +66,8 @@ interface FakeState {
   own: string | undefined;
   calls: string[];
   answer: ReadonlyArray<number>;
+  /** The small text model of the chat's provider, when it has one. */
+  ownModel?: string;
   /** Instances that run on this machine, as the server knows them. */
   local?: Set<string>;
   /** Holds every answer until released, so a judgment can be in flight. */
@@ -81,7 +83,11 @@ const fakeAccess = (state: FakeState, drivers: Record<string, string>): MemoryMo
       unavailable: state.down.has(e.instanceId) ? "Signed out." : null,
     }),
   own: () =>
-    Effect.succeed(state.own === undefined ? undefined : { instanceId: "own", driver: state.own }),
+    Effect.succeed(
+      state.own === undefined
+        ? undefined
+        : { instanceId: "own", driver: state.own, model: state.ownModel },
+    ),
   ask: (e) =>
     Effect.gen(function* () {
       state.calls.push(e.instanceId);
@@ -290,7 +296,7 @@ it.effect("a model's verdict decides which wording is the same rule", () =>
   Effect.gen(function* () {
     const state = { down: new Set<string>(), own: "claude", calls: [] as string[], answer: [1] };
     yield* installMemoryModelAccess(fakeAccess(state, { a: "claude" }));
-    // No list yet: nobody can answer, so the caller keeps its word-overlap check.
+    // No list, and the chat's provider has no small text model: the caller keeps its word-overlap check.
     const before = yield* judgeSameRules(thread, "Always run lint first", [
       "Run lint before tests",
     ]);
@@ -302,6 +308,56 @@ it.effect("a model's verdict decides which wording is the same rule", () =>
     expect(verdicts).toBeDefined();
     expect(verdicts!.has("Use tabs for indentation")).toBe(false);
     expect([...verdicts!.values()].filter(Boolean)).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("with no entry listed, the chat's own provider's small model does the work", () =>
+  Effect.gen(function* () {
+    const state: FakeState = {
+      down: new Set(),
+      own: "claude",
+      ownModel: "haiku",
+      calls: [],
+      answer: [0],
+    };
+    yield* installMemoryModelAccess(fakeAccess(state, { own: "claude" }));
+    const asked: string[] = [];
+    const run = withMemoryModel(thread, (ask, e) => {
+      asked.push(entryId(e));
+      return ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) });
+    });
+    expect(yield* run).toEqual({ same: [0] });
+    // Another chat's provider is another shipped entry, which is not a fallback.
+    state.ownModel = "mini";
+    yield* run;
+    expect(asked).toEqual(["own:haiku", "own:mini"]);
+    expect((yield* memoryModelsView(thread)).lastFallback).toBeNull();
+    // The person's own list replaces it.
+    yield* setMemoryModels({ entries: [entry("own", "chosen")], sameProviderOnly: true });
+    yield* run;
+    expect(asked.at(-1)).toBe("own:chosen");
+    // When it cannot answer the work is skipped: nothing else stands in, and a warning says so.
+    state.down.add("own");
+    expect(yield* run).toBeUndefined();
+    expect(asked).toHaveLength(3);
+    expect((yield* memoryModelsView(thread)).warning?.text).toContain("memory work is skipped");
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
+it.effect("a held entry stops the work before anything is asked or recorded", () =>
+  Effect.gen(function* () {
+    const state: FakeState = { down: new Set(), own: "claude", calls: [], answer: [0] };
+    yield* installMemoryModelAccess(fakeAccess(state, { a: "claude" }));
+    yield* setMemoryModels({ entries: [entry("a", "small")], sameProviderOnly: true });
+    const result = yield* withMemoryModel(
+      thread,
+      (ask, e) =>
+        ask(e, { prompt: "x", schema: Schema.Struct({ same: Schema.Array(Schema.Number) }) }),
+      { hold: () => Effect.succeed(true) },
+    );
+    expect(result).toBeUndefined();
+    expect(state.calls).toEqual([]);
+    expect((yield* memoryModelsView(thread)).warning).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(layers)),
 );
 

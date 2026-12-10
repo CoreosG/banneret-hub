@@ -72,6 +72,35 @@ Each subcommand previews its action by default. Add `--apply` to execute it.
    Give the member their SSH login, host address and assigned port. The member signs
    into Claude, Codex and Banneret Hub from their own account.
 
+## Remove a seat
+
+Keep the pool service running, then preview and apply with the person's relay ID:
+
+```sh
+./banneret pool seat-remove p_alice
+./banneret pool seat-remove p_alice --apply
+```
+
+The command waits for the pool service to end the seat's sandboxes, then stops and disables the seat
+service, locks and expires the account, removes the seat's unit and limits, and revokes the machine the
+seat's Hub joined with. The next host report no longer lists the seat. Other seats are left alone.
+
+The home stays, readable only by the locked account. To delete it and its quota project, add `--purge`:
+
+```sh
+./banneret pool seat-remove p_alice --purge --apply
+```
+
+Running the command again is safe, and finishes a removal that stopped part way. If the relay cannot be
+reached, the seat is already locked: run the command again later. The home is purged only after the
+machine is revoked. You can also revoke it on the company's Machines page and then rerun.
+
+If the seat's Hub joined a relay at an address other than the one in the host file, the command stops
+and names the saved join file. Check that machine on the Machines page, delete the file, and rerun.
+
+The login and UID stay reserved by the locked account. To give the same person a seat again, use a new
+login and UID.
+
 To exercise the kit in a checkout, install workspace dependencies and run
 `/usr/bin/python3 scripts/banneret/pool/test_pool.py`. The tests inject the OS command runner,
 use temporary Linux fixture trees and enrol against the loopback fake relay.

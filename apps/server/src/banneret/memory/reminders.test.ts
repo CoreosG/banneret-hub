@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { providerRules } from "./providerRules.ts";
+import { providerRules, rulesOwnedBy } from "./providerRules.ts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -63,7 +63,7 @@ it("caps a turn, debounces until another violation, and records acknowledgement 
     const note = s.list(false)[0]!;
     const r = s.reminders("chat");
     expect(r.fire("turn", "msg", note, false)).toBe(false);
-    r.configure("generator", "small", true);
+    r.configure(true);
     r.mute("style", true);
     expect(r.fire("turn", "msg", note, false)).toBe(false);
     r.mute("style", false);
@@ -111,7 +111,7 @@ it("cites a read-only provider rule and changes only the losing note on explicit
       const note = s.list(false)[0]!,
         r = s.reminders("chat");
       expect(r.conflict("run", "plan", note, provider, false)).toBe(false);
-      r.configure("test", "small", true);
+      r.configure(true);
       const notice = selectedReminders(
         r,
         "run",
@@ -162,7 +162,7 @@ it("resolves a pair of Banneret notes together in their chosen scopes", () => {
     }
     const [a, b] = candidates(s.list(false), "Run full tests.", [], scanMemory);
     const r = s.reminders("chat");
-    r.configure("test", "small", true);
+    r.configure(true);
     const notice = selectedReminders(
       r,
       "run",
@@ -256,4 +256,17 @@ it("keeps instructions available when provider learned memory is excluded", asyn
   } finally {
     await NodeFSP.rm(home, { force: true, recursive: true });
   }
+});
+
+it("keeps another provider's own files from a provider's model", () => {
+  const rules = [
+    { path: "/work/repo/AGENTS.md" },
+    { path: "/home/p/.claude/CLAUDE.md" },
+    { path: "/home/p/.codex/memories/MEMORY.md" },
+  ];
+  const seen = (driver: string | undefined) =>
+    rulesOwnedBy(rules, driver, "/home/p").map(({ path }) => path);
+  expect(seen("claudeAgent")).toEqual([rules[0]!.path, rules[1]!.path]);
+  expect(seen("codex")).toEqual([rules[0]!.path, rules[2]!.path]);
+  expect(seen(undefined)).toEqual([rules[0]!.path]);
 });

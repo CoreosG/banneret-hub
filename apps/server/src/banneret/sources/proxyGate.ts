@@ -14,7 +14,7 @@ import { forward } from "../plugins/transport.ts";
 import { readCapped } from "../relay/RelayClient.ts";
 import { capabilityOfTool, isContractWrite, missingTools } from "./filters.ts";
 import { makeSourceStates, sourceNotice, type ThreadSource } from "./ThreadSources.ts";
-import { applyCredential, sourceAccess } from "./tokens.ts";
+import { applyCredential, sendAsPerson, sourceAccess } from "./tokens.ts";
 
 const states = makeSourceStates();
 /**
@@ -45,7 +45,7 @@ export const sourceGate = Effect.fn("BanneretSources.gate")(function* (
     access.state === "ready" || access.state === "unreachable",
   );
   if (access.state === "unreachable") slot.apply({ type: "unreachable" });
-  const token = access.state === "ready" ? access.token : undefined;
+  let token = access.state === "ready" ? access.token : undefined;
   const { title, auth } = plugin.company;
   /** Why the source cannot be used right now; undefined while it can. */
   const closed = () =>
@@ -70,20 +70,29 @@ export const sourceGate = Effect.fn("BanneretSources.gate")(function* (
   ) {
     // Without a sign-in nothing is sent: never an anonymous request in the person's place.
     if (token === undefined) return failed(`${title} could not be reached.`);
-    const response = yield* Effect.tryPromise({
-      try: (signal) => forward(request, plugin.endpoint, token, signal, body),
-      catch: broke,
-    });
+    // A relay-issued token may be sent twice, so the first send leaves the request its body.
+    const twice = plugin.company.issuer === "relay";
+    const sent = yield* sendAsPerson(plugin.relayOrigin, plugin.company, token, (bearer) =>
+      Effect.tryPromise({
+        try: (signal) =>
+          forward(twice ? request.clone() : request, plugin.endpoint, bearer, signal, body),
+        catch: broke,
+      }),
+    );
+    const { response } = sent;
+    token = sent.token;
     if (response.status === 401 || response.status === 403) {
       yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve()).pipe(Effect.ignore);
       // A 403 on the handshake refuses the person. On one call it refuses only that call.
       if (response.status === 403 && !handshake) return failed(`${title} refused this request.`);
-      // No retry and no refresh: the person signs in again.
+      // The relay gave no new token, so nothing says the sign-in has ended.
+      if (sent.undecided) return unreachable();
+      // No further retry: the person signs in again.
       slot.apply({ type: "unauthorized" });
       if (auth !== "none")
         yield* applyCredential(plugin.relayOrigin, plugin.company.id, {
           type: "rejected",
-          token,
+          token: sent.token,
           as: response.status === 401 ? "expired" : "refused",
         });
       return failed();

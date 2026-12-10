@@ -11,6 +11,10 @@ const captureSettings = Schema.fromJsonString(
     enabled: Schema.optional(Schema.Boolean),
     userMessages: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
     taskEnd: Schema.optional(Schema.Boolean),
+    idleLearning: Schema.optional(Schema.Boolean),
+    idleMinutes: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 10080 })),
+    ),
     modelSelection: Schema.optional(
       Schema.Struct({
         instanceId: ProviderInstanceId,
@@ -29,6 +33,8 @@ export const readCaptureSettings = Effect.gen(function* () {
       enabled: overrides.enabled ?? defaultMemoryCapture.enabled,
       taskEnd: overrides.taskEnd ?? defaultMemoryCapture.taskEnd,
       userMessages: overrides.userMessages ?? defaultMemoryCapture.userMessages,
+      idleLearning: overrides.idleLearning ?? defaultMemoryCapture.idleLearning,
+      idleMinutes: overrides.idleMinutes ?? defaultMemoryCapture.idleMinutes,
       modelSelection: overrides.modelSelection,
     })),
     Effect.catchReason("PlatformError", "NotFound", () =>

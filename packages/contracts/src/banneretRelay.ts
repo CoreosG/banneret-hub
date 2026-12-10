@@ -1,4 +1,5 @@
 import { BanneretFeaturePolicy } from "./banneretFeatures.ts";
+import { BanneretMachinePolicyStatus } from "./banneretMachinePolicy.ts";
 import { BanneretSafeguards } from "./banneretSafeguards.ts";
 export type BanneretSubscriptionTag =
   | "server.banneretFeaturesWatch"
@@ -185,6 +186,8 @@ export const BanneretEnrolmentView = Schema.Struct({
   featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
   /** The member's safeguards as last read from this relay; absent when it never sent any. */
   safeguards: Schema.optionalKey(BanneretSafeguards),
+  /** Absent without a company machine policy. */
+  machinePolicy: Schema.optionalKey(BanneretMachinePolicyStatus),
   staleLogin: Schema.optional(Schema.String),
   replacedLabel: Schema.optional(Schema.String),
   health: Schema.optional(BanneretRelayHealth),
@@ -233,6 +236,8 @@ export const BanneretRelayMachine = Schema.Struct({
   revocable: Schema.Boolean,
   revokedAt: Schema.optional(Schema.String),
   thisMachine: Schema.Boolean,
+  /** This machine has not applied the company's current machine policy. */
+  policyOutdated: Schema.optionalKey(Schema.Literal(true)),
 });
 export type BanneretRelayMachine = typeof BanneretRelayMachine.Type;
 

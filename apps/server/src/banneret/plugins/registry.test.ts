@@ -9,9 +9,10 @@ import { pluginRoute } from "./proxy.ts";
 import { storedTransport } from "./transport.ts";
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -52,7 +53,8 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ProjectService } from "../../project/ProjectService.ts";
 import { memoryAccess } from "../memory/access.ts";
 import { put } from "../Workspaces.ts";
-import { pluginHandlers } from "./registry.ts";
+import { checkContractVersion, pluginHandlers, readPlugins } from "./registry.ts";
+import * as Secrets from "../../auth/ServerSecretStore.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
@@ -72,6 +74,7 @@ const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
 const templateEndpoint = process.env.BANNERET_TEMPLATE_MCP;
 const templateManifest = process.env.BANNERET_TEMPLATE_MANIFEST;
 const manifest = {
+  contractVersion: 1,
   source: "starter",
   description: "An in-memory board, skill library and notebook",
   capabilities: ["tasks", "skills", "memory"],
@@ -162,7 +165,7 @@ const layers = Layer.mergeAll(
   }),
   Layer.succeed(BanneretEnrolment, BanneretEnrolment.defaultValue()),
   ServerConfig.layerTest(process.cwd(), { prefix: "pl11-" }),
-).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
+).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(PlatformCrypto.layer));
 
 it.effect("expires saved held calls on startup and as their deadlines pass without a read", () =>
   Effect.gen(function* () {
@@ -232,6 +235,93 @@ it.effect("expires saved held calls on startup and as their deadlines pass witho
     yield* Deferred.await(refused);
     yield* Queue.take(updates);
     expect(yield* approvals.list()).toEqual([]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(featureLayer.pipe(Layer.provideMerge(layers))),
+    withCompanyPolicy,
+  ),
+);
+
+it("accepts a deprecated contract version until its removal date, then refuses it", () => {
+  const versions = [{ version: 1, removalDate: "2027-06-30" }, { version: 2 }];
+  expect(checkContractVersion(1, "2027-06-30", versions).warning).toContain("2027-06-30");
+  expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("2 to 2");
+  expect(checkContractVersion(2, "2027-07-01", versions)).toEqual({});
+});
+
+it.live("checks a Solo plugin's contract version when it is added and when it is read", () =>
+  Effect.gen(function* () {
+    let served: object = {};
+    const fixture = yield* Effect.acquireDisposable(
+      Effect.promise(async () => {
+        const server = NodeHttp.createServer((_, response) => response.end(JSON.stringify(served)));
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        return server;
+      }),
+    );
+    const address = fixture.address();
+    if (!address || typeof address === "string") throw new Error("Missing fixture port");
+    const workspaceId = "versions";
+    yield* put({
+      workspaces: [
+        {
+          id: workspaceId,
+          name: "Versions",
+          kind: "solo",
+          updatedAt: "2026-01-01T00:00:00Z",
+          projectKeys: [],
+        },
+      ],
+    });
+    const add = pluginHandlers["plugins.add"]({
+      workspaceId,
+      endpoint: `http://127.0.0.1:${address.port}/mcp`,
+      token: Redacted.make(""),
+    });
+    const health = {
+      source: "pulse",
+      description: "Pulse",
+      auth: "service",
+      capabilities: ["health"],
+    };
+
+    served = { ...health, contractVersion: 2 };
+    expect((yield* Effect.flip(add)).message).toContain(
+      "This plugin uses contract version 2. This Hub accepts versions 1 to 1.",
+    );
+    served = health;
+    expect((yield* Effect.flip(add)).message).toContain("plugin.json needs contractVersion");
+    served = { ...health, contractVersion: 1, homepage: "https://example.org" };
+    expect(yield* add).toMatchObject([{ source: "pulse", contractVersion: 1 }]);
+
+    // What another Hub version may have saved: one without a version, one this Hub does not accept.
+    const saved = (source: string, capability: string, extra: object) => ({
+      manifest: { ...health, source, capabilities: [capability], ...extra },
+      endpoint: "http://127.0.0.1:1/mcp",
+      token: "",
+    });
+    const store = yield* Secrets.make;
+    yield* store.set(
+      "solo-plugins-" + NodeCrypto.createHash("sha256").update(workspaceId).digest("hex"),
+      new TextEncoder().encode(
+        JSON.stringify([
+          saved("unversioned", "health", {}),
+          saved("newer", "search", { contractVersion: 2 }),
+        ]),
+      ),
+    );
+    expect((yield* readPlugins(workspaceId)).map((p) => p.manifest.source)).toEqual([
+      "unversioned",
+    ]);
+    const listed = yield* pluginHandlers["plugins.list"]({ workspaceId });
+    expect(listed.map((p) => [p.source, "warning" in p])).toEqual([
+      ["unversioned", false],
+      ["newer", true],
+    ]);
+    // Removing one keeps the refused entry until it is removed itself.
+    expect(
+      yield* pluginHandlers["plugins.remove"]({ workspaceId, source: "unversioned" }),
+    ).toMatchObject([{ source: "newer" }]);
   }).pipe(
     Effect.scoped,
     Effect.provide(featureLayer.pipe(Layer.provideMerge(layers))),

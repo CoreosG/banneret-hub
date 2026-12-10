@@ -119,7 +119,7 @@ connects. Claude and Codex list tools when their session starts, so after a fail
 
 #### Your own copy of a company server
 
-Your Codex, Claude or Cursor settings may list a company server too. The Hub's filters, tool access and approvals would
+Your Codex, Claude, Cursor or OpenCode settings may list a company server too. The Hub's filters, tool access and approvals would
 not cover that copy. A Hub chat on one of those providers turns it off for that session. The Hub only reads
 your settings. It never changes them, so your copy still works outside the Hub. The chat shows a **Company
 servers** card that says what happened.
@@ -130,19 +130,21 @@ A server of yours counts as a copy when:
 - or it is a command with that address as an argument, such as `mcp-remote`,
 - or it uses the Hub's own name for the server, `co-<source>`.
 
-Other servers stay on in Codex and Claude. In Cursor, company turns load only servers supplied by the Hub.
+Other servers stay on in Codex, Claude and OpenCode. In Cursor, company turns load only servers supplied by the Hub.
 
-| Agent  | How the copy is found and turned off                                                                                                                                                            |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex  | The Hub asks Codex which servers it loads for the folder, at each thread start, resume and fork. It sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. |
-| Claude | The session's settings deny the company's address (`deniedMcpServers`). For the card, and to deny a copy by name, the Hub reads `.claude.json` and the folder's `.mcp.json` files.              |
-| Cursor | The company turn skips personal, project and plugin settings. Company tools use the Hub’s approvals, and Cursor handles its built-in tools.                                                     |
+| Agent    | How the copy is found and turned off                                                                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex    | The Hub asks Codex which servers it loads for the folder, at each thread start, resume and fork. It sets `enabled = false` for that session. If Codex cannot answer, the thread does not start. |
+| Claude   | The session's settings deny the company's address (`deniedMcpServers`). For the card, and to deny a copy by name, the Hub reads `.claude.json` and the folder's `.mcp.json` files.              |
+| Cursor   | The company turn skips personal, project and plugin settings. Company tools use the Hub’s approvals, and Cursor handles its built-in tools.                                                     |
+| OpenCode | The Hub reads the servers in OpenCode's config and in your T3 settings, and turns the copy off for that session. If OpenCode cannot answer, the chat does not start.                            |
 
 - **A Codex server named `co-<source>`.** Codex would mix your settings into the Hub's server, your token
   included. So the Hub's copy is named `co-<source>-hub` in that chat, and yours is off. If that name is taken
   too, a number follows. `banneret://join` names the server the chat has.
 - **When a copy stays on.** The card tells you to remove it. This happens to a Codex server with a dot or `=`
   in its name. In Claude, it happens when your launch arguments pass a settings file (`--settings <file>`).
+  In OpenCode 1.x, it happens on a server URL you set. Such a chat gets no company servers from the Hub.
 - **What the card cannot see.** Claude also denies the address for plugins and claude.ai connectors, but the
   card does not name them. Servers that Codex plugins add are not checked. Other providers are outside this guard.
 
@@ -163,11 +165,12 @@ Each person signs in on their own machine. Sign in from the card a thread shows,
 Company servers**. Each server shows **Signed in**, **Signed out**, **Expired**, **Refused** or **No sign-in
 needed**.
 
-| The relay says      | What you do                                                                                  |
-| ------------------- | -------------------------------------------------------------------------------------------- |
-| `oauth`             | Choose **Sign in**, then **Open sign-in page**, and sign in with your company account        |
-| `bearer_per_person` | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
-| `none`              | Nothing. The server knows your machine by your company network                               |
+| The relay says                            | What you do                                                                                  |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `oauth`                                   | Choose **Sign in**, then **Open sign-in page**, and sign in with your company account        |
+| `bearer_per_person`                       | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
+| `bearer_per_person`, with `issuer: relay` | Nothing. The Hub gets your token from the company relay and renews it                        |
+| `none`                                    | Nothing. The server knows your machine by your company network                               |
 
 A company can say that a `none` server needs a supervised shell, because an agent in Full access could call it
 directly, around the Hub. Threads in that company's workspace then run at most in **Auto-accept edits**. A turn in
@@ -187,18 +190,39 @@ never `memory.person`: that one is kept for your own button presses.
   adds your sign-in on the way to the company's server. An approved write goes out the same way, with the sign-in
   you have at that moment.
 - It goes only to the address you signed in to, and to that server's own sign-in service, over HTTPS or a
-  private network. It never goes to the company relay. A source on the relay's own address cannot be signed in to.
+  private network. The Hub never sends it to the company relay. A source on the relay's own address cannot be
+  signed in to.
 - Agents act as you. Each person's Hub holds only that person's sign-in.
+- The secret store is files that your own operating system user can read, the Hub's machine key among them. An
+  agent in Full access that deliberately reads them can take a token. With a token the relay issues, it could
+  also get its own.
+
+**Tokens the company relay issues.** For a server with `issuer: relay` there is nothing to paste. The Hub gets
+your token when it first needs one, listing your company servers included, checks it with the server, and gets
+a new one when less than 7 days of its 30 are left. If the server refuses a token, the Hub gets one new token
+and sends the same request again. If the server refuses that one too, the sign-in is **Expired**. A new token
+ends the one before it. When the relay does not answer, the Hub keeps the old token and waits as long as the
+relay asks, 30 seconds if it does not say; a call waits at most 5 seconds for a new token. A token you pasted
+earlier is not used.
+
+The card asks something of you only when the Hub cannot do it alone: you signed out, the server refused the
+token, or the relay gave none (you are an outside collaborator, or the relay has not turned this on). It then
+shows **Sign in**, with the relay's reason when there is one. The button asks the relay again.
 
 **Refresh and sign-out.** The Hub refreshes an `oauth` sign-in about a minute before it ends, when a call needs
 it. Only one refresh runs at a time. If the company's sign-in service does not answer, the Hub keeps your sign-in
 and uses the old token while it lasts. The Hub waits 5 seconds for it, inside the thread's 10-second start limit.
 Requests that waited share that answer. After a silence the Hub does not ask again for 30 seconds. This pause is
 kept in memory only, and any change to your sign-in ends it. **Sign out** removes the sign-in from this machine and stops the next call.
-It does not end your session at the company. The Hub also signs you out when the relay stops naming the server or
-moves it to another address, and when the machine leaves the relay.
+It does not end your session at the company. For a token the relay issues, **Sign out** also asks the relay to
+end it, and the Hub gets no new one until you choose **Sign in**, whether or not the relay answered. If the relay
+did not confirm, the Hub remembers that on this machine and asks again once the relay answers it, after any wait
+the relay named. Until then the token can still work, for up to 30 days. Choosing **Sign in** first sends the
+sign-out, then asks for a new token, which also ends the old one. The Hub also signs you out when the relay stops
+naming the server or moves it to another address, and when the machine leaves the relay.
 
-The Hub keeps one saved sign-in for each relay and server. Signed out means there is none.
+The Hub keeps one saved sign-in for each relay and server. Signed out means there is none, or, for a token the
+relay issues, a record that says you signed out.
 
 | Saved state                  | Event                                                         | Next state |
 | ---------------------------- | ------------------------------------------------------------- | ---------- |
@@ -216,6 +240,23 @@ The Hub keeps one saved sign-in for each relay and server. Signed out means ther
 
 When a sign-in becomes Expired or Refused, the Hub deletes its tokens. An answer about a token that has since
 been replaced changes nothing.
+
+A token the relay issues follows these rows too, with these differences. Expired, Refused and Signed out stay
+until you choose **Sign in**, the server is dropped or moves, or the machine leaves the relay. While a sign-out
+is unconfirmed, the saved record stays through all of those except a **Sign in** that gets a token.
+
+| Saved state                  | Event                                                          | Next state |
+| ---------------------------- | -------------------------------------------------------------- | ---------- |
+| None                         | The Hub needs the token                                        | Signed in  |
+| Signed in                    | Less than 7 days are left, and the relay gives a new one       | Signed in  |
+| Signed in                    | The relay does not answer. The old token serves while it lasts | Signed in  |
+| Signed in                    | The server answers 401, and takes the one new token            | Signed in  |
+| Signed in                    | The server answers 401 to the new token as well                | Expired    |
+| None, Signed in              | The server answers 401 to the check of a new token             | Expired    |
+| None, Signed in              | The server answers 403 to that check, or the relay `forbidden` | Refused    |
+| None, Signed in              | The relay answers `feature_unavailable`                        | Signed out |
+| Any                          | You choose **Sign out**                                        | Signed out |
+| Signed out, Expired, Refused | You choose **Sign in**, and the relay gives a token            | Signed in  |
 
 A waiting `oauth` sign-in is kept in memory only.
 
@@ -336,7 +377,7 @@ machine that never joined, makes no relay call at all. Each tool works on the re
 workspace, so a machine that joined two companies keeps them apart.
 
 **For relay builders.** List the tool names above in `mcpTools` to switch them on, each with the lowest role
-that may call it. The Hub keeps its own descriptions and schemas. See the
+that may call it, and the `capability` it belongs to. The Hub keeps its own descriptions and schemas. See the
 [capabilities section of the spec](relay-v1/README.md#capabilities). The Hub rereads capabilities whenever a
 heartbeat answer carries a new `capabilitiesVersion`, so a change reaches new threads within one heartbeat, even
 when the Hub missed `capabilities.changed`.
@@ -374,8 +415,10 @@ task and hand-off note and confirms the lease before editing.
 The originating orchestrator keeps the Goal, Done and Next note outside the sandbox
 and follows the booking. A queued booking has no claim. When the booking runs, the
 destination thread passes its booking ID as `sandboxId` to `banneret_lease_take`.
-Before cancellation or expiry, push work and release with the saved note,
-`handing_over` or `out_of_usage`, and `freeToContinue: true`.
+Before cancellation or expiry, push work and release with the saved note. Any release
+reason works, including `done`. For unfinished work the default template pack's procedure
+uses `handing_over` or `out_of_usage` with `freeToContinue: true`. A company can
+[replace those sentences or leave them out](relay-v1/README.md#sandbox-hand-off).
 
 ### Move a thread and set orchestrators
 
@@ -570,16 +613,31 @@ Notes already on that machine are never replaced; differing ones wait for your r
 **Turn off** pauses copying. **Remove relay copy** deletes the notes from the relay; relay
 backups may keep encrypted copies until they expire.
 
-To enable rule reminders, open **Memory preferences** for an orchestrator, select
-a configured text generator, enter its model ID and enable **Rule reminders**.
-The watcher defaults to off. When a note key, scope or path matches, the selected
-generator receives a short activity excerpt and candidate note excerpts. Choose
-a local generator if these must stay on the machine. The Hub quotes matching
-confirmed, trusted or pinned notes with their source. It skips checks that take
-over 1.5 seconds and delivers at most two reminders per turn. A rule can repeat
-within ten minutes if a later tool call violates it again. Mute individual keys
-in preferences or turn off reminders for the chat. Orchestrators acknowledge a
-rule with `banneret_memory_use` or contest it with `banneret_memory_flag`.
+To enable rule reminders, open **Memory preferences** for an orchestrator and enable
+**Rule reminders**. The watcher defaults to off. When a note key, scope or path matches, a
+memory model receives a short activity excerpt and candidate note excerpts. The Hub quotes
+matching confirmed, trusted or pinned notes with their source. It gives a check before a
+turn 1.5 seconds and a check on running work 20 seconds, runs one at a time per chat and
+delivers at most two reminders per turn. A rule can repeat within ten minutes if a later
+tool call violates it again. Mute individual keys in preferences or turn off reminders for
+the chat. Orchestrators acknowledge a rule with `banneret_memory_use` or contest it with
+`banneret_memory_flag`.
+
+## Memory models
+
+Chat summaries, rule reminders, repeat finding and idle learning run on the ordered list in
+**Settings → Memory**. With no entry listed they use the small text model of the provider
+whose chat is read. **Same provider only** (on by default) keeps chat text with that provider;
+entries from other providers and model APIs are used only when you turn it off. When no entry
+can answer, the work is skipped and the card says so.
+
+Two settings are files in the Hub state directory, under `banneret/`:
+
+- `memory-capture.json`. `"idleLearning": true` lets a memory model read a chat once it has
+  been idle for `idleMinutes` (30) and propose notes through the usual review. It is off by
+  default, and waits while the usage guard shows the model's account running low.
+- `memory-fade.json`. An unused note reads as stale after `staleDays` (45) and as archived
+  after `archiveDays` (90). Skills use `skillStaleDays` (90) and `skillArchiveDays` (180).
 
 ## Workspace skills
 

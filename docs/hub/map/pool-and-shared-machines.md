@@ -26,7 +26,7 @@ It never shows human activity [relay-v1/README.md:1840-1842].
 | Pool store                                   | relay SQLite, four tables                              | Host reports, seat quotas, seat requests, sandbox bookings [relay internal/hub/pool/schema.go:13-18]                                                                                                      |
 | Pool routes                                  | relay, under `/relay/v1/pool`                          | Host enrolment, host facts and next-offer calls, Pool view, seat requests, bookings, admin view [relay internal/hub/enrolment/pool.go:104-176]                                                            |
 | Pool service (`banneret-pool.service`)       | host, `/opt/banneret-pool/banneret pool agent --apply` | Reads host pressure and seat quotas, posts facts every 30 s, pulls sandbox offers, runs bookings [scripts/banneret/pool/banneret-pool.service:8] [scripts/banneret/pool/banneret:84-130]                  |
-| Host kit commands                            | host, `/opt/banneret-pool/banneret pool <cmd>`         | `filesystem`, `join`, `agent`, `seat`, `cleanup`; each previews unless `--apply` [scripts/banneret/pool/banneret:21-52]                                                                                   |
+| Host kit commands                            | host, `/opt/banneret-pool/banneret pool <cmd>`         | `filesystem`, `join`, `agent`, `seat`, `seat-remove`, `cleanup`; each previews unless `--apply` [scripts/banneret/pool/banneret]                                                                          |
 | Seat service (`banneret-seat-<uid>.service`) | host, in `user-<uid>.slice`                            | The person's own Banneret Hub on a loopback port [scripts/banneret/pool/provision.py:128-141]                                                                                                             |
 | Sandbox runner                               | host, `sandbox.py`                                     | Durable bookings; rootless Podman with the gVisor runtime under the person's user manager [scripts/banneret/pool/sandbox.py:28-81, 83-257]                                                                |
 | Pool page (`/pool`)                          | web                                                    | Host cards, seat request, own quota, sandbox launch and booking cards [apps/web/src/banneret/PoolPage.tsx:115-151] [apps/web/src/banneret/SandboxControls.tsx]                                            |
@@ -263,7 +263,34 @@ The host administrator can read everything on the machine [docs/banneret/enterpr
 | `ready_to_join`       | `pool_quotas`, rebuilt from every host report | Host stops reporting the seat                     | row gone at the next report           |
 
 Requests and approvals persist in the relay store. Seat rows are rebuilt from each report
-[relay internal/hub/pool/store.go:48-64]. Seat removal and suspension are not built; the Pool card keeps showing "Ready to join" (see Known gaps).
+[relay internal/hub/pool/store.go:48-64].
+
+**Removing a seat.** The host administrator runs
+`/opt/banneret-pool/banneret pool seat-remove <person> --apply` [scripts/banneret/pool/provision.py, `remove_seat`].
+It touches only that seat, and running it again finishes a removal that stopped part way.
+
+1. The seat is marked `removing`. It takes no new sandbox, and the pool service ends its bookings through
+   normal cleanup. The command waits up to two minutes for that.
+2. The seat service is stopped and disabled, the account is locked, expired and given no shell, its processes
+   end, and its unit and slice limits are removed.
+3. The seat is marked `removed`. The next host report leaves it out, so the relay drops its row and its place
+   and port are free. Its login and UID stay reserved.
+4. The machine the seat's Hub joined with at this host's relay is revoked, signed with that machine's own
+   credential as its **Leave** does [scripts/banneret/pool/relay.py, `revoke_seat_machine`]. As for Leave, a
+   machine already revoked, or unknown to the relay, counts as done. If the call fails, or the seat's Hub joined
+   a relay at an address other than the host file's, the command says so and exits; the seat stays locked.
+5. The home stays, mode `0700`. Only `--purge` deletes it and its quota project, and only after step 4.
+
+| Seat record in `seats.json` | Event                                               | Next     |
+| --------------------------- | --------------------------------------------------- | -------- |
+| reserved (`ready: false`)   | `seat` finishes                                     | ready    |
+| reserved or ready           | `seat-remove`                                       | removing |
+| removing                    | Sandboxes ended, service stopped, account locked    | removed  |
+| removing                    | A sandbox is still there after two minutes          | removing |
+| removed                     | Revocation fails, or the join is at another address | removed  |
+| removed                     | `seat-remove --purge`, no machine left to revoke    | purged   |
+
+No timer suspends, expires or purges a seat.
 
 ### Sandboxes
 
@@ -280,7 +307,10 @@ A person, or their agent, books a sandbox on a host with a size and an approved 
    and a 60-second deadline [relay internal/hub/pool/queue.go:161-210].
 4. The host verifies the signature, host, size, digest against its local image map, slot count and size
    ceilings. It runs the booking as the person's seat account, or an account in `runner.accounts`
-   [scripts/banneret/pool/sandbox.py:92-143].
+   [scripts/banneret/pool/sandbox.py:92-143]. A host that joined with a company admin key also starts only
+   the images the [signed machine policy](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)
+   pins, and none while the last policy served failed verification
+   [scripts/banneret/pool/relay.py, `refresh_machine_policy`].
 5. The container's Hub must be paired and joined by the owner within 180 s. The host then reports `running`
    with the sandbox's machine ID [scripts/banneret/pool/sandbox.py:142, 212-225].
 6. The booking ends on cancel, time limit, idle limit, host reboot or failure. Cleanup removes the container
@@ -393,9 +423,17 @@ Errors include 403 `forbidden`, 403 `not_offered` (unavailable host, workspace, 
   [tasks and leases](tasks-and-leases.md).
 - **Board card menu.** "Launch a sandbox" opens `/pool?taskId=…` [apps/web/src/banneret/BoardCardMenu.tsx:85-93].
 - **Agent tools.** A request with `taskId` records a watch in `sandbox-handoffs/`; every 10 s the requesting
-  thread gets a message on `starting`, `running`, near expiry (2 minutes) and closed. If the watch cannot be
-  written, the booking is cancelled [apps/server/src/banneret/agents/handlers.ts:674-691]
-  [apps/server/src/banneret/agents/SandboxHandoff.ts:70-148].
+  thread gets a message on `starting`, `running`, near expiry and closed. If the watch cannot be
+  written, the booking is cancelled [apps/server/src/banneret/agents/handlers.ts]
+  [apps/server/src/banneret/agents/SandboxHandoff.ts].
+- **Company sentences.** The Hub's message is the booking receipt, followed by the company's sentence for that
+  step. `workflow.sandboxHandoff` sets the sentences, including the ones in the task prompts and the join page,
+  and how long before the end the near-expiry message goes out
+  ([contract](../../banneret/relay-v1/README.md#sandbox-hand-off)). The Hub holds neither: a relay that serves no
+  `sandboxHandoff` gets the receipt alone and no near-expiry message. The default template pack sets both
+  [docs/banneret/template-pack/workflow.json].
+- **Releasing a sandbox claim.** It needs a note and the booking ID. Any release reason works, including `done`,
+  and `free to continue` follows the reason's default unless the caller sets it.
 - **Machines.** A seat Hub with `BANNERET_POOL_HOST_ID` reports `poolHostId`, so the desktop matches the host's
   pressure to that machine [apps/server/src/banneret/relay/Enrolment.ts:275-277] [relay-v1/README.md:1844].
   See [machines and environments](machines-and-environments.md); disk lines and worktree cleanup live there.
@@ -429,6 +467,8 @@ the app server [apps/server/src/banneret/resources/OwnCgroup.ts:11-18].
 | Startup window                                                                                                     | mechanism timer                 | 180 s                                                                                                                              | host code                                     | [scripts/banneret/pool/sandbox.py:142]                                               |
 | Report interval                                                                                                    | mechanism timer                 | 30 s                                                                                                                               | host code                                     | [scripts/banneret/pool/banneret:130]                                                 |
 | Host verifies signature, host, size, image, ceilings before running                                                | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/sandbox.py:92-121]                                            |
+| Near-expiry notice before a booking ends                                                                           | default (policy)                | template pack: 120 s                                                                                                               | `workflow.sandboxHandoff`                     | [docs/banneret/template-pack/workflow.json]                                          |
+| Sandbox hand-off sentences                                                                                         | default (policy)                | template pack                                                                                                                      | `workflow.sandboxHandoff`                     | [docs/banneret/template-pack/workflow.json]                                          |
 | Seat ceilings never above the host file                                                                            | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/provision.py:57-75]                                           |
 | Sandbox: gVisor runtime, no capabilities, read-only sign-in mounts only the booking person can read, loopback port | safety                          | on                                                                                                                                 | host code                                     | [scripts/banneret/pool/sandbox.py:53-59]                                             |
 | No human activity in reports; quotas only to the person they belong to                                             | fixed rule                      | on                                                                                                                                 | host and relay code                           | [relay-v1/README.md:1840-1842] [relay internal/hub/pool/store.go:102-108]            |
@@ -440,11 +480,13 @@ product. The kit sets only per-seat and per-sandbox limits. A company's own host
 
 ## Known gaps
 
-- Sandbox release accepts only two literal reasons, and the procedure is fixed text →
+- The external relay does not serve `workflow.sandboxHandoff` yet, so its companies get booking receipts without
+  the procedure sentences or the near-expiry message →
   [PRD-POOL-sandbox-release-neutral](../prd/PRD-POOL-sandbox-release-neutral.md).
+
 - The external relay still checks the Founder template and `hub.pool` for pool administration.
   [relay internal/hub/enrolment/pool.go:87] [relay internal/hub/enrolment/needs.go:165]
-- Seats cannot be removed; suspension and "active" are documented but not built →
+- No host report produces the `active` or `suspended` seat state, and nothing suspends a seat → open point in
   [PRD-POOL-seat-removal](../prd/PRD-POOL-seat-removal.md).
 - Sandboxes on a person's own machine and the outside chat and tool connection are planned →
   [PRD-POOL-sandbox-sign-ins](../prd/PRD-POOL-sandbox-sign-ins.md).
