@@ -745,25 +745,37 @@ forEachViewport("many pins leave the thread list room", async (at) => {
     // The pin list keeps two rows and a sliver of the third.
     expect(pins.height, "two pin rows and a sliver").toBeGreaterThanOrEqual(87);
     // Where the window is too short for that, the company group scrolls instead. Either way the
-    // visible area ends in the middle of a pin, so eleven pins visibly go on.
+    // visible area ends in the middle of a chat row, so the list visibly goes on. Under the Company
+    // header the shortest window ends on All chats, with the pins just below.
     const edge = Math.min(
       document
         .querySelector("[data-chat-pins] [data-slot=scroll-area-viewport]")!
         .getBoundingClientRect().bottom,
       document.querySelector("[data-banneret-company]")!.getBoundingClientRect().bottom,
     );
-    const rows = [...document.querySelectorAll("[data-chat-pins] [data-pin-shortcut]")].map((n) =>
+    const rows = [...document.querySelectorAll("[data-chat-sidebar] li")].map((n) =>
       n.getBoundingClientRect(),
     );
     expect(
       rows.some((row) => row.top < edge && row.bottom > edge),
-      "a pin is cut at the bottom of the visible area at " + at.id,
+      "a chat row is cut at the bottom of the visible area at " + at.id,
     ).toBe(true);
     expect(pins.height, "pins stop at 24rem").toBeLessThanOrEqual(385);
     const footer = document.querySelector('[data-slot="sidebar-footer"]')!;
     expectInside(footer, windowRect(), "the sidebar footer");
   });
   await at.screenshot();
+  // Scrolled to its foot, the company group shows the pin list at every size.
+  const company = document.querySelector("[data-banneret-company]")!;
+  const scroller = company.querySelector("[data-slot=scroll-area-viewport]")!;
+  scroller.scrollTop = scroller.scrollHeight;
+  await vi.waitFor(() =>
+    expectInside(
+      document.querySelector("[data-chat-pins]")!,
+      company.getBoundingClientRect(),
+      "the pin list",
+    ),
+  );
 });
 
 forEachViewport("many pins with two-line thread cards", async (at) => {
