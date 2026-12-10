@@ -2,7 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { PersonDeviceError } from "@t3tools/contracts";
+import { PersonDeviceError, SignedOwnerConfirmation } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { lock } from "proper-lockfile";
@@ -30,6 +31,8 @@ const PersonDeviceRecord = Schema.Struct({
   applied: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   denied: Schema.optionalKey(Schema.Array(Schema.String)),
   revision: Schema.optionalKey(Schema.String),
+  verifiedApplied: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  ownerDecisions: Schema.optionalKey(Schema.Array(SignedOwnerConfirmation)),
 });
 export type PersonDeviceRecord = typeof PersonDeviceRecord.Type;
 type State = PersonDeviceRecord;
@@ -59,7 +62,15 @@ function read(file: string): State {
   }
   const state = decode(text);
   // Existing confirmed devices keep their authority when the first-device record is added.
-  return "confirmed" in state ? state : { confirmed: state, first: null };
+  if (!("confirmed" in state)) return { confirmed: state, first: null };
+  // Earlier imports lacked a receiver-verified owner signature.
+  const { applied, ...record } = state;
+  return applied
+    ? {
+        ...record,
+        confirmed: record.confirmed.filter((id) => !Object.hasOwn(applied, id)),
+      }
+    : record;
 }
 
 export function readPersonDevicesAt(stateDir: string) {
@@ -103,7 +114,9 @@ export const auditPairingRemoval = Effect.fn("BanneretPersonDevices.auditRemoval
 });
 
 export const updatePersonDevices = <A, E, R>(
-  update: (state: State) => Effect.Effect<{ next?: State; value: A }, E, R>,
+  update: (
+    state: State,
+  ) => Effect.Effect<{ next?: State; value: A; afterCommit?: Effect.Effect<void, E, R> }, E, R>,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -121,7 +134,8 @@ export const updatePersonDevices = <A, E, R>(
           Effect.tryPromise({ try: () => release(), catch: failure }).pipe(Effect.ignore),
       );
       const record = yield* Effect.try({ try: () => read(file), catch: failure });
-      const { next, value } = yield* update(record);
+      const { next, value, afterCommit } = yield* update(record);
+      const platform = yield* HostProcess.Platform;
       if (next)
         yield* Effect.try({
           try: () => {
@@ -142,12 +156,24 @@ export const updatePersonDevices = <A, E, R>(
                 });
               }
               NodeFS.renameSync(temporary, file);
+              if (platform !== "win32") {
+                const directory = NodeFS.openSync(
+                  NodePath.dirname(file),
+                  NodeFS.constants.O_RDONLY,
+                );
+                try {
+                  NodeFS.fsyncSync(directory);
+                } finally {
+                  NodeFS.closeSync(directory);
+                }
+              }
             } finally {
               NodeFS.rmSync(temporary, { force: true });
             }
           },
           catch: failure,
         });
+      if (afterCommit) yield* afterCommit;
       return value;
     }),
   );

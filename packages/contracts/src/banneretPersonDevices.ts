@@ -3,7 +3,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { AuthAccessReadScope, EnvironmentAuthorizationError } from "./auth.ts";
-import { AuthSessionId, type EnvironmentId } from "./baseSchemas.ts";
+import { AuthSessionId, EnvironmentId } from "./baseSchemas.ts";
 
 /** One call to read the devices and to confirm one, to stay under the server's RPC type-depth limit. */
 export const PERSON_DEVICE_WS_METHOD = "server.banneretPersonDevices" as const;
@@ -13,6 +13,34 @@ export const FIRST_DEVICE_CHANGES_WS_METHOD = "server.banneretFirstDeviceChanges
 export const personDeviceIdentityUrl = (environmentId: EnvironmentId, sessionId: AuthSessionId) =>
   `https://owner-device.invalid/${encodeURIComponent(environmentId)}/${encodeURIComponent(sessionId)}`;
 
+export const OwnerConfirmation = Schema.Struct({
+  origin: EnvironmentId,
+  host: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  identity: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  confirmed: Schema.Boolean,
+  at: Schema.Int,
+});
+export type OwnerConfirmation = typeof OwnerConfirmation.Type;
+
+export const SignedOwnerConfirmation = Schema.Struct({
+  payload: Schema.String.check(Schema.isMaxLength(2048)),
+  signature: Schema.String.check(Schema.isMaxLength(4096)),
+  signer: Schema.Literals(["device", "shell"]),
+});
+export type SignedOwnerConfirmation = typeof SignedOwnerConfirmation.Type;
+
+export const ownerConfirmationUrl = (payload: string) =>
+  `https://owner-confirmation.invalid/${encodeURIComponent(payload)}`;
+
+export async function makeOwnerDecision(
+  change: Omit<OwnerConfirmation, "at">,
+  sign: (url: string) => Promise<string | undefined>,
+): Promise<SignedOwnerConfirmation | undefined> {
+  const payload = JSON.stringify({ ...change, at: Date.now() });
+  const signature = await sign(ownerConfirmationUrl(payload));
+  return signature ? { payload, signature, signer: "device" } : undefined;
+}
+
 export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
   "PersonDeviceError",
   {
@@ -21,6 +49,7 @@ export class PersonDeviceError extends Schema.TaggedError<PersonDeviceError>()(
       "not_found",
       "not_confirmable",
       "last_counting_device",
+      "withdrawn",
       "unavailable",
     ]),
     message: Schema.String,
@@ -35,6 +64,9 @@ export const PersonDeviceStates = Schema.Struct({
   firstDeviceAvailable: Schema.Boolean,
   firstDeviceCode: Schema.NullOr(Schema.String),
   identityChallenge: Schema.optionalKey(AuthSessionId),
+  confirmationHost: Schema.optionalKey(Schema.String),
+  shellKey: Schema.optionalKey(Schema.String),
+  shellAuthorization: Schema.optionalKey(SignedOwnerConfirmation),
   /** How many paired devices wait for a confirmation. */
   unconfirmed: Schema.Int,
   /** Unconfirmed, inactive for seven days, and removable by this caller. */
@@ -55,6 +87,8 @@ export const PersonDeviceStates = Schema.Struct({
       lastSeen: Schema.optionalKey(Schema.Int),
       desktopDuplicate: Schema.optionalKey(Schema.Literal(true)),
       confirmedOn: Schema.optionalKey(Schema.String),
+      confirmationIdentity: Schema.optionalKey(Schema.String),
+      pairingKey: Schema.optionalKey(Schema.String),
     }),
   ),
 });
@@ -73,6 +107,11 @@ export const PersonDeviceRequest = Schema.Union([
     action: Schema.Literal("confirm"),
     sessionId: AuthSessionId,
     confirmed: Schema.Boolean,
+    decision: Schema.optionalKey(SignedOwnerConfirmation),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("apply-confirmation"),
+    decision: SignedOwnerConfirmation,
   }),
 ]);
 export type PersonDeviceRequest = typeof PersonDeviceRequest.Type;

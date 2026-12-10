@@ -20,7 +20,7 @@ import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import * as ThreadMove from "../ThreadMove.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
-import { wasConfirmedDevice } from "../personSession.ts";
+import { wasConfirmedPeer } from "../personSession.ts";
 import { movesAtTurnEnd } from "./threadTools.ts";
 import { TurnEndMoves } from "./turnEndMoves.ts";
 import { makeWorkspaceThreadListFilter } from "../workspaceThreadListFilter.ts";
@@ -53,7 +53,7 @@ export const isForeignOrganizationTarget = Effect.fn("BanneretAgents.foreignTarg
   return (
     !!thread.linkOrigin &&
     isLinkedThread(thread) &&
-    !(yield* wasConfirmedDevice(thread.linkOrigin.sessionId))
+    !(yield* wasConfirmedPeer(thread.linkOrigin.sessionId))
   );
 });
 

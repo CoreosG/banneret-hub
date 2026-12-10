@@ -1,6 +1,7 @@
 export { protectThreadRpc } from "./chat/recipeSetupWs.ts";
 export { partitionWsRpcHandlers } from "./wsRpcGroups.ts";
 export { makeScratchLaunch } from "./scratchCreation.ts";
+import { OwnerGossip } from "./ownerDecisionGossip.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 export { wsIntake } from "./webSocketThreadIntake.ts";
@@ -170,6 +171,7 @@ export const sessionServices = Effect.gen(function* () {
   const directoryProjects = yield* DirectoryProjects;
   // Without it the Banneret menu lists every write tool, not the ones the thread's agent is offered.
   const offeredBuiltins = yield* ThreadSettings.OfferedBuiltins;
+  const gossip = yield* Effect.serviceOption(OwnerGossip);
   return Layer.mergeAll(
     Layer.succeed(BanneretEnrolment.BanneretEnrolment, banneretEnrolment),
     Layer.succeed(BanneretRelayFeed.BanneretRelayFeed, banneretRelayFeed),
@@ -183,5 +185,6 @@ export const sessionServices = Effect.gen(function* () {
     Layer.succeed(DirectoryProjects, directoryProjects),
     Layer.succeed(SetupSync, setupSync),
     Layer.succeed(ThreadSettings.OfferedBuiltins, offeredBuiltins),
+    Option.isSome(gossip) ? Layer.succeed(OwnerGossip, gossip.value) : Layer.empty,
   );
 });

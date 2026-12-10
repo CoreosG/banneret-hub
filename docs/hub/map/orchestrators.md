@@ -596,9 +596,10 @@ Cross-workspace thread access on this machine depends on who is calling:
   keep their own workspace rules. CLI sessions cannot confirm a device or grant, or change MAIN
   [apps/server/src/banneret/localThreadCli.ts] [apps/server/src/banneret/workspaceThreadListFilter.ts].
 - **An incoming Full access link the person confirmed.** Calls from a linked agent thread can list, read, send and wait on threads in
-  Personal and company workspaces. Confirmation belongs to the exact incoming link. Reciprocal, confirmed Full-access links can share
-  confirmation of another incoming link with the same environment and signing key. Desktop and browser
-  confirmations apply only to matching device proof keys. The Hub rechecks sends under the
+  Personal and company workspaces. Confirmation belongs to the exact incoming link. A
+  [signed owner decision](machines-and-environments.md#confirmed-devices) applies to the exact incoming pairing.
+  The link proves possession of its registered signing key. Desktop and browser confirmations apply to matching
+  device proof keys. The Hub rechecks sends under the
   thread write lock and waits before returning the result. Unassigned scratch and private setup threads stay hidden.
 
 **Asking a person.** `grant` and `revoke` change nothing. Each records a request (`banneret_person_requests`), and

@@ -10,7 +10,11 @@ import {
   updatePersonDevices,
   type FirstDeviceChallenge,
 } from "./personDeviceStore.ts";
-import { confirmationIdentities } from "./ownerConfirmationState.ts";
+import {
+  confirmationIdentities,
+  exactPairingIdentity,
+  withdrawnPairing,
+} from "./ownerConfirmationState.ts";
 import { countsAsPerson, isConfirmableDevice } from "./personSession.ts";
 
 const FIRST_DEVICE_WINDOW_MS = 5 * 60 * 1000;
@@ -152,11 +156,16 @@ export const submitFirstDevice = <E, R>(sessions: Sessions<E, R>, id: string, co
       confirmed.add(first.sessionId);
       const identities = yield* confirmationIdentities();
       const identity = identities.find((row) => row.sessionId === first.sessionId)?.identity;
+      if (
+        state.denied?.includes(exactPairingIdentity(first.sessionId)) ||
+        (identity && state.denied?.includes(identity))
+      )
+        return yield* withdrawnPairing();
       return {
         next: {
           ...state,
           confirmed: [...confirmed],
-          ...(identity && { denied: state.denied?.filter((value) => value !== identity) ?? [] }),
+
           first: {
             kind: "confirmed" as const,
             at: now,

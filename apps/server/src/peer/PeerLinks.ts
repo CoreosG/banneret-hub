@@ -332,7 +332,7 @@ const make = Effect.gen(function* () {
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
     function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const LINK_REDIRECT_URI = yield* signedRedirect;
+      const { redirectUri: LINK_REDIRECT_URI, verifier } = yield* signedRedirect(origin);
       const client = yield* clientFor(origin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
@@ -355,7 +355,6 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-      const verifier = Base64Url.encode(yield* random.randomBytes(32));
       const challenge = Base64Url.encode(
         yield* digest.digest(Digest.sha256, new TextEncoder().encode(verifier)).pipe(Effect.orDie),
       );

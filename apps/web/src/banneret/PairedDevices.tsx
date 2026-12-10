@@ -9,7 +9,9 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-run
 import {
   type EnvironmentId,
   PERSON_DEVICE_WS_METHOD,
+  makeOwnerDecision,
   personDeviceIdentityUrl,
+  type SignedOwnerConfirmation,
   type PersonDeviceRequest,
   type PersonDeviceStates,
 } from "@t3tools/contracts";
@@ -51,26 +53,31 @@ export async function askDevices(
   environmentId: EnvironmentId,
   input: PersonDeviceRequest,
 ): Promise<PersonDeviceStates | null> {
-  const reply = await runAtomCommand(appAtomRegistry, devices, { environmentId, input });
+  let reply = await runAtomCommand(appAtomRegistry, devices, { environmentId, input });
   if (reply._tag !== "Success") return null;
-  const challenge = reply.value.identityChallenge;
-  if (input.action !== "list" || !challenge) return reply.value;
-  const proof = await runtime.runPromise(
+  if (input.action !== "list") return reply.value;
+  if (reply.value.identityChallenge) {
+    const proof = await signOwnerDeviceProof(
+      personDeviceIdentityUrl(environmentId, reply.value.identityChallenge),
+    );
+    if (proof) {
+      const bound = await runAtomCommand(appAtomRegistry, devices, {
+        environmentId,
+        input: { action: "identify", proof },
+      });
+      if (bound._tag === "Success") reply = bound;
+    }
+  }
+  return reply.value;
+}
+
+const signOwnerDeviceProof = (url: string) =>
+  runtime.runPromise(
     Effect.gen(function* () {
       const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-      return yield* signer.createProof({
-        method: "POST",
-        url: personDeviceIdentityUrl(environmentId, challenge),
-      });
+      return yield* signer.createProof({ method: "POST", url });
     }).pipe(Effect.orElseSucceed(() => undefined)),
   );
-  if (!proof) return reply.value;
-  const bound = await runAtomCommand(appAtomRegistry, devices, {
-    environmentId,
-    input: { action: "identify", proof },
-  });
-  return bound._tag === "Success" ? bound.value : reply.value;
-}
 
 const failure = (cause: Cause.Cause<unknown>, fallback: string) => {
   const error = Cause.squash(cause);
@@ -217,7 +224,7 @@ function PairedDeviceRow({
 export function PairedDevicesSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const canRead = useAtomValue(devices.permissionAtom(environmentId));
   const status = useFirstDeviceStatus(environmentId);
-  const { label } = useAccessEnvironment(environmentId);
+  const { label, candidates } = useAccessEnvironment(environmentId);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget("confirm-first command"),
   });
@@ -280,36 +287,111 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
       </SettingsSection>
     );
 
-  const confirm = async ({ sessionId, label }: PairedDevice, confirmed = true) => {
+  const authorizeShell = async (source: PersonDeviceStates) => {
+    const { confirmationHost: host, shellKey: identity, shellAuthorization } = source;
+    if (shellAuthorization || !host || !identity) return source;
+    const decision = await makeOwnerDecision(
+      { origin: environmentId, host, identity, confirmed: true },
+      signOwnerDeviceProof,
+    );
+    return decision
+      ? ((await askDevices(environmentId, { action: "apply-confirmation", decision })) ?? source)
+      : source;
+  };
+
+  const deliverToOtherHosts = async (
+    decision: SignedOwnerConfirmation,
+    source: PersonDeviceStates,
+    device: PairedDevice,
+    confirmed: boolean,
+  ) => {
+    await Promise.all(
+      candidates.map(async (candidate) => {
+        const other = candidate.environmentId;
+        if (other === environmentId || candidate.connection.phase !== "connected") return;
+        const remote = await askDevices(other, { action: "list" });
+        if (!remote?.canConfirm) return;
+        if (source.shellAuthorization)
+          await askDevices(other, {
+            action: "apply-confirmation",
+            decision: source.shellAuthorization,
+          });
+        if (remote.shellAuthorization)
+          await askDevices(environmentId, {
+            action: "apply-confirmation",
+            decision: remote.shellAuthorization,
+          });
+        if (!device.pairingKey) {
+          await askDevices(other, { action: "apply-confirmation", decision });
+          return;
+        }
+        for (const match of remote.devices) {
+          if (match.pairingKey !== device.pairingKey || !match.confirmationIdentity) continue;
+          const applicable = await makeOwnerDecision(
+            {
+              origin: environmentId,
+              host: source.confirmationHost ?? machine,
+              identity: match.confirmationIdentity,
+              confirmed,
+            },
+            signOwnerDeviceProof,
+          );
+          if (applicable)
+            await askDevices(other, { action: "apply-confirmation", decision: applicable });
+        }
+      }),
+    );
+  };
+
+  const confirm = async (device: PairedDevice, confirmed = true, dropCredential = false) => {
+    const { sessionId, label, confirmationIdentity } = device;
     setBusy(sessionId);
     setProblem(null);
+    const host = states.confirmationHost;
+    const decision =
+      confirmationIdentity && host
+        ? await makeOwnerDecision(
+            {
+              origin: environmentId,
+              host,
+              identity: confirmationIdentity,
+              confirmed,
+            },
+            signOwnerDeviceProof,
+          )
+        : undefined;
     const reply = await runAtomCommand(appAtomRegistry, devices, {
       environmentId,
-      input: { action: "confirm", sessionId, confirmed },
+      input: { action: "confirm", sessionId, confirmed, ...(decision && { decision }) },
     });
-    setBusy(null);
-    if (reply._tag === "Success") {
-      setStates(reply.value);
+    if (reply._tag !== "Success") {
+      setBusy(null);
+      setProblem(failure(reply.cause, "Could not confirm this device."));
+      return;
+    }
+    const updated = decision ? await authorizeShell(reply.value) : reply.value;
+    if (decision) void deliverToOtherHosts(decision, updated, device, confirmed);
+    if (dropCredential) {
+      const revoked = await runAtomCommand(appAtomRegistry, authEnvironment.revokeClient, {
+        environmentId,
+        input: { sessionId },
+      });
+      if (revoked._tag !== "Success")
+        setProblem(failure(revoked.cause, "Could not revoke this device."));
+      setStates(await askDevices(environmentId, { action: "list" }));
+    } else {
+      setStates(updated);
       toastManager.add({
         type: "success",
         title: confirmed ? `${label} confirmed` : `Confirmation removed for ${label}`,
       });
-    } else setProblem(failure(reply.cause, "Could not confirm this device."));
-  };
-  const revoke = async (sessionId: PairedDevice["sessionId"]) => {
-    setBusy(sessionId);
-    setProblem(null);
-    const reply = await runAtomCommand(appAtomRegistry, authEnvironment.revokeClient, {
-      environmentId,
-      input: { sessionId },
-    });
-    if (reply._tag !== "Success") {
-      setBusy(null);
-      setProblem(failure(reply.cause, "Could not revoke this device."));
-      return;
     }
-    setStates(await askDevices(environmentId, { action: "list" }));
     setBusy(null);
+  };
+
+  const revoke = (sessionId: PairedDevice["sessionId"]) => {
+    const device = states.devices.find((entry) => entry.sessionId === sessionId);
+    if (device) void confirm(device, false, true);
   };
 
   const removeUnused = async (action: "remove-unused" | "remove-duplicates") => {
@@ -371,7 +453,7 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
             disabled={busy !== null}
             onClick={() => void confirm(device, false)}
           >
-            Remove confirmation here
+            Remove confirmation
           </Button>
         </SettingsRow>
       ))}

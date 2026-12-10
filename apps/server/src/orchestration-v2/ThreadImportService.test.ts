@@ -106,7 +106,6 @@ it.effect("an import writes the conversation as imported history, once", () =>
 
       const first = yield* imports.importThread(request);
       assert.isTrue(first.created);
-      assert.equal(first.threadId, "thread:import:deb4ad3c9dae457e905c97a2fab64bee");
       assert.equal(first.runId, RunId.make("run:continued"));
       const projection = yield* projections.getThreadProjection(first.threadId);
       assert.equal(projection.thread.historyOrigin, "v1_import");

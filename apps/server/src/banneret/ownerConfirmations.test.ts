@@ -3,7 +3,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  ownerConfirmationUrl,
   personDeviceIdentityUrl,
+  type SignedOwnerConfirmation,
   AuthAccessWriteScope,
   CROSS_WORKSPACE_WS_METHODS,
   ThreadId,
@@ -11,6 +13,8 @@ import {
   type AuthSessionId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,14 +39,23 @@ import { crossWorkspaceGrants } from "./crossWorkspace.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { layerTest as settingsLayer } from "../serverSettings.ts";
-import { pairingRedirect } from "./linkedOrchestratorProof.ts";
+import {
+  ownerShellKey,
+  pairingRedirect,
+  signOwnerConfirmation,
+} from "./linkedOrchestratorProof.ts";
 import { ownerConfirmationsRoute, syncOwnerConfirmations } from "./ownerConfirmations.ts";
-import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
-import { readPersonDevices } from "./personDeviceStore.ts";
-import { personDevicesHandler } from "./personSession.ts";
+import { bindPeerLinkEnvironment, hasVerifiedPeerKey } from "./peerLinkEnvironment.ts";
+import { OwnerGossip, makeOwnerGossip } from "./ownerDecisionGossip.ts";
+import { readPersonDevices, updatePersonDevices } from "./personDeviceStore.ts";
+import { personDevicesHandler, wasConfirmedPeer } from "./personSession.ts";
+
+import { applyOwnerConfirmations, confirmationIdentities } from "./ownerConfirmationState.ts";
+import { applyDeviceRevocation } from "./deviceRevocation.ts";
+import { deviceFingerprint } from "./firstDevice.ts";
 
 const scopes = [AuthAccessReadScope, AuthAccessWriteScope];
-const host = Effect.fnUntraced(function* (name: string) {
+const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
   const descriptor = descriptorOf(name, name);
   const id = descriptor.environmentId;
   const context = yield* Layer.build(
@@ -55,15 +68,25 @@ const host = Effect.fnUntraced(function* (name: string) {
   );
   const auth = Context.get(context, EnvironmentAuth);
   const sessions = Context.get(context, SessionStore);
-  const owner = yield* sessions.issue({ subject: "desktop-bootstrap", scopes });
-  const redirectUri = yield* pairingRedirect(
-    "http://127.0.0.1/t3code-peer-link",
-    {
-      getDescriptor: Effect.succeed(descriptor),
-    },
-    Context.get(context, ServerSecretStore),
-    Effect.fail,
-  );
+  const owner = yield* sessions.issue({
+    subject: "desktop-bootstrap",
+    scopes,
+    ...(ownerKey && { proofKeyThumbprint: ownerKey }),
+  });
+  const signPairing = Effect.fnUntraced(function* (origin: string) {
+    const proof = yield* pairingRedirect(
+      "http://127.0.0.1/t3code-peer-link",
+      { getDescriptor: Effect.succeed(descriptor) },
+      Context.get(context, ServerSecretStore),
+      Effect.fail,
+    )(origin);
+    const challenge = Base64Url.encode(
+      yield* Context.get(context, Digest.Digest)
+        .digest(Digest.sha256, new TextEncoder().encode(proof.verifier))
+        .pipe(Effect.orDie),
+    );
+    return { ...proof, challenge };
+  });
   const links = new Map<
     string,
     { origin: string; token: string; access: "full-access" | "read-only" }
@@ -84,7 +107,12 @@ const host = Effect.fnUntraced(function* (name: string) {
       : undefined;
   };
   const peers = Layer.mock(PeerLinks)({
-    names: Effect.succeed([]),
+    names: Effect.sync(() =>
+      Array.from(links.keys(), (key) => ({
+        environmentId: EnvironmentId.make(key),
+        label: key,
+      })),
+    ),
     recordExpiry: () => Effect.void,
     get: (environmentId) => Effect.succeed(Option.fromNullishOr(peer(environmentId))),
     resolve: (environmentId) =>
@@ -116,7 +144,11 @@ const host = Effect.fnUntraced(function* (name: string) {
         ),
     }),
   );
-  const routeServices = Context.merge(runtime, readers);
+  const routeServices = Context.add(
+    Context.merge(runtime, readers),
+    OwnerGossip,
+    makeOwnerGossip(),
+  );
   const route = yield* HttpRouter.toHttpEffect(ownerConfirmationsRoute).pipe(
     Effect.provideContext(routeServices),
   );
@@ -127,6 +159,7 @@ const host = Effect.fnUntraced(function* (name: string) {
     context: routeServices,
     links,
     sessions,
+    auth,
     handler: route.pipe(Effect.provideContext(requestServices)),
     issueLink: (from: string) =>
       Effect.gen(function* () {
@@ -138,11 +171,27 @@ const host = Effect.fnUntraced(function* (name: string) {
         });
         return issued;
       }),
-    bindLink: (sessionId: string, remote: string) =>
-      bindPeerLinkEnvironment(sessionId, { peerLink: true, redirectUri: remote }).pipe(
-        Effect.provideContext(context),
-      ),
-    redirectUri,
+    bindLink: (
+      sessionId: string,
+      redirectUri: string,
+      resource: string,
+      codeChallenge: string,
+      verifier: string,
+    ) =>
+      bindPeerLinkEnvironment(
+        sessionId,
+        { peerLink: true, redirectUri, resource, codeChallenge },
+        verifier,
+      ).pipe(Effect.provideContext(context)),
+    signPairing,
+    shellKey: ownerShellKey.pipe(Effect.provideContext(context)),
+    signedShellProof: (payload: string) =>
+      signOwnerConfirmation(ownerConfirmationUrl(payload)).pipe(Effect.provideContext(context)),
+    apply: (decision: SignedOwnerConfirmation) =>
+      personDevicesHandler(
+        { sessionId: owner.sessionId, scopes },
+        auth,
+      )({ action: "apply-confirmation", decision }).pipe(Effect.provideContext(routeServices)),
     pairDevice: (thumbprint?: string) =>
       sessions.issue({
         subject: "one-time-token",
@@ -153,11 +202,13 @@ const host = Effect.fnUntraced(function* (name: string) {
       { sessionId: owner.sessionId, scopes },
       auth,
     )({ action: "list" }).pipe(Effect.provideContext(routeServices)),
-    confirm: (sessionId: AuthSessionId, confirmed = true) =>
+    confirm: (sessionId: AuthSessionId, confirmed = true, decision?: SignedOwnerConfirmation) =>
       personDevicesHandler(
         { sessionId: owner.sessionId, scopes },
         auth,
-      )({ action: "confirm", sessionId, confirmed }).pipe(Effect.provideContext(routeServices)),
+      )({ action: "confirm", sessionId, confirmed, ...(decision && { decision }) }).pipe(
+        Effect.provideContext(routeServices),
+      ),
     record: readPersonDevices.pipe(
       Effect.provideService(ServerConfig, Context.get(context, ServerConfig)),
     ),
@@ -167,7 +218,15 @@ type Host = Effect.Success<ReturnType<typeof host>>;
 
 const connect = Effect.fnUntraced(function* (from: Host, to: Host) {
   const session = yield* to.issueLink(from.id);
-  yield* to.bindLink(session.sessionId, from.redirectUri);
+  const resource = `${to.origin}/mcp`;
+  const proof = yield* from.signPairing(to.origin);
+  yield* to.bindLink(
+    session.sessionId,
+    proof.redirectUri,
+    resource,
+    proof.challenge,
+    proof.verifier,
+  );
   from.links.set(to.id, { origin: to.origin, token: session.token, access: "full-access" });
   return session.sessionId;
 });
@@ -204,85 +263,233 @@ const sync = (target: Host, hosts: ReadonlyArray<Host>) =>
     Effect.provideContext(target.context),
   );
 
+const decisionFor = (
+  from: Host,
+  signer: ReturnType<typeof makeDpopKey>,
+  identity: string,
+  confirmed: boolean,
+  at: number,
+): SignedOwnerConfirmation => {
+  const payload = JSON.stringify({ origin: from.id, host: from.id, identity, confirmed, at });
+  return {
+    payload,
+    signer: "device",
+    signature: signer.sign({
+      method: "POST",
+      url: ownerConfirmationUrl(payload),
+      token: "unused",
+      iat: Math.floor(at / 1000),
+    }),
+  };
+};
+
+const now = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
+
+const ingest = (target: Host, records: ReadonlyArray<SignedOwnerConfirmation>) =>
+  updatePersonDevices((state) =>
+    Effect.gen(function* () {
+      const rows = yield* confirmationIdentities();
+      const result = yield* applyOwnerConfirmations(state, rows, records);
+      return { next: result.state, value: result.accepted };
+    }),
+  ).pipe(Effect.provideContext(target.context));
+
+it.live("relays exact owner decisions through a host with no matching pairing", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const a = yield* host("relay-host", owner.thumbprint);
+    const b = yield* host("origin-host", owner.thumbprint);
+    const c = yield* host("destination-host", owner.thumbprint);
+    const hosts = [a, b, c];
+    const aOnB = yield* connect(a, b);
+    yield* a.confirm(yield* connect(b, a));
+    yield* b.confirm(aOnB);
+    yield* a.confirm(yield* connect(c, a));
+    yield* c.confirm(yield* connect(a, c));
+    const onB = yield* b.pairDevice("same-pairing-key");
+    const onC = yield* c.pairDevice("same-pairing-key");
+    const identity = "device:same-pairing-key";
+    const grant = decisionFor(b, owner, identity, true, yield* now);
+    yield* b.confirm(onB.sessionId, true, grant);
+    yield* sync(a, hosts);
+    yield* sync(c, hosts);
+    expect((yield* a.record)?.ownerDecisions ?? []).not.toContainEqual(grant);
+    expect((yield* c.record)?.ownerDecisions).toContainEqual(grant);
+    expect(
+      (yield* c.list).devices.find((row) => row.sessionId === onC.sessionId)?.confirmedOn,
+    ).toBe(b.id);
+
+    const access = yield* Effect.gen(function* () {
+      const grants = yield* crossWorkspaceGrants;
+      yield* grants.ready;
+      yield* grants.grant(ThreadId.make("release-planning"), aOnB);
+      return (yield* crossWorkspaceRpcHandlers(Effect.succeed(true)))[
+        CROSS_WORKSPACE_WS_METHODS.list
+      ];
+    }).pipe(Effect.provideContext(b.context));
+    const listed = access().pipe(
+      Effect.provide(transport(hosts)),
+      Effect.provideContext(b.context),
+    );
+    expect((yield* listed).grants).toEqual([
+      expect.objectContaining({ title: "Plan the release", linkId: aOnB }),
+    ]);
+    const withdrawal = decisionFor(b, owner, identity, false, yield* now);
+    yield* b.confirm(onB.sessionId, false, withdrawal);
+    yield* sync(a, hosts);
+    yield* sync(c, hosts);
+    expect((yield* c.record)?.ownerDecisions).toContainEqual(withdrawal);
+    expect((yield* c.record)?.confirmed).not.toContain(onC.sessionId);
+  }),
+);
+
+it.live("requires the original owner proof even for a confirmed peer signature", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const peer = yield* host("peer", owner.thumbprint);
+    const receiver = yield* host("receiver", owner.thumbprint);
+    yield* receiver.confirm(yield* connect(peer, receiver));
+    const pairing = yield* receiver.pairDevice("target-key");
+    const grant = decisionFor(peer, owner, "device:target-key", true, yield* now);
+    const forged = { ...grant, signature: yield* peer.signedShellProof(grant.payload) };
+    const altered = { ...grant, payload: grant.payload.replace("target-key", "other-key") };
+    expect(yield* ingest(receiver, [forged, altered])).toEqual([]);
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+    expect(yield* ingest(receiver, [grant])).toEqual([grant]);
+    expect((yield* receiver.record)?.confirmed).toContain(pairing.sessionId);
+  }),
+);
+
 it.live(
-  "imports owner devices and incoming link identities, preserves local revocation, and seeds a newly linked host",
+  "a presentation of a known host key without the pairing challenge proves no ownership",
   () =>
     Effect.gen(function* () {
-      const a = yield* host("laptop");
-      const b = yield* host("server");
-      const c = yield* host("new-host");
-      const hosts = [a, b, c];
-      const aOnB = yield* connect(a, b);
-      const bOnA = yield* connect(b, a);
-      yield* b.confirm(aOnB);
-      yield* a.confirm(bOnA);
-      const phoneOnA = yield* a.pairDevice("phone-proof-key");
-      const phoneOnB = yield* b.pairDevice("phone-proof-key");
-      const sameName = yield* b.pairDevice("different-key");
-      yield* a.confirm(phoneOnA.sessionId);
-
-      const cOnA = yield* connect(c, a);
-      const cOnB = yield* connect(c, b);
-      const bOnC = yield* connect(b, c);
-      yield* a.confirm(cOnA);
-      yield* c.confirm(bOnC);
-      yield* sync(b, hosts);
-      expect((yield* b.record)?.confirmed).toEqual(
-        expect.arrayContaining([phoneOnB.sessionId, cOnB]),
+      const sender = yield* host("sender");
+      const receiver = yield* host("receiver");
+      const genuine = yield* connect(sender, receiver);
+      yield* receiver.confirm(genuine);
+      const fake = yield* receiver.issueLink(sender.id);
+      const resource = `${receiver.origin}/mcp`;
+      const copied = yield* sender.signPairing(receiver.origin);
+      yield* receiver.bindLink(
+        fake.sessionId,
+        copied.redirectUri,
+        resource,
+        "different-challenge",
+        copied.verifier,
       );
-      expect((yield* b.record)?.confirmed).not.toContain(sameName.sessionId);
       expect(
-        (yield* b.list).devices.find((row) => row.sessionId === phoneOnB.sessionId)?.confirmedOn,
-      ).toBe("laptop");
-      const phoneOnC = yield* c.pairDevice("phone-proof-key");
-      yield* sync(c, hosts);
+        yield* hasVerifiedPeerKey(fake.sessionId).pipe(Effect.provideContext(receiver.context)),
+      ).toBe(false);
+      expect((yield* receiver.record)?.confirmed).not.toContain(fake.sessionId);
+      yield* receiver.confirm(fake.sessionId);
       expect(
-        (yield* c.list).devices.find((row) => row.sessionId === phoneOnC.sessionId)?.confirmedOn,
-      ).toBe("laptop");
-      yield* b.confirm(phoneOnB.sessionId, false);
-      yield* sync(b, hosts);
-      expect((yield* b.record)?.confirmed).not.toContain(phoneOnB.sessionId);
-      expect((yield* a.record)?.confirmed).toContain(phoneOnA.sessionId);
-
-      const tabletOnA = yield* a.pairDevice("tablet-proof-key");
-      const tabletOnC = yield* c.pairDevice("tablet-proof-key");
-      yield* a.confirm(tabletOnA.sessionId);
-      const aOnC = yield* connect(a, c);
-      yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).not.toContain(tabletOnC.sessionId);
-      yield* c.confirm(aOnC);
-      const outgoing = c.links.get(a.id)!;
-      c.links.set(a.id, { ...outgoing, access: "read-only" });
-      yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).not.toContain(tabletOnC.sessionId);
-      c.links.set(a.id, outgoing);
-      yield* sync(c, hosts);
-      expect((yield* c.record)?.confirmed).toContain(tabletOnC.sessionId);
-
-      const access = yield* Effect.gen(function* () {
-        const grants = yield* crossWorkspaceGrants;
-        yield* grants.ready;
-        yield* grants.grant(ThreadId.make("release-planning"), aOnB);
-        return (yield* crossWorkspaceRpcHandlers(Effect.succeed(true)))[
-          CROSS_WORKSPACE_WS_METHODS.list
-        ];
-      }).pipe(Effect.provideContext(b.context));
-      const listed = access().pipe(
-        Effect.provide(transport(hosts)),
-        Effect.provideContext(Context.omit(PeerLinks)(b.context)),
+        yield* wasConfirmedPeer(fake.sessionId).pipe(Effect.provideContext(receiver.context)),
+      ).toBe(false);
+      expect(yield* wasConfirmedPeer(genuine).pipe(Effect.provideContext(receiver.context))).toBe(
+        true,
       );
-      expect((yield* listed).grants).toEqual([
-        expect.objectContaining({ title: "Plan the release", linkId: aOnB }),
-      ]);
-      yield* b.sessions.revoke(aOnB);
-      expect((yield* listed).grants).toEqual([
-        expect.objectContaining({
-          title: "Plan the release",
-          linkId: aOnB,
-          environmentLabel: expect.any(String),
-        }),
-      ]);
     }),
+);
+
+it.live("withdraws a signing key before checking the next record in the batch", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const other = makeDpopKey();
+    const receiver = yield* host("receiver", owner.thumbprint);
+    const signerPairing = yield* receiver.pairDevice(other.thumbprint);
+    yield* receiver.confirm(signerPairing.sessionId);
+    const target = yield* receiver.pairDevice("target-key");
+    const at = yield* now;
+    const withdrawal = decisionFor(receiver, owner, `device:${other.thumbprint}`, false, at);
+    const grant = decisionFor(receiver, other, "device:target-key", true, at - 1);
+    expect(yield* ingest(receiver, [withdrawal, grant])).toEqual([withdrawal]);
+    expect((yield* receiver.record)?.confirmed).not.toContain(target.sessionId);
+  }),
+);
+
+it.live("a withdrawal is terminal even when the owner signs a newer grant", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const receiver = yield* host("receiver", owner.thumbprint);
+    const pairing = yield* receiver.pairDevice("target-key");
+    const at = yield* now;
+    const withdrawal = decisionFor(receiver, owner, "device:target-key", false, at);
+    const grant = decisionFor(receiver, owner, "device:target-key", true, at + 86_400_000);
+    expect(yield* ingest(receiver, [withdrawal, grant])).toEqual([withdrawal]);
+    expect(yield* Effect.flip(receiver.confirm(pairing.sessionId))).toMatchObject({
+      code: "withdrawn",
+    });
+    expect((yield* receiver.record)?.confirmed).not.toContain(pairing.sessionId);
+  }),
+);
+
+it.live(
+  "carries shell withdrawals in both directions over a one-way link after owner authorization",
+  () =>
+    Effect.gen(function* () {
+      const owner = makeDpopKey();
+      const a = yield* host("caller", owner.thumbprint);
+      const b = yield* host("recipient", owner.thumbprint);
+      const aOnB = yield* connect(a, b);
+      const phoneOnA = yield* a.pairDevice("phone");
+      const phoneOnB = yield* b.pairDevice("phone");
+      const tabletOnA = yield* a.pairDevice("tablet");
+      const tabletOnB = yield* b.pairDevice("tablet");
+      yield* a.confirm(phoneOnA.sessionId);
+      yield* b.confirm(phoneOnB.sessionId);
+      yield* a.confirm(tabletOnA.sessionId);
+      yield* b.confirm(tabletOnB.sessionId);
+      const at = yield* now;
+      yield* a.apply(decisionFor(a, owner, `shell:${yield* a.shellKey}`, true, at));
+      yield* b.apply(decisionFor(b, owner, `shell:${yield* b.shellKey}`, true, at));
+      yield* a.confirm(phoneOnA.sessionId, false);
+      yield* b.confirm(tabletOnB.sessionId, false);
+      yield* sync(a, [a, b]);
+      expect((yield* b.record)?.confirmed).toContain(phoneOnB.sessionId);
+      expect((yield* a.record)?.confirmed).toContain(tabletOnA.sessionId);
+      yield* b.confirm(aOnB);
+      yield* sync(a, [a, b]);
+      expect((yield* b.record)?.confirmed).not.toContain(phoneOnB.sessionId);
+      expect((yield* a.record)?.confirmed).not.toContain(tabletOnA.sessionId);
+      const [withdrawal] =
+        (yield* b.record)?.ownerDecisions?.filter(
+          (record) => record.signer === "shell" && record.payload.includes("tablet"),
+        ) ?? [];
+      expect(withdrawal).toBeDefined();
+      expect((yield* a.record)?.ownerDecisions).toContainEqual(withdrawal);
+    }),
+);
+
+it.live("persists one signed withdrawal before ending a credential, including on retry", () =>
+  Effect.gen(function* () {
+    const owner = makeDpopKey();
+    const target = yield* host("owner-host", owner.thumbprint);
+    const device = yield* target.pairDevice("device-key");
+    yield* target.confirm(device.sessionId);
+    const revoke = applyDeviceRevocation(
+      { kind: "device", fingerprint: deviceFingerprint(device.sessionId) },
+      [device.sessionId],
+    );
+    let saved: SignedOwnerConfirmation | undefined;
+    const auth = {
+      ...target.auth,
+      revokeClient: () =>
+        Effect.gen(function* () {
+          const [record] = (yield* target.record)?.ownerDecisions ?? [];
+          expect(record?.signer).toBe("shell");
+          saved = record;
+          return yield* Effect.die("credential store interrupted");
+        }),
+    };
+    const first = yield* revoke.pipe(
+      Effect.provideContext(Context.add(target.context, EnvironmentAuth, auth)),
+      Effect.exit,
+    );
+    expect(first._tag).toBe("Failure");
+    expect(yield* revoke.pipe(Effect.provideContext(target.context))).toBe(1);
+    expect((yield* target.record)?.ownerDecisions).toEqual([saved]);
+  }),
 );
 
 it.live(
