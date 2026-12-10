@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
@@ -177,6 +178,35 @@ it.effect("maps only the current thread's plugin servers on open and send", () =
     const throughHub = { mcpServers: { "co-example": company, "t3-code": toolkit } };
     expect(sent.slice(2)).toEqual([throughHub, throughHub, throughHub]);
   }).pipe(Effect.provide(guarded));
+});
+
+it.live("gives a company chat the folder's AGENTS.md, and no other chat anything", () => {
+  const { initial, openInput, guarded } = fixture();
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "cursor-instructions-" });
+    yield* fs.writeFileString(`${folder}/AGENTS.md`, "SENTINEL-COMPANY-RULES");
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+    const agent = yield* runner.open({
+      ...openInput,
+      options: { ...openInput.options, local: { cwd: folder } },
+    });
+    const read = Effect.suspend(() => agent.instructions!);
+
+    // No session, and a chat run outside the workspace sandbox, which has no workspace flag.
+    expect(yield* read).toBeUndefined();
+    yield* sessions.set({ ...initial, soloPlugins: {} });
+    expect(yield* read).toBeUndefined();
+    yield* sessions.set({ ...initial, soloPlugins: { companyWorkspace: false } });
+    expect(yield* read).toBeUndefined();
+    yield* sessions.set({ ...initial, soloPlugins: { companyWorkspace: true } });
+    expect(yield* read).toContain("SENTINEL-COMPANY-RULES");
+
+    // A reopened agent keeps it.
+    yield* agent.send({ message: "company turn" }).pipe(Effect.ignore);
+    expect(yield* read).toContain("SENTINEL-COMPANY-RULES");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(guarded, NodeServices.layer)));
 });
 
 it.live(

@@ -16,6 +16,12 @@
       "commit": "f3cf2824dc",
       "checked": "2026-12-10"
     },
+    "company-sources": {
+      "code": "apps/server/src/banneret/plugins/cursor.ts",
+      "symbol": "guardedOptions",
+      "commit": "6cd6b1ce84",
+      "checked": "2026-12-10"
+    },
     "hooks": {
       "url": "https://cursor.com/docs/hooks",
       "checked": "2026-12-02"
@@ -218,6 +224,11 @@
       "value": true,
       "from": ["setting-sources", "sdk-package"],
       "note": "The Hub gives the SDK the project setting source only in a chat with full access. Without it the SDK reads no instruction file. Measured with @cursor/sdk 1.5.5."
+    },
+    "hubSendsInCompany": {
+      "value": ["AGENTS.md", "CLAUDE.md"],
+      "from": ["company-sources", "sdk-package"],
+      "note": "In a company workspace the Hub gives the SDK no project setting source, with full access or without, because it would also load the repository's hooks and MCP servers. The Hub sends these files with the chat's instructions, each cut at the SDK's own limit. Rule files are not sent."
     }
   },
   "memory": {

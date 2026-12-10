@@ -254,6 +254,10 @@ const instructions = z.strictObject({
     z.boolean(),
     "Whether the Hub's sessions read instruction files only when the chat has full access.",
   ).optional(),
+  hubSendsInCompany: fact(
+    z.array(fileName).min(1),
+    "For a provider whose sessions read no instruction file in a company workspace: the file names the Hub sends itself.",
+  ).optional(),
 });
 
 const launchSwitch = z.discriminatedUnion("kind", [
