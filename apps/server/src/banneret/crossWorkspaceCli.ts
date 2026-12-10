@@ -21,7 +21,7 @@ import { SessionStore } from "../auth/SessionStore.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { crossWorkspaceGrants, grantsOnFor } from "./crossWorkspace.ts";
 import { type LinkSession, type OutgoingLink, linkSessions } from "./peerLinkEnvironment.ts";
 import { personRequests, type PersonRequestAction } from "./personRequests.ts";
 import { isVerifiedPersonSession } from "./personSession.ts";
@@ -94,7 +94,7 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
     return yield* Effect.gen(function* () {
       const grants = yield* crossWorkspaceGrants;
       const requests = yield* personRequests;
-      if (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) yield* requests.ready;
+      if (yield* hasWorkspacePolicy) yield* requests.ready;
       return yield* run(grants, yield* linkSessions, requests, config);
     }).pipe(
       Effect.provide(
@@ -341,7 +341,7 @@ function requestChange(
     readonly personTokenStdin: boolean;
   },
 ) {
-  return withGrants(flags, (_grants, links, requests, config) =>
+  return withGrants(flags, (grants, links, requests, config) =>
     Effect.gen(function* () {
       if (!(yield* hasWorkspacePolicy))
         return yield* Console.log("Cross-workspace approval is disabled.");
@@ -381,9 +381,24 @@ function requestChange(
       if (Option.isSome(flags.receiptFile))
         return yield* new CrossWorkspaceError({ detail: "Use --receipt-file only with --cancel." });
       const threadId = yield* decodeThreadId(flags.thread.value);
+      // The app lists nothing for an ended link, so nobody could confirm a request. Its grant gives
+      // no access, so it is deleted here.
+      if (action === "revoke" && Option.isSome(flags.link)) {
+        const linkId = flags.link.value.trim();
+        if (yield* requests.linkEnded(linkId)) {
+          const held = yield* grants.hasLink(linkId, threadId);
+          yield* requests.pruneEndedLinks;
+          if (!held)
+            return yield* new CrossWorkspaceError({
+              detail: `${threadId} has no grant through link ${linkId}. ${SEE_LIST}`,
+            });
+          return yield* Console.log(
+            `Removed the grant for ${threadId} through link ${linkId}, which has ended.`,
+          );
+        }
+      }
       if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId })))
         return yield* Console.log("Cross-workspace approval is disabled.");
-      // An ended link can still hold a grant. A revoke can name it directly.
       const link =
         action === "revoke" && Option.isSome(flags.link)
           ? { linkId: flags.link.value.trim(), label: null }
@@ -412,9 +427,16 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
     withGrants(flags, (grants, links) =>
       Effect.gen(function* () {
         const from = yield* decodeFrom(flags.from);
-        const grantsEnabled = yield* resolveWorkspacePolicy("crossWorkspaceGrants");
-        const local = grantsEnabled ? yield* grants.list : [];
-        const linked = grantsEnabled ? yield* grants.listLinks : [];
+        const governed = yield* hasWorkspacePolicy;
+        const local = governed
+          ? yield* Effect.filter(yield* grants.list, (threadId) =>
+              grantsOnFor({ threadId, linkId: null }),
+            )
+          : [];
+        const linked = governed ? yield* Effect.filter(yield* grants.listLinks, grantsOnFor) : [];
+        const grantsEnabled =
+          (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
+          local.length + linked.length > 0;
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
         if (!grantsEnabled)

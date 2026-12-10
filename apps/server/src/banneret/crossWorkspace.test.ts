@@ -1727,7 +1727,7 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
   }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
-it.effect("lists no grant while policy is off, and drops unnamed rows of an ended link", () =>
+it.effect("lists no grant while policy is off, and deletes what an ended link left behind", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const { grants, requests } = yield* withRequests;
@@ -1735,7 +1735,10 @@ it.effect("lists no grant while policy is off, and drops unnamed rows of an ende
     const titled = ThreadId.make("titled-thread");
     yield* seedLink("ended", "Old link", laptop);
     yield* seedLink("live", "Live link", laptop);
+    yield* seedLink("expired", "Expired link", laptop);
     yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'ended'`;
+    yield* sql`UPDATE auth_sessions SET expires_at = '1969-01-01T00:00:00Z' WHERE session_id = 'expired'`;
+    yield* grants.grant(remoteOrchestrator, "expired");
     yield* grants.grant(remoteOrchestrator, "ended");
     yield* grants.grant(titled, "ended");
     yield* grants.noteLinkTitle("ended", titled, "Plan the release");
@@ -1753,21 +1756,14 @@ it.effect("lists no grant while policy is off, and drops unnamed rows of an ende
       requests: [],
       waiting: 0,
     });
+    expect((yield* grants.listLinks).length).toBe(4);
     const result = yield* list().pipe(withCompanyPolicy);
     expect(result.grantsEnabled).toBe(true);
-    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
-      ["ended", "Plan the release"],
-      ["live", null],
-    ]);
-    expect(result.requests).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: saved, threadTitle: "Plan the release" }),
-        expect.objectContaining({ id: live, threadTitle: null }),
-      ]),
-    );
-    expect(result.waiting).toBe(2);
-    expect(result.requests).toHaveLength(2);
-    expect(yield* grants.hasLink("ended", remoteOrchestrator)).toBe(true);
+    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([["live", null]]);
+    expect(result.requests.map(({ id }) => id)).toEqual([live]);
+    expect(result.waiting).toBe(1);
+    expect((yield* grants.listLinks).map(({ linkId }) => linkId)).toEqual(["live"]);
+    expect(yield* requests.state(saved)).toBeUndefined();
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
@@ -2339,6 +2335,14 @@ it.effect(
       const before = (yield* TestConsole.logLines).length;
       yield* run("list");
       expect((yield* TestConsole.logLines).slice(before)).toEqual(others);
+      // A policy on for one thread alone lists that thread's grant, as Settings would.
+      const single = (yield* TestConsole.logLines).length;
+      yield* run("list").pipe(
+        Effect.provideService(WorkspacePolicySource, ({ threadId }) => ({
+          crossWorkspaceGrants: threadId === "b2",
+        })),
+      );
+      expect((yield* TestConsole.logLines).slice(single)).toEqual(["b2"]);
       expect((yield* Effect.flip(run("grant", " ")))._tag).toBe("CrossWorkspaceError");
       // A linked thread is granted through a link session a pairing issued here, named with --link;
       // the environment it claimed is the peer's own word and only narrows the list.
@@ -2479,6 +2483,16 @@ it.effect(
       expect(text).toContain("Incoming links: sessions a pairing here issued");
       expect(text).toContain("Outgoing links: this machine's links to other environments");
       expect(text).toContain("workstation  Workstation");
+      // No session can use it, so a revoke deletes it without asking anyone.
+      const revokeEnded = run("revoke", "--link", "workstation", "remote-orchestrator");
+      yield* revokeEnded;
+      expect((yield* TestConsole.logLines).at(-1)).toBe(
+        "Removed the grant for remote-orchestrator through link workstation, which has ended.",
+      );
+      expect((yield* Effect.flip(revokeEnded)).message).toContain("has no grant through link");
+      const cleared = (yield* TestConsole.logLines).length;
+      yield* run("list");
+      expect((yield* TestConsole.logLines).slice(cleared).join("\n")).not.toContain("Old grant");
       expect((yield* Effect.flip(run("grant", "--from", " ", "x")))._tag).toBe(
         "CrossWorkspaceError",
       );

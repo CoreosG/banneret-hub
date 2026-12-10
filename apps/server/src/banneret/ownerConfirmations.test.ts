@@ -354,13 +354,7 @@ it.live(
         expect.objectContaining({ title: "Plan the release", linkId: aOnB }),
       ]);
       yield* b.sessions.revoke(aOnB);
-      expect((yield* listed).grants).toEqual([
-        expect.objectContaining({
-          title: "Plan the release",
-          linkId: aOnB,
-          environmentLabel: expect.any(String),
-        }),
-      ]);
+      expect((yield* listed).grants).toEqual([]);
     }).pipe(withCompanyPolicy),
 );
 

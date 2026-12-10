@@ -620,10 +620,14 @@ many requests wait, not a grant, request, link, environment or thread name. A de
 link the person was shown, and a request that is not exactly that is refused. Whether a request is still open is
 read at the moment of the update, so a slow check cannot confirm it past its time. The request holds IDs.
 The view reads the thread title and host from the server or its confirmed Full-access link. It retains the last
-known names. A grant or request whose link has ended and whose thread has no known title is not listed; one on a live
-link with no title shows its host and thread ID. A grant or request is listed only while workspace policy turns
-grants on for its thread or link. When nothing is listed and policy does not turn them on for the machine, Settings
-shows no Cross-workspace access section; saved grants are kept [apps/server/src/banneret/crossWorkspacePeers.ts].
+known names. A grant or request with no title shows its host and thread ID. Once a link is revoked or expires, reading
+the list in the app deletes its grants and pending requests; `revoke --link` on such a link deletes them at once,
+without a confirmation. A grant or request is listed, in the app and by `thread cross-workspace list`, only while
+workspace policy turns grants on for its thread or link. When the app lists nothing and policy does not turn them on
+for the machine, Settings shows no Cross-workspace access section; grants on live links are kept
+[apps/server/src/banneret/crossWorkspacePeers.ts].
+**Limit.** A call is checked against policy for the thread it reaches, but a grant names only the calling thread and
+link. A policy on for the reached thread alone enforces grants that neither list shows.
 **Agent decision.** On mobile, where that section also carries device confirmation, its device notes and
 **Remove confirmation here** still show when grants are off, headed **Device confirmation**: device confirmation has
 its own policy.

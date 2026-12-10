@@ -9,6 +9,7 @@
 //   pending --24 hours pass---------------------------------> expired   (a row past `expires_at` reads as
 //                                                                      expired; nothing else writes it)
 //   confirmed, declined, withdrawn and expired are final.
+//   A pending request whose link has ended is deleted (`pruneEndedLinks`).
 //
 // Each transition is one compare-and-set from `pending`, so two decisions never both apply. Nothing applies a
 // row because it says `confirmed`: only `decide` applies, and only after its own transition succeeds. A row an
@@ -18,6 +19,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -242,6 +244,31 @@ export const personRequests = Effect.gen(function* () {
     );
   });
 
+  // A revoked or expired session is never renewed, so what names it can never be used again.
+  const liveSessionIds = Effect.map(
+    DateTime.now,
+    (now) => sql`SELECT session_id FROM auth_sessions
+      WHERE revoked_at IS NULL AND expires_at > ${DateTime.formatIso(now)}`,
+  );
+
+  const linkEnded = Effect.fn("PersonRequests.linkEnded")(function* (linkId: string) {
+    const live = yield* liveSessionIds;
+    return (yield* sql`SELECT 1 WHERE ${linkId} IN (${live})`).length === 0;
+  });
+
+  const pruneEndedLinks = Effect.gen(function* () {
+    const live = yield* liveSessionIds;
+    const ended = sql`state = 'pending' AND link_id IS NOT NULL AND link_id NOT IN (${live})`;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM banneret_person_request_receipts
+          WHERE request_id IN (SELECT id FROM banneret_person_requests WHERE ${ended})`;
+        yield* sql`DELETE FROM banneret_person_requests WHERE ${ended}`;
+        yield* sql`DELETE FROM banneret_cross_workspace_link_grants WHERE link_id NOT IN (${live})`;
+      }),
+    );
+  });
+
   // `ask` records a request and changes no grant. `pending` lists what waits for a person, oldest first.
   // `decide` is a person's answer: `check` runs on a confirmation, from what the server knows now, and
   // returns why the request cannot be applied, which leaves it pending. A request that is not pending
@@ -253,5 +280,7 @@ export const personRequests = Effect.gen(function* () {
     state,
     decide,
     withdraw,
+    linkEnded,
+    pruneEndedLinks,
   };
 });
