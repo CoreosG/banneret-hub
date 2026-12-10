@@ -191,6 +191,11 @@ The relay names one auth kind per source. Each person signs in on their own mach
 
 Sources: [docs/banneret/plugins.md:71-87; docs/banneret/agents.md:166-176].
 
+An agent's shell is on the company network too, so a `none` server can be called around the Hub. The relay may
+mark such a source `supervisedShell`, which keeps that company's threads out of Full access (see
+[safety](safety.md#permission-modes-and-managed-policy-inherited-from-t3-code)). A per-person sign-in needs no
+mark: agents never get the token.
+
 Rules for where a sign-in goes:
 
 - It is saved only in the Hub's secret store on that machine [docs/banneret/agents.md:180].

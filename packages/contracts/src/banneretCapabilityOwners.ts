@@ -30,7 +30,14 @@ export interface RelaySource {
   url: string;
   prefix?: string;
   provides: readonly RelayCapability[];
-  auth: { kind: "none" | "oauth" } | { kind: "bearer_per_person"; help?: string };
+  auth:
+    | {
+        kind: "none";
+        /** This server trusts the machine's network, so its company's threads run below Full access. */
+        supervisedShell?: boolean;
+      }
+    | { kind: "oauth" }
+    | { kind: "bearer_per_person"; help?: string };
   check: {
     state:
       | "unchecked"

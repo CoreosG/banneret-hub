@@ -169,6 +169,11 @@ needed**.
 | `bearer_per_person` | Paste your personal token. The Hub checks it with the server and saves it only if it is good |
 | `none`              | Nothing. The server knows your machine by your company network                               |
 
+A company can say that a `none` server needs a supervised shell, because an agent in Full access could call it
+directly, around the Hub. Threads in that company's workspace then run at most in **Auto-accept edits**. A turn in
+Full access or Auto does not start, and the thread says `<company> limits threads to Auto-accept edits. Switch
+this thread's mode to continue.` Threads in your other workspaces are not limited.
+
 For `oauth`, the Hub is its own MCP OAuth client. It reads the server's protected-resource and
 authorization-server metadata, registers itself, and uses PKCE. The browser comes back to
 `http://127.0.0.1:<port>/banneret/sources/oauth/callback` on the Hub. If your browser is on another device, that
