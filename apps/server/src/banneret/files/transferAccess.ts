@@ -71,7 +71,7 @@ export const transferAccess = Effect.fn("WorkspaceFiles.transferAccess")(functio
     }
   });
 
-  return { check, checkDescendants };
+  return { check, checkDescendants, ownersFor };
 });
 
 export const checkTransfer = (absolutePath: string, workspaceId?: string | null) =>

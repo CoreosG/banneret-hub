@@ -55,6 +55,7 @@ import { describe, expect, it } from "@effect/vitest";
 import hostFixture from "../../../../../docs/banneret/relay-v1/examples/pool-facts.json" with { type: "json" };
 import machineFixture from "../../../../../docs/banneret/relay-v1/examples/enroll-start-request.json" with { type: "json" };
 import poolFixture from "../../../../../docs/banneret/relay-v1/examples/pool-config.json" with { type: "json" };
+import templatePack from "../../../../../docs/banneret/template-pack/workflow.json" with { type: "json" };
 import { refreshHandoffs } from "./SandboxHandoff.ts";
 import type { NeedsLocator, OrchestrationV2ThreadShell, PoolConfig } from "@t3tools/contracts";
 import {
@@ -185,7 +186,7 @@ import { designationLock, readDesignations, saveDesignations } from "../Orchestr
 import * as Workspaces from "../Workspaces.ts";
 import * as AgentRelays from "./AgentRelays.ts";
 import * as AgentHandlers from "./handlers.ts";
-import { defaults } from "../skills/catalog.ts";
+import { defaults, defaultsFor } from "../skills/catalog.ts";
 import { forgetLaunch, recordLaunch } from "../sources/ownCopies.ts";
 import { JOIN_LINE, JOIN_URI, joinText } from "./join.ts";
 import * as AgentMcp from "./mcp.ts";
@@ -4518,7 +4519,7 @@ describe("agent toolkit listing", () => {
         expect(join).toBe(
           joinText({ company: "Example Company", login: ME, offered: new Set(tools) }),
         );
-        expect(yield* company.resources).toContain("skill://lease-rules/");
+        expect(yield* company.resources).toContain("skill://take-a-task/");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
@@ -4593,8 +4594,8 @@ describe("agent toolkit listing", () => {
           If a co- server named here is not among your tools, tell member-a. Do not use another tool in its place.
           "
         `);
-        expect(yield* company.resources).not.toContain("skill://lease-rules/");
-        expect((yield* company.readSkill("lease-rules")).error).toBeDefined();
+        expect(yield* company.resources).not.toContain("skill://take-a-task/");
+        expect((yield* company.readSkill("take-a-task")).error).toBeDefined();
         // Hidden is also refused: a thread that kept an old list cannot reach Banneret's copy.
         for (const name of ["banneret_memory_search", "banneret_skills_list", "banneret_kb_search"])
           expect((yield* company.call(name, { query: "release" })).error).toBeDefined();
@@ -5306,7 +5307,7 @@ describe("agent toolkit listing", () => {
           const report = yield* Effect.promise(async () => {
             const { check } = await import(new URL(checkerPath, import.meta.url).href);
             return check(
-              { capabilities: ["skills"], toolPrefix: "banneret_" },
+              { contractVersion: 1, capabilities: ["skills"], toolPrefix: "banneret_" },
               {
                 listTools: async () => ({
                   tools: (await run(solo.tools)).map((name) => ({ name })),
@@ -5446,7 +5447,8 @@ describe("agent toolkit listing", () => {
               offered.length
                 ? [
                     JOIN_URI,
-                    ...defaults.map((s) => `skill://${s.name}/`),
+                    // No tasks plugin here, so the task skills stay unlisted.
+                    ...defaultsFor(new Set(["memory"])).map((s) => `skill://${s.name}/`),
                     ...(token === "solo" ? ["skill://release-test/"] : []),
                   ].sort()
                 : [],
@@ -5731,6 +5733,21 @@ describe("offeredTools", () => {
       "banneret_task",
     ]);
   });
+
+  it("gates by a tool's capability field, and never lets it contradict the tool's name", () => {
+    const offered = AgentRelays.offeredTools(
+      [
+        { name: "banneret_needs", capability: "chat" },
+        { name: "banneret_team" },
+        { name: "banneret_chat_post" },
+        { name: "banneret_chat_read", capability: "tasks" },
+        { name: "banneret_board", capability: "tasks" },
+      ],
+      [],
+      { chat: { owner: "off" } },
+    );
+    expect([...offered]).toEqual(["banneret_team", "banneret_board"]);
+  });
 });
 
 describe("join file", () => {
@@ -5756,12 +5773,15 @@ describe("join file", () => {
     ]) {
       expect(text).toContain(rule);
     }
+    // The sandbox paragraph is the company's: the default template pack names the sandbox tools.
     const all = joinText({
       company: "Example Company",
       login: "member-a",
       offered: new Set(BANNERET_AGENT_TOOLS),
+      sandboxProcedure: templatePack.sandboxHandoff.procedure,
     });
     for (const tool of BANNERET_AGENT_TOOLS) expect(all).toContain(tool);
+    expect(text).not.toContain("banneret_sandbox_request");
     expect(all).not.toMatch(/—/);
   });
 
@@ -6232,9 +6252,9 @@ describe("agent lease tools against the fake relay", () => {
 
   it.live("serves an advertised locked company skill through the enrolled machine", () => {
     const company = {
-      name: "lease-rules",
+      name: "take-a-task",
       description: "Company rules.",
-      text: "---\nname: lease-rules\ndescription: Company rules.\n---\nCheck the company board.",
+      text: "---\nname: take-a-task\ndescription: Company rules.\n---\nCheck the company board.",
       locked: true,
     };
     return withFake(
@@ -8867,28 +8887,21 @@ describe("agent lease tools against the fake relay", () => {
               expect(
                 sandboxNotices.filter((text) => text.includes("Release the sandbox claim")),
               ).toHaveLength(1);
-              const release = { taskId, sandboxId, reason: "out_of_usage" };
+              const release = { taskId, sandboxId, reason: "done" };
+              const writesBeforeRelease = [...tracker.writes];
               expect(yield* admitted("banneret_lease_release", release)).toMatchObject({
                 code: "invalid_request",
               });
-              const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
-              const writesBeforeRelease = [...tracker.writes];
-              expect(
-                yield* admitted("banneret_lease_release", {
-                  taskId,
-                  sandboxId,
-                  reason: "done",
-                  note,
-                }),
-              ).toMatchObject({ code: "invalid_request" });
               expect(tracker.writes).toEqual(writesBeforeRelease);
+              const note = "Goal: limit requests. Done: pushed branch. Next: review tests.";
               expect(
                 yield* admitted("banneret_lease_release", { ...release, sandboxId: "wrong", note }),
               ).toMatchObject({ reason: "refused" });
+              // A finished task is released as done, which leaves it not free to continue.
               expect(yield* admitted("banneret_lease_release", { ...release, note })).toMatchObject(
                 {
                   outcome: "released",
-                  status: { lastRelease: { freeToContinue: true, note } },
+                  status: { lastRelease: { freeToContinue: false, note } },
                 },
               );
 

@@ -1,7 +1,6 @@
 import {
   CommandId,
   MessageId,
-  ProviderInstanceId,
   type ThreadId,
   type RunId,
   type OrchestrationV2DomainEvent,
@@ -14,14 +13,16 @@ import { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
+import { withMemoryModel } from "./memoryModels.ts";
 import { safeMemoryPayload } from "./files.ts";
 import { allowsLearnedRules } from "./modeLaunch.ts";
-import { providerRules } from "./providerRules.ts";
+import { providerRules, rulesOwnedBy } from "./providerRules.ts";
 import { hubServes, memoryAccess } from "./access.ts";
 import { agentAccess, agentMemoryBoxes, notesFor, readsNotes } from "./agentAccess.ts";
 import { setupChatMemory } from "./chatSummary.ts";
 import { pastIndexOnlyLimit } from "./memoryBudget.ts";
 import { setupMemoryModels } from "./memoryModelAccess.ts";
+import { heldByProvider, setupProviderMatching } from "./providerMatch.ts";
 import { personalMessage } from "./corrections.ts";
 import { effectiveWorkAuthor } from "../workAuthority.ts";
 import {
@@ -30,6 +31,8 @@ import {
   selectedNotes,
   failOpen,
   selectedReminders,
+  activityCheckLimit,
+  turnCheckLimit,
 } from "./reminders.ts";
 import { readDesignations } from "../OrchestratorState.ts";
 
@@ -72,7 +75,6 @@ function activityOf(event: OrchestrationV2DomainEvent) {
 export const setupWatcher = Effect.gen(function* () {
   const engine = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService;
-  const generators = yield* TextGenerators.TextGenerators;
   const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
   const check = Effect.fn("BanneretMemory.checkReminder")(
     function* (
@@ -93,16 +95,12 @@ export const setupWatcher = Effect.gen(function* () {
       if (!(yield* hubServes(thread, environment, "memory"))) return [];
       const access = yield* agentAccess(thread, environment);
       if (!access.orchestrator || !access.notes) return [];
-      const setting = yield* access.open((s) => s.reminders(thread).setting(), "watcher");
-      if (!setting) return [];
+      if (!(yield* access.open((s) => s.reminders(thread).enabled(), "watcher"))) return [];
       const content = yield* activity;
       if (!content) return [];
       const scan = yield* access.secretScan;
       yield* Effect.sync(() => scan(content));
       const value = content.slice(0, 2000);
-      const instanceId = ProviderInstanceId.make(setting.generator);
-      const runner = yield* generators.runner(instanceId);
-      if (!runner) return [];
       const learnedRules = Effect.gen(function* () {
         const { runs, providerThreads } = yield* threads.getThreadRecords(
           thread,
@@ -154,18 +152,24 @@ export const setupWatcher = Effect.gen(function* () {
           }, "watcher");
         }),
       );
-      const { keys, conflicts } = yield* runner({
-        operation: "generateThreadTitle",
-        cwd: ".",
-        modelSelection: { instanceId, model: setting.model },
-        outputSchema: Schema.Struct({
-          conflicts: Schema.Array(Schema.Struct({ a: Schema.String, b: Schema.String })).check(
-            Schema.isMaxLength(8),
-          ),
-          keys: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
-        }),
-        prompt: checkedPrompt.value,
+      const answer = yield* withMemoryModel(thread, (ask, entry, { sameProviderOnly, driver }) => {
+        const sent = sameProviderOnly ? rulesOwnedBy(providers, driver) : providers;
+        return ask(entry, {
+          schema: Schema.Struct({
+            conflicts: Schema.Array(Schema.Struct({ a: Schema.String, b: Schema.String })).check(
+              Schema.isMaxLength(8),
+            ),
+            keys: Schema.Array(Schema.String).check(Schema.isMaxLength(8)),
+          }),
+          prompt:
+            sent.length === providers.length
+              ? checkedPrompt.value
+              : // Fewer excerpts than the prompt already checked, so nothing new goes out.
+                reminderPrompt(value, notes, recent, sent, currentScan)!,
+        }).pipe(Effect.map((reply) => ({ ...reply, sent })));
       });
+      if (!answer) return [];
+      const { keys, conflicts, sent } = answer;
       const authorized = yield* agentAccess(thread, environment);
       if (
         !authorized.orchestrator ||
@@ -176,8 +180,7 @@ export const setupWatcher = Effect.gen(function* () {
       const deliveryScan = yield* authorized.secretScan;
       return yield* authorized.open((s) => {
         const watcher = s.reminders(thread);
-        const current = watcher.setting();
-        if (current?.generator !== setting.generator || current.model !== setting.model) return [];
+        if (!watcher.enabled()) return [];
         const live = s.list(false);
         const selected = selectedNotes(
           live,
@@ -190,7 +193,7 @@ export const setupWatcher = Effect.gen(function* () {
           run,
           event,
           selected,
-          providers.map((rule) => (safeMemoryPayload(rule, deliveryScan) ? rule : undefined)),
+          sent.map((rule) => (safeMemoryPayload(rule, deliveryScan) ? rule : undefined)),
           keys,
           compareRules ? conflicts : [],
           recent,
@@ -198,8 +201,11 @@ export const setupWatcher = Effect.gen(function* () {
         );
       }, "watcher");
     },
-    (effect) => failOpen(effect),
+    (effect, _thread, _run, _event, _activity, _tool, compareRules) =>
+      failOpen(effect, compareRules ? activityCheckLimit : turnCheckLimit),
   );
+  /** Threads with an activity check in flight: more activity does not start another model beside it. */
+  const checking = new Set<ThreadId>();
   const context = yield* Effect.context<Effect.Services<ReturnType<typeof check>>>();
   const hook: PromptHook = (thread, run, id) =>
     check(
@@ -250,6 +256,7 @@ export const setupWatcher = Effect.gen(function* () {
       ),
     );
   yield* setupMemoryModels;
+  yield* setupProviderMatching;
   const chat = yield* setupChatMemory;
   const index = yield* setupIndexHook(chat);
   yield* installHook(bothHooks(bothHooks(yield* setupSwitchNote(chat), index), hook), index);
@@ -318,22 +325,35 @@ export const setupWatcher = Effect.gen(function* () {
             );
         }
       }
-      const notes = yield* check(
-        event.threadId,
-        run,
-        event.payload.id,
-        Effect.sync(() => activityOf(event)),
-        event.type === "turn-item.updated",
-        true,
-      );
+      // A path note the provider already has in its own files is not sent to it again.
+      const held = scoped.length
+        ? yield* agentAccess(event.threadId, environment).pipe(
+            Effect.flatMap((current) => heldByProvider(current, event.threadId, driver)),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
+      const busy = checking.has(event.threadId);
+      checking.add(event.threadId);
+      const notes = busy
+        ? []
+        : yield* check(
+            event.threadId,
+            run,
+            event.payload.id,
+            Effect.sync(() => activityOf(event)),
+            event.type === "turn-item.updated",
+            true,
+          ).pipe(Effect.ensuring(Effect.sync(() => checking.delete(event.threadId))));
       for (const note of [
-        ...scoped.map((note) => ({
-          key: note.key,
-          text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
-          summary: "Memory for this path",
-          scoped: true,
-          layer: note.layer,
-        })),
+        ...scoped
+          .filter((note) => !held?.[note.layer].has(note.key))
+          .map((note) => ({
+            key: note.key,
+            text: `Standing rule confirmed by the person (${note.key})\n${note.text}`,
+            summary: "Memory for this path",
+            scoped: true,
+            layer: note.layer,
+          })),
         ...notes.map((note) => ({ ...note, scoped: false, layer: "workspace" as const })),
       ]) {
         const id = note.scoped

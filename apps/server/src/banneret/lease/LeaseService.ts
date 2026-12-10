@@ -27,6 +27,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memoryModeHandlers } from "../memory/mode.ts";
+import { providerFileHandlers } from "../memory/providerLinks.ts";
 import { storedNoteKind } from "../memory/personalNotes.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
@@ -94,6 +95,7 @@ import type { TaskHandoff } from "../Orchestrator.ts";
 import * as ProjectBoardLease from "./ProjectBoardLease.ts";
 import * as ProjectStatusStore from "./ProjectStatusStore.ts";
 import * as LeaseTracker from "./LeaseTracker.ts";
+import { forgetTaskLead, reserveTaskLead } from "./taskLeadLimit.ts";
 import * as BanneretEnrolment from "../relay/Enrolment.ts";
 import { trackThreadRelease } from "./ThreadLeaseOwnership.ts";
 import * as CommentEdits from "./CommentEdits.ts";
@@ -175,6 +177,9 @@ interface Snapshot {
   readonly availability: TaskLeaseStatus["availability"];
   readonly unavailableDetail?: string;
   readonly mayTakeover?: boolean;
+  readonly mayTakeoverAgent?: boolean;
+  /** Assignees who hold the unclaimed task against the viewer, when the company counts them. */
+  readonly assigneeHold?: ReadonlyArray<string>;
   readonly verifyRelease: boolean;
 }
 
@@ -363,6 +368,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         founders: me.permissions.includes(releaseOthersGrant) ? [me.login] : [],
         now: DateTime.formatIso(now),
         ...(takeover && { leaseTakeover: takeover }),
+        ...(document?.claimLabel !== undefined && { claimLabel: document.claimLabel }),
       },
       (comment, _holder, release) => {
         if (release) releaseId = comment.id;
@@ -371,7 +377,16 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     const viewer = detail.viewer;
     const can = detail.capabilities;
     const may = detail.viewerPermissions;
+    // A takeover leaves the old holder assigned, so that assignment holds nothing.
+    const assigned =
+      document?.assigneeCountsAsHold && fold.lease === null
+        ? detail.assignees
+            .map((actor) => actor.login)
+            .filter((login) => !fold.displaced.some((name) => same(name, login)))
+        : [];
+    const assigneeHold = assigned.some((login) => same(login, viewer ?? "")) ? [] : assigned;
     const base = {
+      ...(assigneeHold.length > 0 && { assigneeHold }),
       detail,
       fold,
       viewer,
@@ -419,6 +434,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         document?.leaseTakeoverHistory === true &&
         takeover !== undefined &&
         me.permissions.includes(LEASE_TAKEOVER_PERMISSION),
+      mayTakeoverAgent: document?.leaseTakeoverAgent === true,
     } satisfies Snapshot;
   });
 
@@ -446,7 +462,8 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       ...(snapshot.mayTakeover &&
         !snapshot.fold.takeover &&
         position < 0 &&
-        snapshot.fold.timing?.kind === "person" &&
+        (snapshot.fold.timing?.kind === "person" ||
+          (snapshot.mayTakeoverAgent && snapshot.fold.timing?.kind === "agent")) &&
         (lease?.state === "stale" || lease?.state === "expired") && { takeover: true }),
       release: position === 0 && lease?.state !== "incomplete",
       finish: incomplete && (position === 0 || ownRelease(snapshot) !== null),
@@ -555,14 +572,22 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     } satisfies TaskLeaseResult;
   });
 
-  /** Assign the holder and add `claimed`, re-reading before each of up to three tries. */
-  const assignHolder = (ref: TaskLeaseRef, viewer: string) =>
-    reconcile(ref, (current) => ({
+  const claimLabelOf = (ref: TaskLeaseRef) =>
+    workflowOf(ref).pipe(Effect.map((document) => document?.claimLabel ?? LEASE_LABEL_CLAIMED));
+
+  /** Assign the holder and add the claim label, re-reading before each of up to three tries. */
+  const assignHolder = Effect.fn("LeaseService.assignHolder")(function* (
+    ref: TaskLeaseRef,
+    viewer: string,
+  ) {
+    const label = yield* claimLabelOf(ref);
+    yield* reconcile(ref, (current) => ({
       assignees: current.assignees.some((name) => same(name, viewer))
         ? current.assignees
         : [...current.assignees, viewer],
-      labels: withLabel(current.labels, LEASE_LABEL_CLAIMED),
+      labels: withLabel(current.labels, label),
     })).pipe(Effect.retry({ times: UPDATE_ATTEMPTS - 1 }));
+  });
 
   /**
    * The tracker side of a release, after its comment: put the company's pause label on open draft pull requests,
@@ -587,10 +612,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     viewer: string,
     othersStanding: boolean,
   ) {
+    const claimLabel = yield* claimLabelOf(ref);
     const unassigned = yield* attempt(
       reconcile(ref, (current) => ({
         assignees: withoutName(current.assignees, viewer),
-        labels: othersStanding ? current.labels : withoutName(current.labels, LEASE_LABEL_CLAIMED),
+        labels: othersStanding ? current.labels : withoutName(current.labels, claimLabel),
       })),
     );
     if (unassigned !== null) {
@@ -678,12 +704,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
       }
       return yield* new TaskLeaseError({ reason: "failed", detail: posted });
     }
+    const claimLabel = yield* claimLabelOf(ref);
     const unassigned = yield* attempt(
       reconcile(ref, (current) => ({
         assignees: withoutName(current.assignees, viewer),
-        labels: keepClaimedLabel
-          ? current.labels
-          : withoutName(current.labels, LEASE_LABEL_CLAIMED),
+        labels: keepClaimedLabel ? current.labels : withoutName(current.labels, claimLabel),
       })),
     );
     if (unassigned !== null) {
@@ -741,7 +766,10 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     return exclusive(
       ref,
       "take",
-      Effect.gen(function* () {
+      Effect.gen(function* (): Effect.fn.Return<
+        TaskLeaseResult & { handoff?: TaskHandoff },
+        TaskLeaseError
+      > {
         const before = yield* read(ref);
         const viewer = yield* requireAvailable(before);
         if (input.takeover) {
@@ -751,6 +779,7 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
               reason: "refused",
               detail: "You cannot request a takeover on this claim.",
             });
+          yield* reserveTaskLead(enrolment, yield* workflowOf(ref), ref);
           const requestId = NodeCrypto.randomUUID();
           yield* comment(ref, formatTakeoverComment(viewer, requestId)).pipe(
             Effect.mapError(failed),
@@ -798,8 +827,15 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
                 : `${lease.holder} holds this task.`,
           });
         }
+        if (before.assigneeHold)
+          return yield* new TaskLeaseError({
+            reason: "refused",
+            detail: `Assigned to ${before.assigneeHold.join(", ")}. Only an assignee can take this task here.`,
+          });
+        const document = yield* workflowOf(ref);
+        yield* reserveTaskLead(enrolment, document, ref);
         const label = input.agent ?? "hub";
-        const policy = (yield* workflowOf(ref))?.leaseTakeover;
+        const policy = document?.leaseTakeover;
         const agent =
           label.startsWith("sandbox-") || !policy
             ? label
@@ -888,7 +924,15 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
           "lost",
           `${winner} took it first.`,
         );
-      }),
+      }).pipe(
+        // A take that left no claim behind frees its place under the limit.
+        Effect.tap(({ outcome }) =>
+          outcome === "lost" || outcome === "withdrawn"
+            ? forgetTaskLead(enrolment, ref)
+            : Effect.void,
+        ),
+        Effect.tapError(() => forgetTaskLead(enrolment, ref)),
+      ),
     );
   };
 
@@ -1013,10 +1057,11 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
         }
         // No claim of the viewer's stands, but the tracker still names them: clear what is left.
         if (lease !== null && lease.state === "incomplete" && same(lease.holder, viewer)) {
+          const claimLabel = yield* claimLabelOf(ref);
           const cleared = yield* attempt(
             reconcile(ref, (current) => ({
               assignees: withoutName(current.assignees, viewer),
-              labels: withoutName(current.labels, LEASE_LABEL_CLAIMED),
+              labels: withoutName(current.labels, claimLabel),
             })),
           );
           if (cleared !== null) {
@@ -1213,9 +1258,18 @@ const make = Effect.fn("LeaseService.make")(function* (options: Partial<LeaseSer
     check: checkScoped,
     take: takeScoped,
     release: (input, expectedAgent) =>
-      finishOrRelease(input, (ref) => release({ ...input, ...ref }, expectedAgent)),
+      finishOrRelease(input, (ref) => release({ ...input, ...ref }, expectedAgent)).pipe(
+        Effect.tap(({ outcome }) =>
+          outcome === "released" ? forgetTaskLead(enrolment, input) : Effect.void,
+        ),
+      ),
     finish: (ref) => finishOrRelease(ref, finish),
-    withdraw: (ref) => orderLeaseWrites(ref, withdraw(ref)),
+    withdraw: (ref) =>
+      orderLeaseWrites(ref, withdraw(ref)).pipe(
+        Effect.tap(({ outcome }) =>
+          outcome === "withdrawn" ? forgetTaskLead(enrolment, ref) : Effect.void,
+        ),
+      ),
     projectStatuses,
   } satisfies LeaseServiceShape;
 });
@@ -1270,6 +1324,16 @@ export const checkTask = Effect.fn("LeaseService.checkTask")(function* (input: T
     : yield* (yield* LeaseService).check(input);
 });
 
+/** The task limit around a write to a plugin that owns claims. */
+const withinTaskLeadLimit = Effect.fn("LeaseService.withinTaskLeadLimit")(function* <A, E, R>(
+  ref: TaskLeaseRef,
+  write: Effect.Effect<A, E, R>,
+) {
+  const enrolment = yield* BanneretEnrolment.BanneretEnrolment;
+  yield* reserveTaskLead(enrolment, (yield* WorkflowDocuments).get(ref.relayOrigin), ref);
+  return yield* write.pipe(Effect.tapError(() => forgetTaskLead(enrolment, ref)));
+});
+
 const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
   input: TaskLeaseTakeInput,
   threadId?: ThreadId,
@@ -1283,7 +1347,7 @@ const takeOnce = Effect.fn("LeaseService.takeOnce")(function* (
       detail: "Sandbox claims are unavailable for this task.",
     });
   if (owner) yield* requireProviderTasks(input.relayOrigin);
-  if (owner) return yield* ProviderLeases.take(input, owner, threadId);
+  if (owner) return yield* withinTaskLeadLimit(input, ProviderLeases.take(input, owner, threadId));
   const { handoff, ...answer } = yield* (yield* LeaseService).take(input, person, sandboxId);
   return handoff ? yield* routeTake(input, handoff, answer) : answer;
 });
@@ -1320,6 +1384,11 @@ const releaseTaskImpl = Effect.fn("LeaseService.releaseTask")(function* (
     return yield* new TaskLeaseError({
       reason: "refused",
       detail: "Sandbox claims are unavailable for this task.",
+    });
+  if (!owner && input.delegatedRelease)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Releasing someone else's claim works only with a company task source.",
     });
   return owner
     ? yield* ProviderLeases.release(input, owner, threadId)
@@ -1470,7 +1539,9 @@ const takeRpc = Effect.fn("LeaseService.rpc.take")(function* (
     if (!relay || !pause) return yield* refused;
     const service = yield* LeaseService;
     const work = owner
-      ? ProviderLeases.takeover(input, owner).pipe(Effect.map((result): TaskLeaseResult => result))
+      ? withinTaskLeadLimit(input, ProviderLeases.takeover(input, owner)).pipe(
+          Effect.map((result): TaskLeaseResult => result),
+        )
       : service.take(input, person);
     return yield* pause.whenRunning(work, Effect.fail(refused), relay);
   }
@@ -1552,6 +1623,7 @@ export const rpcHandlers = {
   ),
   ...memorySettingsHandlers,
   ...memoryModeHandlers,
+  ...providerFileHandlers,
   // Workflow registration imports orchestration, which also reaches the lease service.
   // Read these handlers at call time so module initialization order cannot omit them.
   "memory.workflow": (input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0]) =>
@@ -1571,21 +1643,30 @@ export const rpcHandlers = {
     threadId,
     url,
     projects,
+    privateConfirmed,
   }: {
     threadId: ThreadId;
     url: string;
     projects: boolean;
+    privateConfirmed?: boolean | undefined;
   }) {
     const access = yield* reviewAccess(threadId);
     yield* access.open((s) => s.repo.setting());
     return yield* Effect.promise(async () => {
       try {
-        await access.repo.configure(url, projects);
+        await access.repo.configure(url, projects, privateConfirmed);
         return url ? "Git copy enabled." : "Git copy disabled.";
       } catch (e) {
         return e instanceof Error ? e.message : "Could not configure Git copy.";
       }
     });
+  }, Effect.mapError(memoryRpcError)),
+  "memory.gitCopyKey": Effect.fn("BanneretMemory.gitCopyKey")(function* (
+    input: import("@t3tools/contracts").MemoryGitKeyInput,
+  ) {
+    const access = yield* reviewAccess(input.threadId);
+    yield* access.open((s) => s.repo.setting());
+    return yield* Effect.promise(() => access.repo.key(input));
   }, Effect.mapError(memoryRpcError)),
   "memory.sync": Effect.fn("BanneretMemory.sync")(function* ({ threadId }: { threadId: ThreadId }) {
     const access = yield* reviewAccess(threadId);
@@ -1627,10 +1708,7 @@ export const rpcHandlers = {
       folders: s.folders(),
       nudges: s.nudges(threadId),
       watcher: {
-        enabled: !!s.reminders(threadId).setting(),
-        generator: "",
-        model: "",
-        ...s.reminders(threadId).setting(),
+        enabled: s.reminders(threadId).enabled(),
         muted: s.reminders(threadId).muted(),
       },
     }));
@@ -1656,9 +1734,7 @@ export const rpcHandlers = {
       s.configure(threadId, folders, nudges);
       if (watcher) {
         const r = s.reminders(threadId);
-        if (watcher.enabled && (!watcher.generator || !watcher.model.trim()))
-          throw new Error("Choose a generator and model.");
-        r.configure(watcher.generator, watcher.model, watcher.enabled);
+        r.configure(watcher.enabled);
         for (const k of r.muted()) if (!watcher.muted.includes(k)) r.mute(k, false);
         for (const k of watcher.muted) r.mute(k, true);
       }
@@ -2096,7 +2172,7 @@ export const rpcHandlers = {
           dropped: store.droppedCandidates(queue).length,
           place,
           main: access.main,
-          ...(watcher.setting()
+          ...(watcher.enabled()
             ? {
                 reminders: {
                   ...watcher.status(),
@@ -2171,6 +2247,8 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.addNote": guard(rpcHandlers["memory.addNote"]),
     "memory.deleteNote": guard(rpcHandlers["memory.deleteNote"]),
     "memory.undoDelete": guard(rpcHandlers["memory.undoDelete"]),
+    // Reads files on this machine and takes words from them into memory.
+    "memory.providerFiles": guard(rpcHandlers["memory.providerFiles"]),
     // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
     "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
       Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>

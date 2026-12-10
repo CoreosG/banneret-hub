@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 import task from "../../../docs/banneret/relay-v1/examples/task.json" with { type: "json" };
-import { capabilityTools, fakeHub, manifestSchema, tools, workflowSchema } from "./index.ts";
+import {
+  capabilityTools,
+  checkContractVersion,
+  fakeHub,
+  manifestSchema,
+  parseWorkflow,
+  tools,
+  workflowSchema,
+} from "./index.ts";
 
 import { referenceSkills } from "./referenceSkills.fixture.ts";
 
 describe("external plugin contract", () => {
   const config = {
+    contractVersion: 1,
     source: "fixture",
     description: "Release playbooks",
     capabilities: ["skills"],
@@ -19,6 +28,22 @@ describe("external plugin contract", () => {
     expect(await hub.readSkill(skill.name)).toBe(skill.text);
     await expect(hub.call("skills_get", { name: "missing" })).rejects.toThrow();
     await expect(hub.call("tasks_list_boards", {})).rejects.toThrow();
+  });
+  it("requires a contract version and still ignores unknown manifest fields", () => {
+    const { contractVersion: _, ...unversioned } = config;
+    expect(manifestSchema.safeParse(unversioned).error?.issues).toMatchObject([
+      { path: ["contractVersion"], message: expect.stringContaining("Set contractVersion") },
+    ]);
+    expect(manifestSchema.safeParse({ ...config, contractVersion: 0 }).success).toBe(false);
+    expect(manifestSchema.safeParse({ ...config, homepage: "https://example.org" }).success).toBe(
+      true,
+    );
+  });
+  it("accepts a deprecated version until its removal date, then refuses it", () => {
+    const versions = [{ version: 1, removalDate: "2027-06-30" }, { version: 2 }];
+    expect(checkContractVersion(1, "2027-06-30", versions).warning).toContain("2027-06-30");
+    expect(checkContractVersion(1, "2027-07-01", versions).refused).toContain("2 to 2");
+    expect(checkContractVersion(2, "2027-07-01", versions)).toEqual({});
   });
   it("requires task providers to disclose whether claims are atomic", () => {
     const manifest = { ...config, capabilities: ["tasks"] };
@@ -94,6 +119,16 @@ describe("external plugin contract", () => {
     const result = workflowSchema.safeParse(workflow);
     expect(result.success).toBe(valid);
     if (result.success) expect(result.data).toEqual(workflow);
+  });
+
+  it("reads the workflow document alone or inline in a capabilities response", () => {
+    const workflow = {
+      release: {
+        reasons: [{ id: "waiting_on_vendor", label: "Vendor", freeToContinueDefault: true }],
+      },
+    };
+    expect(parseWorkflow(workflow)).toEqual(workflow);
+    expect(parseWorkflow({ displayName: "Example Company", workflow })).toEqual(workflow);
   });
 
   it("accepts a pause label of 50 code points", () => {

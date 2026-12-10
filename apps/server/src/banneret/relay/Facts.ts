@@ -15,6 +15,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
   repositoryGroupingKeyOf,
+  type ServedSetupState,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
@@ -25,12 +26,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { ServerConfig } from "../../config.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import * as Workspaces from "../Workspaces.ts";
+import { readSetupFact } from "../skills/served.ts";
 import { projectKeyFromRemote } from "./projectKey.ts";
 import { rfc3339 } from "./RelaySigning.ts";
 import type { IssueLinkKey } from "./Snapshot.ts";
@@ -62,6 +65,14 @@ export interface ActivityFact {
   readonly processRunning: boolean;
   readonly startedAt: string;
   readonly lastSeenAt: string;
+  /** The served skill set installed on this machine, when it opted in. */
+  readonly bundleSha?: string;
+}
+
+/** Where a machine that installs this relay's skills stands. */
+export interface SetupFact {
+  readonly state: ServedSetupState;
+  readonly bundleSha?: string;
 }
 
 export interface UsageFact {
@@ -76,6 +87,8 @@ export interface FactsCollection {
   /** Empty when no provider reading is available; the heartbeat then omits `usage`. */
   readonly usage: ReadonlyArray<UsageFact>;
   readonly policyFingerprint: string | null;
+  /** Absent unless this machine installs this relay's skills. */
+  readonly setup?: SetupFact;
 }
 
 export type FactsProject = Pick<
@@ -127,6 +140,7 @@ export interface FactsInputs {
   ) => Effect.Effect<ReadonlyArray<FactsThread>, FactsReadError>;
   readonly providers: Effect.Effect<ReadonlyArray<FactsProvider>, FactsReadError>;
   readonly policyFingerprint: Effect.Effect<string | null, FactsReadError>;
+  readonly setup?: (relayOrigin: string) => Effect.Effect<SetupFact | undefined>;
 }
 
 const readError = (cause: unknown) => new FactsReadError({ cause });
@@ -277,6 +291,7 @@ export function buildActivity(input: {
   readonly providers: ReadonlyArray<FactsProvider>;
   readonly sessions: Map<string, string>;
   readonly taskIdFor?: TaskIdFor | undefined;
+  readonly bundleSha?: string | undefined;
 }): ActivityFact[] {
   const byInstance = new Map(input.providers.map((provider) => [provider.instanceId, provider]));
   const candidates = input.threads
@@ -333,6 +348,7 @@ export function buildActivity(input: {
       processRunning: liveness.processRunning,
       startedAt: isoOf(thread.latestRunStartedAt ?? thread.createdAt),
       lastSeenAt: isoOf(thread.updatedAt),
+      ...(input.bundleSha && { bundleSha: input.bundleSha }),
     });
   }
   for (const threadId of input.sessions.keys()) {
@@ -445,6 +461,7 @@ export function factsRequestBody<Machine extends { readonly policyFingerprint: s
       shareUsage: false,
       ...machine,
       policyFingerprint: collected.policyFingerprint,
+      ...(collected.setup && { setup: collected.setup }),
     },
     activity,
     ...usage,
@@ -495,6 +512,7 @@ const makeFromInputs = (inputs: FactsInputs) =>
       projects: ReadonlyMap<string, string>,
       sessions: Map<string, string>,
       taskIdFor: TaskIdFor | undefined,
+      bundleSha: string | undefined,
     ): Effect.fn.Return<ActivityRead, FactsReadError> {
       if (projects.size === 0) {
         sessions.clear();
@@ -503,7 +521,7 @@ const makeFromInputs = (inputs: FactsInputs) =>
       const threads = yield* inputs.threads(new Set(projects.keys()));
       const providers = yield* inputs.providers;
       return {
-        facts: buildActivity({ threads, projects, providers, sessions, taskIdFor }),
+        facts: buildActivity({ threads, projects, providers, sessions, taskIdFor, bundleSha }),
         projectByThread: new Map(threads.map(({ id, projectId }) => [id, projectId])),
       };
     });
@@ -518,9 +536,10 @@ const makeFromInputs = (inputs: FactsInputs) =>
         lastActivity: undefined,
       };
       relayActivity.set(relayOrigin, state);
+      const setup = inputs.setup ? yield* inputs.setup(relayOrigin) : undefined;
       const activity = yield* readProjects(relayOrigin).pipe(
         Effect.flatMap((projects) =>
-          readActivity(projects, state.sessions, taskIdFor).pipe(
+          readActivity(projects, state.sessions, taskIdFor, setup?.bundleSha).pipe(
             Effect.tap((read) => Effect.sync(() => (state.lastActivity = read))),
             Effect.map(({ facts }) => facts),
             Effect.catchCause((cause) => {
@@ -550,7 +569,7 @@ const makeFromInputs = (inputs: FactsInputs) =>
       const policyFingerprint = yield* inputs.policyFingerprint.pipe(
         Effect.orElseSucceed(() => null),
       );
-      return { activity, usage, policyFingerprint };
+      return { activity, usage, policyFingerprint, ...(setup && { setup }) };
     });
     return BanneretFacts.of({ collect });
   });
@@ -567,6 +586,7 @@ export const layer = Layer.effect(
     const providers = yield* ProviderRegistry;
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const { stateDir } = yield* ServerConfig;
     const context = yield* Effect.context<Effect.Services<ReturnType<typeof Workspaces.list>>>();
     const policyFingerprint = yield* policyFingerprintOf(policy).pipe(
       Effect.orElseSucceed(() => null),
@@ -595,6 +615,11 @@ export const layer = Layer.effect(
       }, Effect.mapError(readError)),
       providers: providers.getProviders,
       policyFingerprint: Effect.succeed(policyFingerprint),
+      setup: (relayOrigin) =>
+        Effect.tryPromise({
+          try: () => readSetupFact(stateDir, relayOrigin),
+          catch: readError,
+        }).pipe(Effect.orElseSucceed(() => undefined)),
     });
   }),
 );

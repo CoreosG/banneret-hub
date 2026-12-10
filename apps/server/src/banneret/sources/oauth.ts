@@ -1,8 +1,7 @@
 import { featureEnabled } from "../Features.ts";
-// Banneret Hub: signing a person in to a company source from their own machine. For `oauth` this is the
-// MCP authorization flow with PKCE, ending on this Hub's own callback address. For `bearer_per_person`
-// the person pastes a token and the Hub checks it with the source. Waiting sign-ins live in memory
-// only. Neither path goes through the company relay (docs/banneret/agents.md).
+// Banneret Hub: signing a person in to a company source from their own machine: OAuth with PKCE ending
+// on this Hub's own callback address, or a pasted token checked with the source. Waiting sign-ins live
+// in memory only. Neither goes through the relay; a relay-issued token does (docs/banneret/agents.md).
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -26,9 +25,12 @@ import { type CompanySource, companySources, readSavedOwnership } from "./owners
 import {
   applyCredential,
   grantRefused,
+  initializeRequest,
   notifySignIns,
   signInFetch,
   signInKey,
+  signInThroughRelay,
+  signOutThroughRelay,
   withTokens,
 } from "./tokens.ts";
 
@@ -91,25 +93,6 @@ const findSource = Effect.fn("BanneretSignIn.source")(function* (
   return source;
 });
 
-const initializeRequest = (token?: string): RequestInit => ({
-  method: "POST",
-  headers: {
-    accept: "application/json, text/event-stream",
-    "content-type": "application/json",
-    ...(token ? { authorization: "Bearer " + token } : {}),
-  },
-  body: JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "Banneret Hub", version: "1" },
-    },
-  }),
-});
-
 /** Asks the source without a token, for where it says to sign in. */
 const challenge = async (fetchFn: typeof fetch, url: string) => {
   const response = await fetchFn(url, initializeRequest());
@@ -134,8 +117,29 @@ const requestedScope = (
   return scopes.length ? scopes.join(" ") : undefined;
 };
 
+/** The source, when the company relay issues its tokens. */
+const relayIssuedSource = Effect.fn("BanneretSignIn.relayIssued")(function* (
+  relayOrigin: string,
+  sourceId: string,
+) {
+  const saved = yield* readSavedOwnership(relayOrigin);
+  const source = saved && companySources(saved).find((s) => s.id === sourceId);
+  return source?.issuer === "relay" ? source : undefined;
+});
+
+/** The Sign in button on a relay-issued source: there is no page to open. */
+const signInAsRelayMember = Effect.fn("BanneretSignIn.relay")(function* (
+  relayOrigin: string,
+  sourceId: string,
+) {
+  // Checks the address as every sign-in does.
+  const source = yield* findSource(relayOrigin, sourceId, "bearer_per_person");
+  const problem = yield* signInThroughRelay(relayOrigin, source);
+  if (problem) return yield* failure(problem);
+});
+
 /** Starts an OAuth sign-in. The person opens the page `waitingSignIn` then names. */
-export const startSignIn = Effect.fn("BanneretSignIn.start")(function* (
+const startSignIn = Effect.fn("BanneretSignIn.start")(function* (
   relayOrigin: string,
   sourceId: string,
 ) {
@@ -346,6 +350,8 @@ export const saveSourceToken = Effect.fn("BanneretSignIn.token")(function* (
   token: string,
 ) {
   const source = yield* findSource(relayOrigin, sourceId, "bearer_per_person");
+  if (source.issuer === "relay")
+    return yield* failure("Your company issues this token. Reload, then press Sign in.");
   if (!token || token.length > 8192 || !/^[\x21-\x7e]+$/.test(token))
     return yield* failure("Enter a token without spaces or line breaks.");
   const unchecked = `Could not check the token with ${source.title}. Nothing was saved.`;
@@ -366,12 +372,26 @@ export const saveSourceToken = Effect.fn("BanneretSignIn.token")(function* (
   });
 });
 
+/** The person pressed Sign in. */
+export const pressSignIn = Effect.fn("BanneretSignIn.press")(function* (
+  relayOrigin: string,
+  sourceId: string,
+) {
+  if (yield* relayIssuedSource(relayOrigin, sourceId))
+    yield* signInAsRelayMember(relayOrigin, sourceId);
+  else yield* startSignIn(relayOrigin, sourceId);
+});
+
 /** Removes this machine's sign-in and any sign-in still waiting. */
-export const signOut = (relayOrigin: string, sourceId: string) =>
-  Effect.suspend(() => {
-    attempts.delete(signInKey(relayOrigin, sourceId));
-    return applyCredential(relayOrigin, sourceId, { type: "signed_out" });
-  });
+export const signOut = Effect.fn("BanneretSignIn.signOut")(function* (
+  relayOrigin: string,
+  sourceId: string,
+) {
+  attempts.delete(signInKey(relayOrigin, sourceId));
+  const issued = yield* relayIssuedSource(relayOrigin, sourceId);
+  if (issued) yield* signOutThroughRelay(relayOrigin, issued);
+  else yield* applyCredential(relayOrigin, sourceId, { type: "signed_out" });
+});
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);

@@ -21,8 +21,8 @@ dials a machine.
 - The Hub offers every permission mode T3 Code offers, Full access included. Full access is T3's default for new
   threads.
 - There is no Hub-side command signature and no per-device opt-in for permission modes.
-- A company that wants a cap sets it in the machine's managed policy (`limits.maxRuntimeMode`). A signed machine policy
-  served by the relay is not built ([PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md)).
+- A company that wants a cap sets it in the machine's managed policy (`limits.maxRuntimeMode`). The signed machine
+  policy sets no cap yet ([PRD-SAFE-signed-machine-policy](../prd/PRD-SAFE-signed-machine-policy.md)).
 - Hub tool levels and exact-call approvals are separate. They govern calls through the Hub, not shell or files.
 
 ## Boundaries

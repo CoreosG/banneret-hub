@@ -63,6 +63,8 @@ import {
   type BanneretTeamRead,
   type ElsewhereOwners,
   elsewhereOwners,
+  type RelayCapability,
+  isRelayCapability,
 } from "@t3tools/contracts";
 import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
 import { AGENT_ASK_ROUTING_FLAG, BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
@@ -84,6 +86,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { acceptNeedsOrchestrator, makeHandoffs } from "../chat/Handoffs.ts";
+import { ServedSkills } from "../skills/ServedSkills.ts";
 import {
   NO_WORKFLOW_DOCUMENTS,
   readWorkflow,
@@ -104,6 +107,7 @@ import {
   writeSavedOwnership,
   type SavedOwnership,
 } from "../sources/ownership.ts";
+import { retrySignOuts } from "../sources/tokens.ts";
 import { RelayCallError, type RelayReply } from "./RelayClient.ts";
 import {
   boardTaskIndex,
@@ -181,10 +185,11 @@ interface RelayFeedInstance {
   readonly recipes: Effect.Effect<boolean>;
 }
 
-/** One capabilities `mcpTools` entry as the Hub keeps it: the name and optional permission for the caller. */
+/** One capabilities `mcpTools` entry as the Hub keeps it. */
 export interface RelayMcpTool {
   readonly name: string;
   readonly requires?: string;
+  readonly capability?: RelayCapability;
 }
 
 /** Every call names its relay; a relay this environment has no enrolment with answers as not joined. */
@@ -318,6 +323,12 @@ const defined = <T>(items: ReadonlyArray<T | undefined>): Array<T> =>
   items.filter((item): item is T => item !== undefined);
 const optional = <K extends string, V>(key: K, value: V | undefined) =>
   (value === undefined ? {} : { [key]: value }) as Partial<Record<K, V>>;
+
+// Anything but an https address hides the button: the company chose not to use the default.
+const httpsOrEmpty = (value: unknown) => {
+  const url = text(value, 2048);
+  return url && URL.canParse(url) && new URL(url).protocol === "https:" ? url : "";
+};
 
 const person = (value: unknown) => {
   const login = text(fields(value)?.login, 64);
@@ -646,9 +657,12 @@ const mcpToolsOf = (body: unknown): ReadonlyArray<RelayMcpTool> =>
       const name = text(fields(entry)?.name, 64);
       const required = fields(entry)?.requires;
       const permission = text(required, 64);
+      const capability = fields(entry)?.capability;
+      // A field the Hub cannot read hides the tool rather than leaving it ungated.
+      if (capability !== undefined && !isRelayCapability(capability)) return undefined;
       return name === undefined || (required !== undefined && !permission)
         ? undefined
-        : { name, ...(permission && { requires: permission }) };
+        : { name, ...(permission && { requires: permission }), ...(capability && { capability }) };
     }),
   );
 
@@ -794,6 +808,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.Services<ReturnType<typeof writeSavedOwnership | typeof readSavedOwnership>>
     >();
   const features = yield* Features;
+  const servedSkills = yield* ServedSkills;
   if (enrolment.installFeatureChoices) yield* enrolment.installFeatureChoices(features.enabled);
   const enabled = (feature: BanneretFeature) => features.enabled(feature, enrolment.origin);
   const changes = yield* PubSub.unbounded<BanneretFeedState>();
@@ -812,8 +827,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let since: string | null = null;
   let sections: ReadonlyArray<string> = [];
   let sectionsKnown = false;
-  let dashboardSettings: Pick<BanneretFeedState, "dashboards" | "leaseClocks" | "leaseTakeover"> =
-    {};
+  let dashboardSettings: Pick<
+    BanneretFeedState,
+    "dashboards" | "leaseClocks" | "leaseTakeover" | "feedbackUrl"
+  > = {};
   let mcpTools: ReadonlyArray<RelayMcpTool> = [];
   // Capability owners: null until read, and for a relay without `owners`. A failed reread keeps the last.
   // They are saved with their sources (sources/ownership.ts), so a restart with the relay down keeps them.
@@ -1242,8 +1259,10 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
             expirySeconds > staleSeconds
               ? { staleSeconds, expirySeconds }
               : undefined;
+          const feedback = fields(body?.feedback);
           dashboardSettings = {
             dashboards,
+            ...optional("feedbackUrl", feedback && httpsOrEmpty(feedback.url)),
             ...optional("leaseClocks", clocks),
             ...(workflow.leaseTakeover && { leaseTakeover: true }),
           };
@@ -1383,11 +1402,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* refreshSections(key);
         yield* syncAgents;
         yield* syncChat(key);
+        yield* servedSkills.notice(enrolment.origin);
         wakeSnapshot();
         yield* bump;
         return;
+      case "bundle.changed":
+        yield* servedSkills.notice(enrolment.origin);
+        return;
       default:
-        // bundle.changed belongs to other parts of the Hub; unknown events are ignored.
+        // Unknown events are ignored.
         return;
     }
   });
@@ -1945,13 +1968,20 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     if (hint !== snapshotReader?.currentEtag()) wakeSnapshot();
   });
 
-  /** A heartbeat's `capabilitiesVersion` that is not the one read: reread capabilities, once at a time. */
+  /**
+   * A heartbeat's `capabilitiesVersion` that is not the one read, or an answer that showed they are out
+   * of date: reread capabilities, once at a time.
+   */
   let sectionsReader: Fiber.Fiber<void> | undefined;
+  let staleSeen = 0;
   const noticeCapabilities = Effect.gen(function* () {
     const version = yield* enrolment.capabilitiesVersion;
+    const stale = yield* enrolment.staleCapabilities ?? Effect.succeed(0);
+    const asked = stale !== staleSeen;
+    staleSeen = stale;
     const key = joined?.key;
-    if (key === undefined || version === undefined || `"${version}"` === sectionsStamp?.etag)
-      return;
+    const current = version === undefined || `"${version}"` === sectionsStamp?.etag;
+    if (key === undefined || (current && !asked)) return;
     if (sectionsReader !== undefined) {
       if (workflow?.pool) {
         invalidateSandboxPolicy();
@@ -1971,6 +2001,28 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     );
   });
 
+  /** A relay that answers gets the source sign-outs it has not confirmed, one round at a time. */
+  let signingOut = false;
+  const noticeSignOuts = Effect.gen(function* () {
+    const view = yield* enrolment.status;
+    if (signingOut || view.health !== "healthy" || ownership === null) return;
+    signingOut = true;
+    yield* retrySignOuts(
+      enrolment.origin,
+      enrolment,
+      ownership.sources.map((source) => source.id),
+    ).pipe(
+      Effect.provideContext(files),
+      Effect.catch((error) => Effect.logWarning("Could not retry a company sign-out", error)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          signingOut = false;
+        }),
+      ),
+      Effect.forkIn(layerScope),
+    );
+  });
+
   /** Keeps the stream open for one joined key until the key changes (this fiber is interrupted). */
   const follow = Effect.fn("BanneretRelayFeed.follow")(function* (key: string) {
     let delay = 0;
@@ -1981,6 +2033,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         Effect.gen(function* () {
           yield* syncAgents;
           yield* syncChat(key);
+          // At Hub start, and after a gap in which a change may have been missed.
+          yield* servedSkills.notice(enrolment.origin);
           connections += 1;
           delay = 0;
           yield* setLive(key, true);
@@ -2104,6 +2158,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* adopt(joinedOf(yield* enrolment.status));
         yield* noticeHint;
         yield* noticeCapabilities;
+        yield* noticeSignOuts;
         yield* changed;
       }),
     ),
@@ -2307,6 +2362,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
 ) {
   const options = { ...DEFAULT_OPTIONS, ...overrides };
   const features = yield* Features;
+  const servedSkills = yield* ServedSkills;
   const enrolment = yield* BanneretEnrolment;
   const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
   const layerScope = yield* Effect.scope;
@@ -2337,7 +2393,11 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
           handoffs,
           workflowDocuments,
           filterLocalNeeds,
-        ).pipe(Effect.provideContext(files), Effect.provideService(Features, features));
+        ).pipe(
+          Effect.provideContext(files),
+          Effect.provideService(Features, features),
+          Effect.provideService(ServedSkills, servedSkills),
+        );
         feeds.set(relay.origin, added);
         return added;
       }),

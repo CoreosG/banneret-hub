@@ -21,6 +21,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   PERSON_DEVICE_WS_METHOD,
   ProjectId,
+  ThreadId,
   WORKSPACE_FILES_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -387,6 +388,37 @@ it.live("redeems workspace file transfer URLs without a session", () =>
       expect((yield* download(folder.relativeUrl)).status).toBe(403);
       expect((yield* post()).status).toBe(403);
     }).pipe(Effect.provide(protocol));
+  }).pipe(Effect.scoped),
+);
+
+/** A server on a company machine: `bootServer` hands this process's environment to it. */
+async function bootPoolHost() {
+  process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+  try {
+    return await bootServer();
+  } finally {
+    Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
+  }
+}
+
+// The asset route's transfer check reads references too. Without server.ts's `withTransferServices`
+// a company machine cannot tell who owns a file, and refuses every preview.
+it.live("serves a preview on a company machine, where the asset route checks ownership", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(Effect.promise(bootPoolHost), (booted) =>
+      Effect.promise(() => stopServer(booted)),
+    );
+    const protocol = yield* webSocketProtocol(server);
+    const path = NodePath.join(server.home, "shot.png");
+    yield* Effect.promise(() => NodeFSP.writeFile(path, "preview"));
+    const signed = yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(WsRpcGroup);
+      return yield* client[WS_METHODS.assetsCreateUrl]({
+        resource: { _tag: "media-file", threadId: ThreadId.make("preview"), path },
+      });
+    }).pipe(Effect.provide(protocol));
+    const response = yield* Effect.promise(() => fetch(server.origin + signed.relativeUrl));
+    expect(response.status).toBe(200);
   }).pipe(Effect.scoped),
 );
 

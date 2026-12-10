@@ -2,22 +2,36 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built. Cursor uses the Hub’s session integration with native
-approval for built-in tools.
+Approved PRD · 2026-12-01. Partly built. Claude Code, Codex, Cursor and OpenCode are integrated;
+Antigravity is not.
 
 ## Current behaviour
 
-- Claude, Codex and Cursor get Hub plugin and company source servers, own-copy protection, answer
-  turns and activity reporting. Cursor company sessions load company tools through the Hub proxy
+- Claude, Codex, Cursor and OpenCode get Hub plugin and company source servers, own-copy protection,
+  answer turns and activity reporting. Cursor company sessions load company tools through the Hub proxy
   and leave personal and project settings out of the session. Managed policy remains active.
 - Activity facts report driver kinds. Usage facts continue to report the provider account.
 - Cursor’s profile describes its native hooks. The embedded SDK has no per-session Hub hook
   registration, so the thread explains which approvals Cursor handles.
+- The hook translator and the checker's "same verdict through the adapter" check cover the one
+  shipped guard, the read-only turn.
+- Memory reminders and the own-copy check take provider file paths from profiles.
 - The [providers map](../map/providers.md) describes the shipped integration.
 
-Remaining provider slices are OpenCode and Antigravity. The shared hook translator and checker
-comparison for providers that can carry the hooks, and profile-driven instruction and memory
-paths, remain open.
+Still open: the Antigravity integration (AC3, and AC4 for Antigravity); R3's notice in the thread for
+OpenCode (needs a mockup); setup sync, which still names its own provider paths (R5); and a run of
+the OpenCode integration against a real OpenCode.
+
+## Agent decisions
+
+- Agent decision, pending review: the registry is two lists, drivers in contracts and profiles in the plugin kit, kept in step by a test, so profile data stays out of the web app.
+- Agent decision, pending review: OpenCode has no feature flag, because it is off until a person enables it and the new behaviour needs a Hub plugin, a company source or an ask.
+- Agent decision, pending review: the Hub installs no provider hooks; the translator backs the checker, and each provider holds a read-only turn with its own permissions.
+- Agent decision, pending review: on a server URL the person set, OpenCode gets no Hub servers, and a copy OpenCode 1.x cannot switch off is reported as still on while the chat starts.
+- Agent decision, pending review: an OpenCode chat does not start if its config cannot be read or a copy cannot be disconnected, as with Codex.
+- Agent decision, pending review: in a read-only turn OpenCode 2 asks for everything but reading, leaves saved grants out and keeps only the Hub's tool servers.
+- Agent decision, pending review: memory reminders read every instruction file the profiles name, which adds CLAUDE.local.md and AGENTS.override.md.
+- Agent decision, pending review: Antigravity is left to its own change.
 
 ## Requirements
 

@@ -71,7 +71,15 @@ import {
 // | approved with offered key    | first capabilities answer verifies                 | configured, pin + stamp + policy in one write |
 // | approved replacing a pin     | approval offered no key                            | approved, `invalid_capabilities`; hold kept |
 // | approved, configured         | answers stop verifying, then Join again            | requested, last policy held until set up |
+// | pinned                       | answer verifies with a rotation record's next key  | same state, next key pinned      |
+// | pinned configured, fail closed | an answer fails verification                     | `unverified`; company features off |
+// | `unverified`                 | an answer verifies                                 | cleared; last policy applies again |
 // | approved replacing a pin     | Leave → forget                                     | none, hold dropped               |
+// | configured with a policy key | the served machine policy verifies                 | applied; any refusal cleared     |
+// | configured with a policy key | the served machine policy fails verification       | `refused`; company features off  |
+// | configured with a policy key | the policy cannot be fetched                       | unchanged                        |
+// | a join with a machine policy | Join again                                         | policy held; a new key replaces it |
+import * as MachinePolicy from "./MachinePolicy.ts";
 import * as PauseWorkspace from "../PauseWorkspace.ts";
 import * as UsageGuardService from "../usageGuard/Service.ts";
 import * as NodeCrypto from "node:crypto";
@@ -103,6 +111,7 @@ import {
   type BanneretRelayProbeResult,
   type BanneretWorkspace,
   parseBanneretRelayAddress,
+  MACHINE_POLICY_PATH,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -184,6 +193,7 @@ const CachedMe = Schema.Union([RelayMe, Schema.Struct({ login: Schema.String })]
 const Repair = { repairPending: Schema.optional(Schema.Literal(true)) };
 /** `pool.sandboxes.required: on` from the last accepted capabilities, so a restart keeps it. */
 const SandboxesRequired = { sandboxesRequired: Schema.optional(Schema.Literal(true)) };
+const SignedPolicy = { machinePolicy: Schema.optionalKey(MachinePolicy.MachinePolicyRecord) };
 /**
  * A replacement approval keeps the last verified locks and pool rule until the new join is set up.
  * `signingRequired`: the replaced join was pinned, so only a keyed approval whose answer verifies
@@ -194,6 +204,7 @@ const Held = {
     Schema.Struct({
       featurePolicy: Schema.optionalKey(BanneretFeaturePolicy),
       ...SandboxesRequired,
+      ...SignedPolicy,
       signingRequired: Schema.optional(Schema.Literal(true)),
     }),
   ),
@@ -233,6 +244,8 @@ const Persisted = Schema.Union([
     machineId: Schema.String,
     /** The key the approval offered; it becomes the pin only with the first verified answer. */
     capabilitiesTrust: Schema.optional(CapabilitiesTrust),
+    /** The company admin's policy key the approval offered. */
+    machinePolicyKey: Schema.optional(Schema.String),
     label: Schema.String,
     kind: BanneretMachineKind,
     startedAt: Schema.String,
@@ -248,6 +261,8 @@ const Persisted = Schema.Union([
     /** Absent: unpinned, HTTPS only. Only a keyed approval sets it, never a capabilities answer. */
     pin: Schema.optional(Schema.Struct({ trust: CapabilitiesTrust, stamp: CapabilitiesStamp })),
     ...SandboxesRequired,
+    /** Absent: the approval offered no policy key, so no signed policy applies. */
+    ...SignedPolicy,
     label: Schema.String,
     kind: BanneretMachineKind,
     community: Schema.optional(Schema.Boolean),
@@ -258,6 +273,8 @@ const Persisted = Schema.Union([
     lastOkAt: Schema.optional(Schema.String),
     counterMark: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9]+$/))),
     refused: Schema.optional(Schema.Literal(true)),
+    /** Fail-closed only: the latest answer failed verification, so company features stay off. */
+    unverified: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("revoked"),
@@ -294,6 +311,7 @@ const PollReply = Schema.Struct({
   token: Schema.optional(Schema.String),
   memberId: Schema.optional(Schema.String),
   capabilitiesPublicKey: Schema.optional(Schema.String),
+  machinePolicyPublicKey: Schema.optional(Schema.String),
   account: Schema.optional(Schema.Struct({ login: Schema.String })),
   reason: Schema.optional(Schema.String),
 });
@@ -345,6 +363,7 @@ const MachinesReply = Schema.Struct({
       connected: Schema.Boolean,
       revocable: Schema.optional(Schema.Boolean),
       revokedAt: Schema.optional(Schema.String),
+      policyFingerprint: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
   nextCursor: Schema.NullOr(Schema.String),
@@ -360,11 +379,16 @@ const FactsReply = Schema.Struct({
 });
 
 const decodeCapabilitiesTrust = Schema.decodeUnknownOption(CapabilitiesTrust);
-/** Neither key nor member: a relay that does not sign yet (unpinned). Both, well formed: the key to pin. */
+/**
+ * Neither key nor member: a relay that does not sign yet (unpinned). Both, well formed: the key to
+ * pin. None, which refuses the approval, also for an unusable machine policy key.
+ */
 const offeredTrust = (reply: typeof PollReply.Type): Option.Option<CapabilitiesTrust | undefined> =>
-  reply.memberId === undefined && reply.capabilitiesPublicKey === undefined
-    ? Option.some(undefined)
-    : decodeCapabilitiesTrust(reply);
+  !MachinePolicy.isUsableOfferedKey(reply)
+    ? Option.none()
+    : reply.memberId === undefined && reply.capabilitiesPublicKey === undefined
+      ? Option.some(undefined)
+      : decodeCapabilitiesTrust(reply);
 const decodeEnrolledCapabilities = Schema.decodeUnknownOption(EnrolledCapabilities);
 const decodeFactsReply = Schema.decodeUnknownOption(FactsReply);
 const decodePublicCapabilities = Schema.decodeUnknownEffect(PublicCapabilities);
@@ -390,22 +414,37 @@ const proofOf = (from: Enrolled): CapabilitiesProof => {
         previous: from.state === "configured" ? from.pin?.stamp : undefined,
       };
 };
+/** The trust to keep after a verified answer, which may have rotated the relay's signing key. */
+const rotatedTrust = (trust: CapabilitiesTrust, reply: RelayReply): CapabilitiesTrust =>
+  reply.capabilitiesNextKey === undefined
+    ? trust
+    : { ...trust, capabilitiesPublicKey: reply.capabilitiesNextKey };
 /** Pinned, or a replacement of a pinned join: an unsigned refusal never deletes its credentials. */
 const isPinned = (from: Persisted) =>
   from.state === "configured"
     ? from.pin !== undefined
     : from.state === "approved" && from.held?.signingRequired === true;
 
-/** The last verified locks and pool rule a join in repair keeps; undefined when there are none. */
-const heldOf = (state: Persisted) => {
+/** A refused machine policy turns the company's features off until one verifies. */
+const failedPolicy = (record: MachinePolicy.MachinePolicyRecord | undefined) =>
+  record?.refused ? { featurePolicy: null } : undefined;
+
+/**
+ * The last verified locks and pool rule a join in repair keeps; undefined when there are none.
+ * `withhold` (fail closed) keeps the hold with company features off instead of the old locks.
+ */
+const heldOf = (state: Persisted, withhold = false) => {
   if (state.state === "revoked") return undefined;
-  if (state.state !== "configured") return state.held;
+  if (state.state !== "configured")
+    return state.held && { ...state.held, ...(withhold && { featurePolicy: null }) };
   const held = {
     ...(state.featurePolicy !== undefined && {
       featurePolicy: "id" in state.me ? state.featurePolicy : null,
     }),
+    ...(withhold && { featurePolicy: null }),
     ...(state.sandboxesRequired && { sandboxesRequired: true as const }),
     ...(state.pin && { signingRequired: true as const }),
+    ...(state.machinePolicy && { machinePolicy: state.machinePolicy }),
   };
   return Object.keys(held).length > 0 ? held : undefined;
 };
@@ -490,6 +529,12 @@ export interface EnrolmentOptions {
   readonly maxClockWaitMs: number;
   /** The least time between on-demand heartbeats, and the longest a caller waits for one. */
   readonly confirmMs: number;
+  /**
+   * Off unless `BANNERET_CAPABILITIES_FAIL_CLOSED=1`. A pinned join whose answer fails
+   * verification turns its company features off until one verifies, instead of keeping the last
+   * verified policy. An unreachable relay is not a failed verification.
+   */
+  readonly failClosed: boolean;
   /** Tests: runs before every durable write; a defect here stands for a crash at that step. */
   readonly beforeWrite?: (step: string) => Effect.Effect<void>;
 }
@@ -502,6 +547,7 @@ const DEFAULT_OPTIONS: EnrolmentOptions = {
   maxBackoffMs: 60_000,
   maxClockWaitMs: 120_000,
   confirmMs: 5000,
+  failClosed: process.env.BANNERET_CAPABILITIES_FAIL_CLOSED === "1",
 };
 
 /** One relay's enrolment: the state machine of the table above, for that relay only. */
@@ -580,6 +626,13 @@ export interface RelayEnrolment {
     personaId: string,
     command: PersonaCommand,
   ) => Effect.Effect<RelayReply, RelayCallError>;
+  /** Gets or rotates (`POST`) or ends (`DELETE`) this person's token for a relay-issued source. */
+  readonly signedSourceToken: (
+    sourceId: string,
+    method: "POST" | "DELETE",
+  ) => Effect.Effect<RelayReply, RelayCallError>;
+  /** RelayFeed seam: counts the answers that showed the capabilities last read are out of date. */
+  readonly staleCapabilities?: Effect.Effect<number>;
   readonly signedGet: (
     target: string,
     options?: { readonly ifNoneMatch?: string; readonly maxResponseBytes?: number },
@@ -778,6 +831,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const lock = yield* Semaphore.make(1);
   const locked = lock.withPermits(1);
   const capabilityReads = yield* Semaphore.make(1);
+  const policyReads = yield* Semaphore.make(1);
   const secretPolicy = makeSecretPolicy();
   const { requestScrub } = yield* ProviderLogCleanup;
   const chatPolicy = makeChatPolicy();
@@ -787,6 +841,14 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
   let current: Persisted = { state: "none", relayOrigin: origin };
+  /** Fail closed: this join's latest answer failed verification, so its locks are not trusted. */
+  const failedClosed = (state: Persisted) =>
+    options.failClosed &&
+    (state.state === "configured"
+      ? state.unverified === true
+      : state.state === "approved" &&
+        state.held?.signingRequired === true &&
+        health === "invalid_capabilities");
   (yield* LocalSecretPolicy).register(() =>
     current.state === "configured" ? secretPolicy.currentScanner() : null,
   );
@@ -803,6 +865,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   let etag: string | undefined;
   let snapshotEtag: string | undefined;
   let capabilitiesVersion: string | undefined;
+  let staleCapabilities = 0;
+  /** The machine policy fingerprint the last capabilities answer named. */
+  let advertisedPolicy: string | undefined;
   let pauseAdvertisement: { machineId: string; supported: boolean } | undefined;
   let boardTasks: ReadonlyArray<BoardTaskEntry> = [];
   let allows: FeatureService["enabled"] = () => Effect.succeed(true);
@@ -857,6 +922,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       secretPolicy.clear();
       chatPolicy.clear();
       capabilitiesVersion = undefined;
+      advertisedPolicy = undefined;
     }
     current = next;
     onDisk = true;
@@ -946,7 +1012,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     repairPending = recovering() || current.state === "configured",
     extra?: { readonly renew?: { displayName: string; label: string; kind: MachineKind } },
   ) {
-    const held = repairPending ? heldOf(current) : undefined;
+    const held = repairPending ? heldOf(current, failedClosed(current)) : undefined;
     yield* persist(
       {
         state: "none",
@@ -1035,6 +1101,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   if (loaded !== undefined) {
     current = loaded;
     if (loaded.repairPending) unreadable.add(workspaceId);
+    if (failedClosed(loaded)) health = "invalid_capabilities";
     if (loaded.state === "configured" && loaded.refused) {
       suspended = loaded.machineId;
       health = "refused";
@@ -1200,6 +1267,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const saveRefusal = Effect.suspend(() =>
     current.state === "configured" && suspended === current.machineId && !current.refused
       ? persist({ ...current, refused: true }).pipe(Effect.uninterruptible)
+      : Effect.void,
+  );
+
+  // Runs under the lock. Saved, so a restart does not turn the features back on.
+  const saveUnverified = Effect.suspend(() =>
+    options.failClosed && current.state === "configured" && current.pin && !current.unverified
+      ? persist({ ...current, unverified: true }).pipe(Effect.uninterruptible)
       : Effect.void,
   );
 
@@ -1375,6 +1449,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
             yield* persist({
               state: "approved",
               ...(trust.value && { capabilitiesTrust: trust.value }),
+              ...(reply.machinePolicyPublicKey !== undefined && {
+                machinePolicyKey: reply.machinePolicyPublicKey,
+              }),
               ...(from.held && { held: from.held }),
               relayOrigin: from.relayOrigin,
               displayName: from.displayName,
@@ -1462,13 +1539,19 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           from,
           Effect.gen(function* () {
             yield* setSecret(TOKEN_SECRET, Buffer.from(token, "utf8"));
+            const machinePolicyKey = reply.machinePolicyPublicKey;
             if (
               current.state !== "approved" ||
-              Equal.equals(current.capabilitiesTrust, trust.value)
+              (Equal.equals(current.capabilitiesTrust, trust.value) &&
+                current.machinePolicyKey === machinePolicyKey)
             )
               return;
-            const { capabilitiesTrust: _, ...rest } = current;
-            yield* persist({ ...rest, ...(trust.value && { capabilitiesTrust: trust.value }) });
+            const { capabilitiesTrust: _, machinePolicyKey: _key, ...rest } = current;
+            yield* persist({
+              ...rest,
+              ...(trust.value && { capabilitiesTrust: trust.value }),
+              ...(machinePolicyKey !== undefined && { machinePolicyKey }),
+            });
           }),
         );
         return nextBackoff();
@@ -1486,6 +1569,32 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         return 0;
     }
   });
+
+  // One policy read at a time, so a slow answer cannot read as an older revision.
+  const syncMachinePolicy = policyReads.withPermits(1)(
+    Effect.gen(function* () {
+      const from = current;
+      if (from.state !== "configured" || !from.machinePolicy) return;
+      if (!MachinePolicy.needsFetch(from.machinePolicy, advertisedPolicy)) return;
+      const reply = yield* signedCall(from, "GET", MACHINE_POLICY_PATH).pipe(Effect.option);
+      // An unreachable relay, or one that stopped serving it, leaves the applied policy in place.
+      if (Option.isNone(reply)) return;
+      yield* whileStill(
+        from,
+        Effect.suspend(() => {
+          if (current.state !== "configured" || !current.machinePolicy) return Effect.void;
+          const machinePolicy = MachinePolicy.receivePolicy(
+            current.machinePolicy,
+            current.relayOrigin,
+            reply.value.body,
+          );
+          return Equal.equals(machinePolicy, current.machinePolicy)
+            ? Effect.void
+            : persist({ ...current, machinePolicy }).pipe(Effect.uninterruptible);
+        }),
+      );
+    }),
+  );
 
   const finishSetup = Effect.fn("BanneretEnrolment.finishSetup")(function* (from: Approved) {
     // A keyless (or key-dropping) approval never replaces a pinned join: setup waits, the hold stays.
@@ -1534,13 +1643,21 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       Effect.gen(function* () {
         yield* putWorkspace(from.relayOrigin, from.displayName);
         const featurePolicy = readBanneretFeaturePolicy(capabilities.body, yield* nowMs());
+        const machinePolicy = MachinePolicy.joinedPolicy(
+          from.machinePolicyKey,
+          from.held?.machinePolicy,
+        );
+        advertisedPolicy = MachinePolicy.advertisedPolicy(capabilities.body);
         // The pin, its first verified stamp and the policy it carried are saved in one write.
         yield* persist(
           {
             state: "configured",
             ...(from.capabilitiesTrust &&
-              stamp && { pin: { trust: from.capabilitiesTrust, stamp } }),
+              stamp && {
+                pin: { trust: rotatedTrust(from.capabilitiesTrust, capabilities), stamp },
+              }),
             ...(readWorkflow(capabilities.body).pool && { sandboxesRequired: true }),
+            ...(machinePolicy && { machinePolicy }),
             relayOrigin: from.relayOrigin,
             displayName: from.displayName,
             machineId: from.machineId,
@@ -1568,6 +1685,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         unreachableSince = undefined;
       }),
     );
+    yield* syncMachinePolicy;
     return options.healthIntervalMs;
   });
 
@@ -1605,9 +1723,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         )
           return false;
         suspended = undefined;
-        if (current.refused) {
-          const { refused: _, ...lifted } = current;
-          yield* persist(lifted).pipe(Effect.uninterruptible);
+        // A verified answer, 304s included, moves a rotated pin and lifts both holds.
+        const rotated = reply.capabilitiesNextKey !== undefined;
+        if (current.refused || current.unverified || rotated) {
+          const { refused: _, unverified: _unverified, ...lifted } = current;
+          const pin = lifted.pin && {
+            ...lifted.pin,
+            trust: rotatedTrust(lifted.pin.trust, reply),
+          };
+          yield* persist({ ...lifted, ...(pin && { pin }) }).pipe(Effect.uninterruptible);
         }
         const healthChanged = health !== "healthy";
         health = "healthy";
@@ -1629,6 +1753,11 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         const { me, team, pauseResource, stamp } = read;
         const community = team?.preset === "community";
         const sandboxesRequired = readWorkflow(reply.body).pool !== undefined;
+        const policyNamed = MachinePolicy.advertisedPolicy(reply.body);
+        if (policyNamed !== advertisedPolicy) {
+          advertisedPolicy = policyNamed;
+          yield* notify;
+        }
         // Once advertised, only an explicit, fresh policy can change the locks.
         const usable = advertised !== null && (advertised !== undefined || previous === undefined);
         const featurePolicy = usable
@@ -1695,11 +1824,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           Effect.tapError((error) =>
             whileStill(
               from,
-              Effect.suspend(() =>
-                error.code === "invalid_capabilities" && health === "invalid_capabilities"
-                  ? Effect.void
-                  : Effect.andThen(updateHealth(error), saveRefusal),
-              ),
+              Effect.suspend(() => {
+                const unverified = error.code === "invalid_capabilities";
+                return Effect.andThen(
+                  unverified && health === "invalid_capabilities"
+                    ? Effect.void
+                    : Effect.andThen(updateHealth(error), saveRefusal),
+                  unverified ? saveUnverified : Effect.void,
+                );
+              }),
             ),
           ),
         );
@@ -1736,6 +1869,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       (links) => taskIdForLinks(tasks, links),
       shareUsage,
     );
+    const signedPolicy = from.machinePolicy?.applied?.fingerprint;
     const body = factsRequestBody(
       {
         ...machineFacts(environmentId, from.label, from.kind),
@@ -1743,7 +1877,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         ...from.sharing,
         ...(!shareUsage && { shareUsage: false }),
       },
-      collected,
+      signedPolicy === undefined ? collected : { ...collected, policyFingerprint: signedPolicy },
     );
     const outcome = yield* signedCall(from, "POST", "/relay/v1/facts", undefined, body).pipe(
       Effect.result,
@@ -1800,6 +1934,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     } else {
       yield* touchLastOk(from);
     }
+    yield* syncMachinePolicy;
     return options.healthIntervalMs;
   });
 
@@ -1868,6 +2003,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...failedPolicy(state.held?.machinePolicy),
           ...(state.refusedLogin ? { refusedLogin: state.refusedLogin } : {}),
           ...(state.reason === undefined ? {} : { reason: state.reason }),
           ...(state.message === undefined ? {} : { message: state.message }),
@@ -1888,6 +2024,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...failedPolicy(state.held?.machinePolicy),
         };
       case "approved":
         return {
@@ -1901,10 +2038,13 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.held?.featurePolicy !== undefined && {
             featurePolicy: state.held.featurePolicy,
           }),
+          ...(failedClosed(state) && { featurePolicy: null }),
+          ...failedPolicy(state.held?.machinePolicy),
           ...(health === undefined ? {} : { health }),
           ...(unreachableSince === undefined ? {} : { unreachableSince }),
         };
-      case "configured":
+      case "configured": {
+        const machinePolicy = MachinePolicy.policyStatus(state.machinePolicy, advertisedPolicy);
         return {
           state: "configured",
           workspaceId: enterpriseWorkspaceId(state.relayOrigin),
@@ -1917,11 +2057,15 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           ...(state.featurePolicy !== undefined && {
             featurePolicy: "id" in state.me ? state.featurePolicy : null,
           }),
+          ...(failedClosed(state) && { featurePolicy: null }),
+          ...failedPolicy(state.machinePolicy),
+          ...(machinePolicy && { machinePolicy }),
           ...(state.replacedLabel === undefined ? {} : { replacedLabel: state.replacedLabel }),
           ...(health === undefined ? {} : { health }),
           ...(state.lastOkAt === undefined ? {} : { lastOkAt: state.lastOkAt }),
           ...(unreachableSince === undefined ? {} : { unreachableSince }),
         };
+      }
       case "revoked":
         return {
           state: "revoked",
@@ -2001,7 +2145,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         }
         const replacing = isEnrolled(before);
         // The last verified locks and pool rule stay in force until the replacement is set up.
-        const held = heldOf(before);
+        const held = heldOf(before, failedClosed(before));
         // A relay that answered for the first time gets its state file before any secret exists,
         // so start-up always finds a state to match the secrets against.
         if (!onDisk) {
@@ -2044,7 +2188,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
   const cancel = locked(
     Effect.gen(function* () {
       if (current.state === "approved") {
-        // The relay already approved this machine, so it stays listed until a founder removes it.
+        // The relay already approved this machine, so it stays listed until a company admin removes it.
         yield* toNone("forgotten");
         return view();
       }
@@ -2158,6 +2302,9 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
         revocable: machine.revocable ?? false,
         ...(machine.revokedAt === undefined ? {} : { revokedAt: machine.revokedAt }),
         thisMachine: machine.id === from.machineId,
+        ...(advertisedPolicy !== undefined &&
+          machine.revokedAt === undefined &&
+          machine.policyFingerprint !== advertisedPolicy && { policyOutdated: true as const }),
       })),
       nextCursor: reply.nextCursor,
     };
@@ -2173,7 +2320,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
     ).pipe(Effect.result);
     if (Result.isSuccess(outcome) || outcome.failure.status === 404) return;
     if (outcome.failure.status === 403) {
-      return yield* fail("Only the machine's owner or a founder can remove it.");
+      return yield* fail("Only the machine's owner or a company admin can remove it.");
     }
     return yield* plainFailure(outcome.failure, from.displayName);
   });
@@ -2333,7 +2480,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       let body;
       if (action.kind === "meeting") {
         if (!("role" in from.me) || !from.me.permissions.includes("relay.admin"))
-          return yield* fail("Only founders can edit meeting links.");
+          return yield* fail("Only company admins can edit meeting links.");
         if (action.meetingUrl !== null && !officeMeetingUrlValid(action.meetingUrl))
           return yield* fail("Enter a valid HTTPS meeting link.");
         if (action.board !== null && !/^[a-zA-Z0-9_-]{1,64}$/.test(action.board))
@@ -2442,6 +2589,18 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
                   message: "This company does not offer outside sandbox control.",
                   retryable: false,
                 });
+              // The capabilities read above names the current policy; apply it before checking pins.
+              yield* syncMachinePolicy;
+              const unpinned =
+                current.state === "configured" && !hostId.startsWith("personal-")
+                  ? MachinePolicy.sandboxImageRefusal(
+                      current.machinePolicy,
+                      advertisedPolicy,
+                      image,
+                    )
+                  : undefined;
+              if (unpinned)
+                return yield* new RelayCallError({ status: 403, ...unpinned, retryable: false });
               return yield* signedCall(from, "POST", path, undefined, {
                 hostId,
                 size,
@@ -2495,6 +2654,27 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
           command,
         ),
       ),
+    signedSourceToken: (sourceId, method) =>
+      Effect.flatMap(configuredNow, (from) =>
+        signedCall(
+          from,
+          method,
+          `/relay/v1/sources/${encodeURIComponent(sourceId)}/token`,
+          undefined,
+          method === "POST" ? {} : undefined,
+        ),
+      ).pipe(
+        // The relay does not issue for this source, so the sources read here have changed.
+        Effect.tapError((error) =>
+          error.status === 404
+            ? Effect.andThen(
+                Effect.sync(() => staleCapabilities++),
+                notify,
+              )
+            : Effect.void,
+        ),
+      ),
+    staleCapabilities: Effect.sync(() => staleCapabilities),
     signedMemoryCopy: Effect.fn("BanneretEnrolment.signedMemoryCopy")(function* (
       call: MemoryCopyCall,
     ) {

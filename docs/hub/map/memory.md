@@ -17,6 +17,7 @@ Three helpers sit on top of the store:
 
 - a repeated-corrections check that turns a repeated correction into a proposed rule;
 - an optional reminder watcher that quotes confirmed rules while an orchestrator works and flags contradictions;
+- optional learning from idle chats ([Idle learning](#idle-learning));
 - a workflow review that counts local evidence and asks the chat's model for suggestions.
 
 Persona memory (shared, on the relay) is a separate thing: see [orchestrators](orchestrators.md).
@@ -33,12 +34,15 @@ Skills are on [skills and instructions](skills-and-instructions.md).
 | Machine switch "Use Banneret memory"                                     | app server + Settings | [apps/server/src/banneret/memory/settings.ts:6-33], [apps/web/src/banneret/MemorySettings.tsx:130-138]                                                                                                     |
 | Memory scope (the Memory row) and agent access                           | app server + web      | [packages/contracts/src/banneretThreadSettings.ts], [apps/server/src/banneret/plugins/threadSettings.ts], [apps/server/src/banneret/memory/agentAccess.ts], [apps/web/src/banneret/BanneretSettings.tsx]   |
 | Chat memory (per-chat summary)                                           | app server            | [apps/server/src/banneret/memory/chatMemory.ts], [apps/server/src/banneret/memory/chatSummary.ts]                                                                                                          |
+| Memory models list                                                       | app server            | [apps/server/src/banneret/memory/memoryModels.ts], [apps/server/src/banneret/memory/memoryModelAccess.ts]                                                                                                  |
+| Idle learning and fade times                                             | app server            | [apps/server/src/banneret/memory/idleLearning.ts], [apps/server/src/banneret/memory/noteFade.ts]                                                                                                           |
 | Agent tools `banneret_memory_*`                                          | app server MCP        | [apps/server/src/banneret/agents/tools.ts:437-545], [apps/server/src/banneret/agents/handlers.ts:406-437]                                                                                                  |
 | Note index and path delivery                                             | app server            | [apps/server/src/banneret/memory/indexDelivery.ts], [apps/server/src/banneret/memory/watcher.ts]                                                                                                           |
 | Model capture and proposal groups                                        | app server            | [apps/server/src/banneret/memory/capture.ts], [apps/server/src/banneret/memory/store.ts]                                                                                                                   |
 | Repeated-corrections check                                               | app server            | [apps/server/src/banneret/memory/corrections.ts:4-54], [apps/server/src/banneret/memory/nudge.ts], [apps/server/src/banneret/memory/store.ts:117-209]                                                      |
 | Reminder watcher and contradictions                                      | app server            | [apps/server/src/banneret/memory/watcher.ts:55-225], [apps/server/src/banneret/memory/reminders.ts]                                                                                                        |
 | Provider rule reader (read-only)                                         | app server            | [apps/server/src/banneret/memory/providerRules.ts:6-72]                                                                                                                                                    |
+| Provider files: matching and linked import                               | app server            | [apps/server/src/banneret/memory/providerFiles.ts], [apps/server/src/banneret/memory/providerMatch.ts], [apps/server/src/banneret/memory/providerLinks.ts]                                                 |
 | Workflow review                                                          | app server + web      | [apps/server/src/banneret/memory/WorkflowReview.ts], [apps/server/src/banneret/memory/workflowHandlers.ts], [apps/server/src/banneret/memory/workflowModel.ts], [apps/web/src/banneret/WorkflowReview.tsx] |
 | Provider switch notice                                                   | app server + web      | [apps/server/src/banneret/memory/providerSwitch.ts], [apps/server/src/banneret/memory/switchNote.ts], [apps/web/src/banneret/ProviderSwitchNotice.tsx]                                                     |
 | Memory panel, cards, `/memory`                                           | web                   | [apps/web/src/banneret/MemoryStrip.tsx], [apps/web/src/banneret/memoryCommand.ts:47-84], [apps/web/src/banneret/chat/ThreadHeader.tsx]                                                                     |
@@ -144,7 +148,7 @@ matching Layered launch. Instruction files keep their normal access checks.
 ### Note trust (worked out on every read, never stored)
 
 Trust is computed from the stored times and counts each time a note is read
-[apps/server/src/banneret/memory/store.ts:20-27]. First match wins:
+[apps/server/src/banneret/memory/store.ts]. First match wins:
 
 | Trust       | Condition                                                                 |
 | ----------- | ------------------------------------------------------------------------- |
@@ -155,6 +159,11 @@ Trust is computed from the stored times and counts each time a note is read
 | `stale`     | Unused for 45 days (skills: 90 days)                                      |
 | `trusted`   | Used by 3 or more threads, and 30 days since the last dispute or creation |
 | `confirmed` | Otherwise                                                                 |
+
+The two ages are shipped defaults. A machine sets its own in `<stateDir>/banneret/memory-fade.json`
+(`staleDays`, `archiveDays`, `skillStaleDays`, `skillArchiveDays`). It is read each time a store is opened, so a
+change takes effect at once. A pair that would archive a note before it is stale keeps the shipped days
+[apps/server/src/banneret/memory/noteFade.ts]. No model is asked: the age comes from the note's last use.
 
 A "use" counts once per chat. Only `banneret_memory_use` counts; reading and searching do not
 [apps/server/src/banneret/memory/store.ts:494-513], [docs/banneret/agents.md:500].
@@ -208,6 +217,60 @@ The Hub checks proposals, edits, imports and Git copies against the [shared secr
 Enterprise memory uses the relay's effective list. Solo memory uses the built-in list.
 A match refuses the write with “Refused: this note appears to contain a token, password or private key.”
 The Git copy skips a matching note and reports the refusal.
+
+### Provider files
+
+Claude and Codex keep instructions and learned memory in files of their own. Memory reads them and never writes
+them. Other providers get every note. The server side is built; it has no screens yet. One person-only call,
+`memory.providerFiles`, serves all of it from an orchestrator chat
+[packages/contracts/src/banneretMemoryFiles.ts], [apps/server/src/banneret/memory/providerLinks.ts].
+
+**No double loading.** Off by default, turned on per machine. With it on, a note the chat's provider already has
+is left out of that provider's index and path delivery, and still goes to every other provider. Search and read
+still find it [apps/server/src/banneret/memory/providerMatch.ts].
+
+| File                                                                                      | Claude | Codex | Holds a note back                  |
+| ----------------------------------------------------------------------------------------- | ------ | ----- | ---------------------------------- |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` in the project; `~/.claude/CLAUDE.md` | reads  |       | always                             |
+| `AGENTS.md` (or `AGENTS.override.md`) in the project and in `~/.codex`                    |        | reads | always                             |
+| Claude memory `MEMORY.md`, first 200 lines                                                | reads  |       | only in a session launched Layered |
+| Codex `memories/memory_summary.md`                                                        |        | reads | only in a session launched Layered |
+| Claude memory topic files; Codex `memories/MEMORY.md` (read on demand)                    | reads  | reads | never; they can be imported        |
+
+A provider account with its own home folder reads that folder. A home the Hub cannot resolve is not read, and any
+failure sends the note.
+
+| Match state of a note against one file version | How it is reached                                    | Next                                            |
+| ---------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| Word for word                                  | the note, or every rule in it, is in the file        | held back at once                               |
+| Unasked                                        | no word-for-word match and no model answer yet       | sent; a memory model is asked in the background |
+| Same, says the model                           | the model's answer, saved with the file's digest     | held back from the next delivery                |
+| Not the same                                   | the model's answer                                   | sent                                            |
+| Any                                            | the file or the note changes                         | matched again                                   |
+| Any                                            | the person chooses **Send anyway** for that provider | sent, until they take it back                   |
+
+The memory model is asked only from a chat of the provider whose files they are, so **Same provider only** also
+keeps a provider's file text away from other providers. Both the note and the file lines pass the secret list
+first. The call returns, for each matched note, where it also is (file and line) and which providers it is sent to.
+
+**Import by link.** The person picks one of the files found for the project, previews its rules and confirms the
+lines to take. Each becomes a proposal that remembers its file and line. A project file's rules are proposed to
+Project; a home file's rules to Personal.
+
+| Link state | Meaning                                   | What the person can do                          |
+| ---------- | ----------------------------------------- | ----------------------------------------------- |
+| (preview)  | Rules shown, nothing stored               | Confirm lines, naming the file version they saw |
+| Current    | The file still says the imported words    | Unlink                                          |
+| Changed    | The words changed; the new ones are shown | Take the new words, or unlink                   |
+| Missing    | The file is gone                          | Unlink                                          |
+
+- Words move from a file into a note only on the person's request, and only if the file is still the version they
+  saw. A changed source never edits a note by itself.
+- The whole file passes the workspace's [secret list](safety-limits.md#secret-scans) before any of it is shown or
+  stored. A company workspace uses the relay's list and refuses when it cannot read it.
+- Only files the server itself lists can be imported; a path from a client is never opened.
+- A web address is not a link: nothing is fetched.
+- Delete with Undo and **Change** keep a note's link.
 
 ### Memory boxes
 
@@ -387,15 +450,17 @@ about 2 KB.
   the thread moves between workspaces.
 - **When it is written.** At the end of a turn, after every third material turn. A material turn ran a tool,
   command or subagent, changed a file, or replied with more than one line; a one-line reply does not count.
-  The chat's own provider writes it with its default text-generation model, so no chat text goes to another
-  provider. It reads only that provider's own turns that could have memory both when they started and when they
+  A [memory model](#memory-models) writes it; with Same provider only on (shipped), an entry of the provider that
+  ran those turns, or one on this machine. It reads only that provider's own turns that could have memory both when they started and when they
   finished (not Off, not guest-shared or linked), and builds only on a summary that provider wrote or was delivered; otherwise it
   starts fresh. A refresh that finishes after a delivery to another provider is discarded. The summary is
-  secret-scanned before it is stored; a match stores nothing.
+  secret-scanned before it is stored; a match stores nothing. With no memory model able to answer, nothing is
+  written and the next material turn tries again.
 - **How it is delivered.** Once after a provider switch or a compaction, through the turn hook, under
   `banneret_memory_chat_<epoch>`; the text is frozen for that epoch, so the provider gets it once and Codex
-  replay keeps it. If turns since the last summary changed something, the summary is refreshed first with the
-  provider of the turn before the switch (at most 45 seconds). The switch note then says that a summary of
+  replay keeps it. If turns since the last summary changed something, the summary is refreshed first from the
+  turns of the provider before the switch, which is also the provider Same provider only is judged against (at
+  most 45 seconds). The switch note then says that a summary of
   the chat's working state follows. Nothing is delivered before the first switch or compaction.
 - **Who gets it.** Every value but Off. Guest-shared, linked, archived and deleted threads get none. There is
   no agent tool for it.
@@ -432,13 +497,16 @@ the pointed-to file for a confirmed note. The file must resolve within the proje
   the session or index changes. A provider switch changes the delivery key. Codex restores the index after
   native compaction. Claude and ACP restore it on the next prompt. The other adapters reattach it on the next
   prompt after a compaction event they report. Replay is a development fixture and has no memory integration.
+- A note the chat's provider already has in its own files is left out when
+  [provider-file matching](#provider-files) is on.
 - A note with path globs stays out of the start index. The watcher delivers it on the first completed tool or
   file event in the thread that exposes a matching project-relative path. Commands can only be matched against
   paths visible in their reported input.
 
 ### Model capture
 
-With the machine switch on, the shipped defaults check at task end and after every ten authored user messages.
+With the machine switch on, the shipped defaults check at task end and after every ten authored user messages
+(each full count once, however often that message is reported).
 The turn provider supplies its default text-generation model when it has one. A machine can override triggers
 and model selection with `banneret/memory-capture.json` in its state directory. Only proposed sentences and
 source message IDs are retained as capture output. Preferences, and corrections from any chat but a project
@@ -446,6 +514,29 @@ orchestrator, are proposed as workspace notes; project facts and references, and
 corrections, as project notes. Captured proposals wait in the main orchestrator's review
 (the Memory panel's pending list there), not in the chat they came from. The review shows file pointers and their path and provider
 restrictions before confirmation. Secret matches in review fields stay redacted.
+
+### Idle learning
+
+Off by default. `"idleLearning": true` in `banneret/memory-capture.json` turns it on for the machine;
+`idleMinutes` (shipped 30) is how long a chat must be quiet
+[apps/server/src/banneret/memory/idleLearning.ts]. Once a minute the Hub looks for chats that are not working,
+waiting or archived and have been quiet that long, but for no more than a day beyond it, so turning it on
+reads no backlog. A [memory model](#memory-models) reads the turns of the provider that ran the last one, and
+what it finds goes through [the proposal funnel](#the-proposal-funnel) like a capture. At most two chats are
+given to a model in one pass.
+
+| State of a quiet chat | Event                                                           | Next                               |
+| --------------------- | --------------------------------------------------------------- | ---------------------------------- |
+| Quiet                 | No note box ticked, no orchestrator, or nothing new typed in it | Looked at; waits for new activity  |
+| Quiet                 | The usage guard shows the model's account running low           | Nothing read; tried again later    |
+| Quiet                 | A memory model answers                                          | Candidates raised; marked read     |
+| Quiet                 | No memory model can answer                                      | Waits for new activity             |
+| Marked read           | The person types again and the chat goes quiet                  | Only the new messages may be cited |
+
+The mark (the id of the last message read, in `chats.sqlite`) is shared with task-end and ten-message capture,
+so a chat they read is not read again. "Running low" is the usage guard showing the account warned, stopped or
+switched in any workspace. A turn an agent started is never learned from. After a restart each quiet chat is
+checked once more against its mark.
 
 ### Repeated corrections
 
@@ -478,8 +569,8 @@ The proposal then shows as a card in that chat even if it is not an orchestrator
 
 ### Reminder watcher and contradictions
 
-Off by default. It is set per orchestrator in **Memory preferences** by choosing a text generator and a model
-id and enabling **Rule reminders** [docs/banneret/agents.md:532-541], [apps/server/src/banneret/memory/reminders.ts:33-41].
+Off by default. It is turned on per orchestrator in **Memory preferences** with **Rule reminders**; a
+[memory model](#memory-models) does the checking [apps/server/src/banneret/memory/reminders.ts].
 It runs only in designated orchestrator threads [apps/server/src/banneret/memory/watcher.ts:68-77].
 
 When it checks:
@@ -495,11 +586,14 @@ How one check runs [apps/server/src/banneret/memory/watcher.ts:59-138], [apps/se
    Muted keys and notes whose key or full text matches the current secret policy are skipped.
 3. Except on the person's own message, also read up to 12 matching lines from the provider's instruction and memory files
    (read-only; files below).
-4. Ask the generator for `keys` and `conflicts` (at most 8 each). The prompt forbids choosing a winner.
-5. Check again that the chat is still an orchestrator, the generator setting is unchanged, and the notes pass the current secret policy.
+4. Ask a memory model for `keys` and `conflicts` (at most 8 each). The prompt forbids choosing a winner. With
+   Same provider only on, excerpts from another provider's folder under the home directory are left out;
+   files in the project are sent.
+5. Check again that the chat is still an orchestrator, reminders are still on, and the notes pass the current secret policy.
 6. A conflict is stored as a contradiction. Other keys fire as reminders.
 
-Limits: 1,500 ms per check, failing open to "no reminder"; at most 2 reminders per run; one note repeats
+Limits: 1,500 ms for the check before a turn and 20 seconds for a check on running work, one at a time per
+chat, failing open to "no reminder"; at most 2 reminders per run; one note repeats
 within 10 minutes only on a new violation [apps/server/src/banneret/memory/reminders.ts:124-151, 222-227].
 A reminder is posted into the running turn as "Rule reminder [key] … Acknowledge with banneret_memory_use or
 contest with banneret_memory_flag." [apps/server/src/banneret/memory/reminders.ts:219-221],
@@ -582,10 +676,7 @@ same check authorizes changes to limits, models and the roundup.
   runs on this machine from the driver, never from the client; with the chat's provider unknown only local
   entries are used, and with none the work is skipped. What work found out (active entry, when and why
   it last moved, and a warning while no entry can answer) is kept apart from the person's list in
-  `memory-models-status.json`, so work in flight never writes the list back. Today the list does one job: it finds repeats when
-  candidates are raised (S15). The chat's own model is never used as a fallback (S19). Summaries and reminders
-  still use the provider they use now; moving them onto the list, and removing the two settings it replaces
-  (S18), is not built.
+  `memory-models-status.json`, so work in flight never writes the list back. See [Memory models](#memory-models).
 - **Roundup** (`server.banneretMemoryRoundup`, S27). Off, daily or on opening the main chat, kept in
   `<stateDir>/banneret/memory-roundup.json`. The count of what waits in To review is read quietly and never
   pushed; the items come back only while the roundup is due, only in the main orchestrator's chat, and only for
@@ -593,6 +684,19 @@ same check authorizes changes to limits, models and the roundup.
   no badge. A daily roundup comes due once per day, after the client reports it shown. A read with no chat
   returns the mode alone, so Settings can show it. A chat read by a session other than a verified person
   returns the mode and filtered workspace count without reading proposal text.
+
+### Memory models
+
+The list does this memory work: [chat summaries](#chat-memory), [rule reminders](#reminder-watcher-and-contradictions),
+finding repeats when candidates are raised, and [idle learning](#idle-learning) (S15, S18). The chat's own model is
+never used as a fallback (S19) [apps/server/src/banneret/memory/memoryModels.ts].
+
+- With no entry listed, the shipped entry runs: the small text model of the provider whose chat is read. It
+  sends no chat text to a provider that has not seen it.
+- Same provider only is judged against the provider whose turns are read.
+- An entry is a provider instance or a model API from Settings → Providers
+  [apps/server/src/banneret/memory/memoryModelAccess.ts]. A model API counts as remote.
+- [Model capture](#model-capture) and the [workflow review](#workflow-review) do not use the list.
 
 ### The memory chip's screens
 
@@ -707,6 +811,8 @@ The main orchestrator handles proposal review. The Memory page is for browsing a
 - **Import memory folder** and **Import provider notes** read selected Markdown files, `AGENTS.md` or
   `CLAUDE.md` [docs/banneret/agents.md:516-521]. A rules file over 4,096 characters is split at line ends into
   parts `<name>-1`, `-2`… [apps/server/src/banneret/memory/files.ts:120-149].
+- These imports copy the chosen files' text. Importing a file on the machine itself
+  [by link](#provider-files) keeps each note tied to its source line.
 - Imported notes are proposals. Existing keys are skipped. Originals stay in place. A whole batch can be
   confirmed at once; it fails with "Import batch changed." if the batch moved
   [apps/server/src/banneret/memory/store.ts:216-231, 317-323].
@@ -723,6 +829,7 @@ RPCs (web → app server) [apps/server/src/banneret/lease/LeaseService.ts]:
 | `memory.preferences`, `memory.configure`, `memory.confirmImport`, `memory.importFile`, `memory.exportFiles` | 805, 821, 867, 882, 899                                             | orchestrator thread         |
 | `memory.targets`                                                                                            | 854                                                                 | designated orchestrators    |
 | `memory.skills`                                                                                             | 906                                                                 | orchestrator thread         |
+| `memory.providerFiles`                                                                                      | [apps/server/src/banneret/memory/providerLinks.ts]                  | orchestrator, person        |
 | `memory.switchNotice`                                                                                       | 945                                                                 | any                         |
 | `memory.workflow`, `memory.workflowNeeds`                                                                   | 1036, [apps/server/src/banneret/memory/workflowHandlers.ts:121-134] | main orchestrator           |
 | `memory.repoSetting`, `memory.setRepo`, `memory.sync`                                                       | 767, 774, 797                                                       | orchestrator thread         |
@@ -740,48 +847,55 @@ Who serves memory to a thread [apps/server/src/banneret/memory/access.ts:65-75]:
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                                  | Kind                   | Shipped value                                                                                  | Where it is set                                       | Source                                                          |
-| ---------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
-| Use Banneret memory (per machine)                                | mechanism              | off                                                                                            | marker file `<stateDir>/banneret/use-banneret-memory` | [apps/server/src/banneret/memory/settings.ts:6, 14-33]          |
-| Workspace memory mode (per machine)                              | mechanism              | Layered                                                                                        | `<stateDir>/banneret/memory-modes.json`               | [apps/server/src/banneret/memory/modeStore.ts]                  |
-| Find repeated corrections (per orchestrator)                     | mechanism              | off                                                                                            | Memory preferences                                    | [docs/banneret/knowledge-and-corrections.md:5]                  |
-| Rule reminders (per orchestrator)                                | mechanism              | off; generator and model chosen by the person                                                  | Memory preferences                                    | [docs/banneret/agents.md:532-534]                               |
-| Weekly workflow review (main orchestrator thread)                | mechanism              | off                                                                                            | Settings → Memory                                     | [docs/banneret/knowledge-and-corrections.md:27-33]              |
-| Trust thresholds (3 uses, 30 days; stale 45/90; archived 90/180) | default, fixed in code | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/store.ts:20-27]                |
-| Index size 6,144 bytes, 256 rows, 128-character excerpts         | safety (context size)  | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/store.ts:532-543]              |
-| Note text 4,096; key 96; source and reason 512                   | safety                 | as listed                                                                                      | code                                                  | [apps/server/src/banneret/agents/tools.ts:420-424, 521-545]     |
-| Secret refusal                                                   | safety                 | on, uses the shared list                                                                       | code                                                  | [apps/server/src/banneret/memory/files.ts:11-24]                |
-| Memory per role (ordinary / project / main orchestrator)         | default                | This chat / This chat + Project / This chat + Workspace; a company may set default and ceiling | Banneret settings; `workflow.memoryPolicy`            | [packages/contracts/src/banneretThreadSettings.ts]              |
-| Chat memory cadence and size                                     | default, fixed in code | every 3 material turns; about 2 KB; 45-second refresh at a switch                              | code                                                  | [apps/server/src/banneret/memory/chatMemory.ts]                 |
-| Watcher limits: 1,500 ms, 2 per run, 10 min repeat               | safety                 | as listed                                                                                      | code                                                  | [apps/server/src/banneret/memory/reminders.ts:124-151, 222-227] |
-| Correction evidence window                                       | default, fixed in code | 90 days                                                                                        | code                                                  | [apps/server/src/banneret/memory/store.ts:153-154]              |
-| Correction trigger words                                         | default, fixed in code | English list (always, never, stop, don't, do not, instead, remember to, use, avoid, make sure) | code                                                  | [apps/server/src/banneret/memory/corrections.ts:25]             |
-| Same-rule overlap                                                | default, fixed in code | 0.78 (Jaccard)                                                                                 | code                                                  | [apps/server/src/banneret/memory/corrections.ts:53]             |
-| Memory budget limits (per person)                                | default                | warn 5%, index only 10% of the context window; a company may lower them                        | `<stateDir>/banneret/memory-budget.json`              | [packages/contracts/src/banneretMemoryChip.ts]                  |
-| Memory models list and Same provider only                        | mechanism              | empty list; Same provider only on                                                              | `<stateDir>/banneret/memory-models.json`              | [apps/server/src/banneret/memory/memoryModels.ts]               |
-| Memory roundup                                                   | mechanism              | off                                                                                            | `<stateDir>/banneret/memory-roundup.json`             | [apps/server/src/banneret/memory/roundup.ts]                    |
-| Only the person confirms a note                                  | fixed rule             | on                                                                                             | code                                                  | [apps/server/src/banneret/memory/store.ts:341-412]              |
-| Feedback channel named `feedback` for drafts                     | policy in code         | `#feedback`                                                                                    | code                                                  | [apps/web/src/banneret/WorkflowReview.tsx:72]                   |
-| Public issue page for drafts                                     | default                | the fork's own issues page                                                                     | code                                                  | [apps/web/src/banneret/WorkflowReview.tsx:185]                  |
+| Setting or rule                                                | Kind                   | Shipped value                                                                                                          | Where it is set                                        | Source                                                                                          |
+| -------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Use Banneret memory (per machine)                              | mechanism              | off                                                                                                                    | marker file `<stateDir>/banneret/use-banneret-memory`  | [apps/server/src/banneret/memory/settings.ts:6, 14-33]                                          |
+| Workspace memory mode (per machine)                            | mechanism              | Layered                                                                                                                | `<stateDir>/banneret/memory-modes.json`                | [apps/server/src/banneret/memory/modeStore.ts]                                                  |
+| Find repeated corrections (per orchestrator)                   | mechanism              | off                                                                                                                    | Memory preferences                                     | [docs/banneret/knowledge-and-corrections.md:5]                                                  |
+| Rule reminders (per orchestrator)                              | mechanism              | off                                                                                                                    | Memory preferences                                     | [apps/server/src/banneret/memory/reminders.ts]                                                  |
+| Learning from idle chats (per machine)                         | mechanism              | off; 30 minutes idle                                                                                                   | `<stateDir>/banneret/memory-capture.json`              | [apps/server/src/banneret/memory/captureDefaults.ts]                                            |
+| Weekly workflow review (main orchestrator thread)              | mechanism              | off                                                                                                                    | Settings → Memory                                      | [docs/banneret/knowledge-and-corrections.md:27-33]                                              |
+| Trusted after 3 uses and 30 days                               | default, fixed in code | as listed                                                                                                              | code                                                   | [apps/server/src/banneret/memory/store.ts]                                                      |
+| Fade times (stale 45 days, skills 90; archived 90, skills 180) | default                | as listed                                                                                                              | `<stateDir>/banneret/memory-fade.json`                 | [apps/server/src/banneret/memory/noteFade.ts]                                                   |
+| Index size 6,144 bytes, 256 rows, 128-character excerpts       | safety (context size)  | as listed                                                                                                              | code                                                   | [apps/server/src/banneret/memory/store.ts:532-543]                                              |
+| Note text 4,096; key 96; source and reason 512                 | safety                 | as listed                                                                                                              | code                                                   | [apps/server/src/banneret/agents/tools.ts:420-424, 521-545]                                     |
+| Provider-file matching (per machine)                           | mechanism              | off                                                                                                                    | marker file `<stateDir>/banneret/memory-file-matching` | [apps/server/src/banneret/memory/providerMatch.ts]                                              |
+| Secret refusal                                                 | safety                 | on: the built-in list; a company workspace uses its relay's effective list, and refuses when it cannot read it         | relay `chat.secretScan.patternsFile`                   | [apps/server/src/banneret/memory/access.ts] [apps/server/src/banneret/memory/files.ts]          |
+| Memory per role (ordinary / project / main orchestrator)       | default                | This chat / This chat + Project / This chat + Workspace; a company may set default and ceiling                         | Banneret settings; `workflow.memoryPolicy`             | [packages/contracts/src/banneretThreadSettings.ts]                                              |
+| Chat memory cadence and size                                   | default, fixed in code | every 3 material turns; about 2 KB; 45-second refresh at a switch                                                      | code                                                   | [apps/server/src/banneret/memory/chatMemory.ts]                                                 |
+| Watcher limits: 1,500 ms or 20 s, 2 per run, 10 min repeat     | safety                 | as listed                                                                                                              | code                                                   | [apps/server/src/banneret/memory/reminders.ts]                                                  |
+| Correction evidence window                                     | default, fixed in code | 90 days                                                                                                                | code                                                   | [apps/server/src/banneret/memory/store.ts:153-154]                                              |
+| Correction trigger words                                       | default, fixed in code | English list (always, never, stop, don't, do not, instead, remember to, use, avoid, make sure)                         | code                                                   | [apps/server/src/banneret/memory/corrections.ts:25]                                             |
+| Same-rule overlap                                              | default, fixed in code | 0.78 (Jaccard)                                                                                                         | code                                                   | [apps/server/src/banneret/memory/corrections.ts:53]                                             |
+| Memory budget limits (per person)                              | default                | warn 5%, index only 10% of the context window; a company may lower them                                                | `<stateDir>/banneret/memory-budget.json`               | [packages/contracts/src/banneretMemoryChip.ts]                                                  |
+| Memory models list and Same provider only                      | mechanism              | the chat provider's small text model; Same provider only on                                                            | `<stateDir>/banneret/memory-models.json`               | [apps/server/src/banneret/memory/memoryModels.ts]                                               |
+| Memory roundup                                                 | mechanism              | off                                                                                                                    | `<stateDir>/banneret/memory-roundup.json`              | [apps/server/src/banneret/memory/roundup.ts]                                                    |
+| Only the person confirms a note                                | fixed rule             | on                                                                                                                     | code                                                   | [apps/server/src/banneret/memory/store.ts:341-412]                                              |
+| Feedback channel named `feedback` for drafts                   | policy in code         | `#feedback`                                                                                                            | code                                                   | [apps/web/src/banneret/WorkflowReview.tsx:72]                                                   |
+| Issue page for drafts (`feedback.url`)                         | default                | the fork's own issues page; empty hides the button; only `https` opens; hidden until a company's capabilities are read | relay capabilities `feedback.url`                      | [apps/web/src/banneret/workflowFeedback.logic.ts] [apps/server/src/banneret/relay/RelayFeed.ts] |
 
 ## Known gaps
 
 - The provider rule reader uses fixed Claude and Codex paths, not provider profiles
   [apps/server/src/banneret/memory/providerRules.ts:23-31]. Owned by [providers](providers.md).
-- The public-issue button for drafts cannot be changed or hidden. See
+- The reference relay does not publish `feedback.url` yet, so its members get the default issues page.
   [PRD-MEM-workflow-review-feedback-url](../prd/PRD-MEM-workflow-review-feedback-url.md).
 - Drafts go to a channel found by the literal name `feedback` [apps/web/src/banneret/WorkflowReview.tsx:72]; no PRD.
-- Trust thresholds, the correction word list (English only), the overlap threshold and the 90-day evidence window
-  are fixed in code and cannot be changed by a company or person.
+- The trusted threshold, the correction word list (English only), the overlap threshold and the 90-day evidence
+  window are fixed in code and cannot be changed by a company or person.
+- Idle learning and the fade times have no screen: they are set in files. No company policy sets them.
+- **Settings → Memory** does not show the shipped memory model while the list is empty, and its **Add model**
+  offers providers only, not model APIs.
 - **Change** never offers This chat: a proposal saves into a note layer, and the chat layer holds only the
   chat's own summary, which memory writes. Agent decision, following the approved Memory page mockup (This chat
   is shown read-only, and New note has no This chat layer).
-- Planned, not built. The approved direction adds learning from idle chats, settable fade times, matching of
-  notes against providers' own files so that a note is not delivered twice. The "New
-  notes go to" picker is removed. See
+- Provider-file matching and import by link have no screens: the "also in" and "sent to" lines, **Send anyway**,
+  the matching switch, the import preview and the changed-source notice. The reminder watcher does not use the
+  matches. Instruction files in folders above or below the project root are not matched, so those notes are sent.
+- Planned, not built. The approved direction removes the "New notes go to" picker. See
   [PRD-MEM-memory-parity](../prd/PRD-MEM-memory-parity.md#memory-scopes-and-memory-models).
-- The ordered memory models and fallback in **Settings → Memory** are used for repeat detection. Chat summaries
-  still use the chat’s provider, and reminders use the generator chosen for the orchestrator.
+- Task-end and ten-message capture still use the chat's provider, or the override in `memory-capture.json`,
+  not the memory models list.
 - Capability owners are read by the Hub but not published by relay `1b83753c`; memory, skills and search always
   fall to built-in [relay internal/hub/contract/relay-v1/types.go:87-99].
 
@@ -797,8 +911,7 @@ Agent decisions for the Memory scope (not approved wording; they fill gaps the a
 - `banneret_skills_propose` follows the boxes like `banneret_memory_propose`: not offered with no note box
   ticked, and it takes the same `box`.
 - Agent decision: a key held in two boxes is the deterministic conflict the Hub raises itself; whether two
-  differently keyed notes disagree stays with the reminder watcher's model. Its basis is that the model-judged
-  check uses the reminder model. The model list in Settings is used for repeat detection.
+  differently keyed notes disagree stays with the reminder watcher's model.
 - Agent decision: the Personal store is opened by the same machine switch and feature checks as the
   workspace store, and a proposal into it goes through the workspace's secret scanner.
 - Agent decision: the reminder watcher reading Personal rules is not built in this change.

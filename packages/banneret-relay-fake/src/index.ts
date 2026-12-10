@@ -5,6 +5,7 @@ export {
   type PersonInput,
   type Refusal,
   type Role,
+  type SourceIntrospection,
 } from "./fake.ts";
 export { RelayClient, SseReader, type Reply, type SendOptions, type SseEvent } from "./client.ts";
 export {

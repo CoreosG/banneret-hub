@@ -1,7 +1,10 @@
+// @effect-diagnostics globalDate:off -- The kit and its bundled checker run without Effect.
 import { z } from "zod";
 import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";
 import { memoryTools } from "./memory.ts";
+
+export * from "./setupAdapter.ts";
 
 const capability = z.enum([
   "tasks",
@@ -15,12 +18,44 @@ const capability = z.enum([
   "repoAccess",
 ]);
 const text = z.string().min(1);
+
+export interface ContractVersion {
+  readonly version: number;
+  /** Set once the version is deprecated: the last day it is accepted, as YYYY-MM-DD. */
+  readonly removalDate?: string;
+}
+/** The plugin contract versions the checker accepts. docs/banneret/plugin-contract-versions.md. */
+export const contractVersions: ReadonlyArray<ContractVersion> = [{ version: 1 }];
+
+export function checkContractVersion(
+  version: number,
+  today = new Date().toISOString().slice(0, 10),
+  versions = contractVersions,
+): { refused?: string; warning?: string } {
+  const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
+  const match = accepted.find((v) => v.version === version);
+  if (!match) {
+    const numbers = accepted.map((v) => v.version);
+    return {
+      refused: `This plugin uses contract version ${version}. The checker accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`,
+    };
+  }
+  return match.removalDate
+    ? {
+        warning: `Plugin contract version ${version} is deprecated. It is accepted until ${match.removalDate}.`,
+      }
+    : {};
+}
+
 /**
  * A plugin's manifest. All nine capabilities are valid for a company source a relay names. A Solo install
  * takes only tasks, skills, memory, chat, search and health.
  */
 export const manifestSchema = z
   .object({
+    contractVersion: z
+      .int({ error: "Set contractVersion to a positive whole number, such as 1." })
+      .positive(),
     source: Id,
     description: text,
     auth: z.enum(["per-user-token", "service"]),
@@ -86,6 +121,12 @@ export const workflowSchema = z.looseObject({
     .optional(),
 });
 
+/** The workflow document, given alone or inline as `workflow` in a joined capabilities response. */
+export function parseWorkflow(input: unknown) {
+  const inline = z.looseObject({ workflow: z.unknown() }).safeParse(input).data?.workflow;
+  return workflowSchema.parse(inline ?? input);
+}
+
 export const tools = {
   tasks_list_boards: {
     input: z.object({}),
@@ -107,6 +148,17 @@ export const tools = {
       freeToContinue: z.boolean(),
     }),
     output: z.object({ status: z.enum(["released", "not_holder"]) }),
+  },
+  // Releases someone else's claim, only while it is still the one named. docs/banneret/plugins.md.
+  tasks_release_delegated: {
+    input: taskWrite.extend({
+      claim: text.max(128),
+      holderId: Id,
+      reason: ReleaseReason,
+      note: text.max(2048).optional(),
+      freeToContinue: z.boolean(),
+    }),
+    output: z.object({ status: z.enum(["released", "claim_changed", "refused"]) }),
   },
   skills_list: { input: z.object({}), output: z.object({ skills: z.array(skill) }) },
   skills_get: { input: z.object({ name }), output: skill.extend({ text }) },
@@ -134,7 +186,7 @@ export const capabilityTools = {
       "tasks_claim",
       "tasks_release",
     ],
-    optional: [],
+    optional: ["tasks_release_delegated"],
   },
   skills: { required: ["skills_list", "skills_get"], optional: [] },
   search: { required: ["search_query"], optional: [] },

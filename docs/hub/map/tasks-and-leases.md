@@ -14,7 +14,7 @@ tracker and derive everything else.
 
 A **lease** (a "claim" in the UI) says who is working on a task. **Take** starts a lease and **Release** ends it,
 with a reason. On the built-in tracker adapter, a lease is a protocol comment on the issue plus an assignee and a
-`claimed` label, all written on the person's own tracker login. The relay folds those facts into a lease state and
+claim label (`claimed` unless the company names another), all written on the person's own tracker login. The relay folds those facts into a lease state and
 ages it with a heartbeat. When a company plugin owns tasks, Take and Release call that plugin instead.
 
 Task chat lives on the relay, linked to the task through a **task thread** (see [chat](chat.md)). Decisions and
@@ -126,6 +126,13 @@ GitLab the note id)
 4. A release by another claimant, and any `lost_claim` or `take_failed`, withdraws only the author's claim.
 5. Everything else is ignored.
 6. An extra assignee next to a consistent standing claim does not make the lease incomplete.
+
+The label rules above use `leases.labels.claimed` from the workflow document where the company sets it. Claims
+made before a change of that name read as `incomplete` until **Finish** adds the new label.
+
+With `leases.assigneeCountsAsHold` on, the Hub also refuses to take an unclaimed task assigned to other people,
+naming them [apps/server/src/banneret/lease/LeaseService.ts]. The fold result does not change: the setting stops a
+Take, and someone displaced by a takeover does not count.
 
 The client folds tracker comments with the signed-in person's grants. It uses `relay.admin` for override
 releases when the relay omits support for `leases.releaseOthers`.
@@ -260,6 +267,11 @@ arrives as error `failed`: `The tracker allows only reading this issue.` [apps/s
 Release when the viewer is the first claimant and the lease is not incomplete; Finish when the viewer's own lease is
 incomplete; Withdraw when it is incomplete or the viewer is a later claimant.
 
+**Task limit.** With `leases.maxPerPerson` in the workflow document, a new Take or takeover request is refused
+once the person holds that many tasks, counted from the relay's boards plus this machine's claims of the last 10
+minutes. If the boards cannot be read, the take is refused. Without the key nothing is read or counted
+[apps/server/src/banneret/lease/taskLeadLimit.ts].
+
 **Outcomes** `taken`, `lost`, `released`, `withdrawn`, `incomplete`. **Errors** (`TaskLeaseError.reason`):
 `unavailable`, `refused`, `busy`, `invalid`, `failed`, `no_model`; the first four mean nothing was written.
 `no_model` means a new orchestrator thread was needed and the machine has no model for it. When this happens
@@ -347,8 +359,14 @@ its lease clocks do not apply [docs/banneret/agents.md:226-245], [apps/server/sr
 - The plugin decides who holds the task. The winning operation's key matches `lease.claim` on a fresh
   read. An operation that finds a different claim reports the holder's machine when the plugin supplies
   `lease.machineLabel`. A shared login does not identify a winning operation.
-- **Agent decision.** The Hub offers Release only to the holder of a plugin-owned claim because the
-  plugin contract covers holder release. The built-in tracker checks its relay grant for delegated release.
+- Release is the holder's. A person may release someone else's plugin claim only when the source lists
+  `tasks_release_delegated`, its `tasks_read` returns `lease.releaseAllowed: true`, and the relay grants the
+  person `leases.releaseOthers` (`relay.admin` where the relay advertises no such name). The status then
+  carries `actions.delegatedRelease: {claim, holderId}`, and a release that sends it back ends only that
+  claim. The Hub refuses it when a fresh read shows another claim, except as the repeat of an unanswered
+  press, which reuses its key. Agents are offered neither the action nor the tool
+  [apps/server/src/banneret/sources/providerLeases.ts], [apps/server/src/banneret/sources/filters.ts].
+- The built-in tracker has no delegated release in the Hub; its fold counts one written on the tracker.
 - When the relay offers the common task and lease tools, agents and orchestrators can check, take and release
   by relay task ID. A Take from an agent or orchestrator links the calling thread. Both tool names use
   the same lease write operation. Agent writes require the owning plugin's thread grant to be
@@ -422,29 +440,31 @@ Take flow (built-in):
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                 | Kind                 | Shipped value                                                   | Where it is set                                                  | Source                                                   |
-| ------------------------------- | -------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
-| Lease stale after               | default              | 6 h                                                             | relay config `board.staleSeconds`                                | [relay internal/hub/contract/relay-v1/types.go:62-72]    |
-| Lease expiry after              | default              | 24 h                                                            | relay config `board.expirySeconds` (must exceed stale, ≤ 1 year) | [relay internal/hub/config/config.go:459-462]            |
-| Settle window                   | mechanism            | 60 s                                                            | code constant                                                    | [relay internal/hub/claims/claims.go:26]                 |
-| Read-back delay                 | mechanism            | 10 s                                                            | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:58]      |
-| Assign retries                  | mechanism            | 3                                                               | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:61]      |
-| Claim label name                | default (hard-coded) | `claimed`                                                       | code constant                                                    | [packages/contracts/src/leaseProtocol.ts:62]             |
-| Pause label on draft PRs        | configuration        | none in the mechanism                                           | workflow `leases.labels.paused`                                  | [apps/server/src/banneret/lease/LeaseService.ts:405-411] |
-| Release reasons                 | default              | 7 ids plus `other` until the relay lists its own                | workflow `release.reasons`                                       | [packages/contracts/src/leaseProtocol.ts:20-34]          |
-| Free-to-continue preset         | default              | per reason; shipped: on for blocked, handing_over, out_of_usage | workflow `release.reasons[].freeToContinueDefault`               | [packages/contracts/src/leaseProtocol.ts:20-28]          |
-| Who may release another's lease | permission           | `leases.releaseOthers`                                          | relay                                                            | [apps/server/src/banneret/lease/LeaseService.ts:223-232] |
-| Assignee alone holds a lease    | mechanism            | no (only a claim holds)                                         | fold                                                             | [docs/banneret/relay-v1/README.md:571-575]               |
-| Note / reason text caps         | safety               | 2,048 bytes / 200 chars                                         | code                                                             | [relay internal/hub/claims/claims.go:27-30]              |
-| Heartbeat cache cap             | safety               | 10,000 entries                                                  | code                                                             | [relay internal/hub/enrolment/board.go:40]               |
-| Who may take                    | mechanism            | tracker rights (comment, label, assign)                         | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256] |
+| Setting or rule                 | Kind          | Shipped value                                                   | Where it is set                                                  | Source                                                   |
+| ------------------------------- | ------------- | --------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| Lease stale after               | default       | 6 h                                                             | relay config `board.staleSeconds`                                | [relay internal/hub/contract/relay-v1/types.go:62-72]    |
+| Lease expiry after              | default       | 24 h                                                            | relay config `board.expirySeconds` (must exceed stale, ≤ 1 year) | [relay internal/hub/config/config.go:459-462]            |
+| Settle window                   | mechanism     | 60 s                                                            | code constant                                                    | [relay internal/hub/claims/claims.go:26]                 |
+| Read-back delay                 | mechanism     | 10 s                                                            | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:58]      |
+| Assign retries                  | mechanism     | 3                                                               | code constant                                                    | [apps/server/src/banneret/lease/LeaseService.ts:61]      |
+| Claim label name                | default       | `claimed`                                                       | workflow `leases.labels.claimed`                                 | [packages/contracts/src/leaseProtocol.ts]                |
+| Pause label on draft PRs        | configuration | none in the mechanism                                           | workflow `leases.labels.paused`                                  | [apps/server/src/banneret/lease/LeaseService.ts:405-411] |
+| Release reasons                 | default       | 7 ids plus `other` until the relay lists its own                | workflow `release.reasons`                                       | [packages/contracts/src/leaseProtocol.ts:20-34]          |
+| Free-to-continue preset         | default       | per reason; shipped: on for blocked, handing_over, out_of_usage | workflow `release.reasons[].freeToContinueDefault`               | [packages/contracts/src/leaseProtocol.ts:20-28]          |
+| Who may release another's lease | permission    | `leases.releaseOthers`                                          | relay                                                            | [apps/server/src/banneret/lease/LeaseService.ts:223-232] |
+| Assignee alone holds a lease    | default       | no (only a claim holds)                                         | workflow `leases.assigneeCountsAsHold`                           | [apps/server/src/banneret/lease/LeaseService.ts]         |
+| Tasks one person may hold       | configuration | no limit                                                        | workflow `leases.maxPerPerson`                                   | [apps/server/src/banneret/lease/taskLeadLimit.ts]        |
+| Note / reason text caps         | safety        | 2,048 bytes / 200 chars                                         | code                                                             | [relay internal/hub/claims/claims.go:27-30]              |
+| Heartbeat cache cap             | safety        | 10,000 entries                                                  | code                                                             | [relay internal/hub/enrolment/board.go:40]               |
+| Who may take                    | mechanism     | tracker rights (comment, label, assign)                         | tracker                                                          | [apps/server/src/banneret/lease/LeaseService.ts:250-256] |
 
 ## Lease takeover
 
 A board with `lease_takeover` supplies person and agent clocks and an objection window.
 On a tracker-backed board, the Hub offers Request takeover for a stale or expired person claim
 when the tracker account can take the task, has `leases.takeover`, and the relay advertises
-`lease_takeover_history`. The workspace's Task takeovers switch hides the action and stops
+`lease_takeover_history`. It offers the same for an agent claim only when the relay also advertises
+`lease_takeover_agent`; that relay weighs the agent's heartbeats before it accepts the notice. The workspace's Task takeovers switch hides the action and stops
 takeover-driven tracker reads. Pause stops new notices.
 
 The requester posts the notice under their own tracker login. The relay attests to the comment
@@ -456,7 +476,7 @@ tracker-backed lease read. If a history record names a comment missing from the 
 snapshot, the Hub reads the tracker once more. Unavailable history or a record still missing
 its comment blocks writes that depend on the holder.
 
-Before the deadline, a comment or release by the incumbent ends the request. At the deadline
+Before the deadline, a comment or release by the incumbent ends the request; a heartbeat does not. At the deadline
 without an objection, the requester holds one claim, including if they claimed separately
 during the window. The transfer leaves tracker labels and assignees alone. A later policy
 change or the workspace switch leaves accepted notices in force. The relay records the notice,
@@ -466,9 +486,12 @@ through its task interface.
 
 ## Known gaps
 
-- Agent-claim takeover awaits a replayable heartbeat rule. Relay activation requires agreement across readers → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
-- The `claimed` label is fixed because the relay's fold reads the same constant. The external relay
-  still uses the Founder template for override releases. →
+- No screen offers delegated release: the server and contract support it, and the button waits for a mockup.
+  → PRD-PLUG-neutral-1-provider-seams R11.
+- The relay does not yet judge agent claims by their heartbeats or advertise `lease_takeover_agent`. Relay
+  activation requires agreement across readers → [PRD-TASK-lease-clocks-and-takeover](../prd/PRD-TASK-lease-clocks-and-takeover.md).
+- The relay's fold reads only `claimed`, serves none of `leases.labels.claimed`, `leases.assigneeCountsAsHold` or
+  `leases.maxPerPerson`, and still uses the Founder template for override releases. →
   [PRD-TASK-configurable-board-and-lease-rules](../prd/PRD-TASK-configurable-board-and-lease-rules.md).
 - The relay's shipped workflow document sets no `leases` key, so a release on a company that uses the shipped
   relay labels no pull request until the relay serves `leases.labels.paused` → PRD-PLUG-neutral-1-provider-seams R7.

@@ -293,9 +293,10 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 ### Jobs
 
 A job is a command that keeps running when the server stops: no service restart or stop, update or uninstall
-signals it. It runs on Linux with a systemd user manager. On another system, without a reachable manager,
-without the memory controller delegated to that manager, or when the command is not found, `job run` exits
-non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
+signals it. It runs on Linux with a systemd user manager, on macOS with a desktop login, and on Windows while the
+user is signed in. When the machine cannot create a job or the command is not found, `job run` exits non-zero, says
+why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts] [apps/server/src/banneret/jobs/launchdJobs.ts]
+[apps/server/src/banneret/jobs/windowsJobs.ts]
 
 | Command                                 | Does                                                                                                                                                       |
 | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -312,6 +313,26 @@ non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
 | Values | the folder, environment and command reach the job in a mode 0600 script that deletes itself once read, so no environment value shows in a process list or the unit's properties                                              |
 | Ends   | when its command ends, along with every process it left, so a command that detaches (`tmux new -d`) ends at once. A reboot ends it too, and so do logout without lingering and an out-of-memory kill under the agents' limit |
 
+The table above is Linux's, apart from the name and output rows, which all three systems share. On macOS:
+
+| Item   | Value                                                                                                                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit   | launchd agent `<service label>.job.<hash>.<name>` in the user's `gui/<uid>` domain, from a plist in `<home>/jobs/<hash>/` (not `LaunchAgents`), with `RunAtLoad`, `AbandonProcessGroup` and no `KeepAlive` |
+| Limits | none beyond what agents' processes have. The job takes the caller's open-file limit in place of launchd's 256                                                                                              |
+| Values | the same mode 0600 script, so no environment value is in the plist or a process list                                                                                                                       |
+| Ends   | when its command ends: it records the exit status and removes itself from launchd. Processes the command left running keep running. Logout and reboot end it                                               |
+| Stop   | SIGTERM to the job's process group, SIGKILL after 20 s. A process that left the group (a daemon, `tmux`) is not reached                                                                                    |
+
+On Windows:
+
+| Item   | Value                                                                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Task   | one-run scheduled task `banneret-job-<domain>-<user>-<hash>-<name>` with no trigger and no time limit, not elevated, hosted by a headless console so no window opens                       |
+| Limits | none beyond what an agent's own processes have                                                                                                                                             |
+| Values | the job folder is readable by the user and SYSTEM only; the environment reaches the job in a file its runner deletes once read, so none shows in the task or a process list                |
+| Ends   | when its command ends; processes it left keep running. Signing out or a reboot ends it. `job stop` kills the command's process tree, so a process whose parent had already exited survives |
+| Needs  | the user signed in; Windows PowerShell 5.1 able to compile its handle helper (`Add-Type`). Otherwise nothing starts                                                                        |
+
 `banneret service uninstall` and `banneret uninstall` leave jobs running and say how many.
 
 ### CLI
@@ -322,7 +343,7 @@ non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Run and connect         | `banneret [path]`, `start`, `serve`, `app`, `up`, `status`, `pair`                                                                                   |
 | Service and updates     | `service`, `update [version]`, `install`, `uninstall`                                                                                                |
-| Long jobs               | `job run`, `job list`, `job stop` (Linux)                                                                                                            |
+| Long jobs               | `job run`, `job list`, `job stop` (Linux, macOS, Windows)                                                                                            |
 | Work                    | `thread`, `project`, `workflow`                                                                                                                      |
 | Environments and access | `environment`, `auth`, `device`, `theme`, `policy`                                                                                                   |
 | Diagnostics             | `doctor`, `browser setup`, `trace summary`, `triage`, `feedback`                                                                                     |
@@ -476,7 +497,7 @@ pairs, opens a company project thread, sends a message and answers a provider re
   start stops them. A launcher swap (an update handoff, a crash restart) leaves processes outside the server's tree
   running on macOS and on Linux without scopes. The warning before an update or restart names no count.
   Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. `banneret service restart` asks nothing. A
-  command started with `banneret job run` survives; macOS and Windows have no `job run`.
+  command started with `banneret job run` survives. No test runs a Windows job against a real Task Scheduler.
   → [PRD-MACH-restart-keeps-background-jobs](../prd/PRD-MACH-restart-keeps-background-jobs.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,
   telemetry on and T3 Connect recommended.

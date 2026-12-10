@@ -5,6 +5,7 @@ import { ThreadId } from "@t3tools/contracts";
 import {
   forgetLaunch,
   markCompanyEntry,
+  ownOpenCodeCopies,
   recordLaunch,
   renamedServersOf,
   switchOffInClaude,
@@ -106,6 +107,34 @@ describe("a renamed Hub server", () => {
     recordLaunch(thread, "Codex", [], names);
     forgetLaunch(thread);
     expect(renamedServersOf(thread)).toBeUndefined();
+  });
+});
+
+describe("an OpenCode copy", () => {
+  const find = (own: ReadonlyArray<readonly [string, unknown]>) =>
+    ownOpenCodeCopies({ "co-acme": hub() }, own);
+
+  it("is found by address, bridge command or the Hub's name", () => {
+    expect(
+      find([
+        ["direct", { type: "remote", url: COMPANY }],
+        ["bridge", { type: "local", command: ["npx", "mcp-remote", COMPANY] }],
+        ["co-acme", { type: "local", command: ["something-else"] }],
+      ]),
+    ).toEqual({
+      names: ["direct", "bridge", "co-acme"],
+      copies: [{ sourceId: "acme", off: true }],
+    });
+  });
+
+  it("leaves servers that are off or reach somewhere else", () => {
+    expect(
+      find([
+        ["off", { url: COMPANY, enabled: false }],
+        ["disabled", { url: COMPANY, disabled: true }],
+        ["other", { url: "https://mcp.acme.test/other" }],
+      ]),
+    ).toEqual({ names: [], copies: [] });
   });
 });
 

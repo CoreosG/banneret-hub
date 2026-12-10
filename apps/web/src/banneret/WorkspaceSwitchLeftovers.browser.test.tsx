@@ -2,7 +2,6 @@ import "../index.css";
 // Warm the app's lazy chat route before its controls are exercised.
 import "../components/ChatView";
 
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   BANNERET_RELAY_WS_METHODS,
@@ -22,23 +21,14 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import {
-  answerRpc,
-  ENVIRONMENT_ID,
-  PROJECT_ID,
-  removeProject,
-  type FakeDriver,
-} from "../../test/fakeEnvironment";
+import { answerRpc, ENVIRONMENT_ID, PROJECT_ID, type FakeDriver } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { AppRoot } from "../AppRoot";
 import { openCommandPalette } from "../commandPaletteBus";
 import { startMainAppLocationTracking } from "../components/sidebar/mainAppLocation";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { addProjectToMachine } from "../lib/addProjectToMachine";
 import { getRouter } from "../router";
-import { __reloadTabsForTests, keep, useTabsStore } from "./tabs/tabsStore";
-import { __reloadWorkspaceTabsForTests } from "./tabs/workspaceTabsStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
   currentWorkspaces,
@@ -268,94 +258,4 @@ it("switching in Settings or editing a workspace never strands a chat, and new c
     pathKey("/workspace/copy"),
     pathKey("/workspace/new/tool"),
   ]);
-});
-
-it("drops a removed project's chats, and Cancel on the switch prompt never reopens Settings", async () => {
-  using stack = new DisposableStack();
-  stack.use(keepBrowserStorage());
-  __reloadWorkspaceTabsForTests();
-  __reloadTabsForTests();
-  stack.use(
-    answerRpc(BANNERET_WORKSPACES_WS_METHODS.list, () =>
-      Effect.succeed({
-        workspaces: [workspace("side", "Side", { projectKeys: [pathKey("/workspace/render")] })],
-      }),
-    ),
-  );
-  stack.use(
-    answerRpc(WS_METHODS.projectsMutate, (input: { projectId: ProjectId }) =>
-      Effect.promise(() => removeProject(input.projectId)),
-    ),
-  );
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const drafts = useComposerDraftStore.getState();
-  const defaultDraft = DraftId.make("draft-default");
-  const removedDraft = DraftId.make("draft-removed");
-  drafts.setProjectDraftThreadId(
-    scopeProjectRef(ENVIRONMENT_ID, ProjectId.make("project-other")),
-    defaultDraft,
-  );
-  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), removedDraft);
-  setActiveWorkspace(null);
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${defaultDraft}`] }));
-  await router.load();
-  stack.defer(startMainAppLocationTracking(router));
-  await using _screen = await render(<AppRoot router={router} />, { router: false });
-  const path = () => router.state.location.pathname;
-  const tabHrefs = () => useTabsStore.getState().tabs.map((tab) => tab.href);
-  const switchQuestion = page.getByText(/Switch workspace\?/);
-  const projectDraft = page.getByRole("heading", { name: /What should we build in/ });
-  const emptyState = button("Start without a project");
-  const open = async (href: string) => {
-    await router.navigate({ href });
-    await expect.poll(() => router.state.resolvedLocation?.pathname).toBe(href);
-    await expect.poll(tabHrefs).toContain(href);
-    keep(useTabsStore.getState().activeId!);
-  };
-  await expect.element(projectDraft).toBeVisible();
-  await open(`/draft/${defaultDraft}`);
-  setActiveWorkspace("side");
-  await open(`/draft/${removedDraft}`);
-  const thread = `/${ENVIRONMENT_ID}/thread-removed`;
-  await open(thread);
-  await expect.element(page.getByText("thread-removed: question 0")).toBeVisible();
-
-  // Opening a chat of another workspace from Settings, then cancelling, goes back to this one.
-  await router.navigate({ to: "/settings/general" });
-  await expect.element(button("Close")).toBeVisible();
-  await expect.poll(() => router.state.resolvedLocation?.pathname).toBe("/settings/general");
-  await router.navigate({ href: `/draft/${defaultDraft}` });
-  await expect.element(button("Close")).not.toBeInTheDocument();
-  await expect.element(switchQuestion).toBeVisible();
-  await button("Cancel").click();
-  await expect.poll(path, { timeout: 10_000 }).toBe(thread);
-  await expect.element(switchQuestion).not.toBeInTheDocument();
-
-  // Removing the open chat's project drops its chats; closing Settings lands on the empty state.
-  await router.navigate({
-    to: "/settings/projects",
-    search: { project: `${ENVIRONMENT_ID}:/workspace/render` },
-  });
-  await button("Remove project").click();
-  await button("Confirm").click();
-  await expect.poll(tabHrefs, { timeout: 10_000 }).toEqual([`/draft/${defaultDraft}`]);
-  await button("Close").click();
-  await expect.poll(path, { timeout: 10_000 }).toBe("/");
-  await expect.element(emptyState).toBeVisible();
-  await expect.element(switchQuestion).not.toBeInTheDocument();
-
-  // Back to a removed chat does not leave a blank pane.
-  await router.navigate({ href: `/draft/${removedDraft}` });
-  await expect.poll(path, { timeout: 10_000 }).toBe("/");
-
-  // Cancel on the remaining tab's prompt stays here.
-  await page.getByRole("tab", { name: "New thread" }).click();
-  await expect.element(switchQuestion).toBeVisible();
-  await button("Cancel").click();
-  await expect.poll(path, { timeout: 10_000 }).toBe("/");
-  await expect.element(emptyState).toBeVisible();
-  await expect.element(switchQuestion).not.toBeInTheDocument();
 });

@@ -1,3 +1,4 @@
+import { createMoveWorktree, isMoveWorktreeFor, isUntouchedMoveWorktree } from "./moveWorktree.ts";
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
 import { inputAuthor, VerifiedInputAuthor } from "./messageProvenance.ts";
 import { requireNoThreadLease, withThreadLeaseLock } from "./lease/ThreadLeaseOwnership.ts";
@@ -7,7 +8,8 @@ import { clearScratchOwner, moveScratchOwner, readScratchOwners } from "./Scratc
 import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
 // A move is three steps, each one that the same move asked again can start from: the folder, the
-// project, then the thread's scheduled tasks. A failure of the project step puts the folder back.
+// project, then the thread's scheduled tasks. A failure of the project step puts the folder back,
+// and removes the worktree the folder step made.
 import {
   BANNERET_THREAD_MOVE_WS_METHODS,
   BanneretThreadMoveError,
@@ -200,8 +202,9 @@ const readThread = Effect.fn("BanneretThreadMove.readThread")(function* (threadI
 
 /**
  * Whether the thread has a folder of its own that a move would leave behind: a worktree, or a No
- * project folder with files in it. Installed packages do not count, and a folder that is gone holds
- * nothing. A folder that cannot be read counts as holding files.
+ * project folder with files in it. A worktree an earlier move made and nothing changed does not
+ * count, nor do installed packages, and a folder that is gone holds nothing. A folder that cannot be
+ * read counts as holding files.
  */
 const ownFolderReason = Effect.fn("BanneretThreadMove.ownFolderReason")(function* (
   thread: OrchestrationV2ThreadShell,
@@ -212,7 +215,8 @@ const ownFolderReason = Effect.fn("BanneretThreadMove.ownFolderReason")(function
     (project) => project.workspaceRoot,
   );
   if (roots.includes(thread.worktreePath)) return null;
-  if (!(yield* isScratchThread(thread))) return "This thread works in a worktree.";
+  if (!(yield* isScratchThread(thread)))
+    return (yield* isUntouchedMoveWorktree(thread)) ? null : "This thread works in a worktree.";
   const fs = yield* FileSystem.FileSystem;
   const folder = thread.worktreePath;
   if (!(yield* fs.exists(folder).pipe(Effect.orElseSucceed(() => true)))) return null;
@@ -227,8 +231,9 @@ type Progress = "start" | "folder" | "project";
 
 /**
  * Reads the state of an earlier move that stopped. The target is null for No project when it does
- * not exist yet. A thread whose folder is already the target's root (or a No project folder made for
- * this thread) while its project is still the old one stopped between the folder and the project step.
+ * not exist yet. A thread whose folder is already the target's root, a worktree a move made for it
+ * there, or a No project folder made for this thread, while its project is still the old one,
+ * stopped between the folder and the project step.
  */
 const progressOf = Effect.fn("BanneretThreadMove.progressOf")(function* (
   thread: OrchestrationV2ThreadShell,
@@ -243,7 +248,9 @@ const progressOf = Effect.fn("BanneretThreadMove.progressOf")(function* (
   const folder = thread.worktreePath;
   if (folder === null) return "start";
   if (target !== null && !target.scratch)
-    return folder === target.workspaceRoot ? "folder" : "start";
+    return folder === target.workspaceRoot || isMoveWorktreeFor(thread, target.projectId)
+      ? "folder"
+      : "start";
   // A No project thread in an earlier root keeps its own folder.
   if (yield* isScratchThread(thread)) return "folder";
   const root = Option.getOrUndefined(yield* folders.scratchRoot);
@@ -450,17 +457,24 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
     random.uuidV4().pipe(Effect.map((id) => CommandId.make(`thread-move:${label}:${id}`)));
   if (progress !== "project") {
     // On the same machine a move into No project never changes where the thread works: it keeps its
-    // folder, or its old project's root. A move into a project works in the project's root.
+    // folder, or its old project's root. A move into a project works in the project's root, or in a
+    // new worktree of it when the project asks for one.
     const current = yield* (yield* ProjectService).getById(thread.projectId).pipe(Effect.option);
     const cwd =
       thread.worktreePath ??
       Option.getOrUndefined(Option.flatten(current))?.workspaceRoot ??
       undefined;
+    const worktree =
+      progress === "start" && !target.scratch
+        ? yield* createMoveWorktree(thread.id, target).pipe(
+            Effect.mapError(failed("Could not create a worktree for the thread.")),
+          )
+        : null;
     const folder = target.scratch
       ? cwd
       : progress === "folder"
         ? (thread.worktreePath ?? undefined)
-        : target.workspaceRoot;
+        : (worktree?.path ?? target.workspaceRoot);
     if (folder === undefined) return yield* refuse("Could not read the thread's folder.");
     const setFolder = (worktreePath: string | null, branch: string | null) =>
       command("folder").pipe(
@@ -475,7 +489,10 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
         ),
       );
     if (progress === "start" && !target.scratch)
-      yield* setFolder(folder, null).pipe(Effect.mapError(failed("Could not move the thread.")));
+      yield* setFolder(folder, worktree?.branch ?? null).pipe(
+        Effect.tapError(() => worktree?.remove ?? Effect.void),
+        Effect.mapError(failed("Could not move the thread.")),
+      );
     yield* command("project").pipe(
       Effect.flatMap((commandId) =>
         threads.dispatch({
@@ -483,12 +500,17 @@ const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
           commandId,
           threadId: thread.id,
           projectId: target.projectId,
-          ...(target.scratch ? { folder } : {}),
+          // Without a folder the thread works in the project's root.
+          ...(target.scratch || folder !== target.workspaceRoot ? { folder } : {}),
         }),
       ),
       Effect.catch((error) =>
         (progress === "start" && !target.scratch
-          ? setFolder(thread.worktreePath, thread.branch).pipe(Effect.ignore)
+          ? // The worktree goes only once the thread no longer points at it.
+            setFolder(thread.worktreePath, thread.branch).pipe(
+              Effect.andThen(worktree?.remove ?? Effect.void),
+              Effect.ignore,
+            )
           : Effect.void
         ).pipe(Effect.andThen(Effect.fail(failed("Could not move the thread.")(error)))),
       ),

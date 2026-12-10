@@ -207,7 +207,7 @@ export function MemoryModelsSettings(props: {
         </dl>
         {view.entries.length === 0 ? (
           <p className="rounded-md border border-dashed border-border p-2 text-muted-foreground text-xs">
-            No model in the list. Memory work that needs a model is skipped until one is added.
+            No model in the list. Memory work uses the small model of the chat's own provider.
           </p>
         ) : (
           <ol aria-label="Memory models" className="grid gap-1">

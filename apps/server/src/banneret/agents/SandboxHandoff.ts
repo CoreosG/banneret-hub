@@ -7,7 +7,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { workspacesFilePath } from "../Workspaces.ts";
+import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { BanneretEnrolment, relayHash } from "../relay/Enrolment.ts";
+import { type SandboxHandoff, sandboxHandoffOf } from "../relay/WorkflowDocument.ts";
 import { BanneretAgentRelays } from "./AgentRelays.ts";
 import { isOutsideThread, outsideChatEnabled } from "../sandbox/OutsideThread.ts";
 
@@ -68,38 +70,39 @@ export const hasHandoff = Effect.fn("SandboxHandoff.hasHandoff")(function* (
   return false;
 });
 
-const bookingNotice = (receipt: typeof SandboxReceipt.Type, now: number, outsideLive: boolean) => {
+/**
+ * The state change to tell the requesting thread about. The Hub sends the receipt; `text` is the company's
+ * sentence for that step, if it has one.
+ */
+export const bookingNotice = (
+  receipt: typeof SandboxReceipt.Type,
+  now: number,
+  outsideLive: boolean,
+  { expiryNoticeSeconds, procedure }: SandboxHandoff,
+) => {
+  const outside = receipt.control === "outside";
   switch (receipt.state) {
     case "starting":
-      return {
-        key: "starting",
-        text:
-          receipt.control === "outside"
-            ? "This is an outside booking. Keep the agent on the owner's machine while the sandbox starts."
-            : "Ask the owner to pair and join the sandbox Hub using their own sign-ins.",
-      };
+      return { key: "starting", text: outside ? procedure.startingOutside : procedure.starting };
     case "running":
-      if (receipt.endsAt && Date.parse(receipt.endsAt) - now <= 120_000)
-        return {
-          key: "expiring-" + receipt.endsAt,
-          text: "The booking is near expiry. Push work and save Goal, Done and Next outside the sandbox. Release its claim with the saved note, sandboxId, out_of_usage and freeToContinue true.",
-        };
+      if (
+        expiryNoticeSeconds > 0 &&
+        receipt.endsAt &&
+        Date.parse(receipt.endsAt) - now <= expiryNoticeSeconds * 1000
+      )
+        return { key: "expiring-" + receipt.endsAt, text: procedure.expiring };
       return {
         key: "running",
-        text:
-          receipt.control === "outside"
-            ? outsideLive
-              ? "Open the outside chat from this booking. Take the task there and work with the sandbox tools."
-              : "This is an outside booking. Your machine runs the agent. Keep it connected. Wait for outside sandbox tools before claiming or editing files."
-            : "Route the task and hand-off note to the owner's matching sandbox Hub thread. Take there with taskId and sandboxId.",
+        text: !outside
+          ? procedure.running
+          : outsideLive
+            ? procedure.runningOutsideLive
+            : procedure.runningOutside,
       };
     case "ending":
     case "ended":
     case "cleanup_failed":
-      return {
-        key: "closed",
-        text: "Save the latest hand-off note from this thread. Release the sandbox claim with sandboxId, the note, handing_over or out_of_usage and freeToContinue true. If it never claimed, there is nothing to release.",
-      };
+      return { key: "closed", text: procedure.closed };
     default:
       return null;
   }
@@ -125,10 +128,12 @@ export const refreshHandoffs = Effect.gen(function* () {
     if (!relay) return;
     const receipt = yield* relay.sandbox({ kind: "read", id: watch.id });
     if (receipt.taskId !== watch.taskId) return;
+    const { workflow } = yield* readSandboxPolicy(relay);
     const notice = bookingNotice(
       receipt,
       DateTime.toEpochMillis(yield* DateTime.now),
       yield* outsideChatEnabled(),
+      sandboxHandoffOf(workflow),
     );
     if (!notice || watch.delivered === notice.key) return;
     const key = "sandbox-" + relayHash([watch.relayOrigin, watch.id, notice.key].join("/"));
@@ -137,7 +142,7 @@ export const refreshHandoffs = Effect.gen(function* () {
       projectId: caller.projectId,
       commandId: CommandId.make(key),
       messageId: MessageId.make(key),
-      text: (yield* encodeReceipt(receipt)) + "\n" + notice.text,
+      text: [yield* encodeReceipt(receipt), notice.text].filter(Boolean).join("\n"),
       attachments: [],
       mode: "queue",
       createdBy: "agent",

@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
+import { signOutThroughRelay } from "../sources/tokens.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { Features } from "../Features.ts";
 import requestExample from "../../../../../docs/banneret/relay-v1/examples/approval-request.json" with { type: "json" };
@@ -607,6 +608,25 @@ describe("BanneretRelayFeed", () => {
     ),
   );
 
+  it.live.each([
+    ["https://example.test/report", "https://example.test/report"],
+    ["", ""],
+    ["http://example.test/report", ""],
+  ])("passes on the relay's feedback address %j as %j", ([url, shown]) =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const client = yield* subscribe;
+            yield* join(fake, relay);
+            const state = yield* client.next((event) => event.sectionsKnown, "capabilities");
+            expect(state.feedbackUrl).toBe(shown);
+          }),
+        ),
+      { feedback: { url: url! } },
+    ),
+  );
+
   it.live("keeps a board whose channel this person cannot find, with no name", () =>
     withFake(
       (fake, relay) =>
@@ -1114,6 +1134,110 @@ describe("reshapeToday shipped", () => {
           }),
         ),
       ),
+    ),
+  );
+
+  it.live("asks for a source token as a signed machine, and rereads capabilities on a 404", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            yield* join(fake, relay);
+            yield* (yield* subscribe).next(isLive, "live");
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { body } = yield* device.signedSourceToken("issued", "POST");
+            const { token } = body as { token: string };
+            expect(fake.introspectSource("issued", token)).toMatchObject({ active: true });
+            expect((yield* device.signedSourceToken("issued", "DELETE")).status).toBe(204);
+            expect(fake.introspectSource("issued", token)).toEqual({ active: false });
+
+            const reread = yield* Deferred.make<void>();
+            relay.intercept = (request) => {
+              if (request.url === CAPABILITIES_PATH) Deferred.doneUnsafe(reread, Effect.void);
+              return undefined;
+            };
+            const unknown = yield* device.signedSourceToken("unknown", "POST").pipe(Effect.flip);
+            expect(unknown.code).toBe("not_found");
+            // The fake's capabilities did not change, so only the 404 can cause this read.
+            yield* Deferred.await(reread).pipe(Effect.timeout("5 seconds"));
+          }),
+        ),
+      {
+        sources: [
+          {
+            id: "issued",
+            title: "Example server",
+            url: "https://mcp.example.test/issued",
+            provides: ["search"],
+            auth: { kind: "bearer_per_person", issuer: "relay" },
+          },
+        ],
+      },
+    ),
+  );
+
+  it.live("sends a sign-out the relay missed after a later heartbeat, once Retry-After ends", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            yield* join(fake, relay);
+            yield* (yield* subscribe).next(isLive, "live");
+            const device = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+            const { body } = yield* device.signedSourceToken("issued", "POST");
+            const { token } = body as { token: string };
+            const deletes = () => relay.requests.filter((request) => request.method === "DELETE");
+
+            relay.intercept = (request) =>
+              request.method === "DELETE"
+                ? {
+                    status: 429,
+                    headers: { "retry-after": "1" },
+                    body: JSON.stringify({
+                      error: { code: "rate_limited", message: "Wait.", retryable: true },
+                    }),
+                  }
+                : undefined;
+            yield* signOutThroughRelay(relay.origin, {
+              id: "issued",
+              url: "https://mcp.example.test/issued",
+              auth: "bearer_per_person",
+              issuer: "relay",
+            });
+            expect(fake.introspectSource("issued", token)).toMatchObject({ active: true });
+
+            relay.intercept = undefined;
+            yield* Effect.promise(() =>
+              expect
+                .poll(() => fake.introspectSource("issued", token).active, { timeout: 8000 })
+                .toBe(false),
+            );
+            // Heartbeats run every 150 ms here: only one retry means the wait was kept.
+            expect(deletes()).toHaveLength(2);
+          }),
+        ),
+      {
+        owners: {
+          tasks: { owner: "banneret", leases: "banneret" },
+          skills: { owner: "banneret" },
+          memory: { owner: "banneret" },
+          search: { owner: "external", source: "issued" },
+          chat: { owner: "off" },
+          health: { owner: "off" },
+          changes: { owner: "banneret" },
+          identity: { owner: "banneret" },
+          repoAccess: { owner: "banneret" },
+        },
+        sources: [
+          {
+            id: "issued",
+            title: "Example server",
+            url: "https://mcp.example.test/issued",
+            provides: ["search"],
+            auth: { kind: "bearer_per_person", issuer: "relay" },
+          },
+        ],
+      },
     ),
   );
 });

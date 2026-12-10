@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import { parse } from "yaml";
-import { capabilityTools, skillUri, tools } from "../src/index.ts";
+import { capabilityTools, checkContractVersion, skillUri, tools } from "../src/index.ts";
 
 function requireResult(condition, hint) {
   if (!condition) throw new Error(hint);
@@ -20,7 +20,10 @@ async function discover(list, field) {
   return entries;
 }
 
-export async function check(manifest, client, { peer, taskId, workflow } = {}) {
+export async function check(manifest, client, { peer, taskId, workflow, today, versions } = {}) {
+  const { refused, warning } = checkContractVersion(manifest.contractVersion, today, versions);
+  if (refused)
+    return { passed: false, checks: [{ name: "contractVersion", status: "fail", hint: refused }] };
   const checks = [];
   const prefix = manifest.toolPrefix ?? "";
   async function run(name, fn) {
@@ -54,8 +57,17 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
     );
   }
 
+  const reasons = workflow?.release?.reasons;
+  const reason = reasons === undefined ? "handing_over" : (reasons[0]?.id ?? "other");
+  const releaseArgs = {
+    taskId,
+    reason,
+    freeToContinue: true,
+    ...(reason === "other" && { note: "Releasing the test claim after the plugin check." }),
+  };
+  let names = new Set();
   await run("tools/list", async () => {
-    const names = new Set((await discover((p) => client.listTools(p), "tools")).map((t) => t.name));
+    names = new Set((await discover((p) => client.listTools(p), "tools")).map((t) => t.name));
     // Optional tools are offered only where the provider can do what they do.
     for (const [capability, { required }] of Object.entries(capabilityTools)) {
       if (!manifest.capabilities.includes(capability)) continue;
@@ -104,14 +116,7 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
         "Supply --task-id and a second actor for the same unclaimed test task.",
       );
       const args = { taskId };
-      const reasons = workflow?.release?.reasons;
-      const reason = reasons === undefined ? "handing_over" : (reasons[0]?.id ?? "other");
-      const release = {
-        ...args,
-        reason,
-        freeToContinue: true,
-        ...(reason === "other" && { note: "Releasing the test claim after the plugin check." }),
-      };
+      const release = releaseArgs;
       const { boards } = await call("tasks_list_boards", {});
       let found = false;
       for (const { id } of boards) {
@@ -234,6 +239,94 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
       }
     });
   }
+  if (manifest.capabilities.includes("tasks") && names.has(prefix + "tasks_release_delegated")) {
+    await run("delegated release: refusal, reassignment and retries", async () => {
+      requireResult(
+        taskId && peer,
+        "Supply --task-id and a second actor for the same unclaimed test task.",
+      );
+      const claim = async (actor, reader) => {
+        const idempotencyKey = NodeCrypto.randomUUID();
+        requireResult(
+          (await call("tasks_claim", { taskId, idempotencyKey }, actor)).status === "claimed",
+          "Let an actor claim the unclaimed test task.",
+        );
+        const { lease } = await call("tasks_read", { taskId }, reader);
+        requireResult(
+          lease?.claim === idempotencyKey,
+          "Report the claim's idempotencyKey as lease.claim on tasks_read.",
+        );
+        return lease;
+      };
+      const targetOf = (lease) => ({
+        ...releaseArgs,
+        claim: lease.claim,
+        holderId: lease.holder.id,
+      });
+      const delegated = async (input, actor = client) =>
+        (await call("tasks_release_delegated", input, actor)).status;
+      const stands = async (lease, hint) =>
+        requireResult((await call("tasks_read", { taskId })).lease?.claim === lease.claim, hint);
+      const release = async (actor) =>
+        requireResult(
+          (await call("tasks_release", releaseArgs, actor)).status === "released",
+          "Allow the holder to release.",
+        );
+      try {
+        const first = await claim(peer, client);
+        requireResult(
+          first.releaseAllowed === true,
+          "Return lease.releaseAllowed: true to the first actor (BANNERET_CHECK_TOKEN), who must be allowed to release another's claim.",
+        );
+        for (const wrong of [{ claim: NodeCrypto.randomUUID() }, { holderId: "nobody" }]) {
+          requireResult(
+            (await delegated({ ...targetOf(first), ...wrong })) === "claim_changed",
+            "Answer claim_changed unless both claim and holderId match the current lease.",
+          );
+        }
+        await stands(first, "Release nothing when claim or holderId does not match.");
+        await release(peer);
+        const second = await claim(peer, client);
+        requireResult(
+          (await delegated(targetOf(first))) === "claim_changed",
+          "Answer claim_changed for an earlier claim, even from the same holder.",
+        );
+        await stands(second, "A delayed release must not end a newer claim.");
+        const keyed = { ...targetOf(second), idempotencyKey: NodeCrypto.randomUUID() };
+        requireResult(
+          (await delegated(keyed)) === "released",
+          "Release the named claim for an actor with releaseAllowed.",
+        );
+        requireResult(
+          !(await call("tasks_read", { taskId })).lease,
+          "Clear the claim on a delegated release.",
+        );
+        const third = await claim(peer, client);
+        requireResult(
+          (await delegated(keyed)) === "released",
+          "Answer a repeated delegated release idempotencyKey with its first result.",
+        );
+        await stands(third, "A repeated delegated release must not end a newer claim.");
+        await release(peer);
+        const own = await claim(client, peer);
+        // Where the second actor may release others too, there is nobody to refuse.
+        if (own.releaseAllowed !== true) {
+          const answer = await invoke(peer, "tasks_release_delegated", targetOf(own));
+          requireResult(
+            answer.isError === true || answer.structuredContent?.status === "refused",
+            "Refuse a delegated release from an actor without releaseAllowed.",
+          );
+          await stands(own, "A refused delegated release must leave the claim.");
+        }
+        await release(client);
+      } catch (error) {
+        await Promise.allSettled(
+          [client, peer].map((actor) => call("tasks_release", releaseArgs, actor)),
+        );
+        throw error;
+      }
+    });
+  }
   if (manifest.capabilities.includes("memory")) {
     await run("memory proposal, search, use and dispute", async () => {
       const key = "checker-" + NodeCrypto.randomUUID();
@@ -298,5 +391,6 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
       checks.every((c) => c.status !== "fail") &&
       checks.some((c) => c.name !== "tools/list" && c.status === "pass"),
     checks,
+    ...(warning && { warnings: [warning] }),
   };
 }

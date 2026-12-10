@@ -310,8 +310,11 @@ function CodeStep(props: { readonly target: RelayTarget; readonly view: Banneret
       </div>
       {awaiting ? (
         <p role="status" className="text-sm">
-          Waiting for a founder to approve (until{" "}
-          {props.view.expiresAt ? new Date(props.view.expiresAt).toLocaleDateString() : "later"}).
+          Waiting for an approver
+          {props.view.expiresAt
+            ? ` (until ${new Date(props.view.expiresAt).toLocaleDateString()})`
+            : ""}
+          .
         </p>
       ) : (
         <>

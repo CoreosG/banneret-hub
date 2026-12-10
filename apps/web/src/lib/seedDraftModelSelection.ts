@@ -1,9 +1,8 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
+import { resolveNewThreadModel } from "../banneret/newThreadModel";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { readProject } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { hasExplicitComposerModelSelection } from "./chatThreadActions";
@@ -20,18 +19,17 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
     ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
         .defaultModelSelection
     : (project?.defaultModelSelection ?? null);
-  const resolution = resolveNewThreadModelSelection({
-    defaultSelection:
-      defaultSelection ??
-      (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
-        ? null
-        : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelection: settings?.fallbackModelSelection ?? null,
-    providers,
-    ...(settings ? { settings } : {}),
-    projectId: projectRef.projectId,
-    now: Date.now(),
-  });
-  const selection = resolution.fallback ? resolution.selection : defaultSelection;
+  // With no saved default, a sticky model wins over the automatic pick.
+  const resolved =
+    settings && (defaultSelection || useComposerDraftStore.getState().stickyActiveProvider === null)
+      ? resolveNewThreadModel({
+          providers,
+          settings,
+          projectId: projectRef.projectId,
+          project: project ?? undefined,
+          now: Date.now(),
+        })
+      : null;
+  const selection = resolved ?? defaultSelection;
   if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
 }

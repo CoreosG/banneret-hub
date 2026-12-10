@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - docs/banneret/relay-v1/**
+      - docs/banneret/template-pack/workflow.json
       - packages/banneret-relay-fake/**
       - scripts/banneret/sync-relay-spec.mjs
       - .github/workflows/banneret-relay-conformance.yml

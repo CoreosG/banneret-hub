@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
+import { integratedProviderDrivers } from "../../../contracts/src/banneretProviderIntegration.ts";
 import claudeAgent from "./profiles/claudeAgent.json" with { type: "json" };
 import codex from "./profiles/codex.json" with { type: "json" };
+import opencodeData from "./profiles/opencode.json" with { type: "json" };
 import {
+  adapterDisagreements,
   builtInProviderProfileIds,
   checkProviderProfile,
   instructionLevels,
@@ -10,6 +13,9 @@ import {
   parseProviderProfileText,
   providerProfile,
   resolveInstructions,
+  runThroughAdapter,
+  shippedGuards,
+  translateGuard,
   unknownProviderProfile,
 } from "./index.ts";
 
@@ -24,6 +30,9 @@ const unknownFact = { unknown: "Not read." };
 describe.each([...builtInProviderProfileIds, "someAcpAgent"])("conformance: %s", (id) => {
   const report = checkProviderProfile(providerProfile(id));
 
+  // The unknown profile has no hooks, so no guard can be carried to it.
+  const carried = id === "someAcpAgent" ? [] : ["hooks: same verdict through the adapter"];
+
   it("passes every check that can run today", () => {
     expect(report.checks.filter((check) => check.status === "fail")).toEqual([]);
     expect(report.passed).toBe(true);
@@ -34,21 +43,62 @@ describe.each([...builtInProviderProfileIds, "someAcpAgent"])("conformance: %s",
       "instructions: mixed tree",
       "instructions: agentsOnly tree",
       "hooks: maps",
+      ...carried,
     ]);
   });
   it("says which checks it could not run", () => {
     expect(
       report.checks.filter((check) => check.status === "skip").map((check) => check.name),
     ).toEqual([
-      "hooks: same verdict through the adapter",
+      ...(carried.length ? [] : ["hooks: same verdict through the adapter"]),
       "memory: the Hub applies the off switch",
     ]);
   });
 });
 
+describe("hook translator", () => {
+  const readOnly = shippedGuards[0]!;
+  const opencode = providerProfile("opencode");
+
+  it("blocks a write and allows a read through a provider's own input", () => {
+    expect(
+      runThroughAdapter(opencode, readOnly, { action: "shell", resources: ["rm x"] }).decision,
+    ).toBe("deny");
+    expect(
+      runThroughAdapter(opencode, readOnly, { action: "read", resources: ["a.ts"] }).decision,
+    ).toBe("allow");
+  });
+
+  it("refuses where a guard asks and the provider cannot", () => {
+    const asking = { ...readOnly, check: () => ({ decision: "ask" as const }) };
+    const profile = parseProviderProfile(draft((p) => (p.hooks.ask = unknownFact)));
+    expect(runThroughAdapter(profile, asking, {}).decision).toBe("deny");
+  });
+
+  it("leaves an event the profile cannot carry to the provider's own permissions", () => {
+    expect(translateGuard(opencode, { ...readOnly, event: "stop" }).carried).toBe(false);
+  });
+
+  it("reports a tool map that changes a guard's verdict", () => {
+    const profile = parseProviderProfile(
+      draft((p) => {
+        const rows = p.hooks.tools.value;
+        const read = rows.find((row: any) => row.kind === "fileRead");
+        const edit = rows.find((row: any) => row.kind === "fileEdit");
+        rows.unshift(...rows.splice(rows.indexOf(read), 1));
+        read.names.push(...edit.names);
+      }, opencodeData),
+    );
+    expect(adapterDisagreements(profile)).not.toEqual([]);
+  });
+});
+
 describe("registry", () => {
-  it("ships profiles for Claude Code, Codex and Cursor", () => {
-    expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex", "cursor"]);
+  it("ships profiles for Claude Code, Codex, Cursor and OpenCode", () => {
+    expect(builtInProviderProfileIds).toEqual(["claudeAgent", "codex", "cursor", "opencode"]);
+  });
+  it("has a profile for every integrated driver, and no other", () => {
+    expect(integratedProviderDrivers).toEqual(builtInProviderProfileIds);
   });
   it.each(["fx", "constructor", "toString"])(
     "gives %s the unknown profile, never another provider's",

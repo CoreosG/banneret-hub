@@ -49,6 +49,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
+import { assetFileAllowed } from "../banneret/files/assetFileAccess.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
@@ -1162,6 +1163,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     if (canonicalFile !== claims.filePath) return null;
+    if (!(yield* assetFileAllowed(canonicalFile))) return null;
     const mimeType = claims.download
       ? "application/octet-stream"
       : hostPreviewMimeTypeFromExtension(path.extname(canonicalFile));
@@ -1189,7 +1191,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       relativePath: claims.relativePath,
     });
     // Checked again here: a link can be repointed after its URL was issued.
-    return exactWorkspaceFile && isWorkspacePreviewEntryPath(exactWorkspaceFile)
+    return exactWorkspaceFile &&
+      isWorkspacePreviewEntryPath(exactWorkspaceFile) &&
+      (yield* assetFileAllowed(exactWorkspaceFile))
       ? ({ kind: "file", path: exactWorkspaceFile } satisfies ResolvedAsset)
       : null;
   }
@@ -1213,7 +1217,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     previewBaseRelativePath: claims.baseRelativePath,
     previewEntry: decodedPath === claims.entryFileName,
   });
-  return workspaceFile
+  return workspaceFile && (yield* assetFileAllowed(workspaceFile))
     ? ({ kind: "file", path: workspaceFile, renderIntent: "file-preview" } satisfies ResolvedAsset)
     : null;
 });

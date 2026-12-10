@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { isLinkedThread } from "../linkedThread.ts";
-import { Features, featureEnabled } from "../Features.ts";
+import { Features, featureEnabled, toolsFeatureEnabled } from "../Features.ts";
 import { readPlugins } from "../plugins/registry.ts";
 // @effect-diagnostics nodeBuiltinImport:off - hashes a private store name.
 import * as NodeCrypto from "node:crypto";
@@ -23,7 +23,7 @@ import { threadWorkspace } from "../plugins/workspace.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryEnabled, soloSkillsEnabled } from "./settings.ts";
-import { repoCommands } from "./repoSync.ts";
+import { gitCopyKeys, repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
 import { withNotes, type NoteScope } from "./store.ts";
@@ -53,7 +53,7 @@ const featureOff = () =>
 
 const hasPluginCapability = (
   owner: { kind: string; id: string } | undefined,
-  capability: "memory" | "skills" | "search" = "memory",
+  capability: "memory" | "skills" | "search" | "tasks" = "memory",
 ) =>
   owner?.kind === "solo"
     ? readPlugins(owner.id).pipe(
@@ -112,6 +112,35 @@ export const hubServes = Effect.fn("Banneret.serves")(function* (
   if (owner?.kind === "enterprise") return !(yield* relayElsewhere(owner))?.[capability];
   if (yield* hasPluginCapability(owner, capability)) return false;
   return capability !== "skills" || (yield* soloSkillsEnabled);
+});
+
+export type SkillNeed = "tasks" | "memory";
+
+/**
+ * What a thread's workspace offers that a default skill may need, whether Banneret or another owner
+ * provides it. A Solo workspace has tasks only through a plugin.
+ */
+export const offeredToSkills = Effect.fn("Banneret.offeredToSkills")(function* (
+  threadId: ThreadId,
+  environment: EnvironmentId,
+) {
+  const owner = yield* ownerOfThread(threadId, environment);
+  const elsewhere = yield* relayElsewhere(owner);
+  const offered = new Set<SkillNeed>();
+  if (
+    (yield* toolsFeatureEnabled("banneret_lease_take", owner?.relay?.origin, owner?.id)) &&
+    (owner?.kind === "enterprise"
+      ? elsewhere?.tasks?.owner !== "off"
+      : yield* hasPluginCapability(owner, "tasks"))
+  )
+    offered.add("tasks");
+  if (
+    elsewhere?.memory
+      ? elsewhere.memory.owner === "external"
+      : (yield* hasPluginCapability(owner, "memory")) || (yield* workspaceServesMemory(owner))
+  )
+    offered.add("memory");
+  return offered;
 });
 
 /** A skill proposal is stored as a note, so it needs Banneret's memory as well as its skills. */
@@ -179,8 +208,10 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
         )
       : Effect.succeed(scanMemory);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    const secrets = yield* Effect.serviceOption(ServerSecretStore);
     const repo = repoCommands({
       file,
+      keys: gitCopyKeys(secrets, file, run),
       personalFile: path.join(dir, personalStoreName),
       now: () => clock.currentTimeMillisUnsafe(),
       scan: () => run(secretScan),
@@ -214,7 +245,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       origin: login ? origin : undefined,
       run,
       relay: enrolment.relay,
-      secrets: yield* Effect.serviceOption(ServerSecretStore),
+      secrets,
       delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
       enabled: () => run(available),
     });

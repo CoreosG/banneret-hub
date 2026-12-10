@@ -12,6 +12,7 @@ import { skillsServer } from "./skills-server.fixture.mjs";
 import { check } from "./checks.mjs";
 
 const manifest = {
+  contractVersion: 1,
   source: "fixture",
   description: "Test fixture",
   auth: "service",
@@ -38,6 +39,15 @@ test("reference skills over stdio and HTTP, including broken resource hint", asy
     NodePath.join(import.meta.dirname, "skills-server.fixture.mjs"),
   ];
   NodeAssert.equal(JSON.parse((await run(process.execPath, stdio)).stdout).passed, true);
+  const unversioned = NodePath.join(dir, "unversioned.json");
+  await NodeFSP.writeFile(unversioned, JSON.stringify({ ...manifest, contractVersion: undefined }));
+  await NodeAssert.rejects(
+    run(process.execPath, [bundle, "--json", "--manifest", unversioned, "--", "unused"]),
+    (error) => {
+      NodeAssert.match(JSON.parse(error.stdout).checks[0].hint, /contractVersion/);
+      return error.code === 1;
+    },
+  );
   await NodeAssert.rejects(run(process.execPath, [...stdio, "broken"]), (error) => {
     NodeAssert.match(JSON.parse(error.stdout).checks.at(-1).hint, /same text\/markdown/);
     return error.code === 1;
@@ -76,8 +86,13 @@ const card = JSON.parse(
   ),
 );
 function fake(actor, state, broken) {
+  const delegate = actor === "one" || broken === "anyone-delegates";
   return {
-    listTools: async () => ({ tools: Object.keys(tools).map((name) => ({ name })) }),
+    listTools: async () => ({
+      tools: Object.keys(tools)
+        .filter((name) => state.delegates || name !== "tasks_release_delegated")
+        .map((name) => ({ name })),
+    }),
     async callTool({ name, arguments: args }) {
       const ok = (structuredContent) => ({ structuredContent });
       const note = (value) => ok({ data: JSON.stringify(value) });
@@ -98,6 +113,7 @@ function fake(actor, state, broken) {
               expiresAt: card.task.openedAt,
               claim: state.claim,
               machineLabel: state.machineLabel,
+              ...(state.delegates && { releaseAllowed: delegate && state.holder !== actor }),
             },
           }),
         });
@@ -124,6 +140,16 @@ function fake(actor, state, broken) {
             state.machineLabel = args.machineLabel;
           }
           return state.holder === actor ? "claimed" : "conflict";
+        });
+      }
+      if (name === "tasks_release_delegated") {
+        if (!tools.tasks_release_delegated.input.safeParse(args).success) return failed;
+        return once(() => {
+          if (!delegate) return "refused";
+          const named = state.claim === args.claim && state.holder === args.holderId;
+          if (broken !== "any-claim" && !named) return "claim_changed";
+          delete state.holder;
+          return "released";
         });
       }
       if (name === "tasks_release") {
@@ -174,6 +200,24 @@ test.each([
 });
 
 test.each([
+  [undefined],
+  ["any-claim", "claim and holderId"],
+  ["ignores-key", "repeated delegated release"],
+  ["anyone-delegates", undefined],
+])("delegated release with %s defect", async (broken, hint) => {
+  const state = { delegates: true };
+  const report = await check(
+    { ...manifest, toolPrefix: "", capabilities: ["tasks"], atomicClaim: true },
+    fake("one", state, broken),
+    { peer: fake("two", state, broken), taskId: card.task.id },
+  );
+  const delegated = report.checks.at(-1);
+  NodeAssert.match(delegated.name, /^delegated release/);
+  NodeAssert.equal(delegated.status, hint ? "fail" : "pass", delegated.hint);
+  if (hint) NodeAssert.ok(delegated.hint.includes(hint), delegated.hint);
+});
+
+test.each([
   ["absent", { release: {} }, "handing_over"],
   ["empty", { release: { reasons: [] } }, "other"],
   [
@@ -200,6 +244,17 @@ test.each([
     NodeAssert.deepEqual([...state.reasons], [reason]);
   },
 );
+
+test("a deprecated contract version passes with a warning; one out of range fails", async () => {
+  const memory = { ...manifest, toolPrefix: "", capabilities: ["memory"] };
+  const versions = [{ version: 1, removalDate: "2027-06-30" }];
+  const report = await check(memory, fake("one", {}), { versions, today: "2027-01-01" });
+  NodeAssert.equal(report.passed, true, JSON.stringify(report));
+  NodeAssert.match(report.warnings[0], /2027-06-30/);
+  const newer = await check({ ...memory, contractVersion: 2 }, fake("one", {}));
+  NodeAssert.equal(newer.passed, false);
+  NodeAssert.match(newer.checks[0].hint, /version 2\..*1 to 1/);
+});
 
 test("company capabilities need their required tool names, not the optional ones", async () => {
   const listing = (names) => ({

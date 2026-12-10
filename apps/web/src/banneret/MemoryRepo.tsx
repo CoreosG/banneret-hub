@@ -4,8 +4,9 @@ import { Switch } from "../components/ui/switch";
 import { useChatRead } from "./chat/client";
 import { useState } from "react";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { MEMORY_REMOTE_UNCONFIRMED, type ScopedThreadRef } from "@t3tools/contracts";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { ensureLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 const read = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:memory-repo",
@@ -43,15 +44,26 @@ export function MemoryRepo({
     setting.error ||
     (refresh ? setting.value?.status || message : message || setting.value?.status);
   const [busy, setBusy] = useState(false);
+  async function saveSetting() {
+    const input = { threadId, url: url.trim(), projects };
+    const result = await runAtomCommand(appAtomRegistry, save, { environmentId, input });
+    if (result._tag !== "Success" || result.value !== MEMORY_REMOTE_UNCONFIRMED) return result;
+    const confirmed = await ensureLocalApi().dialogs.confirm(
+      `Is this repository private?\n\nBanneret Hub cannot check who can read ${input.url}. Continue only if it is private: your memory notes will be copied there.`,
+    );
+    return confirmed
+      ? runAtomCommand(appAtomRegistry, save, {
+          environmentId,
+          input: { ...input, privateConfirmed: true },
+        })
+      : result;
+  }
   async function submit() {
     setBusy(true);
     try {
       const result = refresh
         ? await runAtomCommand(appAtomRegistry, sync, { environmentId, input: { threadId } })
-        : await runAtomCommand(appAtomRegistry, save, {
-            environmentId,
-            input: { threadId, url: url.trim(), projects },
-          });
+        : await saveSetting();
       setStatus(result._tag === "Success" ? result.value : "Git copy failed.");
       refresh?.();
     } catch {
@@ -64,7 +76,7 @@ export function MemoryRepo({
       {!refresh && (
         <>
           <label className="grid gap-1.5 text-sm font-medium">
-            Private GitHub repository
+            Private Git repository
             <Input value={url} onChange={(event) => setUrl(event.target.value)} />
           </label>
           <p className="text-muted-foreground">

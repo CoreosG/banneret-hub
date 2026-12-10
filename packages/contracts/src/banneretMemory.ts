@@ -9,6 +9,7 @@ import {
 import { ContextHandoffId, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "./orchestrationV2.ts";
 import { ProviderDriverKind, type ProviderInstanceId } from "./providerInstance.ts";
+import { memoryProviderFilesRequest, memoryProviderFilesView } from "./banneretMemoryFiles.ts";
 import { TaskLeaseError } from "./taskLeases.ts";
 
 const error = Schema.Union([EnvironmentAuthorizationError, TaskLeaseError]);
@@ -170,8 +171,6 @@ const preferences = Schema.Struct({
   watcher: Schema.optional(
     Schema.Struct({
       enabled: Schema.Boolean,
-      generator: Schema.String.check(Schema.isMaxLength(128)),
-      model: Schema.String.check(Schema.isMaxLength(128)),
       muted: Schema.Array(bounded(96)).check(Schema.isMaxLength(256)),
     }),
   ),
@@ -305,6 +304,38 @@ const relayCopyInput = Schema.Union([
 ]);
 export type MemoryRelayCopyInput = typeof relayCopyInput.Type;
 
+/** `memory.setRepo` answers this until the person confirms a remote the Hub cannot check. */
+export const MEMORY_REMOTE_UNCONFIRMED =
+  "Confirm that this repository is private before copying notes to it.";
+
+const gitKeyView = Schema.Struct({
+  /** `locked`: the copy is encrypted and this machine needs its recovery phrase. */
+  state: Schema.Literals(["off", "on", "locked"]),
+  status: Schema.String,
+  error: Schema.optional(Schema.String),
+  /** A new key waiting for the person to say they saved its phrase. */
+  pendingId: Schema.optional(Schema.String),
+  /** Shown once. The Hub never stores it. */
+  phrase: Schema.optional(Schema.RedactedFromValue(Schema.String)),
+});
+export type MemoryGitKeyView = typeof gitKeyView.Type;
+const gitKeyInput = Schema.Union([
+  Schema.Struct({ threadId: ThreadId, action: Schema.Literals(["read", "setup", "rotate"]) }),
+  Schema.Struct({ threadId: ThreadId, action: Schema.Literal("cancel"), pendingId: bounded(64) }),
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literal("confirm"),
+    pendingId: bounded(64),
+    acknowledged: Schema.Literal(true),
+  }),
+  Schema.Struct({
+    threadId: ThreadId,
+    action: Schema.Literal("unlock"),
+    phrase: Schema.RedactedFromValue(bounded(512)),
+  }),
+]);
+export type MemoryGitKeyInput = typeof gitKeyInput.Type;
+
 const personalNoteIdentity = { key: bounded(256), version: Schema.String };
 const personalNotesRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("read") }),
@@ -375,10 +406,13 @@ export const MEMORY_RPCS = [
       threadId: ThreadId,
       url: Schema.String.check(Schema.isMaxLength(2048)),
       projects: Schema.Boolean,
+      /** The person's own word that a non-GitHub remote is private. */
+      privateConfirmed: Schema.optional(Schema.Boolean),
     }),
     success: Schema.String,
     error,
   }),
+  Rpc.make("memory.gitCopyKey", { payload: gitKeyInput, success: gitKeyView, error }),
   Rpc.make("memory.sync", {
     payload: Schema.Struct({ threadId: ThreadId }),
     success: Schema.String,
@@ -551,6 +585,12 @@ export const MEMORY_RPCS = [
     success: Schema.Void,
     error,
   }),
+  /** Provider files: what they already have, and notes imported by link. Person only. */
+  Rpc.make("memory.providerFiles", {
+    payload: memoryProviderFilesRequest,
+    success: memoryProviderFilesView,
+    error,
+  }),
   Rpc.make("memory.importProvider", {
     payload: providerImport,
     success: Schema.Struct({
@@ -607,6 +647,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.personalNotes": AuthSettingsWriteScope,
   "memory.repoSetting": AuthSettingsWriteScope,
   "memory.setRepo": AuthSettingsWriteScope,
+  "memory.gitCopyKey": AuthSettingsWriteScope,
   "memory.workflow": AuthSettingsWriteScope,
   "memory.workflowNeeds": AuthSettingsWriteScope,
   "memory.sync": AuthSettingsWriteScope,
@@ -631,6 +672,7 @@ export const MEMORY_RPC_SCOPES = {
   "memory.switchNotice": AuthOrchestrationOperateScope,
   "memory.summary": AuthOrchestrationOperateScope,
   "memory.importProvider": AuthSettingsWriteScope,
+  "memory.providerFiles": AuthSettingsWriteScope,
   "memory.getMode": AuthOrchestrationReadScope,
   "memory.setMode": AuthSettingsWriteScope,
   "memory.sessionMode": AuthOrchestrationReadScope,
@@ -644,6 +686,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.personalNotes": "leases",
   "memory.repoSetting": "leases",
   "memory.setRepo": "leases",
+  "memory.gitCopyKey": "leases",
   "memory.workflow": "leases",
   "memory.workflowNeeds": "leases",
   "memory.sync": "leases",
@@ -668,6 +711,7 @@ export const MEMORY_RPC_AGGREGATES = {
   "memory.switchNotice": "leases",
   "memory.summary": "leases",
   "memory.importProvider": "leases",
+  "memory.providerFiles": "leases",
   "memory.getMode": "leases",
   "memory.setMode": "leases",
   "memory.sessionMode": "leases",

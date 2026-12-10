@@ -10,10 +10,17 @@ import {
   type ChatAnswerMode,
   type ChatReviewPolicy,
   type ConfigurableChatLimits,
+  type PermissionKey,
   type PersonaCommand,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off extendsNativeError:off - a plain node:http test double with no Effect runtime.
-import { chatPolicyTemplates, namedPermissions, templates, type RoleWrite } from "./roles.ts";
+import {
+  chatPolicyTemplates,
+  everyPermissionRole,
+  namedPermissions,
+  templates,
+  type RoleWrite,
+} from "./roles.ts";
 import { editPresence, emptyCounts, leadSessions } from "./team.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -35,14 +42,17 @@ import {
 
 import {
   CAPABILITIES_EXPIRES,
+  CAPABILITIES_KEY_ROTATION,
   CAPABILITIES_REVISION,
   CAPABILITIES_SIGNATURE,
   CAPABILITIES_TTL_SECONDS,
+  capabilitiesKeyRotationMessage,
   capabilitiesSignaturePrefix,
   banneretFeatureEnabled,
   clockState,
   leaseClock,
   readLeaseClockPolicy,
+  LEASE_TAKEOVER_AGENT_FLAG,
   LEASE_TAKEOVER_FLAG,
   LEASE_TAKEOVER_HISTORY_FLAG,
   LEASE_TAKEOVER_PERMISSION,
@@ -55,11 +65,13 @@ import {
   BANNERET_STATUS_COLUMNS_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
   CHAT_SECRET_SCAN_FLAG,
+  servedSkillsCanonical,
   APPROVAL_REQUESTS_FLAG,
   APPROVAL_REQUEST_NEEDS_KIND,
   APPROVAL_REQUEST_NEEDS_TITLE,
   type TeamPresenceEdit,
   type TeamPresenceValues,
+  toolCapability,
 } from "@t3tools/contracts";
 import type {
   ApprovalDecisionInput,
@@ -124,7 +136,14 @@ import { createPersonas, type FakePersonaOptions } from "./personas.ts";
 import { createPool, queueSettings, withQueueDefaults } from "./pool.ts";
 import { openAlarmStore, type Alarm } from "./alarms.ts";
 import { generateMachineKey, rawPublicKey, publicKeyFromBase64, verify } from "./signing.ts";
-import { loadSpec, offersOwnedTool, ownershipError, readExample, type SchemaName } from "./spec.ts";
+import {
+  loadSpec,
+  offersOwnedTool,
+  ownershipError,
+  readExample,
+  readTemplateWorkflow,
+  type SchemaName,
+} from "./spec.ts";
 import { checkStagePlan, type StagePlan } from "./stage-plan.ts";
 import { mapGraph, resolveMapStatuses, type PlanItem } from "./map-graph.ts";
 
@@ -261,7 +280,7 @@ interface HealthSource {
   };
 }
 
-/** The shipped default list of release reasons, served when a test sets no workflow document. */
+/** The default release reasons and sandbox hand-off, served when a test sets no workflow document. */
 const DEFAULT_WORKFLOW: RelayWorkflow = {
   release: {
     reasons: [
@@ -274,6 +293,7 @@ const DEFAULT_WORKFLOW: RelayWorkflow = {
       { id: "deprioritised", label: "Deprioritised", freeToContinueDefault: false },
     ],
   },
+  sandboxHandoff: readTemplateWorkflow().sandboxHandoff,
 };
 
 export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" | "pool"> {
@@ -286,7 +306,10 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     locked: boolean;
   }>;
   readonly memory?: Pick<MemoryCopyCapability, "personalRepo" | "relayCopy">;
-  readonly roles?: { default?: string; outsideDefault?: string };
+  /** `templatePack: false` creates no role templates, only one `admin` role for the first person. */
+  readonly roles?: { default?: string; outsideDefault?: string; templatePack?: boolean };
+  /** The workflow review's address, served to enrolled callers. Omit to publish none. */
+  readonly feedback?: { url: string };
   readonly pauseResource?: boolean;
   /** Omit to keep the catalog and persona operations unavailable. */
   readonly personas?: FakePersonaOptions;
@@ -360,6 +383,8 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
     staleSeconds: number;
     expirySeconds: number;
     leaseTakeover?: LeaseClockPolicy;
+    /** Also accept takeovers of agent claims, judged with their heartbeats. */
+    leaseTakeoverAgent?: boolean;
   };
   /** Today's Stuck cutoff in seconds; unset sends none, so a client folds nothing. */
   readonly stuckFoldSeconds?: number;
@@ -416,6 +441,7 @@ interface MachineFacts {
   readonly hubVersion: string;
   readonly policyFingerprint: string | null;
   readonly sandbox: { readonly enabled: boolean; readonly image: string | null };
+  readonly setup?: { readonly state: string; readonly bundleSha?: string };
 }
 
 interface UsageFact {
@@ -1045,6 +1071,8 @@ export interface FakeRelay {
     parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
     bytes: Uint8Array,
   ) => Record<string, string>;
+  /** Signs with a new capabilities key from now on, with a rotation record signed by the old one. */
+  readonly rotateCapabilitiesKey: () => void;
   /** Sets the feature locks and, with them, the company's Banneret tool and Memory rules. */
   readonly setFeatureLocks: (
     locks?: BanneretFeatureLocks,
@@ -1057,17 +1085,46 @@ export interface FakeRelay {
    */
   readonly setOwnership: (next: Pick<FakeRelayOptions, "owners" | "sources">) => string;
   readonly publishBundle: (bundleSha: string) => void;
+  /** An admin's edit of the company's skills: serves the new set and emits `bundle.changed`. */
+  readonly setSkills: (skills: NonNullable<FakeRelayOptions["skills"]>) => string;
   /** Removes a person: their machines are revoked and `staff.removed` goes to everyone. */
   readonly removeStaff: (login: string) => void;
+  /** What a source's server would learn about a token. The fake has no introspection route. */
+  readonly introspectSource: (sourceId: string, token: string) => SourceIntrospection;
 }
+
+export type SourceIntrospection =
+  | { readonly active: false }
+  | {
+      readonly active: true;
+      readonly personId: string;
+      readonly login?: string;
+      readonly expiresAt: string;
+    };
+
+const SOURCE_TOKEN_MS = 30 * 24 * 60 * 60_000;
 
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
-  const capabilitiesKey = generateMachineKey();
+  let capabilitiesKey = generateMachineKey();
+  /** The key before the last rotation; while set, every proof carries the rotation record. */
+  let previousCapabilitiesKey: typeof capabilitiesKey | undefined;
+  const rotationRecord = (origin: string, previous: typeof capabilitiesKey) => {
+    const message = capabilitiesKeyRotationMessage({
+      origin,
+      publicKey: previous.publicKey,
+      nextPublicKey: capabilitiesKey.publicKey,
+    });
+    const signature = NodeCrypto.sign(null, Buffer.from(message, "utf8"), previous.privateKey);
+    return `${capabilitiesKey.publicKey} ${signature.toString("base64")}`;
+  };
   const signCapabilities: FakeRelay["signCapabilities"] = (parts, bytes) => ({
     etag: parts.etag,
     "cache-control": "no-store",
+    ...(previousCapabilitiesKey && {
+      [CAPABILITIES_KEY_ROTATION]: rotationRecord(parts.origin, previousCapabilitiesKey),
+    }),
     [CAPABILITIES_REVISION]: parts.revision,
     [CAPABILITIES_EXPIRES]: parts.expires,
     [CAPABILITIES_SIGNATURE]: NodeCrypto.sign(
@@ -1101,6 +1158,14 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     sources.map((source) => spec.check("CapabilitySource", source)).find(Boolean) ??
     ownershipError({ owners: next, sources });
   let pluginSources = checkedSources(options.sources);
+  const relayIssues = (sourceId: string) =>
+    pluginSources.some(
+      ({ id, auth }) => id === sourceId && auth.kind === "bearer_per_person" && !!auth.issuer,
+    );
+  /** One live token for each source and machine. */
+  const sourceTokens = new Map<string, { token: string; expiresAt: number; machineId: string }>();
+  const sourceTokenKey = (sourceId: string, machineId: string) =>
+    JSON.stringify([sourceId, machineId]);
   const {
     featureLocks: initialLocks,
     toolPolicy: initialToolPolicy,
@@ -1337,21 +1402,23 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
   const startedAt = Date.now();
   const log = options.log ?? (() => undefined);
   const autoApprove = options.autoApprove ?? true;
+  const templatePack = options.roles?.templatePack ?? true;
   const defaultPerson: PersonInput = options.defaultPerson ?? {
     login: "ada-example",
-    role: "founder",
+    ...(templatePack && { role: "founder" }),
   };
   const retryAfterMs = options.retryAfterMs ?? 2000;
   const identityHeader = options.networkIdentityHeader;
 
-  const roleTemplates = reviewPolicy ? chatPolicyTemplates() : templates;
+  const roleTemplates = !templatePack ? {} : reviewPolicy ? chatPolicyTemplates() : templates;
   const roles = new Map(Object.entries(roleTemplates));
-  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<{ id: string }> };
+  const { catalog } = readExample("roles.json") as { catalog: ReadonlyArray<PermissionKey> };
   const personaPermissionVisible = (permission: string) =>
     !!options.personas || !permission.startsWith("persona.");
   const roleCatalog = catalog.filter(
     ({ id }) => (reviewPolicy || id !== "agents.autoAccepted") && personaPermissionVisible(id),
   );
+  if (!templatePack) roles.set("admin", everyPermissionRole(roleCatalog));
   const roleOf = (p: Person) => roles.get(p.role)!;
   const has = (p: Person, key: string) => roleOf(p).permissions[key] === true;
   const roleRef = (p: Person) => ({ id: p.role, name: roles.get(p.role)?.name ?? p.role });
@@ -1565,9 +1632,11 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       ...(input.displayName && { displayName: input.displayName }),
       role:
         input.role ??
-        (input.admission === "outside"
-          ? (options.roles?.outsideDefault ?? "outside")
-          : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
+        (!templatePack && people.size === 0
+          ? "admin"
+          : input.admission === "outside"
+            ? (options.roles?.outsideDefault ?? "outside")
+            : (options.roles?.default ?? (reviewPolicy ? "member" : "staff"))),
       ...(input.repoKeys && { repoKeys: input.repoKeys }),
       admission: input.admission ?? "member",
       ...(input.outsideReason && { outsideReason: input.outsideReason }),
@@ -1986,6 +2055,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       hubVersion: machine.facts.hubVersion,
       policyFingerprint: machine.facts.policyFingerprint,
       sandbox: machine.facts.sandbox,
+      ...(machine.facts.setup && { setup: machine.facts.setup }),
       enrolledAt: iso(machine.enrolledAt),
       lastHeardAt: machine.lastHeardAt === null ? null : iso(machine.lastHeardAt),
       connected:
@@ -3308,8 +3378,37 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return bumpCapabilities();
   };
 
+  const introspectSource = (sourceId: string, token: string): SourceIntrospection => {
+    for (const [key, issued] of sourceTokens) {
+      if (issued.token !== token || key !== sourceTokenKey(sourceId, issued.machineId)) continue;
+      const machine = machines.get(issued.machineId);
+      const person = machine && people.get(machine.personId);
+      if (!relayIssues(sourceId) || !person || person.removed || machine.revokedAt !== null) break;
+      if (issued.expiresAt <= Date.now()) break;
+      return {
+        active: true,
+        personId: person.id,
+        login: person.login,
+        expiresAt: iso(issued.expiresAt),
+      };
+    }
+    return { active: false };
+  };
+
   const publishBundle = (bundleSha: string) =>
     emit("bundle.changed", "BundleChangedEvent", { at: iso(Date.now()), bundleSha }, null);
+  let skills = options.skills;
+  const bundleShaOf = (set: NonNullable<FakeRelayOptions["skills"]>) =>
+    NodeCrypto.createHash("sha256")
+      .update(servedSkillsCanonical(set), "utf8")
+      .digest("hex")
+      .slice(0, 40);
+  const setSkills = (next: NonNullable<FakeRelayOptions["skills"]>) => {
+    skills = next;
+    const bundleSha = bundleShaOf(next);
+    publishBundle(bundleSha);
+    return bundleSha;
+  };
 
   const ownersAllowingDmReads = new Set<string>();
   const preferences = new Map<string, ChatNotifications>();
@@ -3672,7 +3771,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     channels.set(channel.id, channel);
     return channel;
   });
-  if (!options.officeFixture) personFor({ login: "cy-example", role: "staff" });
+  if (!options.officeFixture && templatePack) personFor({ login: "cy-example", role: "staff" });
   const visible = (c: Channel, id: string) => {
     const p = people.get(id);
     return (
@@ -4795,7 +4894,8 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             pool: { sandboxes: { required: "on" } },
           }),
           ...(personas && { personas: personas.capability }),
-          ...(options.skills && { skills: { registry: true } }),
+          ...(skills && { skills: { registry: true } }),
+          ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
           me: {
             id: caller.person.id,
@@ -4913,6 +5013,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
                 ...(boards.some((entry) => entry.project) ? [BANNERET_STATUS_COLUMNS_FLAG] : []),
                 ...(takeoverHistoryAvailable ? [LEASE_TAKEOVER_HISTORY_FLAG] : []),
                 ...(takeoverPolicy ? [LEASE_TAKEOVER_FLAG] : []),
+                ...(takeoverPolicy && board.leaseTakeoverAgent ? [LEASE_TAKEOVER_AGENT_FLAG] : []),
               ],
               params: board,
             },
@@ -4955,12 +5056,13 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
           }),
           mcpTools: BANNERET_AGENT_TOOLS.filter(
             (name) =>
-              offersOwnedTool(owners, name) &&
+              offersOwnedTool(owners, { name }) &&
               chatToolOn(name) &&
               ((poolConfig?.enabled && has(caller.person, "hub.pool")) ||
                 !BANNERET_POOL_TOOLS.some((poolTool) => poolTool === name)),
           ).map((name) => ({
             name,
+            ...(toolCapability(name) && { capability: toolCapability(name) }),
             description: askToolFlags.has(name)
               ? "Work in a shared chat thread."
               : "A Banneret Hub agent tool.",
@@ -4982,10 +5084,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return;
     }
 
-    if (method === "GET" && route === "/skills" && options.skills) {
+    if (method === "GET" && route === "/skills" && skills) {
       authenticate(request, body);
       requireFeatures("skills");
-      sendJson(response, 200, "SkillsCatalog", { skills: options.skills });
+      sendJson(response, 200, "SkillsCatalog", { bundleSha: bundleShaOf(skills), skills });
       return;
     }
     const isPool = route === "/pool" || route.startsWith("/pool/");
@@ -5270,12 +5372,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         if (!notice?.takeoverAttestation) {
           const at = Date.now();
           const before = foldTracker(tracker, at);
+          // The card's state counts heartbeats, which the fold of tracker comments cannot see.
+          const quiet = leaseOf(task, at)?.state;
           if (
             !notice ||
             !tracker.writers.some((login) => sameText(login, person.login)) ||
             !has(person, LEASE_TAKEOVER_PERMISSION) ||
             before.takeover ||
-            (before.lease?.state !== "stale" && before.lease?.state !== "expired")
+            (before.timing?.kind === "agent" && !board.leaseTakeoverAgent) ||
+            (quiet !== "stale" && quiet !== "expired")
           )
             throw new RelayError("forbidden", "You cannot request a takeover on this claim.");
           const attested = {
@@ -8628,6 +8733,35 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       throw new RelayError("not_found", "Unknown Team call.");
     }
 
+    const sourceTokenPath = /^\/sources\/([^/]+)\/token$/.exec(route);
+    if (sourceTokenPath?.[1] && (method === "POST" || method === "DELETE")) {
+      const sourceId = sourceTokenPath[1];
+      if (method === "POST") parseJson(body, "SourceTokenRequest");
+      if (caller.person.admission === "outside")
+        throw new RelayError("forbidden", "Outside collaborators cannot use this company server.");
+      if (!relayIssues(sourceId)) throw new RelayError("not_found", "No such relay-issued source.");
+      const key = sourceTokenKey(sourceId, caller.machine.id);
+      if (method === "DELETE") {
+        sourceTokens.delete(key);
+        response.writeHead(204).end();
+        return;
+      }
+      const issued = {
+        token: "rst_" + NodeCrypto.randomBytes(32).toString("base64url"),
+        expiresAt: Date.now() + SOURCE_TOKEN_MS,
+        machineId: caller.machine.id,
+      };
+      sourceTokens.set(key, issued);
+      sendJson(
+        response,
+        200,
+        "SourceToken",
+        { token: issued.token, expiresAt: iso(issued.expiresAt) },
+        { "cache-control": "no-store" },
+      );
+      return;
+    }
+
     if (method === "GET" && route === "/machines") {
       const { offset, limit } = pageParams(query);
       const all = visibleMachines(caller.person).map((machine) =>
@@ -9657,9 +9791,15 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedRepositories,
     bumpCapabilities,
     signCapabilities,
+    rotateCapabilitiesKey: () => {
+      previousCapabilitiesKey = capabilitiesKey;
+      capabilitiesKey = generateMachineKey();
+    },
     setOwnership,
     setFeatureLocks,
     publishBundle,
+    setSkills,
     removeStaff,
+    introspectSource,
   };
 };

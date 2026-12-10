@@ -8,6 +8,7 @@ import {
   type LeaseReasonEntry,
   offeredReleaseReasons,
 } from "@t3tools/contracts";
+import type { SandboxHandoff } from "../relay/WorkflowDocument.ts";
 
 export const JOIN_URI = "banneret://join";
 
@@ -36,6 +37,8 @@ interface JoinInput {
   /** What Banneret does not own; absent or empty when it owns everything. */
   readonly elsewhere?: ElsewhereOwners | null;
   readonly skillProposals?: boolean;
+  /** A skill of the workspace's own replaces the default take-a-task, so the page leaves the rules to it. */
+  readonly ownTakeRules?: boolean;
   /** The relay tools this thread may call, so the page never names a missing tool or relay view. */
   readonly offered: ReadonlySet<string>;
   /** The agent's own handle and channels, each absent when the relay could not be read. */
@@ -44,6 +47,8 @@ interface JoinInput {
   readonly renamed?: ReadonlyMap<string, string> | undefined;
   /** The company's release reasons (workflow document); absent means the shipped list. */
   readonly releaseReasons?: ReadonlyArray<LeaseReasonEntry> | null | undefined;
+  /** The company's sandbox sentences (workflow document); absent adds no sandbox paragraph. */
+  readonly sandboxProcedure?: SandboxHandoff["procedure"] | undefined;
 }
 
 const serverName = (input: JoinInput, source: string) =>
@@ -85,6 +90,8 @@ const missingSource = (input: JoinInput) =>
       ]
     : [];
 
+const readTakeRules = "Read take-a-task with banneret_skills_get and follow it.";
+
 const externalTasks = (input: JoinInput) => {
   const owner = input.elsewhere?.tasks;
   if (owner?.owner !== "external") return `Tasks and claims: not used at ${input.company}.`;
@@ -103,7 +110,10 @@ const externalTasks = (input: JoinInput) => {
     input.offered.has("banneret_lease_release") &&
       "Use banneret_lease_release with a reason when you stop.",
     views.length ? `Before you claim, check ${views.join(", and ")}.` : "",
-    `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it. If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
+    !input.ownTakeRules &&
+      `Tell ${input.login} which task you are about to claim, unless ${input.login} already asked for it.`,
+    `If the task owner is unreachable, stop and tell ${input.login}. Do not edit without a claim.`,
+    input.ownTakeRules && readTakeRules,
   ]
     .filter(Boolean)
     .join(" ");
@@ -194,21 +204,29 @@ const leaseRules = (input: JoinInput) => {
       "Call banneret_lease_check once on the task you pick. Each call reads the lease comments on the issue, so avoid calling it in a loop.",
     has("banneret_lease_take")
       ? [
-          `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
-          "Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken. If someone else holds it, pick another task.",
+          !input.ownTakeRules &&
+            `Tell ${input.login} first. Say which task you are about to take before you take it, unless ${input.login} already told you to work on it.`,
+          "Take before you edit. Call banneret_lease_take and change nothing for the task until the outcome is taken.",
+          !input.ownTakeRules && "If someone else holds it, pick another task.",
           "If your take stopped half way, call banneret_lease_take again to finish it.",
-        ].join(" ")
+        ]
+          .filter(Boolean)
+          .join(" ")
       : `Ask ${input.login} to take the task before you edit.`,
     has("banneret_lease_release") &&
       [
         `Release with a reason when you stop, for any reason. Call banneret_lease_release with ${[...reasons, "other (with reasonText)"].join(", ").replace(/, (?=[^,]*$)/, " or ")}, and a short note.`,
         `You can release only a lease ${input.login} holds.`,
-        `Leave it free to continue when anyone can finish it. Release before your usage runs out. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
+        !input.ownTakeRules &&
+          `Leave it free to continue when anyone can finish it. Release before your usage runs out. Use ${handOver.length ? handOver.join(" or ") : "the reason that fits"} with freeToContinue true, and put Goal, Done and Next in the note.`,
         "If your release stopped half way, call banneret_lease_release again to finish it.",
-      ].join(" "),
+      ]
+        .filter(Boolean)
+        .join(" "),
     has("banneret_handoff_offer") &&
       "To hand your task to a named person, push the branch and call banneret_handoff_offer with the branch, full head SHA, recipient and a Goal, Done, Next note. Keep the lease until the recipient accepts.",
     has("banneret_lease_withdraw") && "banneret_lease_withdraw undoes your own take.",
+    input.ownTakeRules && readTakeRules,
     dataRule(input),
   ]
     .filter(Boolean)
@@ -239,7 +257,7 @@ export const joinText = (input: JoinInput): string => {
         leaseRules(input),
         BANNERET_POOL_TOOLS.every((tool) => input.offered.has(tool)) &&
           input.offered.has("banneret_lease_release") &&
-          `For a new sandbox, inspect banneret_pool_status, use banneret_sandbox_request with taskId and report the place in line. Monitor banneret_sandbox_status from the originating Hub. Claim only from the running sandbox Hub with taskId and sandboxId. Save Goal, Done and Next outside the sandbox. Before banneret_sandbox_cancel or expiry, release its claim with handing_over or out_of_usage and freeToContinue true. The originating orchestrator completes the release if the sandbox ends unexpectedly.`,
+          input.sandboxProcedure?.join,
         ...shared,
         ...owners,
       ];

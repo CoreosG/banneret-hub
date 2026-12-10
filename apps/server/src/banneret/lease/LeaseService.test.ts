@@ -806,3 +806,89 @@ describe("LeaseService release", () => {
     }),
   );
 });
+
+describe("LeaseService company lease settings", () => {
+  const agentTakeover = {
+    ...SHIPPED_WORKFLOW,
+    leaseTakeoverHistory: true as const,
+    leaseTakeover: {
+      agent: { heartbeatSeconds: 300, staleSeconds: 1200, expirySeconds: 7200 },
+      objectionSeconds: 86400,
+    },
+  };
+
+  it.effect.each([
+    { relay: "accepts agent takeovers", leaseTakeoverAgent: true as const },
+    { relay: "does not", leaseTakeoverAgent: undefined },
+  ])("offers takeover of a quiet agent claim when the relay $relay", ({ leaseTakeoverAgent }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker({ assignees: [OTHER], labels: ["claimed"] });
+      addComment(tracker, OTHER, `claim: ${OTHER}/codex-1a2b`, 3600);
+      const { signedTakeover } = takeoverRelay(tracker, agentTakeover.leaseTakeover);
+      const service = yield* leases(
+        tracker,
+        enrolledAs(ME, ["leases.takeover"], undefined, signedTakeover),
+        undefined,
+        { ...agentTakeover, ...(leaseTakeoverAgent && { leaseTakeoverAgent }) },
+      );
+      expect((yield* service.check(ref)).actions.takeover).toBe(leaseTakeoverAgent);
+    }),
+  );
+
+  it.effect("writes and removes the company's claim label", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, {
+        ...SHIPPED_WORKFLOW,
+        claimLabel: "in-progress",
+      });
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+      expect(tracker.labels).toEqual(["in-progress"]);
+      yield* service.release({ ...ref, reason: "done", freeToContinue: false });
+      expect(tracker.labels).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a take of someone else's assigned task when assignees hold", () =>
+    Effect.gen(function* () {
+      const tracker = newTracker({ assignees: [OTHER] });
+      const service = yield* leases(tracker, undefined, undefined, {
+        ...SHIPPED_WORKFLOW,
+        assigneeCountsAsHold: true,
+      });
+      expect(yield* failureOf(service.take(ref))).toEqual({
+        reason: "refused",
+        detail: `Assigned to ${OTHER}. Only an assignee can take this task here.`,
+      });
+      expect(tracker.writes).toEqual([]);
+      tracker.assignees = [OTHER, ME];
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+    }),
+  );
+
+  const limited = { ...SHIPPED_WORKFLOW, maxLeasesPerPerson: 2 };
+
+  it.effect("refuses a take that would pass the company's task limit", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1", "2"]);
+      expect(yield* failureOf(service.take(ref))).toEqual({
+        reason: "refused",
+        detail: "You hold 2 tasks and the limit here is 2. Release one first.",
+      });
+      expect(tracker.writes).toEqual([]);
+    }),
+  );
+
+  it.effect("takes a task while under the limit", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(EPOCH);
+      const tracker = newTracker();
+      const service = yield* leases(tracker, undefined, undefined, limited, undefined, ["1"]);
+      expect((yield* service.take(ref)).outcome).toBe("taken");
+    }),
+  );
+});

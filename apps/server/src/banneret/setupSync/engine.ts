@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The journal needs durable file and directory handles before starting provider writes.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { SetupSyncInput, SetupSyncView } from "@t3tools/contracts";
 
@@ -21,7 +22,14 @@ import { backupPattern } from "./journalRecords.ts";
 import { classifyWrite } from "./markdownFrontmatter.ts";
 import type { Portable } from "./model.ts";
 import { nativeFiles, type SetupFiles } from "./files.ts";
-import { DEFAULT_BATCH_MS, PREVIEW_MS, RETENTION_MS, fingerprint, sameStamp } from "./model.ts";
+import {
+  DEFAULT_BATCH_MS,
+  PREVIEW_MS,
+  RETENTION_MS,
+  fingerprint,
+  referenceMarkerPath,
+  sameStamp,
+} from "./model.ts";
 import {
   declaredPath,
   permissionTranslatable,
@@ -68,7 +76,7 @@ type Saved = {
 };
 type Phase =
   | { kind: "watching" }
-  | { kind: "pending"; deadline: number }
+  | { kind: "pending"; since: number; deadline: number }
   | { kind: "preview"; batch: Batch };
 type Scope = {
   saved: Saved;
@@ -251,6 +259,39 @@ export function makeSetupSync(
   const scopes = new Map<string, Scope>();
   const journals = new Map<string, ReturnType<typeof setupJournal>>();
   const disablePending = new Set<string>();
+  // Present means this machine is reference only: setup sync never writes a provider file on it.
+  const referenceMarker = referenceMarkerPath(stateDir);
+  let marking = false;
+  async function referenceOnly() {
+    if (marking) return true;
+    return NodeFSP.lstat(referenceMarker).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+    );
+  }
+  async function setReferenceOnly(on: boolean) {
+    try {
+      if (on) {
+        await NodeFSP.mkdir(NodePath.dirname(referenceMarker), { recursive: true });
+        await NodeFSP.writeFile(referenceMarker, "");
+      } else {
+        await NodeFSP.rm(referenceMarker, { force: true });
+      }
+    } finally {
+      marking = false;
+    }
+  }
+  /** Drops everything that offers a write. The next scan after unmarking rebuilds it from the files. */
+  function hold(scope: Scope) {
+    scope.phase = { kind: "watching" };
+    scope.lastScan = null;
+    scope.conflicts = [];
+    scope.skips = [];
+  }
+  /** The batch wait, counted from the latest edit. */
+  function pending(scope: Scope, since = now()): Phase {
+    return { kind: "pending", since, deadline: since + scope.saved.batchMinutes * 60_000 };
+  }
   let queue = Promise.resolve();
   function serial<T>(run: () => Promise<T>) {
     const next = queue.then(run);
@@ -400,6 +441,7 @@ export function makeSetupSync(
   const supported = platform === "linux" || platform === "darwin";
   async function show(scope: Scope, includeInstructions: boolean): Promise<SetupSyncView> {
     const batch = scope.phase.kind === "preview" ? scope.phase.batch : null;
+    const reference = await referenceOnly();
     const instructions =
       supported && includeInstructions
         ? await instructionNotices(home, scope.saved.root, platform, secrets)
@@ -429,7 +471,8 @@ export function makeSetupSync(
       hooks: batch?.hooks.map(({ change }) => change) ?? [],
       skips,
       outcomes: scope.outcomes,
-      canUndo: scope.saved.enabled && undoCandidate(scope) !== undefined,
+      canUndo: !reference && scope.saved.enabled && undoCandidate(scope) !== undefined,
+      ...(reference ? { referenceOnly: true } : {}),
     };
   }
 
@@ -520,7 +563,7 @@ export function makeSetupSync(
     const writeSkips: SetupSyncView["skips"][number][] = [];
     const completed: BackupFile[] = [];
     for (const write of after) {
-      if (disablePending.has(key)) break;
+      if (disablePending.has(key) || (await referenceOnly())) break;
       const group = grouped.get(write.file.path)!;
       try {
         if (!backup.writes.includes(write)) {
@@ -587,7 +630,7 @@ export function makeSetupSync(
         await files.replace(write.file, async (stamp) => {
           backup.staged[write.file.path] = stamp;
           await store.save(path, backup);
-          if (disablePending.has(key)) throw new Error("stale");
+          if (disablePending.has(key) || (await referenceOnly())) throw new Error("stale");
         });
         completed.push(write);
         successful.push(...group.map(({ change }) => change));
@@ -667,7 +710,7 @@ export function makeSetupSync(
       (previous?.revision ?? scope.saved.observed) !== result.revision ||
       (scope.saved.observed === null && scope.phase.kind === "watching")
     ) {
-      scope.phase = { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 };
+      scope.phase = pending(scope);
       return;
     }
     if (!previous && scope.saved.observed === result.revision) {
@@ -719,9 +762,7 @@ export function makeSetupSync(
             : [],
         ),
       ];
-      scope.phase = scope.saved.enabled
-        ? { kind: "pending", deadline: now() + scope.saved.batchMinutes * 60_000 }
-        : { kind: "watching" };
+      scope.phase = scope.saved.enabled ? pending(scope) : { kind: "watching" };
     }
     scope.outcomes = scope.outcomes.filter((change) => !sensitive(change));
     scope.conflicts = scope.conflicts.filter((conflict) => !secrets.has(conflict));
@@ -730,6 +771,8 @@ export function makeSetupSync(
   return {
     run(key: string, root: string | null, action: Action) {
       if (action.kind === "disable") disablePending.add(key);
+      // Set before queueing, so a batch already being applied stops at its next write.
+      if (supported && action.kind === "referenceOnly" && action.referenceOnly) marking = true;
       return serial(async () => {
         secrets = await getSecrets();
         const scope = await load(key, root);
@@ -739,8 +782,15 @@ export function makeSetupSync(
           return show(scope, false);
         }
         const files = filesFor(root ?? home);
+        if (action.kind === "referenceOnly") await setReferenceOnly(action.referenceOnly);
+        if (await referenceOnly()) {
+          hold(scope);
+          if (!["status", "disable", "batch", "referenceOnly"].includes(action.kind))
+            throw new Error("referenceOnly");
+        }
         switch (action.kind) {
           case "status":
+          case "referenceOnly":
             break;
           case "preview":
           case "syncNow":
@@ -763,9 +813,7 @@ export function makeSetupSync(
             break;
           case "batch":
             scope.saved.batchMinutes = action.minutes;
-            if (scope.phase.kind === "pending") {
-              scope.phase = { kind: "pending", deadline: now() + action.minutes * 60_000 };
-            }
+            if (scope.phase.kind === "pending") scope.phase = pending(scope, scope.phase.since);
             await persist(key, scope);
             break;
           case "cancel": {
@@ -897,10 +945,7 @@ export function makeSetupSync(
             if (action.kind === "approveHook") {
               const latest = await scan(scope, files);
               if (latest.revision !== batch.revision) {
-                scope.phase = {
-                  kind: "pending",
-                  deadline: now() + scope.saved.batchMinutes * 60_000,
-                };
+                scope.phase = pending(scope);
                 throw new Error("stale");
               }
             }
@@ -981,6 +1026,7 @@ export function makeSetupSync(
         if (!scope.saved.enabled) return;
         clearUnsafeView(scope);
         await expire(key, scope);
+        if (await referenceOnly()) return hold(scope);
         await tick(key, scope, filesFor(root ?? home));
       });
     },

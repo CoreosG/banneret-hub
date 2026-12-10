@@ -57,7 +57,7 @@ import { JOIN_URI, type JoinAgent, joinText, skillRules } from "./join.ts";
 import { threadChat } from "../chat/AgentChat.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
-import { WorkflowDocuments } from "../relay/WorkflowDocument.ts";
+import { sandboxHandoffOf, WorkflowDocuments } from "../relay/WorkflowDocument.ts";
 import { taskPrompts, taskPromptText } from "./startTask.ts";
 import { readSandboxPolicy } from "../lease/SandboxAdmission.ts";
 import { AgentToolkit, memoryNames, skillNames } from "./tools.ts";
@@ -451,7 +451,11 @@ const joinResource = Layer.effectDiscard(
             relay ? yield* enrolment.relay(relay.relayOrigin) : undefined,
           ).pipe(Effect.result);
           return policy._tag === "Success"
-            ? taskPromptText(prompt.text, !!policy.success.workflow.pool)
+            ? taskPromptText(
+                prompt.text,
+                !!policy.success.workflow.pool,
+                sandboxHandoffOf(policy.success.workflow).procedure.task,
+              )
             : policy.failure.detail;
         }),
       });
@@ -492,6 +496,19 @@ const joinResource = Layer.effectDiscard(
           (yield* hubServes(id, scope.environmentId, "memory").pipe(
             Effect.provideContext(memoryContext),
           ));
+        // Unreadable skills keep the page's own rules.
+        const ownTakeRules =
+          relay !== null &&
+          skillsOffered &&
+          (yield* skillCatalog(id, scope.environmentId).pipe(
+            Effect.map(({ skills }) => {
+              const take = skills.get("take-a-task");
+              return take !== undefined && take.layer !== "default";
+            }),
+            Effect.timeout(CHAT_READ_TIMEOUT),
+            Effect.catchCause(() => Effect.succeed(false)),
+            Effect.provideContext(memoryContext),
+          ));
         const level = yield* levelFor(id, toolkitSource).pipe(
           Effect.provideContext(levelContext),
           Effect.orElseSucceed(() => "none" as const),
@@ -524,12 +541,15 @@ const joinResource = Layer.effectDiscard(
           relay &&
             joinText({
               releaseReasons: workflowDocuments.get(relay.relayOrigin)?.releaseReasons,
+              sandboxProcedure: sandboxHandoffOf(workflowDocuments.get(relay.relayOrigin))
+                .procedure,
               agent,
               company: relay.company,
               login: relay.me.login,
               elsewhere,
               offered: callable,
               skillProposals,
+              ownTakeRules,
               renamed: renamedServersOf(id),
             }),
           !relay && skillsOffered && skillRules(skillProposals),

@@ -2,7 +2,9 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built.
+
+Folded into: [map/plugins-and-capabilities.md](../../map/plugins-and-capabilities.md), "Community listing".
 
 ## Current behaviour
 
@@ -36,7 +38,7 @@ R4. **Neutral presentation.** The page says the plugins are third-party, unrevie
 the publisher's own terms. No ranking or endorsement.
 
 R5. **Removal.** An entry whose repository or installer disappears, or whose plugin declares a contract version
-outside the supported range ([PRD-PLUG-plugin-contract-versioning](PRD-PLUG-plugin-contract-versioning.md)), is
+outside the supported range ([PRD-PLUG-plugin-contract-versioning](../PRD-PLUG-plugin-contract-versioning.md)), is
 removed by a pull request; the page keeps no history.
 
 ## Acceptance criteria
@@ -59,7 +61,8 @@ A plugin store, ratings, install-from-app, hosting or building third-party code.
 
 ## Open points
 
-None.
+- Agent decision, pending review: the list ships empty, because the fork's template has no linked checker report yet.
+- Agent decision, pending review: the page is committed Markdown that a plugin kit unit test keeps equal to the JSON, sorted by name; the app does not load the list.
 
 ## Folds into
 

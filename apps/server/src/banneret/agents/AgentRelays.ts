@@ -11,7 +11,8 @@ import {
   PROVIDER_TASK_TOOLS,
   type ElsewhereOwners,
   OrchestratorMcpFailure,
-  toolCapability,
+  capabilityContradictsName,
+  mcpToolCapability,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -57,7 +58,7 @@ export const offeredTools = (
   new Set(
     mcpTools
       .filter((tool) => {
-        const capability = toolCapability(tool.name);
+        const capability = mcpToolCapability(tool);
         const owner = capability && elsewhere?.[capability];
         const providerTaskTool =
           capability === "tasks" &&
@@ -67,6 +68,7 @@ export const offeredTools = (
           PROVIDER_TASK_TOOLS.has(tool.name);
         return (
           AGENT_TOOL_NAMES.has(tool.name) &&
+          !capabilityContradictsName(tool) &&
           (!owner || providerTaskTool) &&
           // A hand-off passes on a Banneret lease, so it needs tasks as well as chat.
           !(tool.name === "banneret_handoff_offer" && elsewhere?.tasks) &&

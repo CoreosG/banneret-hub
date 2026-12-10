@@ -32,6 +32,7 @@ tags:
   - name: approval-requests
   - name: snapshot
   - name: pool
+  - name: sources
 paths:
   /personas:
     parameters: &personaSigned
@@ -2633,6 +2634,79 @@ paths:
         '412': { $ref: '#/components/responses/Error' }
         '428': { $ref: '#/components/responses/Error' }
         default: { $ref: '#/components/responses/Error' }
+  /sources/{sourceId}/token:
+    parameters:
+      - { in: path, name: sourceId, required: true, schema: { $ref: "#/components/schemas/SourceId" } }
+      - $ref: "#/components/parameters/Device"
+      - $ref: "#/components/parameters/Counter"
+      - $ref: "#/components/parameters/SentAt"
+      - $ref: "#/components/parameters/Signature"
+    post:
+      tags: [sources]
+      operationId: issueSourceToken
+      summary: Get or rotate the caller's token for a relay-issued source.
+      description: |
+        For a source published with `auth.issuer: relay`. The body is exactly `{}`. A token lives 30 days.
+        There is one live token per source and machine, and issuing a new one ends the old one. An outside
+        collaborator is refused with 403 `forbidden`, and a relay that has not turned this on answers 403
+        `feature_unavailable`. An unknown source, or one the relay does not issue tokens for, is 404
+        `not_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceTokenRequest" }
+      responses:
+        "200":
+          description: The new token.
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceToken" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sources]
+      operationId: revokeSourceToken
+      summary: End the caller's token for a relay-issued source.
+      responses:
+        "204": { description: "No token is live now, whether or not there was one." }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /sources/{sourceId}/introspect:
+    post:
+      tags: [sources]
+      operationId: introspectSourceToken
+      summary: A company MCP server asks whose token it was sent.
+      description: |
+        Called by the source's own server with that source's secret, never by a Hub. The server answers 401
+        to a missing or inactive token, refuses the request when the relay does not answer, and may cache an
+        `active: true` answer for 60 seconds.
+      security: [{ sourceSecret: [] }]
+      parameters:
+        - { in: path, name: sourceId, required: true, schema: { $ref: "#/components/schemas/SourceId" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SourceIntrospectionRequest" }
+      responses:
+        "200":
+          description: Whether the token is live for this source, and whose it is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SourceIntrospection" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /capabilities:
     get:
       tags: [discovery]
@@ -2661,6 +2735,11 @@ paths:
             X-Banneret-Capabilities-Signature:
               description: Required for enrolled callers. Base64 Ed25519 signature.
               schema: { type: string, pattern: "^[A-Za-z0-9+/]{86}==$" }
+            X-Banneret-Capabilities-Key-Rotation:
+              description: |
+                Sent on enrolled answers after the relay changes its signing key. The next public key,
+                a space, then a base64 Ed25519 signature by the previous key (README, Rotating the key).
+              schema: { type: string, pattern: "^[A-Za-z0-9+/]{43}= [A-Za-z0-9+/]{86}==$" }
             Cache-Control:
               description: Required for enrolled callers.
               schema: { type: string, const: no-store }
@@ -2677,6 +2756,30 @@ paths:
           headers: *capabilitiesHeaders
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /machine-policy:
+    get:
+      tags: [enrolment]
+      operationId: getMachinePolicy
+      summary: The company's signed machine policy.
+      description: |
+        The bytes a company admin signed and the signature, returned unchanged. The relay never holds the signing key.
+        404 `not_found` when none is published. See README.md, "Signed machine policy".
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - $ref: "#/components/parameters/Counter"
+        - $ref: "#/components/parameters/SentAt"
+        - $ref: "#/components/parameters/Signature"
+      responses:
+        "200":
+          description: The signed policy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedMachinePolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /enroll/start:
@@ -3385,6 +3488,10 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
+    sourceSecret:
+      type: http
+      scheme: bearer
+      description: The secret the relay's configuration gives one source's server, at least 32 characters.
     alarmSignature:
       type: apiKey
       in: header
@@ -4162,6 +4269,10 @@ components:
                 enum: [asked, approved, ready_to_join, active, suspended, removed]
               resources: {$ref: '#/components/schemas/PoolQuota'}
         running: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        policyFingerprint:
+          description: Fingerprint of the signed machine policy the host applies. Absent when it applies none.
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
     PoolNextRequest:
       type: object
       additionalProperties: false
@@ -6979,6 +7090,12 @@ components:
       type: object
       required: [skills]
       properties:
+        bundleSha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: >-
+            Hash of this set (README, Served skills). A relay that sends it also accepts
+            `MachineFacts.setup`. Without it no Hub installs the set.
         skills:
           type: array
           items:
@@ -7063,8 +7180,55 @@ components:
       properties:
         kind: {enum: [none, oauth, bearer_per_person]}
         help: {type: string}
-      if: {required: [help]}
-      then: {properties: {kind: {const: bearer_per_person}}}
+        issuer:
+          const: relay
+          description: >-
+            Only with kind bearer_per_person. The relay issues each person's token
+            (POST /sources/{sourceId}/token). Absent: the person pastes one.
+        supervisedShell:
+          type: boolean
+          description: >-
+            Only with kind none. True: threads of this company's workspace may not run in Full access
+            or Auto, so an agent's shell cannot call the server around the Hub's tool levels.
+      allOf:
+        - if: {required: [help]}
+          then: {properties: {kind: {const: bearer_per_person}}}
+        - if: {required: [issuer]}
+          then: {properties: {kind: {const: bearer_per_person}}}
+        - if: {required: [supervisedShell]}
+          then: {properties: {kind: {const: none}}}
+    SourceTokenRequest:
+      type: object
+      additionalProperties: false
+    SourceToken:
+      type: object
+      additionalProperties: false
+      required: [token, expiresAt]
+      properties:
+        token: {type: string, pattern: '^rst_[A-Za-z0-9_-]{43}$'}
+        expiresAt: {type: string, format: date-time}
+    SourceIntrospectionRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: {type: string}
+    SourceIntrospection:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [active]
+          properties:
+            active: {const: false}
+        - type: object
+          additionalProperties: false
+          required: [active, personId, expiresAt]
+          properties:
+            active: {const: true}
+            personId: {$ref: '#/components/schemas/Id'}
+            login: {type: string}
+            subject: {type: string}
+            expiresAt: {type: string, format: date-time}
     SourceToolShape:
       type: object
       additionalProperties: false
@@ -7215,7 +7379,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me], machinePolicy: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -7276,6 +7440,25 @@ components:
           format: date-time
           description: If present, the Hub refuses the response at or after this UTC timestamp.
         workflow: {$ref: '#/components/schemas/Workflow'}
+        feedback:
+          description: Where the Hub's workflow review sends a draft report. Absent leaves the Hub's default.
+          type: object
+          additionalProperties: false
+          required: [url]
+          properties:
+            url:
+              type: string
+              maxLength: 2048
+              description: An https address, or empty to hide the button.
+        machinePolicy:
+          description: Present for enrolled callers when a signed machine policy is published.
+          type: object
+          required: [fingerprint]
+          properties:
+            fingerprint:
+              description: '`sha256:` and the hex SHA-256 of the signed document bytes.'
+              type: string
+              pattern: "^sha256:[0-9a-f]{64}$"
         skills:
           description: Present for enrolled callers when the company registry is enabled.
           type: object
@@ -7480,6 +7663,13 @@ components:
         name: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
         description: { type: string, minLength: 1, maxLength: 500 }
         requires: {type: string, description: Required permission name. Omit for everyone.}
+        capability:
+          description: |
+            The capability the tool belongs to; the Hub hides it when Banneret does not own that capability.
+            When omitted, the Hub reads the capability from the tool's name, and a name of none follows no owner.
+            A value that contradicts the capability in the tool's name hides the tool.
+          type: string
+          enum: [tasks, skills, memory, chat, search, health, changes, identity, repoAccess]
         inputSchema:
           description: JSON Schema (2020-12) for the tool's arguments.
           type: object
@@ -7524,6 +7714,19 @@ components:
               oneOf:
                 - { type: string, pattern: "^[a-z0-9][a-z0-9._/:-]{0,190}@sha256:[0-9a-f]{64}$" }
                 - { type: "null" }
+        setup:
+          description: Sent only by a machine that installs this relay's served skills.
+          $ref: "#/components/schemas/MachineSetup"
+    MachineSetup:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        state:
+          description: '`changed` means a served file was edited or removed on the machine.'
+          type: string
+          enum: [up_to_date, updating, outdated, changed]
+        bundleSha: { type: string, pattern: "^[0-9a-f]{40}$" }
     EnrolStartRequest:
       type: object
       additionalProperties: false
@@ -7601,6 +7804,12 @@ components:
           minLength: 32
           maxLength: 256
         account: {"type": "object", "additionalProperties": false, "required": ["login"], "properties": {"login": {"$ref": "#/components/schemas/Login"}}}
+        machinePolicyPublicKey:
+          description: |
+            Only on `approved`, when the company signs its machine policy: standard base64 of the company admin's raw
+            32-byte Ed25519 public key. It differs from the relay's `capabilitiesPublicKey`.
+          type: string
+          pattern: "^[A-Za-z0-9+/]{43}=$"
         reason:
           description: |
             Why a pairing is `refused` (`declined`, `not_staff`, `network_identity_mismatch`,
@@ -7619,7 +7828,31 @@ components:
         - if: { properties: { state: { const: expired } } }
           then: { properties: { reason: { enum: [code_expired, too_many_attempts, approval_expired] } } }
         - if: { properties: { state: { not: { const: approved } } } }
-          then: { not: { anyOf: [{ required: [token] }, { required: [machineId] }] } }
+          then: { not: { anyOf: [{ required: [token] }, { required: [machineId] }, { required: [machinePolicyPublicKey] }] } }
+    SignedMachinePolicy:
+      type: object
+      required: [document, signature]
+      properties:
+        document:
+          description: Standard base64 of the signed JSON document, a `MachinePolicyDocument`.
+          type: string
+          maxLength: 65536
+        signature:
+          description: Standard base64 Ed25519 signature. README.md, "Signed machine policy", gives the signed bytes.
+          type: string
+          pattern: "^[A-Za-z0-9+/]{86}==$"
+    MachinePolicyDocument:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, revision]
+      properties:
+        schemaVersion: { const: 1 }
+        revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        sandboxImages:
+          description: The only sandbox image digests machines may start. Absent leaves images unpinned.
+          type: array
+          minItems: 1
+          items: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
     Machine:
       type: object
       required: [id, environmentId, ownerId, ownerLogin, label, kind, hostname, os, hubVersion, policyFingerprint, sandbox, enrolledAt, lastHeardAt, connected]
@@ -7641,6 +7874,7 @@ components:
           properties:
             enabled: { type: boolean }
             image: { type: [string, "null"] }
+        setup: { $ref: "#/components/schemas/MachineSetup" }
         enrolledAt: { $ref: "#/components/schemas/Timestamp" }
         lastHeardAt:
           description: When the relay last accepted a heartbeat, or null before the first.
@@ -7682,7 +7916,7 @@ components:
         items: { type: array, items: { $ref: "#/components/schemas/Repository" } }
         nextCursor: { type: [string, "null"] }
     ProviderDriverKind:
-      description: Open set of provider driver kinds. Known values are claudeAgent, codex, and cursor.
+      description: Open set of provider driver kinds. Known values are claudeAgent, codex, cursor, and opencode.
       type: string
       pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
     PersonaModel:
@@ -9175,16 +9409,40 @@ components:
               type: array
               maxItems: 32
               items: { $ref: "#/components/schemas/ReleaseReasonEntry" }
+        sandboxHandoff:
+          description: |
+            What the Hub adds around a sandbox booking. An absent part has no rule: no sentence, no near-expiry
+            notice. The default template pack sets both.
+          type: object
+          properties:
+            expiryNoticeSeconds:
+              description: How long before a booking ends the Hub sends the near-expiry notice. 0 or absent sends none.
+              type: integer
+              minimum: 0
+            procedure:
+              description: |
+                The company's sentences. A step that is left out adds no text, so without them the Hub sends the
+                booking receipt alone.
+              type: object
+              properties:
+                task: {type: string, maxLength: 4000}
+                join: {type: string, maxLength: 4000}
+                starting: {type: string, maxLength: 4000}
+                startingOutside: {type: string, maxLength: 4000}
+                running: {type: string, maxLength: 4000}
+                runningOutside: {type: string, maxLength: 4000}
+                runningOutsideLive: {type: string, maxLength: 4000}
+                expiring: {type: string, maxLength: 4000}
+                closed: {type: string, maxLength: 4000}
         board: { description: "`columns` and `stuck`.", type: object }
-        leases: { description: "Clocks, settle window, label names, whether an assignee counts as a hold.", type: object }
+        leases: { description: "Clocks, settle window, `labels` (`claimed`, `paused`), `assigneeCountsAsHold` and `maxPerPerson`.", type: object }
         needs: { description: "`classes`.", type: object }
         chat: { description: "`reviews`, `asks`, `handoffs` and `agents`.", type: object }
         admission: { description: "`approval`, `approver` and `approvalWait`.", type: object }
         branches: { description: "Per repository: integration branch and release branches.", type: object }
     BoardCard:
       description: |
-        Closed: an unknown field is a defect in the relay, not an extension. New card fields arrive with a new minor
-        version of this schema.
+        Closed: an unknown field is a defect in the relay, not an extension.
       type: object
       additionalProperties: false
       required: [task, kind, column, status, statusWhy, assignees, prs, restsOn]

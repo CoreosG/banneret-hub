@@ -13,6 +13,8 @@ export const BRAND_NAME = "Banneret Hub";
 const NAME_PATTERN = /\bT3 Code(?=s?\b)/g;
 const CATALOG_PATTERN = /[\\/]i18n[\\/]translations[\\/]([A-Za-z-]+)\.json$/;
 const SOURCE_PATTERN = /\.(?:[cm]?[jt]sx?)$/;
+// The server bundles its own manifest, whose `repository` field names upstream.
+const SERVER_MANIFEST = /[\\/]apps[\\/]server[\\/]package\.json$/;
 
 /**
  * Official T3 Code variables that would point Banneret Hub at official state, and the names shipped
@@ -284,6 +286,7 @@ export function banneretBrandPlugin({ vite = false, cli = false } = {}) {
       order: "pre",
       handler(code, id) {
         const file = id.split("?")[0];
+        if (SERVER_MANIFEST.test(file)) return { code: brandEgress(code, file), map: null };
         if (!SOURCE_PATTERN.test(file) || file.includes("node_modules")) return null;
         const text = rebrandSource(code, file, { cli });
         const rebranded = cli ? titleServerEntry(text, file) : text;

@@ -30,7 +30,19 @@ export interface RelaySource {
   url: string;
   prefix?: string;
   provides: readonly RelayCapability[];
-  auth: { kind: "none" | "oauth" } | { kind: "bearer_per_person"; help?: string };
+  auth:
+    | {
+        kind: "none";
+        /** This server trusts the machine's network, so its company's threads run below Full access. */
+        supervisedShell?: boolean;
+      }
+    | { kind: "oauth" }
+    | {
+        kind: "bearer_per_person";
+        help?: string;
+        /** The relay issues each person's token (relay-v1 "Relay-issued source tokens"). Absent: they paste one. */
+        issuer?: "relay";
+      };
   check: {
     state:
       | "unchecked"
@@ -188,6 +200,24 @@ export const capabilityName: Record<RelayCapability, string> = {
   changes: "Change requests",
   identity: "Identity",
   repoAccess: "Repository access",
+};
+
+export const isRelayCapability = (value: unknown): value is RelayCapability =>
+  typeof value === "string" && Object.hasOwn(capabilityName, value);
+
+/** A relay `mcpTools` entry's capability: its `capability` field, or its name when the relay sends none. */
+export const mcpToolCapability = (tool: {
+  readonly name: string;
+  readonly capability?: RelayCapability;
+}): RelayCapability | null => tool.capability ?? toolCapability(tool.name);
+
+/** Such a tool is hidden: the field can gate a tool, never move it out from under the owner its name has. */
+export const capabilityContradictsName = (tool: {
+  readonly name: string;
+  readonly capability?: RelayCapability;
+}) => {
+  const named = toolCapability(tool.name);
+  return tool.capability !== undefined && named !== null && tool.capability !== named;
 };
 
 /** The note shown where a user would look for a capability Banneret does not own. */

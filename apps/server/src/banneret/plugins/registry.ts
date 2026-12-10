@@ -1,6 +1,7 @@
 import { featureEnabled } from "../Features.ts";
 // @effect-diagnostics globalFetch:off - manifest discovery rejects redirects and never sends the plugin credential.
 import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
 // @effect-diagnostics nodeBuiltinImport:off - hashes the workspace id for a secret-store filename.
 import * as NodeCrypto from "node:crypto";
 import { TaskLeaseError, parseBanneretRelayAddress } from "@t3tools/contracts";
@@ -12,7 +13,41 @@ import * as Secrets from "../../auth/ServerSecretStore.ts";
 import { readForMemory } from "../Workspaces.ts";
 import { readCapped } from "../relay/RelayClient.ts";
 
+interface ContractVersion {
+  readonly version: number;
+  /** Set once the version is deprecated: the last day it is accepted, as YYYY-MM-DD. */
+  readonly removalDate?: string;
+}
+/** The plugin contract versions this Hub accepts. docs/banneret/plugin-contract-versions.md. */
+const PLUGIN_CONTRACT_VERSIONS: ReadonlyArray<ContractVersion> = [{ version: 1 }];
+
+export function checkContractVersion(
+  declared: unknown,
+  today: string,
+  versions = PLUGIN_CONTRACT_VERSIONS,
+): { readonly refused?: string; readonly warning?: string } {
+  const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
+  const numbers = accepted.map((v) => v.version);
+  const range = `This Hub accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`;
+  if (typeof declared !== "number" || !Number.isSafeInteger(declared) || declared < 1)
+    return { refused: `plugin.json needs contractVersion, a positive whole number. ${range}` };
+  const match = accepted.find((v) => v.version === declared);
+  if (!match) return { refused: `This plugin uses contract version ${declared}. ${range}` };
+  return match.removalDate
+    ? {
+        warning: `Plugin contract version ${declared} is deprecated. This Hub accepts it until ${match.removalDate}.`,
+      }
+    : {};
+}
+
+/** A plugin saved before manifests declared a version has none, and keeps working. */
+const checkSaved = (declared: number | undefined, today: string) =>
+  declared === undefined ? {} : checkContractVersion(declared, today);
+const currentDate = DateTime.now.pipe(Effect.map(DateTime.formatIsoDateUtc));
+
 const manifestSchema = Schema.Struct({
+  // Required to add a plugin (checked before decoding); optional so earlier saved ones still decode.
+  contractVersion: Schema.optionalKey(Schema.Number),
   source: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
   description: Schema.NonEmptyString,
   auth: Schema.Literals(["per-user-token", "service"]),
@@ -29,7 +64,8 @@ const manifestSchema = Schema.Struct({
       "Task providers must declare atomicClaim.",
   ),
 );
-const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(manifestSchema));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeManifest = Schema.decodeUnknownSync(manifestSchema);
 const installation = Schema.Struct({
   manifest: manifestSchema,
   endpoint: Schema.String,
@@ -44,6 +80,8 @@ const fetchManifest = (url: URL) =>
 const failure = (detail: string) => new TaskLeaseError({ reason: "failed", detail });
 const isTaskError = Schema.is(TaskLeaseError);
 const storeFailure = () => failure("Could not access the plugin settings.");
+const unreadable = () =>
+  failure("Could not read plugin.json. Check the endpoint and manifest URL.");
 const key = (id: string) =>
   "solo-plugins-" + NodeCrypto.createHash("sha256").update(id).digest("hex");
 const lock = Semaphore.makeUnsafe(1);
@@ -64,7 +102,7 @@ function pluginUrl(input: string) {
 const secretStore = Effect.serviceOption(Secrets.ServerSecretStore).pipe(
   Effect.flatMap(Option.match({ onNone: () => Secrets.make, onSome: Effect.succeed })),
 );
-export const readPlugins = Effect.fn("SoloPlugins.read")(function* (id: string) {
+const readInstalled = Effect.fn("SoloPlugins.read")(function* (id: string) {
   const secret = yield* (yield* secretStore).get(key(id));
   if (Option.isNone(secret)) return [];
   return yield* Effect.try({
@@ -72,6 +110,13 @@ export const readPlugins = Effect.fn("SoloPlugins.read")(function* (id: string) 
     catch: storeFailure,
   });
 }, Effect.mapError(storeFailure));
+
+/** The installed plugins a thread may use: those whose contract version this Hub still accepts. */
+export const readPlugins = Effect.fn("SoloPlugins.usable")(function* (id: string) {
+  const installed = yield* readInstalled(id);
+  const today = yield* currentDate;
+  return installed.filter((p) => !checkSaved(p.manifest.contractVersion, today).refused);
+});
 
 const checkWorkspace = Effect.fn("SoloPlugins.workspace")(
   function* (workspaceId: string) {
@@ -82,8 +127,12 @@ const checkWorkspace = Effect.fn("SoloPlugins.workspace")(
   Effect.mapError((e) => (isTaskError(e) ? e : storeFailure())),
 );
 
-const summary = (items: ReadonlyArray<Installation>) =>
-  items.map(({ manifest, endpoint }) => ({ ...manifest, endpoint }));
+/** Lists refused plugins too, with the reason as the warning, so they can be removed. */
+const summary = (items: ReadonlyArray<Installation>, today: string) =>
+  items.map(({ manifest, endpoint }) => {
+    const { refused, warning = refused } = checkSaved(manifest.contractVersion, today);
+    return { ...manifest, endpoint, ...(warning && { warning }) };
+  });
 const checkPluginFeature = Effect.fn("SoloPlugins.feature")(function* (id: string) {
   if (!(yield* featureEnabled("plugins", undefined, id)))
     return yield* new TaskLeaseError({
@@ -100,7 +149,7 @@ const change = (
     Effect.gen(function* () {
       yield* checkPluginFeature(id);
       yield* checkWorkspace(id);
-      const current = yield* readPlugins(id);
+      const current = yield* readInstalled(id);
       const next = yield* Effect.try({
         try: () => update(current),
         catch: () => failure("Remove the existing capability owner first."),
@@ -108,7 +157,7 @@ const change = (
       const store = yield* secretStore;
       if (next.length) yield* store.set(key(id), new TextEncoder().encode(encodeInstalled(next)));
       else yield* store.remove(key(id));
-      return summary(next);
+      return summary(next, yield* currentDate);
     }).pipe(Effect.mapError((e) => (isTaskError(e) ? e : storeFailure()))),
   );
 
@@ -120,7 +169,7 @@ export const pluginHandlers = {
   }) {
     yield* checkPluginFeature(workspaceId);
     yield* checkWorkspace(workspaceId);
-    return summary(yield* readPlugins(workspaceId));
+    return summary(yield* readInstalled(workspaceId), yield* currentDate);
   }),
   "plugins.add": Effect.fn("SoloPlugins.add")(function* (input: {
     workspaceId: string;
@@ -130,7 +179,7 @@ export const pluginHandlers = {
   }) {
     yield* checkPluginFeature(input.workspaceId);
     yield* checkWorkspace(input.workspaceId);
-    const { manifest, endpoint } = yield* Effect.tryPromise({
+    const fetched = yield* Effect.tryPromise({
       try: async () => {
         const endpoint = pluginUrl(input.endpoint);
         const manifestUrl = pluginUrl(input.manifestUrl || new URL("plugin.json", endpoint).href);
@@ -138,11 +187,15 @@ export const pluginHandlers = {
         if (!response.ok) throw new Error();
         const bytes = await readCapped(response, 65536);
         if (!bytes) throw new Error();
-        const parsed = decodeManifest(new TextDecoder().decode(bytes));
-        return { endpoint: endpoint.href, manifest: parsed };
+        return { endpoint: endpoint.href, json: decodeJson(new TextDecoder().decode(bytes)) };
       },
-      catch: () => failure("Could not read plugin.json. Check the endpoint and manifest URL."),
+      catch: unreadable,
     });
+    const { endpoint, json } = fetched;
+    const declared = (json as { contractVersion?: unknown } | null)?.contractVersion;
+    const { refused } = checkContractVersion(declared, yield* currentDate);
+    if (refused) return yield* failure(refused);
+    const manifest = yield* Effect.try({ try: () => decodeManifest(json), catch: unreadable });
     const token = Redacted.value(input.token);
     if ((manifest.auth === "per-user-token" && !token) || /[\r\n]/.test(token))
       return yield* failure("Enter a valid plugin token.");

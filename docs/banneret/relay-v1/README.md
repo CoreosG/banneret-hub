@@ -3,6 +3,8 @@
 `openapi.yaml` (OpenAPI 3.1) is the contract between a Banneret Hub server and a central relay.
 This folder, `docs/banneret/relay-v1/`, is the canonical specification. Change the contract here first.
 
+`/relay/v1` and the `version` fields name the current shape. Before launch no compatibility is kept.
+
 The fake relay and conformance suite live in `packages/banneret-relay-fake/` (see [FAKE.md](FAKE.md)).
 The Go relay mirrors this folder at `internal/hub/contract/relay-v1/` and checks its copy for drift.
 
@@ -23,6 +25,7 @@ All under `/relay/v1`.
 |---|---|
 | `GET /personas`, `POST /personas/{personaId}` | Signed company persona catalog and commands. Available only when the enrolled capabilities advertise `personas`. |
 | `GET /capabilities` | Display name, icon and enrolment entry point for anyone; sections, MCP tools, adapters and `me` for an enrolled caller. |
+| `GET /machine-policy` | The company's signed machine policy, when enrolled capabilities advertise `machinePolicy`. See "Signed machine policy". |
 | `POST /enroll/start` | Start enrolment with the machine's public key and facts; returns a pairing id, confirm code and browser URL. |
 | `POST /enroll/poll` | `pending`, `awaiting_approval`, `approved`, `refused` or `expired`; the device token once, on approval. |
 | `GET /machines` | The Team machines list, paged: named machines for viewers with hub.machinesAll, all machines for founders, revoked ones for their owner and founders. |
@@ -32,7 +35,7 @@ All under `/relay/v1`.
 | `GET /needs` | Needs-you items, paged, most urgent first. |
 | `GET /orchestrators`; `PUT`, `DELETE` on `/orchestrators/{slot}` | The caller's own orchestrator designations: which machine and thread hold the main orchestrator and each project orchestrator. See "Orchestrator designations". |
 | `GET /memory/notes`; `GET`, `PUT`, `DELETE` on `/memory/notes/{id}` | [Private encrypted memory copies](memory-copies.md), scoped to the authenticated person ID, when advertised in enrolled capabilities. |
-| `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. |
+| `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. `bundleSha` names the whole set (see [Served skills](#served-skills)). |
 | `GET /repositories` | The company's repository list, paged: `projectKey`, `name`, optional `url`. |
 | `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `chat.pause.changed`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |
 | `GET /snapshot/head` | The caller's current snapshot head: the SHA-256 of each snapshot file. |
@@ -42,6 +45,8 @@ All under `/relay/v1`.
 | `POST /approval-requests` | Ingest an approval request for the current head of a linked change. |
 | `GET /approval-requests/{id}` | Read one visible approval request and its decision, if any. |
 | `POST /approval-requests/{id}/decide` | Record the first eligible decision on the bound head. |
+| `POST`, `DELETE` on `/sources/{sourceId}/token` | The caller's own token for a source with `auth.issuer: relay`. See "Relay-issued source tokens". |
+| `POST /sources/{sourceId}/introspect` | A source's own server asks whose token it was sent. Authenticated with that source's secret, not by a Hub. |
 
 ## Enrolment
 
@@ -194,6 +199,19 @@ file contents. Shared threads and messages explicitly posted to chat use separat
   example `github.com/example-org/example-app` is lowercased, with no scheme, credentials, port or `.git`. It is
   never the T3 project id and never a path. The relay hashes its configured repository list the same way to match
   projects. [Orchestrator]
+
+## Served skills
+
+Admins edit the company's skills in the relay's storage. The set holds no secrets.
+
+- `bundleSha` in `GET /skills` is the first 40 hex characters of the SHA-256 of these UTF-8 bytes: the skills
+  ordered by name, each as name, lock (`1` or `0`), text length in bytes and text, every part followed by a
+  newline. A Hub recomputes it and installs nothing from a set that does not match.
+- The relay emits `bundle.changed {at, bundleSha}` when the set changes. A Hub also reads the set when its
+  event stream opens and on `reset`.
+- A machine whose person turned local install on reports `setup {state, bundleSha}` in its machine facts and
+  the installed `bundleSha` in its activity facts. `GET /machines` returns `setup`. A Hub sends neither to a
+  relay that serves no `bundleSha`.
 
 ## Today and visits
 
@@ -495,7 +513,7 @@ repository permissions for taking or releasing an issue.
 - On a `dev` board, `columns` are the relay's five, each `{id, title}`: `free` (Free), `taken` (Taken), `validating` (Validating),
   `stuck` (Stuck), `shipped` (Shipped). Ids are open strings.
 - A card is `{task, kind, column, status, statusWhy, lease?, lastRelease?, assignees[], prs[], restsOn[taskId]}`. Objects in the file are closed, so
-  an unknown field is a relay defect and a conformance failure. New fields come with a new minor version.
+  an unknown field is a relay defect and a conformance failure.
 - `kind` is an open token: `issue`, `pull_request` or `draft` (an item that belongs to no repository yet). A client
   shows an unknown kind like `issue`.
 - `task` is `{id, title, ref{tracker, host, scope, key, url}, openedAt, closedAt}`. `openedAt` is when the tracker
@@ -683,8 +701,12 @@ A bare claim or the suffix `hub` also reads as a person claim. The agent tool an
 continue to identify agent claims. A suffix that could be either an old machine label or a custom
 provider has no clock until a recognized claim is written. A person clock starts at the
 claim or their latest tracker comment. Agent clocks use elapsed time and the relay's heartbeat
-facts. Heartbeat objections and eligibility for agent takeovers need a shared historical signal,
-so readers ignore attempts on agent claims for now.
+facts. A heartbeat is never an objection to a takeover.
+
+A relay that accepts takeovers of agent claims adds `lease_takeover_agent` to the board flags; the Hub offers
+them only then. Such a relay accepts a notice on an agent claim only when the claim is stale or expired by
+tracker signals and heartbeats together. Readers cannot replay heartbeats, so the fold checks an attested notice
+against the agent clock using tracker signals alone and relies on the attestation for the rest.
 
 The requester posts an unedited tracker comment on their own login. Its first line is
 `takeover: <login>/person` and its second line is `Takeover request: <uuid>`. The Hub then calls
@@ -697,8 +719,8 @@ without evaluating the requester's current grants.
 The relay resolves the task and finds the request ID among unedited notice comments by the
 enrolled caller. The login on line one must match that caller. At acceptance the relay checks
 the caller's tracker rights to comment, label and assign, plus the relay's `leases.takeover`
-grant. It accepts a request only for a consistent, stale or expired sole person claim held by
-someone else, with no pending notice. It serializes acceptance per task and stores one immutable
+grant. It accepts a request only for a consistent, stale or expired sole claim held by
+someone else, with no pending notice: a person claim, or an agent claim as described above. It serializes acceptance per task and stores one immutable
 record for the tracker comment. Retrying an accepted request returns the same record.
 
 The record contains `commentId` (the same protocol ID used for ordering), `acceptedAt`,
@@ -933,7 +955,7 @@ unless capabilities carry the section.
   Removing the card leaves the entry's scope in place. Omit a task-backed entry when its scope cannot be
   established. Apply these rules before selecting entries for either page.
 - **Derived only.** The relay builds entries from tracker and relay events. A client cannot write one; written
-  entries (comments, announcements) wait for a later minor version.
+  entries (comments, announcements) are not part of this contract.
 - **Feed entry.** `{id, type, at, author?{id, login}, importance, summary, link?, task?{id, title, ref, openedAt, closedAt}, status?, reason?, freeToContinue?, reasonText?, note?}`.
   Objects are closed. `type` is an open string; known values `taken`, `released`, `lease_expired`, `pr_opened`,
   `pr_merged`, `built`, `checked`, `sent_back`, `ruled_dead`, `comment`. `importance` is an open string; known
@@ -984,7 +1006,7 @@ that cursor continues the same list. A reader that needs the whole directory rea
 
 Presence is self-set: available, focusing, away or off. A person who never set one has no `presence` value; the relay never stores Off for them. A status line holds up to 80 UTF-8 bytes.
 Person objects contain no timestamps. Machine heartbeats never change a person's state.
-Founders set or clear `meetingUrl` with `PUT /team/office` or `PUT /team/rooms/{board}`. Accept HTTPS URLs up
+A holder of `relay.admin` sets or clears `meetingUrl` with `PUT /team/office` or `PUT /team/rooms/{board}`. Accept HTTPS URLs up
 to 300 UTF-8 bytes without credentials. Store the link without fetching it. The Hub opens it in the system browser.
 Both writes emit `team.rooms_changed`. Both Team events are live only, without a replay ID.
 
@@ -1242,7 +1264,10 @@ thread when the environment is its own, and otherwise says which machine holds i
     as `{}` when the company sets nothing;
   - `me {id, login, role, admission, permissions}`. Role references carry the current id and display name.
   - `sections[] {id, kind, version, flags}`. The Hub renders only these, and ignores kinds it does not know;
-  - `mcpTools[] {name, description, requires?, inputSchema?}`. An omitted `requires` offers the tool to everyone. Otherwise the caller needs that permission.
+  - `mcpTools[] {name, description, requires?, capability?, inputSchema?}`. An omitted `requires` offers the tool to everyone. Otherwise the caller needs that permission.
+    `capability` is one of the nine capability names. The Hub hides the tool when Banneret does not own that
+    capability. Without the field the Hub reads the capability from the tool's name. A value that contradicts
+    the capability in the name hides the tool.
     The Hub offers its agents exactly the tools named here that it implements, today the `banneret_*` agent
     toolkit (the Hub's `docs/banneret/agents.md`). For those, an entry only switches the tool on and names its required permission; the
     Hub keeps its own description and schema. The Hub ignores a name it does not implement;
@@ -1255,7 +1280,8 @@ thread when the environment is its own, and otherwise says which machine holds i
 
 The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesPublicKey`, the standard
 padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
-The relay holds the private key separately from device credentials and keeps it across restarts. A token
+The relay holds the private key separately from device credentials and keeps it across restarts (see
+[Rotating the key](#rotating-the-key) for changing it). A token
 reissue repeats the key and member ID; while setup has not finished, the latest approved poll's pair
 replaces an earlier one (or removes it, which a replacement of a pinned join refuses; see Rollout 3). The loopback fake uses HTTP for testing.
 
@@ -1272,7 +1298,8 @@ replaces an earlier one (or removes it, which a replacement of a pinned join ref
    must verify. A capabilities answer can never add, change or remove a pin, so an unpinned enrolment
    becomes pinned only through a new approval. While the first answer fails verification, the Hub stays in
    setup and offers Join again and Forget.
-3. **Key rotation or loss is a replacement approval.** Provision the new key, then have each affected
+3. **A lost key is a replacement approval.** So is a change of key without a
+   [rotation record](#rotating-the-key). Provision the new key, then have each affected
    machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
    while the replacement is approved and set up, and after a cancelled or refused replacement until the
    person forgets the join. That covers feature locks, the pool rule and the automatic-work hold of a
@@ -1334,6 +1361,63 @@ failure. A keyed initial setup does not configure the workspace until it has a v
 verified policy available withhold the relay-provided configuration. Response expiry limits acceptance of
 new reads, including 304s. It does not discard the last accepted policy.
 
+**Fail closed.** A Hub started with `BANNERET_CAPABILITIES_FAIL_CLOSED=1` (off by default) does not keep
+applying the last accepted policy after a failed verification: it turns that company workspace's features
+off, across restarts and through Join again, until an answer verifies. An unreachable relay is not a failed
+verification. Unpinned enrolments and the Default and Solo workspaces are unaffected.
+
+### Rotating the key
+
+A relay changes its signing key without a new approval by publishing a rotation record: the next public
+key, signed with the key the Hubs already pin. After the change, every enrolled 200 and 304 is signed with
+the new key and carries:
+
+| Header | Value |
+|---|---|
+| `X-Banneret-Capabilities-Key-Rotation` | The next public key (standard padded base64 of the raw 32 bytes), one space, then the standard padded base64 of the previous key's Ed25519 signature |
+
+The previous key signs the UTF-8 bytes of these fields, each followed by one LF (0x0A):
+
+1. Literal `relay/v1/capabilities/key-rotation`
+2. Enrolled origin, as in the response signature
+3. The previous public key, base64
+4. The next public key, base64
+
+The record does not expire and does not depend on the request, so the relay can make it once and then
+destroy the previous private key. The Hub reads the record only when an answer does not verify with its
+pinned key. It accepts the answer when the pinned key signed the record and the key the record names signed
+the answer, with every other rule above unchanged. It then pins the new key in place of the old one. A
+record alone changes nothing, so a relay may send it before it starts signing with the new key.
+
+A relay keeps sending the record until its next rotation. A Hub that was away through two rotations cannot
+follow the second record and needs Join again, as does any Hub when the previous key is lost.
+
+## Signed machine policy
+
+Optional. A company admin signs one policy document with a key the relay never holds. The relay stores the
+bytes and the signature and serves them unchanged.
+
+- **Key.** The approved poll (`/enroll/poll` and `/pool/hosts/enroll/poll`) carries `machinePolicyPublicKey`.
+  The machine keeps it for the life of the join; a later approval that offers a different key replaces it, one
+  that offers none leaves it. The Hub refuses an approval whose key is malformed or equals
+  `capabilitiesPublicKey`.
+- **Advertising.** Enrolled capabilities carry `machinePolicy: {fingerprint}`, the `sha256:` digest of the
+  document bytes. `GET /machine-policy` returns `{document, signature}`, both base64, or 404 when none is
+  published.
+- **Signature.** Ed25519 over the UTF-8 bytes `relay/v1/machine-policy\n<origin>\n` followed by the exact
+  document bytes, where `<origin>` is the enrolled origin.
+- **Document.** `{"schemaVersion": 1, "revision": 3, "sandboxImages": ["sha256:..."]}`. `sandboxImages` is
+  optional. A machine refuses a document with any other key, since it cannot enforce what it does not know.
+- **Revisions** only go up. The same revision must be the same bytes.
+- **Outdated.** A Hub fetches when the advertised fingerprint differs from the one it applies, and reports the
+  applied one as `policyFingerprint` in its facts. A pool host reads the policy after each facts call and
+  reports it the same way. A machine whose reported fingerprint differs from the advertised one is outdated.
+- **Sandbox pins.** A Hub books no shared sandbox while it is outdated, and never one with an image outside
+  `sandboxImages`. A pool host starts only listed images. The Hub does not pin bookings on personal hosts.
+- **Failure.** A document that fails verification keeps the applied policy. Until one verifies, the Hub turns
+  company features off and a pool host starts no sandbox. A 404 or an unreachable relay keeps the applied
+  policy. A pool host that holds the key, has applied nothing and gets no clear answer starts nothing.
+
 ## Workflow document
 
 `workflow` is the company's policy in one document, served inline in the enrolled capabilities response. It is not a
@@ -1347,11 +1431,30 @@ counters, permission checks and safety limits, and never a company's value. Clie
 |---|---|---|
 | `release.reasons` | The reasons a person may pick when releasing a task, in display order: `[{id, label, freeToContinueDefault}]`. `id` is an open token, `label` is plain words of 1 to 80 characters, `freeToContinueDefault` says whether the release form starts with `free to continue` on. `other` is always accepted and is never listed; the system reasons `lost_claim` and `take_failed` are never listed. | here |
 | `featureLocks` | On or off values keyed by workspace feature ID. | [Workspace feature locks](#workspace-feature-locks) |
+| `sandboxHandoff` | `{expiryNoticeSeconds?, procedure?}`: when the Hub warns that a sandbox booking ends soon, and the company's sentences for each step of a booking. | [Sandbox hand-off](#sandbox-hand-off) |
 | `toolPolicy` | Auto, Ask or Off rules for the Hub's per-thread Banneret settings, keyed by tool id. | [Tool policy](#tool-policy) |
 | `memoryPolicy` | A default and the allowed boxes for the Hub's per-thread Memory setting, keyed by thread role. | [Memory policy](#memory-policy) |
+| `leases.labels.claimed` | The label a take puts on the issue and a release removes. Every reader of the lease protocol uses it in place of `claimed`; serve it only once they all do. | here |
+| `leases.assigneeCountsAsHold` | `true` makes the Hub refuse a take of an unclaimed task assigned to other people. | here |
+| `leases.maxPerPerson` | A whole number above zero: the most tasks one person may hold. The Hub counts them from the boards and refuses a new take at the limit. | here |
 | `board`, `leases`, `needs`, `chat`, `admission`, `branches` | Objects whose content belongs to the area that owns each key: board columns and stuck rules, lease clocks and label names, Needs you classes, review, ask and hand-off rules, admission approval, per-repository branches. | the owning area |
 
 Until a relay serves a key, the Hub uses the defaults it ships.
+
+### Sandbox hand-off
+
+When a task's sandbox booking changes state, the Hub sends the requesting thread the booking receipt. The company's
+sentence for that step follows it, if there is one. The steps are `starting`, `startingOutside`, `running`,
+`runningOutside`, `runningOutsideLive`, `expiring` and `closed`; `task` goes into the task prompts and `join` into
+the join page. Each is plain text of at most 4000 characters.
+
+The Hub holds no sentence and no notice time of its own. A step with no sentence adds no text, and without a
+positive `expiryNoticeSeconds` there is no near-expiry notice. The
+[default template pack](../template-pack/workflow.json) sets every sentence and a notice 120 seconds before the end.
+A relay serves it, a company's own values, or nothing.
+
+A sandbox claim is released with a hand-off note and any release reason. `free to continue` follows the reason's
+default unless the caller sets it.
 
 ### Workspace feature locks
 
@@ -1488,7 +1591,7 @@ database and is never published to the work tracker.
 
 Admission is either `member` (org membership) or `outside` (an approved named grant). Each request resolves admission, the staff role and its current permissions. Historical person references still contain only id and login. Current people and chat member entries include their RoleRef and admission.
 
-`roles.default` defaults to `staff`. `roles.outsideDefault` defaults to `outside`. Role definitions persist. A holder of `relay.admin` may replace a template's permissions or reset it. New ids match `^[a-z][a-z0-9_]{0,31}$`. Keep at least one org member with `relay.admin`. An outsider must hold a role with `forOutside: true`. Such a role cannot grant `relay.admin`, `channels.manageAll`, `channels.directoryAll`, `channels.openToOutside` or any of the nine flags below.
+`roles.default` defaults to `staff`. `roles.outsideDefault` defaults to `outside`. With `roles.templatePack: false`, a new relay creates no templates: it creates one role, `admin`, holding every permission, and gives it to the first person. Anyone after that needs a role named for them or `roles.default`. Role definitions persist. A holder of `relay.admin` may replace a template's permissions or reset it. New ids match `^[a-z][a-z0-9_]{0,31}$`. Keep at least one org member with `relay.admin`. An outsider must hold a role with `forOutside: true`. Such a role cannot grant `relay.admin`, `channels.manageAll`, `channels.directoryAll`, `channels.openToOutside` or any of the nine flags below.
 
 | Permission | Founder | Staff (default) | Contractor | Outside collaborator |
 |---|---|---|---|---|
@@ -1515,7 +1618,7 @@ to clear it.
 In authenticated capabilities, `me.namedPermissions` lists the named delegation keys the relay enforces,
 regardless of which keys the caller holds. `me.permissions` lists the caller's grants. When the relay
 advertises `leases.releaseOthers` in `me.namedPermissions`, the Hub uses that grant for its tracker fold.
-The Hub falls back to `relay.admin` on older relays.
+When the relay does not list it, the Hub uses `relay.admin`.
 
 | Flag | Allows |
 |---|---|
@@ -1542,7 +1645,7 @@ The Hub falls back to `relay.admin` on older relays.
 | `outsideAllowed` | boolean | Whether a role with `forOutside: true` may hold the key. `false` for exactly the keys refused on outside roles in writes and reads. |
 | `values` | array of `{value, label}` | `choice` only, and required there: the allowed values, each with a plain label. |
 
-Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. The schema keeps the field optional only so that a Hub can read an older relay: Banneret Hub's role editor then shows no permission controls, asks for a relay update and saves stored permissions unchanged.
+Array order is the order of the groups (by first appearance) and of the keys in each group. A Hub keeps a stored key it shows no control for when it saves the role, and shows no control for a type it does not know. [examples/roles.json](examples/roles.json) holds the catalog for the keys in this version of `RolePermissions`. A relay must send it; the conformance suite checks this. Without it, Banneret Hub's role editor shows no permission controls, asks for a relay update and saves stored permissions unchanged.
 
 Only a holder of `relay.admin` receives the roles section and can use these calls. GET /roles returns role details and live member counts. PUT /roles/{id} creates or replaces a role using name, forOutside and permissions. DELETE removes an unused custom role. POST /roles/{id}/reset restores its built-in definition. PUT /staff/{personId}/role takes {roleId}. Each successful write sends `roles.changed` to enrolled clients to refetch capabilities.
 
@@ -2812,10 +2915,9 @@ no-seat bookings are enabled. The relay publishes no mapping identities.
 | --- | --- | --- |
 | Workspace asked | Founder approves or declines | Relay keeps the request |
 | Approved | Admin creates the account and verifies limits | Relay keeps approval |
-| Ready to join | Member joins, or unused account expires after seven days | Host facts rebuild the row |
-| Active | Founder suspends, or member leaves | Host restarts the member's service |
-| Suspended | Admin resumes or removes the account | Locked account stays locked |
-| Removed | Purge home after 14 days | Host stores the purge date |
+| Ready to join | Member joins, or the host administrator removes the seat | Host facts rebuild the row |
+| Active | The host administrator removes the seat | Host restarts the member's service |
+| Removed | The host stops listing the seat, so its row goes. The home stays until the administrator purges it | Host records the removal; the locked account stays locked |
 | Sandbox waiting | Eligible host takes it, owner cancels, requester is revoked, or the effective wait limit elapses | Relay stores the queue order |
 | Offered | Host acknowledges with starting, offer expiry restores the original queue place, or wait expiry, revocation or owner cancellation moves it to ended | Relay releases the offer reservation on cancellation or expiry |
 | Starting | Hub enrols and reports running, owner cancellation or revocation starts ending, or startup fails after three minutes | Starting, running, ending and cleanup_failed each occupy a local slot in freeSlots accounting |
@@ -2881,9 +2983,16 @@ owner receives the card and can book on it. Personal hosts offer no seats and ar
 pool-management view. A personal booking uses the existing signed offer and state routes. Disabling personal
 hosts ends current placements and stops offers; the host removes its containers using local cleanup.
 
+## Feedback address
+
+An enrolled capabilities response may include `feedback: {url}`, the address Banneret Hub's workflow review
+opens for a draft report. The Hub adds the draft as `title` and `body` query parameters and the person submits
+it. An empty `url` hides the button. A relay that omits `feedback` leaves the Hub's own default, the product's
+public issues page. The Hub opens only `https` addresses and hides the button for any other value.
+
 ## Capability owners and plugin sources
 
-An enrolled capabilities response may include `owners` and `sources`. Older relays omit both.
+An enrolled capabilities response may include `owners` and `sources`.
 Anonymous responses omit both. Bump `capabilitiesVersion` when the published document changes.
 
 When present, `owners` names one owner for each of the nine capabilities: tasks, skills, memory, chat, search,
@@ -2912,7 +3021,15 @@ The tools the source check looks for:
 The other capabilities keep the tool sets the Hub's plugin kit documents.
 
 A Hub connects directly with its user's OAuth or bearer credential, or uses the company's network
-identity (`none`). A source advertises no command, credentials or relay reader configuration.
+identity (`none`). A bearer token is one the person pastes, or one the relay issues
+([below](#relay-issued-source-tokens)). A source advertises no command, credentials or relay reader
+configuration.
+
+A source with `none` accepts any process on a member's machine, an agent's shell in Full access included,
+without the Hub's tool levels and approvals. A relay may add `auth.supervisedShell: true` to such a source.
+Hubs then refuse to run that company's threads in Full access or Auto: the highest mode is Auto-accept edits.
+It is off when absent, and it is allowed only with `none`. A source that checks each person's own sign-in
+(`oauth` or `bearer_per_person`) needs no such limit.
 
 The capability owner decides which tools can appear in `mcpTools`. Each tool can still require a permission.
 When `owners.tasks` names an external source with `leases: provider`, the relay may advertise `banneret_task`,
@@ -2938,6 +3055,63 @@ Persist the last result per source, including its check time and any tool shape 
 timer is in memory and starts again on restart. In each reported capability's shape, `required` is
 `complete` or a list of missing names. The `optional` list holds the optional tool names found.
 See [an external tracker](examples/capabilities-external.json).
+
+### Relay-issued source tokens
+
+With `bearer_per_person`, each person pastes a token they made at the company's server. A relay may issue
+that token itself:
+
+```json
+{ "kind": "bearer_per_person", "issuer": "relay" }
+```
+
+The relay's configuration sets `issuer`. It is allowed only with `bearer_per_person`, and it is absent by
+default, which keeps the pasted token. Capabilities never carries a token or a secret. `supervisedShell` stays
+allowed only with `none`.
+
+A Hub asks with signed machine calls, like every enrolled call:
+
+| Call | Answer |
+|---|---|
+| `POST /sources/{sourceId}/token`, body exactly `{}` | `200 {"token": "rst_…", "expiresAt": "…"}` with `Cache-Control: no-store`. The token is `rst_` and 43 base64url characters. |
+| `DELETE /sources/{sourceId}/token` | `204`, also when there is no token. |
+
+A token lives 30 days. There is one live token per source and machine, and a new one ends the old one.
+
+A `DELETE` that gets neither `204` nor `404 not_found` is still owed. The Hub sends it again after the relay next
+answers it, waiting for `Retry-After` (30 seconds without one), and asks for no token for that source until the
+person chooses **Sign in**.
+
+| Refusal | What the Hub does |
+|---|---|
+| 401 with a signing code, such as `token_revoked` | What it does on every signed call. |
+| 403 `forbidden`: the caller is an outside collaborator | Shows the message. Asks again only when the person chooses **Sign in**. |
+| 403 `feature_unavailable`: the relay has not turned this on | Has no token and shows its **Sign in** card with the message. Asks again only when the person chooses **Sign in**. |
+| 404 `not_found`: unknown source, or not relay-issued | Reads capabilities again. |
+| 429 `rate_limited`, 503 `unavailable` | Keeps the old token and waits for `Retry-After`. |
+
+**The source's server** asks the relay whose token it was sent:
+`POST /relay/v1/sources/{sourceId}/introspect` with `Authorization: Bearer <server secret>` and the body
+`{"token": "rst_…"}`. The relay's configuration gives each source its own secret, at least 32 characters.
+
+| Answer | Meaning |
+|---|---|
+| `200 {"active": true, "personId": "…", "expiresAt": "…"}`, with optional `login` and `subject` | The token is live for this source, and this is whose it is. |
+| `200 {"active": false}` | It is not. |
+| 401 `unauthenticated` | The server's secret is wrong. |
+
+The server answers 401 to a missing or inactive token, and refuses the request when the relay does not answer.
+It may cache an `active: true` answer for 60 seconds.
+
+**What this does not stop.** The Hub's secrets are files the person's own OS user can read, the machine key
+among them. A Full access shell can no longer just call the server, but an agent that deliberately reads those
+files can take the token, or get its own.
+
+**Rollout order**, to move a server off `none` (#601; `supervisedShell`, #602, is the limit until then):
+
+1. People update their Hubs. An older Hub would ask them to paste a token.
+2. The company's servers start to enforce introspection.
+3. The relay's configuration (`hub.json`) switches the source to `issuer: relay`.
 
 ### Configurable chat limits and policy
 

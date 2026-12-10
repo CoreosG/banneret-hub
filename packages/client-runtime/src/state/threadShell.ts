@@ -408,7 +408,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     }
     // A reconnect flips the phase of every environment at once. Idle rows keep their
     // identity, or each flip rebuilds every list holding them once per row.
-    if (connectionPhase === undefined || !threadFollowsConnection(value)) return value;
+    // Banneret: a row working remotely counts as active too, so it needs the phase.
+    const atWork = value.remoteWorking === true || threadFollowsConnection(value);
+    if (connectionPhase === undefined || !atWork) return value;
     const phasedKey = `${key}:${connectionPhase}`;
     let phased = byEnvironment.get(phasedKey);
     if (phased === undefined) {

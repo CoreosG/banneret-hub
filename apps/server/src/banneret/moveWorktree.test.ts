@@ -1,0 +1,151 @@
+// The worktree a move makes, over real Git.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  type ServerSettings,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../config.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { ProjectService } from "../project/ProjectService.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { createMoveWorktree, isMoveWorktreeFor, isUntouchedMoveWorktree } from "./moveWorktree.ts";
+
+const projectId = ProjectId.make("project:move-worktree");
+const threadId = ThreadId.make("thread:move-worktree");
+
+/** The workflow service only adds settings lookups on top of the driver, so the driver stands in. */
+const layerWorkflow = Layer.unwrap(
+  Effect.gen(function* () {
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const read = (cwd: string, ...args: ReadonlyArray<string>) =>
+      git.execute({ operation: "move-worktree-test", cwd, args, allowNonZeroExit: true }).pipe(
+        Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
+        Effect.orDie,
+      );
+    return Layer.mock(GitWorkflowService)({
+      createWorktree: git.createWorktree,
+      removeWorktree: git.removeWorktree,
+      deleteLocalBranch: git.deleteLocalBranch,
+      currentBranch: (cwd) => read(cwd, "symbolic-ref", "--short", "--quiet", "HEAD"),
+      hasCommit: ({ cwd, refName }) =>
+        read(cwd, "rev-parse", "--verify", "--quiet", `${refName}^{commit}`).pipe(
+          Effect.map((commit) => commit !== null),
+        ),
+    });
+  }),
+);
+
+const layerFor = (settings: Partial<ServerSettings>) =>
+  Layer.mergeAll(
+    layerWorkflow,
+    Layer.mock(ProjectService)({ getById: () => Effect.succeedNone }),
+    Layer.mock(ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        newWorktreesStartFromOrigin: false,
+        ...settings,
+      }),
+    }),
+    Layer.mock(TaskFolders)({ plan: () => Effect.succeed(null) }),
+  ).pipe(
+    Layer.provideMerge(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-move-worktree-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  );
+
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const root = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "t3-move-worktree-repo-" }),
+  );
+  const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+    git.execute({ operation: "move-worktree-test", cwd, args });
+  const write = (folder: string, name: string, text: string) =>
+    fs.writeFileString(path.join(folder, name), text);
+  const commit = Effect.fnUntraced(function* (folder: string, name: string) {
+    yield* write(folder, name, `${name}\n`);
+    yield* run(folder, "add", ".");
+    yield* run(folder, "commit", "-m", name);
+  });
+  const init = Effect.gen(function* () {
+    yield* run(root, "init", "-b", "main");
+    yield* run(root, "config", "user.email", "move@example.test");
+    yield* run(root, "config", "user.name", "Move");
+    yield* commit(root, "README.md");
+  });
+  return { fs, root, run, write, commit, init, target: { projectId, workspaceRoot: root } };
+});
+
+const shell = (worktreePath: string, branch: string) =>
+  ({ id: threadId, worktreePath, branch }) as OrchestrationV2ThreadShell;
+
+it.live("makes a worktree on a branch of its own, which stops being untouched once used", () =>
+  Effect.gen(function* () {
+    const { fs, root, run, write, commit, init, target } = yield* fixture;
+    yield* init;
+    const worktree = yield* createMoveWorktree(threadId, target);
+    assert.isNotNull(worktree);
+    const { path, branch } = worktree!;
+    assert.notEqual(path, root);
+    assert.isTrue(yield* fs.exists(`${path}/README.md`));
+    const thread = shell(path, branch);
+    assert.isTrue(isMoveWorktreeFor(thread, projectId));
+    assert.isFalse(isMoveWorktreeFor(thread, ProjectId.make("project:elsewhere")));
+    assert.isTrue(yield* isUntouchedMoveWorktree(thread));
+
+    yield* write(path, "notes.txt", "draft\n");
+    assert.isFalse(yield* isUntouchedMoveWorktree(thread));
+    // A commit only this branch has is work too.
+    yield* commit(path, "notes.txt");
+    assert.isFalse(yield* isUntouchedMoveWorktree(thread));
+    // Once another branch has it, moving on leaves nothing behind.
+    yield* run(root, "merge", "--ff-only", branch);
+    assert.isTrue(yield* isUntouchedMoveWorktree(thread));
+
+    yield* worktree!.remove;
+    assert.isFalse(yield* fs.exists(path));
+    assert.isFalse(yield* isUntouchedMoveWorktree(thread));
+  }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
+);
+
+it.live("follows the project's t3.json when no setting picks the workspace", () =>
+  Effect.gen(function* () {
+    const { write, root, init, target } = yield* fixture;
+    yield* init;
+    assert.isNull(yield* createMoveWorktree(threadId, target));
+    yield* write(root, "t3.json", `{ "defaultThreadEnvMode": "worktree" }`);
+    const worktree = yield* createMoveWorktree(threadId, target);
+    assert.isNotNull(worktree);
+    yield* worktree!.remove;
+  }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: null }))),
+);
+
+it.live("stays in the checkout when there is nothing to branch from", () =>
+  Effect.gen(function* () {
+    const { run, init, target } = yield* fixture;
+    // Not a repository, then a repository with no commit, then a detached HEAD.
+    assert.isNull(yield* createMoveWorktree(threadId, target));
+    yield* run(target.workspaceRoot, "init", "-b", "main");
+    assert.isNull(yield* createMoveWorktree(threadId, target));
+    yield* init;
+    yield* run(target.workspaceRoot, "checkout", "--detach");
+    assert.isNull(yield* createMoveWorktree(threadId, target));
+  }).pipe(Effect.scoped, Effect.provide(layerFor({ defaultThreadEnvMode: "worktree" }))),
+);

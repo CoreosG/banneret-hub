@@ -3,6 +3,7 @@
 // `capabilitiesVersion`. The Hub reads the keys it uses; a key that is absent or malformed has no rule.
 import {
   isReleaseToken,
+  LEASE_TAKEOVER_AGENT_FLAG,
   LEASE_TAKEOVER_HISTORY_FLAG,
   leaseTakeoverPolicy,
   type LeaseClockPolicy,
@@ -18,10 +19,49 @@ export interface WorkflowDocument {
   readonly releaseReasons: ReadonlyArray<LeaseReasonEntry> | null;
   /** `leases.labels.paused`: the label a release puts on open draft pull requests; null puts none. */
   readonly pauseLabel: string | null;
+  /** `leases.labels.claimed`: the label a take puts on the issue; absent means `claimed`. */
+  readonly claimLabel?: string;
+  /** `leases.assigneeCountsAsHold`: an assigned task is held by its assignees, claim or not. */
+  readonly assigneeCountsAsHold?: true;
+  /** `leases.maxPerPerson`: how many tasks one person may hold at once; absent means no limit. */
+  readonly maxLeasesPerPerson?: number;
   readonly leaseTakeover?: LeaseClockPolicy;
+  /** The relay accepts takeovers of agent claims. */
+  readonly leaseTakeoverAgent?: true;
   readonly leaseTakeoverHistory?: true;
   readonly pool?: PoolRequirement;
+  /** `sandboxHandoff`; read it with `sandboxHandoffOf`. */
+  readonly sandboxHandoff?: SandboxHandoff;
 }
+
+export const SANDBOX_PROCEDURE_STEPS = [
+  "task",
+  "join",
+  "starting",
+  "startingOutside",
+  "running",
+  "runningOutside",
+  "runningOutsideLive",
+  "expiring",
+  "closed",
+] as const;
+
+/**
+ * What the company says around a sandbox booking. The Hub sends the booking receipt and checks the claim; the
+ * sentences and the notice time are the company's. The default template pack sets them
+ * (docs/banneret/template-pack/workflow.json).
+ */
+export interface SandboxHandoff {
+  /** How long before the booking ends the near-expiry notice goes out; 0 sends none. */
+  readonly expiryNoticeSeconds: number;
+  /** A step with no text adds nothing to what the Hub sends. */
+  readonly procedure: Readonly<Partial<Record<(typeof SANDBOX_PROCEDURE_STEPS)[number], string>>>;
+}
+
+const NO_SANDBOX_HANDOFF: SandboxHandoff = { expiryNoticeSeconds: 0, procedure: {} };
+
+export const sandboxHandoffOf = (document: WorkflowDocument | null | undefined): SandboxHandoff =>
+  document?.sandboxHandoff ?? NO_SANDBOX_HANDOFF;
 
 export const SANDBOX_CLAIM_REQUIRED =
   "This company requires a sandbox for task claims (pool.sandboxes.required). Claim from the running sandbox with its booking ID.";
@@ -32,6 +72,7 @@ export const NO_WORKFLOW: WorkflowDocument = { releaseReasons: null, pauseLabel:
 const MAX_REASONS = 32;
 const MAX_REASON_LABEL = 80;
 const MAX_LABEL_NAME = 50;
+const MAX_PROCEDURE_TEXT = 4000;
 const NOT_LISTED = new Set(["other", "lost_claim", "take_failed"]);
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
@@ -65,27 +106,62 @@ function releaseReasons(document: Readonly<Record<string, unknown>> | undefined)
   return reasons;
 }
 
+/** A label name the tracker can add and remove; null for anything else. */
+const labelName = (value: unknown): string | null => {
+  const name = plain(value, MAX_LABEL_NAME)?.trim();
+  return name && name !== "." && name !== ".." && !name.includes("/") ? name : null;
+};
+
+function sandboxHandoff(
+  document: Readonly<Record<string, unknown>> | undefined,
+): SandboxHandoff | undefined {
+  const section = record(document?.sandboxHandoff);
+  if (!section) return undefined;
+  const seconds = section.expiryNoticeSeconds;
+  const texts = record(section.procedure);
+  const procedure: Partial<Record<(typeof SANDBOX_PROCEDURE_STEPS)[number], string>> = {};
+  for (const step of SANDBOX_PROCEDURE_STEPS) {
+    const text = texts?.[step];
+    if (typeof text === "string" && text.trim() && text.length <= MAX_PROCEDURE_TEXT)
+      procedure[step] = text;
+  }
+  return {
+    expiryNoticeSeconds:
+      typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0,
+    procedure,
+  };
+}
+
 /** Reads the workflow document from an enrolled capabilities body. */
 export function readWorkflow(capabilities: unknown): WorkflowDocument {
   const signed = record(capabilities);
   const document = record(signed?.workflow);
   const sandboxRequired = record(record(signed?.pool)?.sandboxes)?.required === "on";
-  const paused = plain(record(record(document?.leases)?.labels)?.paused, MAX_LABEL_NAME)?.trim();
-  const pauseLabel =
-    paused && paused !== "." && paused !== ".." && !paused.includes("/") ? paused : null;
+  const leases = record(document?.leases);
+  const pauseLabel = labelName(record(leases?.labels)?.paused);
+  const claimLabel = labelName(record(leases?.labels)?.claimed);
+  const maxPerPerson = leases?.maxPerPerson;
   const leaseTakeover = leaseTakeoverPolicy(capabilities);
+  const handoff = sandboxHandoff(document);
   const sections = signed?.sections;
   const board = Array.isArray(sections)
     ? sections.map(record).find((section) => section?.kind === "board")
     : undefined;
-  const leaseTakeoverHistory =
-    Array.isArray(board?.flags) && board.flags.includes(LEASE_TAKEOVER_HISTORY_FLAG);
+  const flags: ReadonlyArray<unknown> = Array.isArray(board?.flags) ? board.flags : [];
+  const leaseTakeoverHistory = flags.includes(LEASE_TAKEOVER_HISTORY_FLAG);
   return {
     releaseReasons: releaseReasons(document),
     pauseLabel,
+    ...(claimLabel !== null && { claimLabel }),
+    ...(leases?.assigneeCountsAsHold === true && { assigneeCountsAsHold: true }),
+    ...(typeof maxPerPerson === "number" &&
+      Number.isInteger(maxPerPerson) &&
+      maxPerPerson > 0 && { maxLeasesPerPerson: maxPerPerson }),
     ...(leaseTakeover && { leaseTakeover }),
+    ...(leaseTakeover && flags.includes(LEASE_TAKEOVER_AGENT_FLAG) && { leaseTakeoverAgent: true }),
     ...(leaseTakeoverHistory && { leaseTakeoverHistory: true }),
     ...(sandboxRequired && { pool: { sandboxes: { required: "on" } } }),
+    ...(handoff && { sandboxHandoff: handoff }),
   };
 }
 

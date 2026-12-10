@@ -106,6 +106,8 @@ export interface RelayReply {
   readonly etag: string | undefined;
   readonly body: unknown;
   readonly capabilitiesStamp?: CapabilitiesStamp;
+  /** Set when a rotation record moved this verified answer to the relay's next signing key. */
+  readonly capabilitiesNextKey?: string;
   /** The exact body bytes, for content-addressed snapshot files. */
   readonly bytes: Uint8Array;
 }
@@ -313,7 +315,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     });
   }
   const success = response.status >= 200 && response.status < 300;
-  let capabilitiesStamp: CapabilitiesStamp | undefined;
+  let proven: Pick<RelayReply, "capabilitiesStamp" | "capabilitiesNextKey"> = {};
   if (
     (success || response.status === 304) &&
     request.signer?.kind === "device" &&
@@ -321,7 +323,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     request.capabilities?.mode !== "unpinned"
   ) {
     if (!request.capabilities) return yield* invalidCapabilities();
-    capabilitiesStamp = verifyCapabilitiesResponse({
+    const verified = verifyCapabilitiesResponse({
       trust: request.capabilities.trust,
       previous: request.capabilities.previous,
       origin: request.origin,
@@ -332,7 +334,11 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
       bytes,
       nowMs: yield* Clock.currentTimeMillis,
     });
-    if (!capabilitiesStamp) return yield* invalidCapabilities();
+    if (!verified) return yield* invalidCapabilities();
+    proven = {
+      capabilitiesStamp: verified.stamp,
+      ...(verified.nextPublicKey && { capabilitiesNextKey: verified.nextPublicKey }),
+    };
   }
   const body = parseJson(bytes);
   if (success) {
@@ -347,7 +353,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return {
       status: response.status,
       etag: response.headers.get("etag") ?? undefined,
-      ...(capabilitiesStamp && { capabilitiesStamp }),
+      ...proven,
       body,
       bytes,
     };
@@ -356,7 +362,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     return {
       status: 304,
       etag: response.headers.get("etag") ?? undefined,
-      ...(capabilitiesStamp && { capabilitiesStamp }),
+      ...proven,
       body: null,
       bytes: new Uint8Array(),
     };

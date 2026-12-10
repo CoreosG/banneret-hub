@@ -126,7 +126,9 @@ it("restores through a preview and sends the phrase only as a redacted value", a
 it("shows the relay copy as not offered, with no actions, when the relay does not offer it", async () => {
   hub("unavailable");
   await using screen = await render(<MemoryCopies {...ref} />);
-  await expect.element(screen.getByText("Private Git repository")).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "Private Git repository" }))
+    .toBeVisible();
   await expect.element(screen.getByText("Unencrypted")).toBeVisible();
   await expect.element(screen.getByText("Company relay")).toBeVisible();
   await expect.element(screen.getByText("Not offered here.", { exact: false })).toBeVisible();
@@ -168,7 +170,7 @@ forEachViewport("Memory copy destinations", async (at) => {
     sync: sync.element(),
     off: screen.getByRole("button", { name: "Turn off" }).element(),
     git: screen.getByRole("heading", { name: "Private Git repository" }).element(),
-    repository: screen.getByRole("textbox", { name: "Private GitHub repository" }).element(),
+    repository: screen.getByRole("textbox", { name: "Private Git repository" }).element(),
   };
   expectNoOverlap(parts);
   for (const [label, element] of Object.entries(parts)) expectUnclipped(element, label, "x");

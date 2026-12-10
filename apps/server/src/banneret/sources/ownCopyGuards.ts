@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as CodexClient from "effect-codex-app-server/client";
 
+import claude from "../../../../../packages/banneret-plugin-kit/src/providerProfile/profiles/claudeAgent.json" with { type: "json" };
 import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -80,6 +81,9 @@ const guardCodexClient = (client: CodexAppServer): CodexAppServer => {
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
+const claudeMcpFile = (level: "user" | "project") =>
+  claude.mcp.configs.value.find((config) => config.level === level)!.path.replace(/^~\//, "");
+
 /**
  * The MCP servers in the person's Claude settings for one folder: their own and per-project ones in
  * `.claude.json`, and each `.mcp.json` from the folder up. Read only. A file that cannot be read or
@@ -105,8 +109,10 @@ const readClaudeServers = Effect.fn("BanneretOwnCopies.readClaudeServers")(funct
     const parent = path.dirname(folder);
     folder = parent === folder ? undefined : parent;
   }
-  const user = yield* read(path.join(configDir || home, ".claude.json"));
-  const shared = yield* Effect.forEach(folders, (folder) => read(path.join(folder, ".mcp.json")));
+  const user = yield* read(path.join(configDir || home, claudeMcpFile("user")));
+  const shared = yield* Effect.forEach(folders, (folder) =>
+    read(path.join(folder, claudeMcpFile("project"))),
+  );
   return [
     user,
     ...folders.map((folder) => record(record(user.projects)[folder])),

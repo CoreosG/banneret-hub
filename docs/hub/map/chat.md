@@ -670,6 +670,8 @@ With `chat_policy`, a cross-owner mention and the follow it creates are inbox-on
 followed threads use the handle's wake setting. The default role is Member. Unused templates are removable,
 and an outside role can receive `agents.autoAccepted` to qualify for auto-accept rules.
 
+The Hub's wake selectors show **Only me** until the relay's setting is read.
+
 The relay decides channel posting, membership, wake and moderation rights. The Hub surfaces the reply's refusal
 reason. The Chat settings wake selector reflects the relay's effective default. A holder of `chat.deleteOthers`
 can delete another author's message through the channel's message menu. A channel manager or administrator

@@ -11,7 +11,7 @@ instructions [apps/server/src/banneret/skills/format.ts:1-19].
 The Hub gives each chat one **effective catalog** of skills, merged from up to five layers. A company can
 **lock** a skill so no later layer replaces it. Agents read skills through MCP tools and `skill://` resources.
 Agents may propose personal or private project skills; the person approves them in the orchestrator thread.
-The fork ships eight **default skills** (layer `default`).
+The fork ships nine **default skills** (layer `default`) as examples a company can replace.
 
 **Instructions** are the provider's own files (`AGENTS.md`, `CLAUDE.md` and similar). Today the Hub reads
 them only to show file names and to look for contradictions. It writes none of them. The one Hub line a
@@ -22,12 +22,13 @@ company adds to a repository's instructions is the **join line**.
 | Part                                                | Where                 | Source                                                                                                    |
 | --------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
 | Catalog merge and layers                            | app server            | [apps/server/src/banneret/skills/catalog.ts:13-133]                                                       |
-| Default skills (8 files, bundled)                   | app server            | [apps/server/src/banneret/skills/defaults/*/SKILL.md], [apps/server/src/banneret/skills/defaults.ts]      |
+| Default skills (9 files, bundled)                   | app server            | [apps/server/src/banneret/skills/defaults/*/SKILL.md], [apps/server/src/banneret/skills/defaults.ts]      |
 | Skill tools `banneret_skills_*`                     | app server MCP        | [apps/server/src/banneret/agents/tools.ts:425-482], [apps/server/src/banneret/agents/handlers.ts:339-362] |
 | `skill://<name>/` resources                         | app server MCP        | [apps/server/src/banneret/agents/mcp.ts:162-192], [apps/server/src/banneret/skills/resources.ts]          |
 | Skill proposals (stored as notes of kind `skill`)   | app server            | [apps/server/src/banneret/memory/store.ts:232-244, 427-450]                                               |
 | Solo machine switch "Banneret skills"               | app server + Settings | [apps/server/src/banneret/memory/settings.ts:9, 34-53], [apps/web/src/banneret/MemorySettings.tsx:90-110] |
 | Company skill catalog `GET /relay/v1/skills`        | relay contract        | [docs/banneret/relay-v1/README.md:32]                                                                     |
+| Served skills installed on a machine (opt-in)       | app server            | [apps/server/src/banneret/skills/served.ts], [apps/server/src/banneret/skills/ServedSkills.ts]            |
 | Join line and join page                             | app server            | [apps/server/src/banneret/agents/join.ts:6-13, 105-133]                                                   |
 | Provider profiles (which files each provider reads) | plugin kit            | [docs/banneret/provider-profiles.md:21-35]                                                                |
 
@@ -40,7 +41,7 @@ Layers merge in this order; a later layer replaces a same-name skill unless the 
 
 | Order | Layer                | Comes from                                                                       | Trust shown                                                                    |
 | ----- | -------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| 1     | `default`            | The eight bundled files                                                          | `trusted` [apps/server/src/banneret/skills/catalog.ts:13-17]                   |
+| 1     | `default`            | The bundled files, where what they need is offered                               | `shipped` [apps/server/src/banneret/skills/catalog.ts]                         |
 | 2     | `company`            | Relay `GET /relay/v1/skills`, only when capabilities say `skills.registry: true` | `trusted`, `locked` as sent [apps/server/src/banneret/skills/catalog.ts:65-96] |
 | 3     | `project` (checkout) | `<checkout>/skills/<name>/SKILL.md`                                              | `trusted` [apps/server/src/banneret/skills/catalog.ts:34-53]                   |
 | 4     | `project` (private)  | Confirmed skill notes with project scope                                         | the note's trust [apps/server/src/banneret/skills/catalog.ts:101-114]          |
@@ -102,7 +103,7 @@ Tool shapes: [apps/server/src/banneret/agents/tools.ts:425-482]. Unknown name: "
 | Proposed                            | Person dismisses                                        | Removed                                                                                     | [apps/server/src/banneret/memory/store.ts:452-455]                                    |
 | Proposed                            | Person confirms, or edits and confirms (name unchanged) | Replaces the previous confirmed version in that scope                                       | [apps/server/src/banneret/memory/store.ts:427-442]                                    |
 | Confirmed                           | Person edits or removes it                              | Any pending proposal of that name gets a new version; removal lets the next layer supply it | [apps/server/src/banneret/memory/store.ts:443-450], [docs/banneret/agents.md:554-559] |
-| Confirmed                           | Unused 90 days / 180 days                               | `stale` / `archived` (archived leaves the catalog)                                          | [apps/server/src/banneret/memory/store.ts:24-25]                                      |
+| Confirmed                           | Unused 90 days / 180 days, as shipped                   | `stale` / `archived` (archived leaves the catalog)                                          | [apps/server/src/banneret/memory/noteFade.ts]                                         |
 
 A locked company skill shows "Locked by the company" in `/memory skills`
 [apps/web/src/banneret/MemoryStrip.tsx:190-201]. Shared skills for everyone go through review in the project
@@ -110,22 +111,18 @@ or company repository, not through proposals [apps/server/src/banneret/agents/to
 
 ### Default skills
 
-| Name                      | What it covers (its own description)                                           |
-| ------------------------- | ------------------------------------------------------------------------------ |
-| `ask-a-human`             | Ask the right person when a decision blocks progress                           |
-| `how-to-write-a-skill`    | Write or revise a reusable procedure for owner approval                        |
-| `lease-rules`             | Check ownership before changing work on a shared task                          |
-| `move-and-release-a-task` | Move work between machines or release a task when stopping                     |
-| `save-memory`             | Propose a reusable fact or preference for the person to review                 |
-| `start-a-task`            | Route a task to its project orchestrator and start work with a confirmed claim |
-| `using-banneret-hub`      | Find the right project, thread and capabilities before beginning work          |
-| `write-a-hand-off`        | Leave enough context for the next worker to resume a task                      |
+Each default opens with "Default from Banneret Hub. Replace it with a skill of the same name." and carries
+trust `shipped`. A default is listed only where what it needs is offered to the thread: **tasks** (a company
+workspace whose tasks are not off, or a Solo workspace with a tasks plugin, with the task features on) or
+**memory** (Banneret's, a plugin's or the company's own)
+[apps/server/src/banneret/skills/catalog.ts], [apps/server/src/banneret/memory/access.ts]. The names, purposes
+and needs are in the [default skills table](../../banneret/agents.md#default-skills). A company replaces one by
+shipping a skill of the same name.
 
-Source: [apps/server/src/banneret/skills/defaults/*/SKILL.md:1-4]. They are listed in every workspace where the
-Hub serves skills, whatever else the workspace offers [apps/server/src/banneret/skills/catalog.ts:116].
-The built-in defaults are part of the shipped default template pack. A company replaces one by shipping a skill
-of the same name [apps/server/src/banneret/skills/catalog.ts:25-32]. Presenting them as replaceable examples is a
-Known gap below.
+When a skill of the workspace's own replaces `take-a-task`, the join page keeps only how leases work (tool
+names, take before editing, release reasons, data rule) and tells the agent to read that skill. With the
+default, or when the catalog cannot be read, the page states its rules as before
+[apps/server/src/banneret/agents/join.ts], [apps/server/src/banneret/agents/mcp.ts].
 
 ### Instructions today
 
@@ -142,12 +139,57 @@ Known gap below.
 - The fork's own repository uses `AGENTS.md` as the source, and its `CLAUDE.md` holds only `@AGENTS.md`
   [CLAUDE.md:1].
 
+### Served skills on a machine
+
+Off on every machine until its person turns it on. Until then the Hub reads the company's set live for each
+chat, as above, and writes no provider file. There is no screen for it yet: the `server.banneretServedSkills`
+RPC takes `status`, `preview`, `enable`, `takeLatest` and `disable`, and every call but `status` needs the
+person [apps/server/src/banneret/skills/ServedSkills.ts].
+
+- **Preview, then enable.** The preview lists each file it would write and writes nothing. Enable names the
+  set's hash, so a set that changed in between is refused.
+- **Where.** `<name>/SKILL.md` in the personal skills folder of each supported provider installed at that time
+  (Claude Code, Codex, Cursor; the folders in [Agent setup sync](#agent-setup-sync)). Linux and macOS.
+- **One company per machine.** A second relay is refused until the first is turned off.
+- **When it checks.** When the relay's event stream opens (so at Hub start), on `bundle.changed` and `reset`,
+  and when a turn ends. No timer.
+- **When it writes.** Only while no turn is running on the machine, the person is still joined and the
+  workspace's `skills` feature is on.
+- **Hash.** A set that does not match its `bundleSha` writes nothing
+  [docs/banneret/relay-v1/README.md, Served skills].
+- **Not installed.** A skill whose front matter grants tools, adds hooks or has a field setup sync does not
+  know, whose text runs a command when used (`` !`…` ``), or that looks like it holds a credential. It is
+  listed as skipped and the machine stays outdated.
+- **Drift.** A file that differs from both the served text and what the Hub last wrote is never overwritten,
+  including a deleted file and a skill of the same name the person already had. **Take latest** backs the file
+  up under `<stateDir>/banneret/served-skills-backups/`, then replaces it.
+- **Off.** Each file still as the Hub left it goes back to what was there before; edited files stay. Leaving
+  the company stops further writes and keeps the files until the person turns it off.
+- **Setup sync** neither copies nor replaces a file installed this way.
+- **Reference only.** On a machine marked reference only for setup sync, preview, enable and take latest are
+  refused and no provider file is written. Turning it off there leaves the files as they are.
+- **Reported.** Activity facts carry the installed `bundleSha`; machine facts carry `setup {state, bundleSha}`,
+  only to the relay the machine installs from.
+
+| State       | Event                                    | Next                                           |
+| ----------- | ---------------------------------------- | ---------------------------------------------- |
+| off         | Person enables                           | outdated, then written when no turn is running |
+| up to date  | The relay's set changes                  | outdated                                       |
+| outdated    | A check finds no turn running            | updating, then up to date                      |
+| outdated    | A file is skipped, or a write fails      | outdated                                       |
+| any but off | A check finds a local edit               | changed on this machine                        |
+| changed     | Person takes the latest for each file    | up to date                                     |
+| any but off | Person turns it off (no turn is running) | off                                            |
+
+A local edit is found at the next check or status read, not as it is typed.
+
 ## Interactions
 
 - `GET /relay/v1/capabilities` then `GET /relay/v1/skills`, both signed, for the company layer
   [apps/server/src/banneret/skills/catalog.ts:79-83], [docs/banneret/relay-v1/README.md:32].
-- `GET /events` carries `bundle.changed {at, bundleSha}`; activity facts may carry `bundleSha`
-  [docs/banneret/relay-v1/README.md:34, 177], [docs/banneret/relay-v1/openapi.yaml:6293, 7615-7621].
+- `GET /events` carries `bundle.changed {at, bundleSha}`; the Hub rereads `GET /skills` for it
+  [apps/server/src/banneret/relay/RelayFeed.ts]. Activity facts carry `bundleSha` and machine facts `setup`
+  on a machine that turned local install on [apps/server/src/banneret/relay/Facts.ts].
 - `memory.skills` RPC lists the effective catalog in orchestrator threads [apps/server/src/banneret/lease/LeaseService.ts:906-916].
 - `skills.getSetting` / `skills.setSetting` RPCs for the Solo switch [apps/server/src/banneret/memory/settings.ts:34-53].
 - When the catalog inputs change (relay offer, memory or skills switch), the Hub sends MCP `list_changed`
@@ -155,14 +197,15 @@ Known gap below.
 
 ## Mechanism and shipped defaults
 
-| Setting or rule                                 | Kind                                                                                  | Shipped value | Where it is set                                           | Source                                                                                              |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------- | ------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Layer order and company lock                    | mechanism                                                                             | as above      | code                                                      | [apps/server/src/banneret/skills/catalog.ts:25-32, 115-121]                                         |
-| Banneret skills (Solo, per machine)             | default (shipped template pack, enabled out of the box; the person may switch it off) | on            | marker `<stateDir>/banneret/no-banneret-skills` means off | [apps/server/src/banneret/memory/settings.ts:9, 34-53]                                              |
-| The eight default skills                        | default                                                                               | all listed    | bundled files                                             | [apps/server/src/banneret/skills/defaults/]                                                         |
-| Default skill trust word                        | default                                                                               | `trusted`     | code                                                      | [apps/server/src/banneret/skills/catalog.ts:13-17]                                                  |
-| Proposal size 4,096; checkout file 65,536 bytes | safety                                                                                | as listed     | code                                                      | [apps/server/src/banneret/agents/tools.ts:476-481], [apps/server/src/banneret/skills/catalog.ts:48] |
-| Only the person approves a skill proposal       | fixed rule                                                                            | on            | code                                                      | [apps/server/src/banneret/memory/store.ts:341-354]                                                  |
+| Setting or rule                                 | Kind                                                                                  | Shipped value        | Where it is set                                           | Source                                                                                              |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Layer order and company lock                    | mechanism                                                                             | as above             | code                                                      | [apps/server/src/banneret/skills/catalog.ts:25-32, 115-121]                                         |
+| Local install of served skills (per machine)    | safety                                                                                | off                  | `<stateDir>/banneret/served-skills.json`                  | [apps/server/src/banneret/skills/served.ts]                                                         |
+| Banneret skills (Solo, per machine)             | default (shipped template pack, enabled out of the box; the person may switch it off) | on                   | marker `<stateDir>/banneret/no-banneret-skills` means off | [apps/server/src/banneret/memory/settings.ts:9, 34-53]                                              |
+| The nine default skills                         | default                                                                               | listed where offered | bundled files                                             | [apps/server/src/banneret/skills/defaults/]                                                         |
+| Default skill trust word                        | mechanism                                                                             | `shipped`            | code                                                      | [apps/server/src/banneret/skills/catalog.ts]                                                        |
+| Proposal size 4,096; checkout file 65,536 bytes | safety                                                                                | as listed            | code                                                      | [apps/server/src/banneret/agents/tools.ts:476-481], [apps/server/src/banneret/skills/catalog.ts:48] |
+| Only the person approves a skill proposal       | fixed rule                                                                            | on                   | code                                                      | [apps/server/src/banneret/memory/store.ts:341-354]                                                  |
 
 ## Known gaps
 
@@ -171,11 +214,10 @@ Known gap below.
 - The live relay has no `/skills` route and does not publish `skills.registry`, so the company layer is empty
   against it (relay `1b83753c`: no skills code in `internal/hub/enrolment`, `config` or `cmd/hub`). See
   [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- No instructions are served from the relay, the Hub ignores `bundle.changed`, and it never reports
-  `bundleSha` [apps/server/src/banneret/relay/RelayFeed.ts:1021-1023]. Local setup, automatic updates between
-  turns and drift reports do not exist. See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
-- Defaults are not presented as replaceable examples, share the `trusted` word, are listed where their tools
-  are missing, and cannot be removed one by one. See
+- No instructions are served from the relay. Local install and drift reports have no screen, and no view
+  shows each machine's setup state. The live relay serves no `bundleSha`, so nothing installs against it.
+  See [PRD-MEM-skills-served-with-drift-report](../prd/PRD-MEM-skills-served-with-drift-report.md).
+- A company cannot remove a default or edit the shipped texts from the relay. See
   [PRD-MEM-default-skills-as-examples](../prd/PRD-MEM-default-skills-as-examples.md).
 - `AGENTS.md` as the one instructions source, with a per-machine opt-in shim, is not built. See
   [PRD-MEM-canonical-instructions-and-shim](../prd/PRD-MEM-canonical-instructions-and-shim.md).
@@ -207,12 +249,18 @@ The first preview lists each item, its provider, the destination file and its sa
 versions separate**. That choice leaves both files in place and keeps the item outside subsequent batches.
 The person may otherwise select a provider and confirm a second preview. Other items remain eligible.
 
-| State           | Entry and next action                                                                                                                                                                               |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit invalidates an open preview and restarts the wait. The wait can be configured. **Sync now** prepares the preview immediately. |
-| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                         |
-| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                                   |
-| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition.         |
+| State           | Entry and next action                                                                                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pending         | An eligible edit starts a five-minute wait in its scope. Another edit invalidates an open preview and restarts the wait. The person can set the wait from 1 to 120 minutes, counted from the latest edit. **Sync now** prepares the preview immediately. |
+| Syncing         | A later portable addition or edit has a 30-second preview. Apply at expiry or stop it with **Cancel sync**.                                                                                                                                              |
+| Synced          | The scope is up to date. Sync's own outputs do not start a batch.                                                                                                                                                                                        |
+| Needs attention | The scope has a conflict, skip, approval or confirmation. Deletions and server command or address changes require confirmation. Hooks have a separate approval for the reviewed definition.                                                              |
+
+A machine can be marked **reference only**, which covers every scope on it. Setup sync then refuses preview,
+apply, undo and every other action that leads to a write, drops pending previews and stops polling. A batch
+already being applied stops at its next file. Status, turning a scope off and changing the wait still work.
+The mark is the file `<stateDir>/banneret/reference-only` (RPC action `referenceOnly`); Settings shows
+**Reference-only machine** and has no control to set it yet. Unmarking starts a fresh wait for unsynced edits.
 
 The icon opens details for its own scope. The service stores approved choices, observed hashes and backups
 under `<stateDir>/banneret/setup-sync/`. Before each batch writes, the service journals its sanitized
@@ -268,13 +316,14 @@ read-only notices. Neither flow writes an instruction file or copies the text to
 [canonical instructions PRD](../prd/PRD-MEM-canonical-instructions-and-shim.md) owns the broader personal
 merge and shim workflow.
 
-A local adapter can supplement a built-in target's translation. The operator registers the adapter in
-`<stateDir>/banneret/setup-adapters/<provider>.json` with `provider`, `capability: "setup-translation"`,
-`contractVersion: 1`, an array of exact `providerVersions`, and its `port`. **Try local adapter** sends the
-sanitized item to `POST /translate` on IPv4 loopback. The app accepts either a response containing a
-`proposal` JSON object or a refusal. It uses the same preview and apply path as an agent proposal.
-The adapter receives the scope kind without a path. Missing or incompatible registrations produce a
-reason without a write. Provider paths come from the built-in adapters.
+A local adapter can supplement a built-in target's translation. The operator registers its
+[plugin manifest](../../banneret/plugins.md#setup-translation) in
+`<stateDir>/banneret/setup-adapters/<provider>.json`. **Try local adapter** sends the sanitized item to
+`POST /translate` on IPv4 loopback, only for an item kind the manifest declares. The adapter answers with a
+`proposal` JSON object or a `refusal` reason, which the item shows. A proposal goes through the same preview
+and apply path as an agent proposal. The adapter receives the scope kind without a path. Missing or
+incompatible registrations produce a reason without a write. Provider paths come from the built-in adapters,
+so a manifest cannot add a provider.
 
 Sources: [setup sync engine](../../../apps/server/src/banneret/setupSync/engine.ts),
 [native files](../../../apps/server/src/banneret/setupSync/files.ts),

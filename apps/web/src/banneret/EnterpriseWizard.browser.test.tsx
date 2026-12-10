@@ -437,7 +437,7 @@ describe("EnterpriseWizard", () => {
     expect(state.openExternal).toHaveBeenCalledTimes(2);
 
     await server.setView({ ...server.pending, state: "awaiting_approval" });
-    await expect.element(page.getByText(/Waiting for a founder to approve/)).toBeVisible();
+    await expect.element(page.getByText(/Waiting for an approver/)).toBeVisible();
 
     await server.setView({
       state: "approved",
@@ -582,11 +582,11 @@ describe("EnterpriseWizard", () => {
   });
 
   it.each([
-    ["declined", "A founder declined this machine. Relay sign-in: Not available."],
+    ["declined", "An approver declined this machine. Relay sign-in: Not available."],
     ["code_expired", "The code expired before it was confirmed. Join again."],
     [
       "outside_identity_mismatch",
-      "Signed in as rosa-dev. Access refused. Your network account does not match the registered account. Ask a founder.",
+      "Signed in as rosa-dev. Access refused. Your network account does not match the registered account. Ask a company admin.",
     ],
   ])("returns to the address with the reason after %s", async (reason, message) => {
     using stack = new DisposableStack();
@@ -712,7 +712,7 @@ describe("EnterpriseWizard", () => {
     await expect
       .element(page.getByRole("status"))
       .toHaveTextContent(
-        "This machine was forgotten here. A founder must still remove it on the relay.",
+        "This machine was forgotten here. A company admin must still remove it on the relay.",
       );
 
     await server.setView({ ...approved, health: "unreachable" });
@@ -886,7 +886,7 @@ describe("EnterpriseWizard", () => {
       displayName: "OSS Project",
       label: "Ada laptop",
     });
-    await expect.element(page.getByText(/Waiting for a founder to approve/)).toBeVisible();
+    await expect.element(page.getByText(/Waiting for an approver/)).toBeVisible();
     await act(async () => {
       useWorkspacesStore.setState({ dialog: null });
       await loadEnvironmentWorkspaces(LOCAL);
@@ -896,7 +896,7 @@ describe("EnterpriseWizard", () => {
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
     const menu = page.getByRole("menu");
     await expect.element(menu.getByText("Signed in as ada-example · Founder")).toBeVisible();
-    await expect.element(menu.getByText("Waiting for a founder to approve")).toBeVisible();
+    await expect.element(menu.getByText("Waiting for an approver")).toBeVisible();
     await userEvent.click(page.getByRole("menuitem", { name: "Machines…" }));
     await vi.waitFor(() => expect(server.spies.machines).toHaveBeenCalledWith(TARGET));
   });
@@ -923,13 +923,13 @@ describe("EnterpriseWizard", () => {
     const oss = page.getByRole("menuitem", { name: /OSS Project/ });
     await expect
       .element(oss)
-      .toHaveTextContent("OSS ProjectWaiting for a founder to approve · code WXYZ6789");
+      .toHaveTextContent("OSS ProjectWaiting for an approver · code WXYZ6789");
     await expect
       .element(page.getByRole("menuitem", { name: /Example Company/ }))
       .toHaveTextContent("Example CompanyWaiting for sign-in · code ABCD2345");
 
     await userEvent.click(oss);
-    await expect.element(page.getByText(/Waiting for a founder to approve \(until/)).toBeVisible();
+    await expect.element(page.getByText(/Waiting for an approver \(until/)).toBeVisible();
     // Closing the join screen leaves the join running; the other one is still a pick away.
     await userEvent.keyboard("{Escape}");
     await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));

@@ -13,8 +13,11 @@ import {
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -22,7 +25,9 @@ import { FetchHttpClient, HttpRouter } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -66,9 +71,18 @@ import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { promptReminders } from "./promptHook.ts";
 import { setupWatcher } from "./watcher.ts";
 import { setupCapture } from "./capture.ts";
+import { setupIdleLearning } from "./idleLearning.ts";
+import { setupMemoryModels } from "./memoryModelAccess.ts";
+import { UsageGuard } from "../usageGuard/Guard.ts";
+import * as TextGenerators from "../../textGeneration/TextGenerators.ts";
 import { verifiedWorkDatabase } from "../workAuthority.testkit.ts";
 import { modelOutput } from "./modelOutput.ts";
 import { setupMemoryMode } from "./mode.ts";
+import { agentAccess } from "./agentAccess.ts";
+import { layeredIndex } from "./layers.ts";
+import { installMemoryModelAccess, setMemoryModels } from "./memoryModels.ts";
+import { digestOf } from "./providerFiles.ts";
+import { filesFor, judgeFileMatches, loadedFiles, setupProviderMatching } from "./providerMatch.ts";
 import { claudeMemoryLaunch, observedMemoryMode } from "./modeLaunch.ts";
 import { put } from "../Workspaces.ts";
 
@@ -109,9 +123,14 @@ const openProfile = (
   baseDir: string,
   relayLookup: () => never,
   messages: readonly OrchestrationV2ConversationMessage[] = [],
-  onThreadRead: () => void = () => {},
+  onThreadRead: (records: ReadonlyArray<string>) => void = () => {},
   providers: ReadonlyArray<ServerProvider> = [],
   providerThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [],
+  /** What idle learning reads beyond a capture: the chats and their runs. */
+  idle: {
+    readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly runs?: OrchestrationV2ThreadProjection["runs"];
+  } = {},
 ) => {
   const enrolment = enrolmentLayer({}).pipe(
     Layer.provide(Layer.mergeAll(ServerSecretStore.layer, Layer.mock(BanneretFacts)({}))),
@@ -125,10 +144,22 @@ const openProfile = (
     verifiedWorkDatabase(threadId, shell.activeRunId!),
     Layer.mock(ThreadManagementService)({
       ...reads,
-      getThreadRecords: () =>
+      getThreadRecords: (_thread, records) =>
         Effect.sync(() => {
-          onThreadRead();
-          return { ...idleThreadProjection(shell), messages, providerThreads };
+          onThreadRead(records);
+          return {
+            ...idleThreadProjection(shell),
+            messages,
+            providerThreads,
+            runs: idle.runs ?? [],
+          };
+        }),
+      getShellSnapshot: () =>
+        Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: [...(idle.shells ?? [])],
+          archivedThreads: [],
         }),
     }),
     Layer.mock(OrchestratorV2)({
@@ -358,7 +389,12 @@ it.effect("uses Personal memory from an unenrolled Hub and reopens it after rest
           ...input,
           folders: [],
           nudges: false,
-          watcher: { enabled: true, generator: "local", model: "test", muted: [] },
+          watcher: { enabled: true, muted: [] },
+        });
+        // Reminders run on the memory models list; the model API is the person's entry in it.
+        yield* setMemoryModels({
+          entries: [{ instanceId: ProviderInstanceId.make("local"), model: "test" }],
+          sameProviderOnly: false,
         });
         yield* setupWatcher.pipe(
           Effect.provide(
@@ -615,6 +651,189 @@ it.effect("captures a builder's task in the background and waits for confirmatio
   }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
 );
 
+/** A model API that answers a capture with one rule citing `source`. */
+const captureModel = (source: string) =>
+  vi.fn(async () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              notes: [{ kind: "feedback", text: "Run the focused tests first.", source }],
+            }),
+          },
+        },
+      ],
+    }),
+  );
+
+it.effect("captures after every tenth message the person typed, once", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "ten-memory-" });
+    const base = yield* resolveBaseDir(undefined).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+    const typed = (n: number): OrchestrationV2ConversationMessage => ({
+      ...message,
+      id: MessageId.make(`typed-${n}`),
+      text: `Step ${n}.`,
+    });
+    const messages = Array.from({ length: 9 }, (_, i) => typed(i + 1));
+    const model = captureModel("typed-10");
+    const work = openProfile(
+      base,
+      () => {
+        throw new Error("Private capture requested a relay.");
+      },
+      messages,
+    );
+    yield* Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig;
+      const config = path.join(stateDir, "banneret", "memory-capture.json");
+      yield* fs.makeDirectory(path.dirname(config), { recursive: true });
+      const select = '"modelSelection":{"instanceId":"local","model":"small"}';
+      yield* fs.writeFileString(config, `{${select}}`);
+      yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      const capture = yield* setupCapture;
+      const arrived = (payload: OrchestrationV2ConversationMessage) =>
+        capture({
+          type: "message.updated",
+          id: EventId.make(`arrived-${payload.id}`),
+          threadId,
+          occurredAt: shell.updatedAt,
+          payload,
+        });
+      yield* arrived(messages.at(-1)!);
+      expect(model).not.toHaveBeenCalled();
+      // A message an agent sent is not one the person typed, so it does not make ten.
+      const fromAgent = { ...typed(99), createdBy: "agent" as const };
+      messages.push(fromAgent);
+      yield* arrived(fromAgent);
+      expect(model).not.toHaveBeenCalled();
+      messages.push(typed(10));
+      yield* arrived(typed(10));
+      expect(model).toHaveBeenCalledTimes(1);
+      expect(yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: true })).toMatchObject([
+        { text: "Run the focused tests first.", source: "typed-10" },
+      ]);
+      // The same message reported again, as when it is steered in, is not read twice.
+      yield* arrived(typed(10));
+      expect(model).toHaveBeenCalledTimes(1);
+      // The count is a setting.
+      yield* fs.writeFileString(config, `{${select},"userMessages":4}`);
+      messages.push(typed(11));
+      yield* arrived(typed(11));
+      expect(model).toHaveBeenCalledTimes(1);
+      messages.push(typed(12));
+      yield* arrived(typed(12));
+      expect(model).toHaveBeenCalledTimes(2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          work,
+          Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+          providerGateLayer,
+        ),
+      ),
+      Effect.provideService(FetchHttpClient.Fetch, model),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
+
+it.effect("learns from an idle chat once, and reads nothing while the allowance is low", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "idle-memory-" });
+    const base = yield* resolveBaseDir(undefined).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+    );
+    const model = captureModel(message.id);
+    const onThreadRead = vi.fn();
+    const idleShell: OrchestrationV2ThreadShell = {
+      ...shell,
+      activeRunId: null,
+      latestRunId: shell.activeRunId,
+      latestRunCompletedAt: DateTime.makeUnsafe(1_000),
+    };
+    const run = {
+      id: shell.activeRunId!,
+      ordinal: 1,
+      status: "completed",
+      providerInstanceId: shell.providerInstanceId,
+    } as OrchestrationV2ThreadProjection["runs"][number];
+    const work = openProfile(
+      base,
+      () => {
+        throw new Error("Idle learning requested a relay.");
+      },
+      [message],
+      onThreadRead,
+      [{ instanceId: "local", driver: "openaiCompatible", auth: {} } as unknown as ServerProvider],
+      [],
+      { shells: [idleShell], runs: [run] },
+    );
+    let state = "warned";
+    const guard = {
+      status: Effect.sync(() => ({ accounts: [{ accountKey: "local", workspaces: [{ state }] }] })),
+    };
+    yield* Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig;
+      const config = path.join(stateDir, "banneret", "memory-capture.json");
+      yield* fs.makeDirectory(path.dirname(config), { recursive: true });
+      yield* rpcHandlers["memory.setSetting"]({ enabled: true });
+      yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+      yield* setupMemoryModels;
+      yield* setMemoryModels({
+        entries: [{ instanceId: ProviderInstanceId.make("local"), model: "small" }],
+        sameProviderOnly: false,
+      });
+      const pass = yield* setupIdleLearning;
+      yield* TestClock.adjust("31 minutes");
+      // Off unless the person turns it on.
+      yield* pass;
+      expect(onThreadRead).not.toHaveBeenCalled();
+      yield* fs.writeFileString(config, '{"idleLearning":true}');
+      // The usage guard says the allowance is low: no message is read and nothing is raised.
+      const messagesRead = expect.arrayContaining(["messages"]);
+      yield* pass;
+      expect(onThreadRead).not.toHaveBeenCalledWith(messagesRead);
+      expect(model).not.toHaveBeenCalled();
+      state = "normal";
+      yield* pass;
+      expect(onThreadRead).toHaveBeenCalledWith(messagesRead);
+      expect(model).toHaveBeenCalledTimes(1);
+      expect(yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: true })).toMatchObject([
+        { text: "Run the focused tests first." },
+      ]);
+      yield* pass;
+      expect(model).toHaveBeenCalledTimes(1);
+      // After a restart the chat is looked at again, and what was read is not read twice.
+      yield* yield* setupIdleLearning;
+      expect(model).toHaveBeenCalledTimes(1);
+    }).pipe(
+      Effect.provide(
+        TextGenerators.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              work,
+              Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined }),
+              providerGateLayer,
+            ),
+          ),
+        ),
+      ),
+      Effect.provideService(UsageGuard, guard as never),
+      Effect.provideService(FetchHttpClient.Fetch, model),
+      Effect.scoped,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
+
 const memoryModeProfile = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const home = yield* fs.makeTempDirectoryScoped({ prefix: "memory-mode-" });
@@ -655,9 +874,155 @@ const memoryModeProfile = Effect.gen(function* () {
     instanceId,
     providers,
     healthy,
+    root: home,
     options: { env: { CLAUDE_CONFIG_DIR: home } },
   };
 });
+
+it.effect(
+  "links imported rules to their file and leaves them out for the provider that has them",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { profile, root } = yield* memoryModeProfile;
+      const claudeFile = path.join(root, "CLAUDE.md");
+      const content =
+        "# Rules\n\n- Use a numbered release checklist.\n- Keep pull requests small.\n";
+      const rewritten = content.replace(noteText, editedNoteText);
+      yield* fs.writeFileString(claudeFile, content);
+      const files = rpcHandlers["memory.providerFiles"];
+      yield* Effect.gen(function* () {
+        yield* enableMemory;
+        yield* saveDesignations(PERSONAL_KEY, { main: threadId, projects: {} });
+        yield* saveThreadMemory(threadId, ["project", "workspace", "personal"]);
+        yield* setupProviderMatching;
+        const environment = yield* (yield* ServerEnvironment).getEnvironmentId;
+        const sent = Effect.fnUntraced(function* (driver: string) {
+          const access = yield* agentAccess(threadId, environment);
+          const index = yield* layeredIndex(access, { thread: threadId, driver });
+          return index.parts.join("\n");
+        });
+        const notes = rpcHandlers["memory.list"]({ threadId, pendingOnly: false });
+
+        const before = yield* files({ kind: "read", threadId });
+        expect(before).toMatchObject({
+          matching: false,
+          links: [],
+          sources: [{ provider: "Claude", file: "CLAUDE.md", personal: false }],
+        });
+        const source = before.sources[0]!.id;
+        const { preview } = yield* files({ kind: "preview", threadId, source });
+        expect(preview!.entries).toEqual([
+          { line: 3, text: noteText, linked: false },
+          { line: 4, text: "Keep pull requests small.", linked: false },
+        ]);
+        expect(yield* notes).toEqual([]);
+        const confirm = { kind: "import", threadId, source, lines: [3, 4] } as const;
+        yield* fs.writeFileString(claudeFile, rewritten);
+        expect(yield* Effect.flip(files({ ...confirm, digest: preview!.digest }))).toMatchObject({
+          detail: expect.stringContaining("changed since you saw it"),
+        });
+        expect(yield* notes).toEqual([]);
+        yield* fs.writeFileString(claudeFile, content);
+        expect((yield* files({ ...confirm, digest: preview!.digest })).imported).toEqual({
+          proposed: 2,
+          skipped: 0,
+        });
+        for (const note of yield* notes)
+          yield* rpcHandlers["memory.review"]({
+            threadId,
+            key: note.key,
+            version: note.version,
+            action: { kind: "confirm" },
+          });
+
+        // Off by default: every provider gets every note.
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        const on = yield* files({ kind: "setMatching", threadId, enabled: true });
+        const match = on.matches.find(({ alsoIn }) => alsoIn[0]!.line === 3)!;
+        expect(match).toMatchObject({
+          alsoIn: [{ provider: "Claude", file: "CLAUDE.md", line: 3, sendAnyway: false }],
+          sentTo: ["Codex"],
+        });
+        expect(yield* sent("claudeAgent")).not.toContain(noteText);
+        expect(yield* sent("codex")).toContain(noteText);
+
+        const note = { threadId, layer: match.layer, key: match.key } as const;
+        const anyway = { ...note, kind: "sendAnyway", provider: "Claude" } as const;
+        yield* files({ ...anyway, on: true });
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        yield* files({ ...anyway, on: false });
+
+        // The file changes: the note is sent again, and keeps its words until the person takes the new ones.
+        yield* fs.writeFileString(claudeFile, rewritten);
+        expect(yield* sent("claudeAgent")).toContain(noteText);
+        const link = (yield* files({ kind: "read", threadId })).links.find(
+          ({ key }) => key === note.key,
+        )!;
+        expect(link).toMatchObject({ state: "changed", change: { line: 3, text: editedNoteText } });
+        expect((yield* notes).map(({ text }) => text)).toContain(noteText);
+        const updated = yield* files({
+          ...note,
+          kind: "update",
+          version: link.version,
+          digest: link.change!.digest,
+          line: link.change!.line,
+        });
+        expect(updated.links.find(({ key }) => key === note.key)).toMatchObject({
+          state: "current",
+        });
+        expect((yield* notes).map(({ text }) => text)).toContain(editedNoteText);
+        expect((yield* files({ ...note, kind: "unlink" })).links).toHaveLength(1);
+        expect(yield* fs.readFileString(claudeFile)).toBe(rewritten);
+
+        // A reworded rule is held back once a memory model says it is the same.
+        const reworded = "- Keep every pull request small.\n";
+        yield* fs.writeFileString(claudeFile, reworded);
+        yield* installMemoryModelAccess({
+          info: () => Effect.succeed({ driver: "claudeAgent", local: false, unavailable: null }),
+          own: () => Effect.succeed({ instanceId: "claude", driver: "claudeAgent" }),
+          ask: (_entry, { schema }) =>
+            Schema.decodeUnknownEffect(schema)({ same: [0] }).pipe(Effect.orDie),
+        });
+        yield* setMemoryModels({
+          entries: [{ instanceId: ProviderInstanceId.make("claude"), model: "small" }],
+          sameProviderOnly: true,
+        });
+        const access = yield* agentAccess(threadId, environment);
+        const claudeFiles = yield* filesFor("claudeAgent", "claudeAgent", root);
+        const loaded = yield* Effect.promise(() => loadedFiles(claudeFiles, true));
+        expect(loaded.map(({ digest }) => digest)).toEqual([digestOf(reworded)]);
+        yield* judgeFileMatches(access, threadId, loaded, [
+          {
+            key: (yield* notes).find(({ text }) => text.includes("small"))!.key,
+            layer: "workspace",
+            text: "Keep pull requests small.",
+          },
+        ]);
+        expect(yield* sent("claudeAgent")).not.toContain("Keep pull requests small.");
+
+        yield* fs.writeFileString(claudeFile, "- Use npm test.\n\n-----BEGIN PRIVATE KEY-----\n");
+        expect(yield* Effect.flip(files({ kind: "preview", threadId, source }))).toMatchObject({
+          detail: expect.stringContaining("Refused"),
+        });
+      }).pipe(
+        Effect.scoped,
+        // A real project, so the Project box is offered.
+        Effect.provide(
+          Layer.merge(
+            profile,
+            Layer.mock(ManagedProjectFolders)({
+              namedProjectsRoot: root,
+              isScratchProject: () => Effect.succeed(false),
+            }),
+          ),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, path.join(root, "home")),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), withCompanyPolicy),
+);
 
 it.effect("persists modes by workspace and falls back when automatic built-in memory is off", () =>
   Effect.gen(function* () {

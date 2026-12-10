@@ -249,7 +249,7 @@ for (const theme of ["light", "dark"]) {
       .getByRole("button", { name: "Manage memory and workflow reviews" })
       .first()
       .click();
-    const repository = screen.getByRole("textbox", { name: "Private GitHub repository" });
+    const repository = screen.getByRole("textbox", { name: "Private Git repository" });
     await expect.element(repository).toBeEnabled();
     const controls = {
       title: screen.getByRole("heading", { name: "Use Banneret memory on Local" }).element(),

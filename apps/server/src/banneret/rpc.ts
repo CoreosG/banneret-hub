@@ -65,6 +65,7 @@ import { projectOrchestratorRpcHandlers } from "./ProjectOrchestratorLive.ts";
 import { personalNotesHandler } from "./memory/personalNotes.ts";
 import { memoryChipRpcHandlers } from "./memory/memoryChip.ts";
 import { SetupSync } from "./setupSync/Service.ts";
+import * as ServedSkills from "./skills/ServedSkills.ts";
 import { mcpAutoHandler } from "./upstreamMcpApproval.ts";
 
 const isPersonDeviceError = Schema.is(PersonDeviceError);
@@ -127,6 +128,7 @@ export const handlers = Effect.fnUntraced(function* (
     ...(yield* orchestratorSetupRpcHandlers(person)),
     [setupSyncMethod]: (input: SetupSyncInput) =>
       Effect.flatMap(SetupSync, (service) => service.run(input)),
+    ...ServedSkills.rpcHandlers(person),
     ...LeaseService.sessionHandlers(session, serverAuth, person),
     ...(yield* crossWorkspaceRpcHandlers(person)),
     ...(yield* linkedAgentActivityHandlers(person)),

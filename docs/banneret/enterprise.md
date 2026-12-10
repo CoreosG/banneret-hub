@@ -324,8 +324,9 @@ These work in every workspace, Solo included.
   uses its file picker when it has one. Download from the Files panel, Save in a file preview and Download on a
   chat file link all use this transfer. A folder downloads as a .zip.
 - **Who a company's lock covers.** Your own switch in **Settings → Banneret** hides file transfer. A company's
-  lock applies only on machines the company provides (its pool hosts), which refuse the transfer. It never
-  applies on your own computers, even in a company project.
+  lock applies only on machines the company provides (its pool hosts), which refuse the transfer, and also
+  image, PDF, media and web page previews of the company's files. It never applies on your own computers, even
+  in a company project.
 
 ## Per-machine updates
 
@@ -455,8 +456,9 @@ through:
 
 An Enterprise workspace shows every machine the company runs agents on: people's computers, servers and
 sandbox hosts. For each one it shows the owner, whether it is online, its Banneret Hub version, its policy
-fingerprint and whether its sandbox is on. Later the relay can publish one signed policy and sandbox image
-pins, which each machine fetches and applies itself.
+fingerprint and whether its sandbox is on. A relay can also publish one
+[signed policy](relay-v1/README.md#signed-machine-policy) with sandbox image pins, which each machine fetches,
+verifies against a company admin's key and applies itself.
 
 - **The relay never runs anything on a machine** and never connects to one. Starting, steering and
   stopping agents stays with T3 Code's own pairing between your app and your machine.
