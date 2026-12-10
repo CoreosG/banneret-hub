@@ -339,8 +339,8 @@ Remove flow:
 
 - In a Default workspace the sidebar has no Needs you entry, so kept-worktree items show only when the Needs you
   page is opened another way.
-- No test runs the macOS process check against a real macOS, or the disk readings and worktree actions on macOS or
-  Windows. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
+- No test reads the disk or runs the worktree actions on macOS or Windows. The macOS process check runs against
+  real processes only where the tests run on a Mac. → [PRD-MACH-worktree-janitor](../prd/PRD-MACH-worktree-janitor.md)
 - The Windows running-process check is off by default and never sees open files: automatic cleanup there can meet
   a file a program holds open and stop partway through deleting a clean, pushed worktree.
 - A removal of a worktree with submodules uses `--force`, so a file created just after its last check is not

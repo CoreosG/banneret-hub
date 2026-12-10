@@ -8,8 +8,9 @@ Approved PRD · 2026-12-01. Partly built.
 
 - R1 to R5 are in the code ([map/machines-and-environments.md](../map/machines-and-environments.md),
   "Worktrees").
-- Not shown yet: criterion 7 and R4 on macOS and Windows. No test reads worktree disk use there, and the macOS
-  process check is tested with injected output [apps/server/src/banneret/worktrees/processes.test.ts:91-114].
+- Not shown yet: criterion 7 and R4 on macOS and Windows. No test reads worktree disk use there.
+- The macOS process check (`lsof`) is tested with injected output on every system, and against real processes where
+  the tests run on a Mac [apps/server/src/banneret/worktrees/processes.test.ts].
 - Windows has a running-process check that is off unless the server's environment has
   `BANNERET_WINDOWS_PROCESS_CHECK=1` [apps/server/src/banneret/worktrees/windowsProcesses.ts]. It has not run
   against a whole real process list in a test.
