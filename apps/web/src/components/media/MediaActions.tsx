@@ -36,6 +36,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 import { saveThroughTransfer } from "../../banneret/fileDownload";
+import { useWorkspaceBinding } from "../../banneret/workspaceScope";
 import { focusedClipboard } from "../../threadPopoutStore";
 
 export interface MediaActionSource {
@@ -65,6 +66,7 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
 }
 
 export function useMediaActions(source: MediaActionSource) {
+  const workspace = useWorkspaceBinding();
   const hostEnvironmentId =
     source.asset &&
     (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
@@ -104,7 +106,7 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
-    if (source.asset && saveThroughTransfer(source.asset, assertCanReadMedia)) return;
+    if (source.asset && saveThroughTransfer(source.asset, workspace, assertCanReadMedia)) return;
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
   const copyImage = async () => {

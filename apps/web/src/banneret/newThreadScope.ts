@@ -1,16 +1,17 @@
-// Banneret Hub: New thread starts in the active workspace, in one of its projects or No project.
+// Banneret Hub: New thread starts in the window's workspace, in one of its projects or No project.
 // Neither another workspace's chat on the route nor the last-used project may decide otherwise.
 import { readProjects } from "../state/entities";
 import type { Project } from "../types";
-import { filterProjectsForWorkspace } from "./workspaces.logic";
-import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { filterProjectsForWorkspace, type WorkspaceBinding } from "./workspaces.logic";
+import { currentWorkspaces } from "./workspacesStore";
+import { readScopedWorkspaceChoice } from "./workspaceScope";
 
-/** {@link useWorkspaceScopedProjects} outside React. */
-export function readWorkspaceScopedProjects() {
+/** {@link useWorkspaceScopedProjects} outside React, for the caller's binding. */
+export function readWorkspaceScopedProjects(binding: WorkspaceBinding) {
   return filterProjectsForWorkspace(
     readProjects(),
     currentWorkspaces(),
-    useWorkspacesStore.getState().activeId,
+    readScopedWorkspaceChoice(binding),
   );
 }
 

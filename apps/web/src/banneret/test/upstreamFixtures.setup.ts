@@ -9,6 +9,13 @@ if (testPath?.endsWith("/src/components/desktopUpdate.logic.test.ts")) {
 if (testPath?.endsWith("/src/hooks/useThreadActionMenu.test.ts")) {
   vi.doMock("../sidebarSeams");
 }
+// This test calls the hook without rendering, so the workspace binding cannot read its context.
+if (testPath?.endsWith("/src/components/media/MediaActions.test.tsx")) {
+  vi.doMock(import("../workspaceScope"), async (importOriginal) => ({
+    ...(await importOriginal()),
+    useWorkspaceBinding: () => undefined,
+  }));
+}
 
 if (testPath?.endsWith("/src/hooks/useHandleNewThread.test.ts")) {
   vi.doMock(import("../scratchOwnership"), async () => {

@@ -32,8 +32,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { currentWorkspaces, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
-import { useScopedWorkspaceChoice } from "./workspaceScope";
+import { currentWorkspaces, useWorkspaces } from "./workspacesStore";
+import { readScopedWorkspaceChoice, useScopedWorkspaceChoice } from "./workspaceScope";
 
 const watch = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "banneret:features:watch",
@@ -186,8 +186,9 @@ export function useWorkspaceFeatures(
   return (key: BanneretFeature) => enabled(choices, workspaceId, key);
 }
 
-export function readActiveWorkspaceId() {
-  return effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces());
+/** {@link useActiveWorkspaceId} outside React, for the caller's binding. */
+export function readActiveWorkspaceId(binding: WorkspaceBinding) {
+  return effectiveWorkspaceId(readScopedWorkspaceChoice(binding), currentWorkspaces());
 }
 
 export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: string | null = null) {
@@ -214,7 +215,8 @@ export function useActiveFeature(feature: BanneretFeature) {
 }
 
 function closeUnavailablePanels(id: EnvironmentId) {
-  const active = readActiveWorkspaceId();
+  // The right panel and these dialogs are the main window's.
+  const active = readActiveWorkspaceId(undefined);
   if (
     appAtomRegistry.get(portsDialogEnvironmentAtom) === id &&
     !readFeature(id, active, "portsPanel")

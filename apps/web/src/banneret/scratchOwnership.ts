@@ -11,8 +11,13 @@ import { create } from "zustand";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { effectiveWorkspaceId, isWorkspaceScratch } from "./workspaces.logic";
-import { currentWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import {
+  effectiveWorkspaceId,
+  isWorkspaceScratch,
+  type WorkspaceBinding,
+} from "./workspaces.logic";
+import { currentWorkspaces } from "./workspacesStore";
+import { readScopedWorkspaceChoice } from "./workspaceScope";
 
 const changes = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "No project workspace ownership",
@@ -62,22 +67,23 @@ export function subscribeScratchOwners(environmentId: EnvironmentId) {
   };
 }
 
-function activeWorkspaceId() {
-  return effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces());
+function activeWorkspaceId(binding: WorkspaceBinding) {
+  return effectiveWorkspaceId(readScopedWorkspaceChoice(binding), currentWorkspaces());
 }
 
 const DRAFT_KEY = "banneret-scratch:";
-const scratchDraftKey = (environmentId: EnvironmentId) =>
-  DRAFT_KEY + JSON.stringify([environmentId, activeWorkspaceId()]);
+const scratchDraftKey = (environmentId: EnvironmentId, binding: WorkspaceBinding) =>
+  DRAFT_KEY + JSON.stringify([environmentId, activeWorkspaceId(binding)]);
 
 export function deriveDraftProjectKey(
   project: Parameters<typeof deriveLogicalProjectKeyFromSettings>[0] & {
     readonly legacyScratch?: true | undefined;
   },
   settings: Parameters<typeof deriveLogicalProjectKeyFromSettings>[1],
+  binding: WorkspaceBinding,
 ) {
   return isWorkspaceScratch(project)
-    ? scratchDraftKey(project.environmentId)
+    ? scratchDraftKey(project.environmentId, binding)
     : deriveLogicalProjectKeyFromSettings(project, settings);
 }
 
@@ -97,14 +103,18 @@ export function scratchOwnedStart<
   TResult,
 >(
   start: (input: TInput) => Promise<TResult>,
-  { activeProjectIsScratch, draftId }: { activeProjectIsScratch: boolean; draftId: DraftId | null },
+  {
+    activeProjectIsScratch,
+    draftId,
+    workspace,
+  }: { activeProjectIsScratch: boolean; draftId: DraftId | null; workspace: WorkspaceBinding },
   input: TInput,
 ) {
   if (input.input.bootstrap?.createThread === undefined) return start(input);
   const draft = draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
   const owner = scratchDraftOwner(draft?.logicalProjectKey);
   if (!activeProjectIsScratch && owner === undefined) return start(input);
-  const workspaceId = owner === undefined ? activeWorkspaceId() : owner;
+  const workspaceId = owner === undefined ? activeWorkspaceId(workspace) : owner;
   return start({
     ...input,
     input: { ...input.input, scratchWorkspaceId: workspaceId ?? "personal" },

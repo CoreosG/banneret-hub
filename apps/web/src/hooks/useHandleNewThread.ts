@@ -1,5 +1,6 @@
 import { deriveDraftProjectKey as deriveLogicalProjectKeyFromSettings } from "../banneret/scratchOwnership";
 import { inActiveWorkspace } from "../banneret/newThreadScope";
+import { routerWorkspaceBinding } from "../banneret/routerWorkspace";
 import { useWorkspaceScopedProjects } from "../banneret/useWorkspaceScopedProjects";
 import {
   scopedProjectKey,
@@ -261,7 +262,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       return { envMode, applyProjectFile };
     };
     const logicalProjectKey = project
-      ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
+      ? deriveLogicalProjectKeyFromSettings(
+          project,
+          projectGroupingSettings,
+          routerWorkspaceBinding(router),
+        )
       : scopedProjectKey(projectRef);
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;

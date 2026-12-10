@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-// Banneret Hub: the threads the active workspace lists. The sidebar reads its threads through this,
+// Banneret Hub: the threads the active, or bound, workspace lists. The sidebar reads its threads through this,
 // so a workspace shows only its own projects' threads.
 import { scratchDraftOwner, useScratchOwners } from "./scratchOwnership";
 import { useProjects } from "../state/entities";
@@ -11,13 +11,14 @@ import {
   workspaceScopeProjectKeys,
 } from "./workspaces.logic";
 import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export function useWorkspaceScopedThreads<
   TThread extends Parameters<typeof filterThreadsForWorkspace>[0][number],
 >(threads: ReadonlyArray<TThread>): ReadonlyArray<TThread> {
   const projects = useProjects();
   const workspaces = useWorkspaces();
-  const activeId = useWorkspacesStore((state) => state.activeId);
+  const activeId = useScopedWorkspaceChoice();
   const owners = useScratchOwners((state) => state.byEnvironment);
   const loaded = useWorkspacesStore((state) => state.byEnvironment);
   return filterThreadsForWorkspace(threads, projects, workspaces, activeId, owners, loaded);
@@ -32,17 +33,14 @@ export function useWorkspaceScopeProjectKeys(
 ): ReadonlySet<string> | null {
   const projects = useProjects();
   const workspaces = useWorkspaces();
-  const activeId = useWorkspacesStore((state) => state.activeId);
+  const activeId = useScopedWorkspaceChoice();
   return workspaceScopeProjectKeys(scopedProjectKeys, projects, workspaces, activeId);
 }
 
 export function useSidebarDraftWorkspaceFilter() {
   const projects = useProjects();
   const workspaces = useWorkspaces();
-  const active = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  const active = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const byKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );

@@ -9,6 +9,8 @@ import { isAppModalPage } from "../../components/sidebar/mainAppLocation";
 import { readThreadShell } from "../../state/entities";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { currentWorkspaces, useWorkspacesStore } from "../workspacesStore";
+import { readScopedWorkspaceChoice } from "../workspaceScope";
+import { routerWorkspaceBinding } from "../routerWorkspace";
 import {
   isPagePath,
   pageTitle,
@@ -28,7 +30,7 @@ function readRouteTarget(router: AnyRouter): TabTarget | null | "modal" {
     return {
       kind: "chat",
       href: pathname + searchStr,
-      workspaceId: useWorkspacesStore.getState().activeId,
+      workspaceId: readScopedWorkspaceChoice(routerWorkspaceBinding(router)),
       title: "Channel",
     };
   if (isPagePath(pathname)) {
@@ -36,7 +38,7 @@ function readRouteTarget(router: AnyRouter): TabTarget | null | "modal" {
       kind: "page",
       // The search keeps a page's filters (Board, Map, Feed) when its tab is opened again.
       href: `${pathname}${searchStr}`,
-      workspaceId: useWorkspacesStore.getState().activeId,
+      workspaceId: readScopedWorkspaceChoice(routerWorkspaceBinding(router)),
       title: pageTitle(pathname),
     };
   }
@@ -108,7 +110,12 @@ export function syncTabsWithRoute(router: AnyRouter) {
   const environment = readPrimaryEnvironmentId();
   if (
     useWorkspaceTabsStore.getState().mode === "chats" ||
-    (environment && !readFeature(environment, readActiveWorkspaceId(), "workspaceTabs"))
+    (environment &&
+      !readFeature(
+        environment,
+        readActiveWorkspaceId(routerWorkspaceBinding(router)),
+        "workspaceTabs",
+      ))
   )
     observeRoute(target);
 }

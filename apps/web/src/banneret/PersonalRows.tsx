@@ -14,16 +14,13 @@ import { useFeature } from "./featuresStore";
 import { MainOrchestratorRow } from "./MainOrchestratorRow";
 import { PERSONAL_ORIGIN } from "./orchestratorStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export function PersonalRows() {
   const environmentId = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
-  const personal =
-    effectiveWorkspaceId(
-      useWorkspacesStore((state) => state.activeId),
-      workspaces,
-    ) === null;
+  const personal = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces) === null;
   const enabled = useFeature(environmentId, null, "orchestrators");
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();

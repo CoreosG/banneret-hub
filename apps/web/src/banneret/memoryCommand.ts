@@ -58,7 +58,7 @@ export function openMemoryCommand(
   prompt: string,
   detached = false,
   /** The workspace the chat is shown in, which a popped-out thread keeps as its own. */
-  workspaceId = readActiveWorkspaceId(),
+  workspaceId = readActiveWorkspaceId(undefined),
 ) {
   const match = /^\/memory(?:\s+([\s\S]*))?$/i.exec(prompt.trim());
   if (isWorkflowPhrase(prompt)) {
