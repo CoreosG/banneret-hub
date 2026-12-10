@@ -1600,7 +1600,7 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
   }).pipe(Effect.provide(testLayer), Effect.scoped),
 );
 
-it.effect("hides unnamed grants and requests when their link ends", () =>
+it.effect("keeps grants revocable and hides unnamed requests when their link ends", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const { grants, requests } = yield* withRequests;
@@ -1620,6 +1620,7 @@ it.effect("hides unnamed grants and requests when their link ends", () =>
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
     const result = yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]();
     expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
+      ["ended", null],
       ["ended", "Plan the release"],
       ["live", null],
     ]);

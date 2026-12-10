@@ -236,24 +236,21 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         );
         return {
           person: true,
-          grants: rows.flatMap((row): BanneretPeerGrant[] => {
+          grants: rows.map((row): BanneretPeerGrant => {
             const session = linked.get(row.linkId);
             const environmentId = session?.environmentId ?? null;
             const saved = labels.get(`${row.linkId}/${row.threadId}`);
             const title = row.title?.trim() ? row.title : (saved?.title ?? null);
-            if (!title?.trim() && !liveLinks.has(row.linkId)) return [];
-            return [
-              {
-                ...row,
-                title: title?.trim() ? title : null,
-                linkLabel: session?.label ?? null,
-                environmentId,
-                environmentLabel:
-                  (environmentId === null ? undefined : names.get(environmentId)) ??
-                  saved?.host ??
-                  null,
-              },
-            ];
+            return {
+              ...row,
+              title: title?.trim() ? title : null,
+              linkLabel: session?.label ?? null,
+              environmentId,
+              environmentLabel:
+                (environmentId === null ? undefined : names.get(environmentId)) ??
+                saved?.host ??
+                null,
+            };
           }),
           requests: visibleRequests,
           incoming,
