@@ -16,6 +16,8 @@ const noteTables = [
   "uses",
   "repo_conflicts",
   "funnel",
+  "note_links",
+  "send_anyway",
 ] as const;
 type NoteTable = (typeof noteTables)[number];
 export type NoteRows = Partial<Record<NoteTable, NodeSqlite.SQLInputValue[][]>>;

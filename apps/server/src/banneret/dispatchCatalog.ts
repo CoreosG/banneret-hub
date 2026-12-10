@@ -287,6 +287,7 @@ export const wsSensitive = [
   "memory.importFile",
   "memory.importProvider",
   "memory.preferences",
+  "memory.providerFiles",
   "memory.relayCopy",
   "memory.restoreDropped",
   "memory.retarget",
