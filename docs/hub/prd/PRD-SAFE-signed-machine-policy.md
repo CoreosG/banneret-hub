@@ -45,7 +45,7 @@ relay refuses it.
 - Agent decision, pending review: `204`, `404 not_found` and any 403 end it. Every other failure is sent again
   until the token expires.
 - Agent decision, pending review: after a 403 the signed-out sign-in card says the old token may still work, with
-  the relay's message.
+  the relay's message. The relay connection's own state does not change.
 - Agent decision, pending review: the wait doubles from 30 s to 30 min and restarts at 30 s after a Hub restart.
   A `Retry-After` replaces it.
 - Agent decision, pending review: the flag outlives a moved or dropped server and leaving the relay, so the Hub

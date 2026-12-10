@@ -1656,6 +1656,30 @@ describe("BanneretEnrolment", () => {
     ),
   );
 
+  it.live("stays healthy when the relay refuses to end one source's token", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const enrolled = (yield* enrolment.relay(relay.origin))!;
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/sources/tracker/token"
+            ? {
+                status: 403,
+                body: JSON.stringify({
+                  error: { code: "forbidden", message: "No.", retryable: false },
+                }),
+              }
+            : undefined;
+        expect(
+          yield* enrolled.signedSourceToken("tracker", "DELETE").pipe(Effect.flip),
+        ).toMatchObject({ status: 403, code: "forbidden" });
+        expect((yield* status).health).toBe("healthy");
+        // No health check came in between to repair it.
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
+    ),
+  );
+
   it.live("refreshes a saved string-role identity after restart without rejoining", () =>
     withFake((fake, relay) =>
       Effect.gen(function* () {
