@@ -6,6 +6,7 @@ import type { BanneretFeedNeedsItem, BanneretRecipeRun, CallApproval } from "@t3
 
 import { chatHref } from "../chat/chatLinks";
 import { deepLinkTarget, needsKindLabel } from "../relayFeed.logic";
+import type { WorkflowQuestionNeed } from "../workflowQuestionNeeds.logic";
 
 export type NeedsSource =
   | {
@@ -24,6 +25,7 @@ export type NeedsSource =
       readonly seq?: number;
     }
   | { readonly kind: "recipeDraft"; readonly conversationId: string; readonly deliveryId: string }
+  | { readonly kind: "workflow"; readonly environmentId: string; readonly runId: string }
   | { readonly kind: "unavailable" }
   | { readonly kind: "link"; readonly url: string }
   | { readonly kind: "elsewhere"; readonly machine: string }
@@ -111,6 +113,19 @@ export function heldCallRows(
       at: new Date(call.created).toISOString(),
       source: { kind: "thread", environmentId, threadId: call.threadId, callId: call.id },
     }));
+}
+
+/** A workflow question opens its row in Workflows. */
+export function workflowQuestionRows(questions: ReadonlyArray<WorkflowQuestionNeed>): NeedsRow[] {
+  return questions.map(({ id, environmentId, runId, title, runTitle, askedAt }) => ({
+    id: `workflow:${id}`,
+    kind: "workflow_question",
+    label: "Question",
+    title,
+    meta: `Workflow · ${runTitle}`,
+    at: askedAt,
+    source: { kind: "workflow", environmentId, runId },
+  }));
 }
 
 export function recipeDraftRows(runs: readonly BanneretRecipeRun[]): NeedsRow[] {

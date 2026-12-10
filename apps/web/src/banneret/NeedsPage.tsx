@@ -10,6 +10,7 @@ import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { ProjectStatusNotice, useProjectStatusProblems } from "./ProjectStatusNotice";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
 import { WorkflowNeeds } from "./WorkflowReview";
+import { useWorkflowQuestionNeeds, WorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
 import { WaitingAsks } from "./chat/AgentAskCards";
 import { HandoffCards } from "./chat/HandoffCards";
 import { JoinRequests } from "./chat/JoinRequests";
@@ -76,9 +77,10 @@ export function NeedsPage() {
   const [selected, setFilter] = useState<(typeof filters)[number]>("All");
   const enterprise = useEnterpriseFeed();
   const held = useHeldCallCount();
-  const count = needsFigure(enterprise?.feed ?? null, held);
   const environmentId = usePrimaryEnvironmentId();
   const workspaceId = useActiveWorkspaceId();
+  const workflowQuestions = useWorkflowQuestionNeeds(workspaceId);
+  const count = needsFigure(enterprise?.feed ?? null, held + workflowQuestions.length);
   const setup =
     enterprise?.enrolment.me?.admission === "outside" ? null : (
       <NeedsSetup
@@ -118,6 +120,7 @@ export function NeedsPage() {
         <PageHeader title="Needs you">{setup}</PageHeader>
         <>
           <WorkflowNeeds />
+          <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
         </>
@@ -155,6 +158,7 @@ export function NeedsPage() {
         <PageHeader title="Needs you">{setup}</PageHeader>
         <>
           <WorkflowNeeds />
+          <WorkflowQuestionNeeds questions={workflowQuestions} />
           <LocalCallApprovals />
           <LocalWorktreeNeeds />
           {projectStatuses}
@@ -189,6 +193,9 @@ export function NeedsPage() {
         {setup}
       </PageHeader>
       {(filter === "All" || filter === "Reviews") && <WorkflowNeeds />}
+      {(filter === "All" || filter === "Questions") && (
+        <WorkflowQuestionNeeds questions={workflowQuestions} />
+      )}
       {(filter === "All" || filter === "Reviews" || filter === "Approvals") && (
         <LocalCallApprovals />
       )}
@@ -229,6 +236,7 @@ export function NeedsPage() {
       ) : items.length === 0 &&
         receipts.length === 0 &&
         ((held > 0 && (filter === "All" || filter === "Reviews" || filter === "Approvals")) ||
+          (workflowQuestions.length > 0 && (filter === "All" || filter === "Questions")) ||
           (pendingCards.length > 0 && filter === "All") ||
           (personaApprovals.lists.length > 0 &&
             (filter === "All" || filter === "Approvals"))) ? null : (

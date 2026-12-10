@@ -1,4 +1,5 @@
 import {
+  backgroundUserWait,
   ThreadId,
   type BanneretFeedNeedsItem,
   type OrchestrationV2ThreadShell,
@@ -51,9 +52,14 @@ export const scopedNeedsThreads = Effect.fn("BanneretNeeds.scopedThreads")(funct
   );
 });
 
+/** What the thread waits on the person for: its open request, else a wait only they can end. */
 export const pendingNeedsRequest = (thread: OrchestrationV2ThreadShell) => {
   const pending = thread.pendingRuntimeRequest;
-  return pending !== null && pending.kind !== "auth_refresh" ? pending : null;
+  if (pending !== null && pending.kind !== "auth_refresh") return pending;
+  const wait = backgroundUserWait(thread);
+  return wait === null
+    ? null
+    : { id: wait.id, kind: "user_input" as const, createdAt: wait.since ?? thread.updatedAt };
 };
 
 export const filterVerifiedRelayNeeds = Effect.fn("BanneretNeeds.filterVerifiedRelayNeeds")(

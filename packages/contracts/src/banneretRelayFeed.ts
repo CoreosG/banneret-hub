@@ -9,6 +9,7 @@ import { NeedsLocator } from "./banneretNeedsLocator.ts";
 // always has the last good answer and its age to show.
 import * as Rpc from "effect/rpc/Rpc";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { ElsewhereOwners } from "./banneretCapabilityOwners.ts";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
@@ -176,12 +177,35 @@ const BanneretLinkedAgentActivity = Schema.Array(
 );
 export type BanneretLinkedAgentActivity = typeof BanneretLinkedAgentActivity.Type;
 
+/**
+ * Upstream's wait that only the person can end (`needsUserAction`, such as a sign-in link). It has no
+ * request card and can outlive the run, so whatever reads `pendingRuntimeRequest` reads this too.
+ * The newest mark names it, ties by task id.
+ */
+export function backgroundUserWait(
+  thread: Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
+): { readonly id: string; readonly since: DateTime.Utc | undefined } | null {
+  let newest: { readonly taskId: string; readonly at: string } | undefined;
+  for (const task of thread.pendingBackgroundTasks ?? []) {
+    if (task.needsUserAction !== true) continue;
+    const at = task.needsUserActionAt ?? "";
+    if (!newest || at > newest.at || (at === newest.at && task.taskId > newest.taskId))
+      newest = { taskId: task.taskId, at };
+  }
+  if (!newest) return null;
+  return {
+    id: `background:${newest.taskId}@${newest.at}`,
+    since: Option.getOrUndefined(DateTime.make(newest.at)),
+  };
+}
+
 export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretActiveThread | null {
   const { activeRunId, activityRunStatus, pendingRuntimeRequest } = thread;
+  const userWait = backgroundUserWait(thread);
   if (
     thread.archivedAt !== null ||
     thread.deletedAt !== null ||
-    (activeRunId === null && activityRunStatus == null)
+    (activeRunId === null && activityRunStatus == null && userWait === null)
   )
     return null;
   const blocking =
@@ -190,10 +214,10 @@ export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretA
     pendingRuntimeRequest.kind !== "auth_refresh"
       ? pendingRuntimeRequest
       : null;
-  const waiting = activityRunStatus === "waiting" || blocking !== null;
+  const waiting = activityRunStatus === "waiting" || blocking !== null || userWait !== null;
   // A wait began when its request was raised, not when the run started.
   const since = waiting
-    ? blocking?.createdAt
+    ? (blocking?.createdAt ?? userWait?.since)
     : (thread.activityRunStartedAt ?? thread.latestRunStartedAt);
   return {
     threadId: thread.id,

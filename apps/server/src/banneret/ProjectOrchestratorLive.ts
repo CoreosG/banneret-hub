@@ -2,6 +2,7 @@
 // (docs/hub/prd/PRD-ORCH-thread-header.md, R34 to R39).
 import { publicThread } from "./chat/recipeSetupPrivacy.ts";
 import {
+  backgroundUserWait,
   BANNERET_PROJECT_ORCHESTRATOR_WS_METHOD,
   OrchestratorMcpFailure,
   ProjectOrchestratorError,
@@ -119,7 +120,8 @@ const makeLiveDeps = Effect.gen(function* () {
           shell && publicThread(shell)
             ? {
                 working: shell.activeRunId !== null,
-                needsYou: shell.pendingRuntimeRequest !== null,
+                needsYou:
+                  shell.pendingRuntimeRequest !== null || backgroundUserWait(shell) !== null,
                 updatedAt: ms(shell.updatedAt),
               }
             : undefined,

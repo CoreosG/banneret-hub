@@ -5,6 +5,7 @@ import { useEnvironmentScope } from "../state/session";
 // relay offers. Board, Map and Feed open with the filters last set on them in this window.
 import { useActiveWorkspaceId, useFeature, useFeaturePages } from "./featuresStore";
 import { useHeldCallCount } from "./CallApprovals";
+import { useWorkflowQuestionNeeds } from "./WorkflowQuestionNeeds";
 import { ChannelRows } from "./chat/ChannelRows";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { useEffect } from "react";
@@ -73,7 +74,10 @@ function NeedsYouItem(props: { active: boolean; count: string | null; onClick: (
   );
 }
 
-/** Held calls stay reachable where the company row is missing: Personal, Solo, or no Needs you offered. */
+/**
+ * Held calls stay reachable where the company row is missing: Personal, Solo, or no Needs you offered.
+ * So do a company's workflow questions; other workspaces have none here.
+ */
 function HeldCallsRow() {
   const enterprise = useEnterpriseFeed();
   const held = useHeldCallCount();
@@ -82,8 +86,9 @@ function HeldCallsRow() {
   const { isMobile, setOpenMobile } = useSidebar();
   const showsPage = useFeaturePages();
   const workspaceId = useActiveWorkspaceId();
+  const waiting = held + useWorkflowQuestionNeeds(workspaceId).length;
   if (
-    held === 0 ||
+    waiting === 0 ||
     (enterprise && offersSection(enterprise.feed, "needs")) ||
     !showsPage("/needs", workspaceId)
   )
@@ -93,7 +98,7 @@ function HeldCallsRow() {
       <SidebarMenu aria-label="Held calls">
         <NeedsYouItem
           active={pathname === "/needs"}
-          count={needsFigure(null, held)}
+          count={needsFigure(null, waiting)}
           onClick={() => {
             if (isMobile) setOpenMobile(false);
             void navigate({ to: "/needs" });
@@ -119,6 +124,7 @@ function CompanyRows() {
   const connected = useConnectedEnvironmentIds();
   const views = useEnrolmentStore((state) => state.views);
   const held = useHeldCallCount();
+  const workflowQuestions = useWorkflowQuestionNeeds(enterprise?.workspace.id ?? null);
   const login = enterprise?.enrolment.me?.login.toLowerCase();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the designation from the selected company's machine
   useEffect(() => {
@@ -163,7 +169,7 @@ function CompanyRows() {
       search: restoredSearch(workspace.id, to, feed.board?.value ?? null),
     } as never);
   };
-  const count = needsFigure(feed, held);
+  const count = needsFigure(feed, held + workflowQuestions.length);
   return (
     // It gives up height only through the pinned chats, which scroll (chat.css). On a window too
     // short for the pins' two rows the group itself scrolls, and its fade says so.
