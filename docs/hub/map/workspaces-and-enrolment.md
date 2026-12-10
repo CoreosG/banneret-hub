@@ -208,6 +208,25 @@ Rules:
   [apps/web/src/banneret/workspaceScope.ts] [apps/web/src/banneret/routerWorkspace.ts].
 - Known gap: dialogs and new threads that an action in a pop-out opens in the main window still use the main
   window's workspace.
+- **Workspace window** (desktop only, off until this device's browser storage holds
+  `banneret:workspace-windows` = `on`): the workspace switcher's **Open workspace in new window** shows the
+  current workspace in a second window, named after it. The window has its own router and is bound to that
+  workspace, whatever the main window switches to: its sidebar, threads, drafts and company pages (Today,
+  Needs you, Board, Map, Feed, Team, Roles, Pool, Chats and channels). Asking again raises the same window.
+  It closes when the person leaves or deletes the workspace, and when the main window reloads.
+  [apps/web/src/banneret/workspaceWindowStore.ts] [apps/web/src/banneret/WorkspaceWindows.tsx]
+  [apps/web/src/banneret/WorkspaceWindowShell.tsx]
+  - A thread shows as a pop-out shows it. Its right panel and terminal, Settings, Usage and every other page
+    open in the main window, as do dialogs, toasts, the command palette and Add project. A thread of another
+    workspace sends the window home.
+    [apps/web/src/banneret/WorkspaceWindowThread.tsx] [apps/web/src/banneret/workspaceWindow.logic.ts]
+  - **New thread** in the window starts in the project being viewed, or else the workspace's default project,
+    without the project picker. The window's project filter is its own and is not saved.
+    [apps/web/src/banneret/workspaceWindowSidebar.ts]
+  - _Agent decision, pending review:_ the main window's page draws the window, as it draws a pop-out, because
+    the desktop app answers only its main window. So it needs no second connection and no desktop change.
+  - _Agent decision, pending review:_ the switch is a browser storage key with no settings row, and the window
+    has no workspace switcher, tabs or command palette. None of these has a mockup.
 - Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
   Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's

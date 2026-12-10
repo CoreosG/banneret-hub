@@ -487,6 +487,10 @@ Method:
 
 ## 9. Follow-up: pop a whole workspace out into its own window
 
+**Status:** built, off by default. What the window does: [map](../map/workspaces-and-enrolment.md). It
+is drawn by the main page like a #49694 pop-out, with a router of its own, which needs neither a desktop
+change nor a second connection. The note below is what was known before building it.
+
 To do after the sync, building on #49694. **Feasibility note:**
 
 - **How #49694 works.** One page draws into extra desktop windows. There is a single router, every

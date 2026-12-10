@@ -28,3 +28,4 @@ export function useWorkspaceScopedThreads<T extends EnvironmentThreadShell>(
 }
 export { keepEmptyFolder } from "./projectOrchestrators";
 export { useWorkspaceBinding } from "./workspaceScope";
+export { useInWorkspaceWindow, useSidebarProjectScope } from "./workspaceWindowSidebar";

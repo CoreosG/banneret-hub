@@ -261,6 +261,8 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
   "Enrolment…" when this machine has a join record but has not joined)
   [apps/web/src/banneret/WorkspaceSwitcher.tsx:159-212].
 - Always: New workspace…, Manage workspaces, Home [apps/web/src/banneret/WorkspaceSwitcher.tsx:213-228].
+- Desktop, when turned on for the device: **Open workspace in new window**, after Manage workspaces. See
+  [Workspaces and enrolment](workspaces-and-enrolment.md) [apps/web/src/banneret/WorkspaceSwitcher.tsx].
 - **New workspace…** opens the Solo form from any workspace. **Solo (no company)** and **Enterprise**
   remain available throughout the Enterprise wizard, including for a linked company. Choosing Solo opens
   the name and project form. Saving it creates a workspace with no relay or company policy.
