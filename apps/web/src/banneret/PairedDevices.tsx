@@ -394,9 +394,9 @@ export function PairedDevicesSection({ environmentId }: { readonly environmentId
     setBusy(null);
   };
 
-  const revoke = (sessionId: PairedDevice["sessionId"]) => {
+  const revoke = async (sessionId: PairedDevice["sessionId"]) => {
     const device = states.devices.find((entry) => entry.sessionId === sessionId);
-    if (device) void confirm(device, false, true);
+    if (device) await confirm(device, false, true);
   };
 
   const removeUnused = async (action: "remove-unused" | "remove-duplicates") => {
