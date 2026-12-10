@@ -54,6 +54,20 @@ The relay sets the machine's owner (from the token) and the last-heard time (fro
 [Enrolment.ts:324]. What else the heartbeat carries (activity and usage facts) is RELAY's
 [relay.md](relay.md).
 
+### Machine names, pins and often-offline machines
+
+T3's own name, pin and uptime, unchanged: a person can rename a machine (Settings → Environments, or the CLI) and
+every device shows the new name; can pin it on one device, which lists it first, also in the New thread picker
+([ui-layout.md](ui-layout.md)); and a server that is often offline says so, so clients do not wait for it
+[docs/internals/09_connection-runtime.md].
+
+A rename does not change the relay's `label`. That is the one sent at join, and heartbeats repeat it
+[apps/server/src/banneret/relay/Enrolment.ts]. It changes when the machine joins again; the join form starts
+from the current name. **Your machines** in the Machines dialog shows **Joined as <label>** beside the name when
+the two differ [apps/web/src/banneret/MachinesDialog.tsx].
+_Agent decision, pending review:_ a rename stays local, so what a company sees never changes without the person
+sending it.
+
 ### Machine status
 
 The relay derives a machine's status; the app shows it [apps/web/src/banneret/MachinesDialog.tsx:43-46].

@@ -9,6 +9,7 @@ import {
   loginSuffix,
   canJoinAgain,
   countdown,
+  differingRelayLabel,
   enrolmentLine,
   forgetNotice,
   isKnownSectionKind,
@@ -434,5 +435,21 @@ describe("login copy", () => {
     expect(loginSuffix("from", "ada")).toBe(" \u00b7 from ada");
     expect(loginSuffix("from", " ")).toBe("");
     expect(loginSuffix("claimed by", undefined)).toBe("");
+  });
+});
+
+describe("differingRelayLabel", () => {
+  const joined = { state: "configured", label: "Ada s laptop" } as const;
+
+  it("names the relay's label only when a joined machine is called something else here", () => {
+    expect(differingRelayLabel("Travel laptop", joined)).toBe("Ada s laptop");
+    expect(differingRelayLabel(" Ada s laptop ", joined)).toBeNull();
+  });
+
+  it("says nothing for a machine that has not joined", () => {
+    expect(differingRelayLabel("Travel laptop", undefined)).toBeNull();
+    expect(
+      differingRelayLabel("Travel laptop", { state: "revoked", label: "Ada s laptop" }),
+    ).toBeNull();
   });
 });

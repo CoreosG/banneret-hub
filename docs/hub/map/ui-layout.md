@@ -162,17 +162,21 @@ reconciliation loop per relay when the switch is on.
   [apps/web/src/banneret/sidebarProjectSnapshots.ts] [apps/web/src/banneret/sidebarSort.ts].
 - **New thread picker** (Ctrl+Shift+O, the palette's New thread in…): lists the same workspace's projects as the
   sidebar, through the same filter. It has one **No project · <machine>** row for each machine that offers a No project
-  home, with the same names as the sidebar headings. The row the shortcut starts comes first, and the other machines
-  follow by name [apps/web/src/banneret/paletteProjects.ts] [apps/web/src/banneret/newThreadPickerRows.ts].
+  home, with the same names as the sidebar headings. The row the shortcut starts comes first, then the other machines,
+  pinned ones first and each part by name [apps/web/src/banneret/paletteProjects.ts] [apps/web/src/banneret/newThreadPickerRows.ts].
   Rows show the active workspace's name in place of a folder path; the flat list adds the machine.
   **Group by machine** is a switch in the picker's footer, shown only while another machine is linked (added to
   this app, or known only through this machine's links, whether it answers or not), off by
   default and remembered per person on this device; Alt+G toggles it while the picker is open. When on, the list
-  has one group per machine: this machine, then machines that answer by name, then machines not heard from. Each
+  has one group per machine, pinned machines first (T3's pin, kept on this device). Among the pinned, and again
+  among the rest, the order is this machine, then machines that answer by name, then machines not heard from. Each
   group starts with its No project row. A machine not heard from has one quiet line ("Not heard from for 2
   hours") and no rows; a search hides it. Its second line says its projects show again on reconnect, or, for a
   machine known only through a link, "Linked through <machine>; not answering". Ctrl 1–9 number the project rows in the order shown, across groups,
   and skip No project rows [apps/web/src/banneret/newThreadPickerGrouping.tsx].
+  A machine that is often offline is expected to be silent, by T3's rule: its server reports it is not always on,
+  this app is still connecting to it, and another machine is connected or connecting. The grouped list then leaves
+  it out, with no line [packages/client-runtime/src/state/workspace.ts].
   _Agent decisions:_ group headers are text (the machine's name), without the machine icon the mockup drew,
   because the palette's group label is plain text; "not heard from for" counts from when this window first saw
   the machine silent, since the Hub keeps no earlier time. Basis: no upstream edit fits the line budget, and no

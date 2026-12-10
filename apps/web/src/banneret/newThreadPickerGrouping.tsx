@@ -1,7 +1,9 @@
-// Banneret Hub: the New thread picker's "Group by machine" switch. Off by default and remembered per
-// person on this device. When it is on, the picker lists one group per machine: this machine, then
-// the machines that answer by name, then one quiet line per machine not heard from. The picker's
+// Banneret Hub: the New thread picker's "Group by machine" switch, off by default and remembered
+// per person on this device. When it is on, the picker lists one group per machine, pinned ones
+// first; a machine not heard from leaves one quiet line unless it is expected to be silent. The
 // numbered shortcuts count project rows only, in the order shown.
+import { useAtomValue } from "@effect/atom-react";
+import { createWorkspaceConnectionAtoms } from "@t3tools/client-runtime/state/workspace";
 import { DEFAULT_WORKSPACE_LABEL, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { type ReactElement, type ReactNode, isValidElement, useEffect, useState } from "react";
 import { create } from "zustand";
@@ -17,12 +19,14 @@ import {
   COMMAND_PALETTE_META_ICON_CLASS,
   CommandPaletteMetaDot,
 } from "../components/ThreadCommandSubtitle";
+import { environmentCatalog } from "../connection/catalog";
 import {
   useConnectedEnvironmentIds,
   useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { useLinkedEnvironments } from "../state/peerLinks";
+import { environmentPresentations } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
 import { linkHealth } from "./pickerLinkHealth";
 import { noProjectName } from "./sidebarProjectSnapshots";
@@ -65,6 +69,10 @@ export interface PickerMachine {
   readonly primary: boolean;
   /** When this client first found the machine silent; null while it answers. */
   readonly silentSince: number | null;
+  /** Pinned on this device: listed ahead of the other machines. */
+  readonly pinned?: boolean;
+  /** Often offline and silent now, while another machine can take the work: not reported. */
+  readonly expectedSilent?: boolean;
   /** The machine it is linked through, when this client knows it only by a link. */
   readonly via?: string;
 }
@@ -105,9 +113,10 @@ export function numberProjectRows<T extends Row>(items: ReadonlyArray<T>): T[] {
 }
 
 /**
- * One group per machine, in the order of the glossary's machine status: this machine, then
- * machines that answer A to Z, then machines not heard from. A machine not heard from shows one
- * line and no rows. Rows that belong to no known machine leave the list unchanged (null).
+ * One group per machine: pinned machines first, and then, among the pinned and again among the
+ * rest, this machine, machines that answer A to Z, and machines not heard from. A machine not
+ * heard from shows no rows, only its line when it has one. Rows that belong to no known machine
+ * leave the list unchanged (null).
  */
 export function groupByMachine(input: {
   readonly items: ReadonlyArray<Row>;
@@ -129,6 +138,7 @@ export function groupByMachine(input: {
   if (owned.some(({ machine }) => machine === undefined)) return null;
   const order = input.machines.toSorted(
     (a, b) =>
+      Number(b.pinned === true) - Number(a.pinned === true) ||
       Number(a.silentSince !== null) - Number(b.silentSince !== null) ||
       Number(b.primary) - Number(a.primary) ||
       a.label.localeCompare(b.label),
@@ -151,6 +161,19 @@ export function groupByMachine(input: {
   }));
 }
 
+/**
+ * The lines the silent machines leave in a grouped picker. A machine that is often offline is
+ * expected to be silent, as upstream treats it, so it leaves none.
+ */
+export function notHeardFromRows(
+  machines: ReadonlyArray<PickerMachine>,
+  now: number,
+): CommandPaletteActionItem[] {
+  return machines
+    .filter((machine) => machine.silentSince !== null && machine.expectedSilent !== true)
+    .map((machine) => notHeardFromRow(machine, now));
+}
+
 /** The line a machine not heard from leaves in a grouped picker. */
 export function notHeardFromRow(machine: PickerMachine, now: number): CommandPaletteActionItem {
   return {
@@ -169,6 +192,14 @@ export function notHeardFromRow(machine: PickerMachine, now: number): CommandPal
 }
 
 const silentSince = new Map<string, number>();
+
+// Upstream's summaries carry each machine's pin, and its rule for the often-offline machines a
+// workspace does not wait for or report.
+const connections = createWorkspaceConnectionAtoms({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  networkStatusValueAtom: environmentCatalog.networkStatusValueAtom,
+  presentationAtom: environmentPresentations.presentationAtom,
+});
 
 /**
  * The machines this machine links to that this client has not added: known only through a link.
@@ -202,6 +233,11 @@ export function usePickerMachines(): { readonly machines: PickerMachine[]; reado
   const primary = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
   const linkOnly = useLinkOnlyMachines(useGroupByMachineStore((state) => state.on));
+  const summaries = useAtomValue(connections.environmentsAtom);
+  const expectedSilent: ReadonlySet<string> = useAtomValue(connections.leftOutEnvironmentIdsAtom);
+  const pinned = new Set<string>(
+    summaries.filter((entry) => entry.isPinned).map((entry) => entry.environmentId),
+  );
   // Read once per picker, so the line does not tick while the person reads it.
   const [now] = useState(Date.now);
   const name = (environmentId: string, label: string) =>
@@ -215,6 +251,8 @@ export function usePickerMachines(): { readonly machines: PickerMachine[]; reado
       label: name(environmentId, label),
       primary: environmentId === primary,
       silentSince: silentSince.get(environmentId) ?? null,
+      pinned: pinned.has(environmentId),
+      expectedSilent: expectedSilent.has(environmentId),
       ...(linked ? { via } : {}),
     };
   };
