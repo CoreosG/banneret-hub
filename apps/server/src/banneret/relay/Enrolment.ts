@@ -408,14 +408,25 @@ const badReply = (reply: RelayReply) =>
 const decodeReply = <S extends Schema.Top>(schema: S, reply: RelayReply) =>
   Schema.decodeUnknownEffect(schema)(reply.body).pipe(Effect.mapError(() => badReply(reply)));
 
-/** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
-/**
- * A 403 to ending one source's token is about that sign-in, and its card says so
- * (sources/tokens.ts). It says nothing about this machine's connection.
- */
-const isRefusedSignOut = (method: string, target: string, status: number) =>
-  status === 403 && method === "DELETE" && /^\/relay\/v1\/sources\/[^/]+\/token$/.test(target);
+/** Calls about one item, named by an id in the path. */
+const ITEM_PATH =
+  /^\/relay\/v1\/(?:sources|machines|personas|approval-requests|tasks|roles|staff|orchestrators|memory\/notes|snapshot\/files|pool\/sandboxes|team\/rooms|chat\/(?:conversations|requests|messages|threads|tasks|asks|handoffs|handles|deliveries|pause))\/[^/?]/;
+/** Writes about one item that the body names, or that has no id. */
+const ITEM_WRITE =
+  /^\/relay\/v1\/(?:leases\/takeover|pool\/(?:sandboxes|workspaces)|team\/office|chat\/(?:conversations|messages|asks|handoffs|read))$/;
 
+/**
+ * A 403 about one item refuses only that, and whoever asked says so: it says nothing about this
+ * machine's connection. A refused network identity does, and so does a refusal to let this machine
+ * leave, which is what offers Forget.
+ */
+const isItemRefusal = (machineId: string, method: string, target: string, error: RelayCallError) =>
+  error.status === 403 &&
+  error.code !== "network_identity_mismatch" &&
+  target !== `/relay/v1/machines/${encodeURIComponent(machineId)}` &&
+  (ITEM_PATH.test(target) || (method !== "GET" && ITEM_WRITE.test(target)));
+
+/** How a capabilities read is checked: pinned only once a keyed approval verified an answer. */
 const proofOf = (from: Enrolled): CapabilitiesProof => {
   const trust = from.state === "configured" ? from.pin?.trust : from.capabilitiesTrust;
   return trust === undefined
@@ -1380,7 +1391,7 @@ const makeRelay = Effect.fn("BanneretEnrolment.makeRelay")(function* (
       yield* whileStill(from, Effect.andThen(updateHealth(error), saveRefusal));
     } else if (
       !isCapabilitiesTarget(target) &&
-      !isRefusedSignOut(method, target, error.status) &&
+      !isItemRefusal(from.machineId, method, target, error) &&
       !(from.state === "approved" && error.code === "unauthenticated")
     ) {
       // While approved, `unauthenticated` asks for a re-issued token first (finishSetup).
