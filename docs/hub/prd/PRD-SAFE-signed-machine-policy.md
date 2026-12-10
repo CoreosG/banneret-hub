@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Not built. Key rotation is designed (below) and built for the relay's own
+capabilities key, which this policy does not use.
 
 ## Current behaviour
 
@@ -47,9 +48,23 @@ Approved PRD · 2026-12-01. Not built.
 - Sandbox isolation and the queue: [pool-and-shared-machines.md](../map/pool-and-shared-machines.md).
 - What a company puts in its policy.
 
-## Open points
+## Key rotation
 
-- How an admin's key is rotated, and how machines learn the new public half (needs a design).
+Agent decision, pending review: the admin rotates with a record signed by the key each machine stores,
+carrying the next public key; a machine stores the next key once a policy signed with it verifies.
+
+- The record signs its own first line (`relay/v1/machine-policy/key-rotation`), the relay origin, the stored
+  key and the next key, so it cannot be replayed from another relay or from the capabilities key.
+- The relay only carries the record. It cannot make one, so R2 holds.
+- A lost admin key, or a machine that missed two rotations, needs a new join.
+
+Agent decision, pending review: the relay's capabilities key rotates the same way, without a flag, because a
+record acts only on a pinned join and only when the pinned key signed it
+([Rotating the key](../../banneret/relay-v1/README.md#rotating-the-key)).
+
+Agent decision, pending review: turning company features off after a failed capabilities verification is a
+per-machine flag, `BANNERET_CAPABILITIES_FAIL_CLOSED=1`, off by default; verification itself still starts only
+when a relay offers a key at enrolment.
 
 ## Folds into
 

@@ -1257,7 +1257,8 @@ thread when the environment is its own, and otherwise says which machine holds i
 
 The approved enrolment poll at the enrolled HTTPS origin supplies `capabilitiesPublicKey`, the standard
 padded base64 of the relay's raw 32-byte Ed25519 public key, and `memberId`, the approved person's ID.
-The relay holds the private key separately from device credentials and keeps it across restarts. A token
+The relay holds the private key separately from device credentials and keeps it across restarts (see
+[Rotating the key](#rotating-the-key) for changing it). A token
 reissue repeats the key and member ID; while setup has not finished, the latest approved poll's pair
 replaces an earlier one (or removes it, which a replacement of a pinned join refuses; see Rollout 3). The loopback fake uses HTTP for testing.
 
@@ -1274,7 +1275,8 @@ replaces an earlier one (or removes it, which a replacement of a pinned join ref
    must verify. A capabilities answer can never add, change or remove a pin, so an unpinned enrolment
    becomes pinned only through a new approval. While the first answer fails verification, the Hub stays in
    setup and offers Join again and Forget.
-3. **Key rotation or loss is a replacement approval.** Provision the new key, then have each affected
+3. **A lost key is a replacement approval.** So is a change of key without a
+   [rotation record](#rotating-the-key). Provision the new key, then have each affected
    machine Join again (the Hub offers it when answers stop verifying). The kept policy stays in force
    while the replacement is approved and set up, and after a cancelled or refused replacement until the
    person forgets the join. That covers feature locks, the pool rule and the automatic-work hold of a
@@ -1335,6 +1337,37 @@ For a pinned enrolment, a missing or invalid proof keeps the last accepted polic
 failure. A keyed initial setup does not configure the workspace until it has a verified document. On a refresh failure, consumers with no
 verified policy available withhold the relay-provided configuration. Response expiry limits acceptance of
 new reads, including 304s. It does not discard the last accepted policy.
+
+**Fail closed.** A Hub started with `BANNERET_CAPABILITIES_FAIL_CLOSED=1` (off by default) does not keep
+applying the last accepted policy after a failed verification: it turns that company workspace's features
+off, across restarts and through Join again, until an answer verifies. An unreachable relay is not a failed
+verification. Unpinned enrolments and the Default and Solo workspaces are unaffected.
+
+### Rotating the key
+
+A relay changes its signing key without a new approval by publishing a rotation record: the next public
+key, signed with the key the Hubs already pin. After the change, every enrolled 200 and 304 is signed with
+the new key and carries:
+
+| Header | Value |
+|---|---|
+| `X-Banneret-Capabilities-Key-Rotation` | The next public key (standard padded base64 of the raw 32 bytes), one space, then the standard padded base64 of the previous key's Ed25519 signature |
+
+The previous key signs the UTF-8 bytes of these fields, each followed by one LF (0x0A):
+
+1. Literal `relay/v1/capabilities/key-rotation`
+2. Enrolled origin, as in the response signature
+3. The previous public key, base64
+4. The next public key, base64
+
+The record does not expire and does not depend on the request, so the relay can make it once and then
+destroy the previous private key. The Hub reads the record only when an answer does not verify with its
+pinned key. It accepts the answer when the pinned key signed the record and the key the record names signed
+the answer, with every other rule above unchanged. It then pins the new key in place of the old one. A
+record alone changes nothing, so a relay may send it before it starts signing with the new key.
+
+A relay keeps sending the record until its next rotation. A Hub that was away through two rotations cannot
+follow the second record and needs Join again, as does any Hub when the previous key is lost.
 
 ## Workflow document
 

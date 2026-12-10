@@ -208,6 +208,18 @@ pinned join requires a keyed approval; a keyless one stays in setup with the pol
 [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 [Enrolment.ts](../../../apps/server/src/banneret/relay/Enrolment.ts)
 
+**Key rotation.** Agent decision, pending review: the relay changes its signing key with a rotation record
+in the `X-Banneret-Capabilities-Key-Rotation` header, signed by the pinned key and naming the next one. The
+Hub pins the next key once an answer signed with it verifies. A lost key, or a Hub that missed two
+rotations, needs Join again. The reference relay does not send the record yet.
+[Rotating the key](../../banneret/relay-v1/README.md#rotating-the-key)
+[CapabilitiesSignature.ts](../../../apps/server/src/banneret/relay/CapabilitiesSignature.ts)
+
+**Fail closed.** Agent decision, pending review: with `BANNERET_CAPABILITIES_FAIL_CLOSED=1` (off by
+default), a pinned join whose answer fails verification turns its company features off until one verifies,
+across restarts and through Join again, instead of keeping the last accepted locks. An unreachable relay
+does not count. Unpinned joins and the Default and Solo workspaces are unaffected.
+
 - **Anonymous** (no `Authorization`): `displayName`, `iconUrl` (or null), `enrolment {start, browser}`
   [enrolment/machines.go:212-214].
 - **Joined:** also `me {id, login, role, admission, permissions, machineId}`, `sections`, `mcpTools`,

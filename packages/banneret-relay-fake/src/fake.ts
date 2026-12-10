@@ -42,9 +42,11 @@ import {
 
 import {
   CAPABILITIES_EXPIRES,
+  CAPABILITIES_KEY_ROTATION,
   CAPABILITIES_REVISION,
   CAPABILITIES_SIGNATURE,
   CAPABILITIES_TTL_SECONDS,
+  capabilitiesKeyRotationMessage,
   capabilitiesSignaturePrefix,
   banneretFeatureEnabled,
   clockState,
@@ -1055,6 +1057,8 @@ export interface FakeRelay {
     parts: Parameters<typeof capabilitiesSignaturePrefix>[0],
     bytes: Uint8Array,
   ) => Record<string, string>;
+  /** Signs with a new capabilities key from now on, with a rotation record signed by the old one. */
+  readonly rotateCapabilitiesKey: () => void;
   /** Sets the feature locks and, with them, the company's Banneret tool and Memory rules. */
   readonly setFeatureLocks: (
     locks?: BanneretFeatureLocks,
@@ -1074,10 +1078,24 @@ export interface FakeRelay {
 export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<FakeRelay> => {
   const publicOrigin =
     options.publicOrigin === undefined ? undefined : parsePublicOrigin(options.publicOrigin);
-  const capabilitiesKey = generateMachineKey();
+  let capabilitiesKey = generateMachineKey();
+  /** The key before the last rotation; while set, every proof carries the rotation record. */
+  let previousCapabilitiesKey: typeof capabilitiesKey | undefined;
+  const rotationRecord = (origin: string, previous: typeof capabilitiesKey) => {
+    const message = capabilitiesKeyRotationMessage({
+      origin,
+      publicKey: previous.publicKey,
+      nextPublicKey: capabilitiesKey.publicKey,
+    });
+    const signature = NodeCrypto.sign(null, Buffer.from(message, "utf8"), previous.privateKey);
+    return `${capabilitiesKey.publicKey} ${signature.toString("base64")}`;
+  };
   const signCapabilities: FakeRelay["signCapabilities"] = (parts, bytes) => ({
     etag: parts.etag,
     "cache-control": "no-store",
+    ...(previousCapabilitiesKey && {
+      [CAPABILITIES_KEY_ROTATION]: rotationRecord(parts.origin, previousCapabilitiesKey),
+    }),
     [CAPABILITIES_REVISION]: parts.revision,
     [CAPABILITIES_EXPIRES]: parts.expires,
     [CAPABILITIES_SIGNATURE]: NodeCrypto.sign(
@@ -9672,6 +9690,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     seedRepositories,
     bumpCapabilities,
     signCapabilities,
+    rotateCapabilitiesKey: () => {
+      previousCapabilitiesKey = capabilitiesKey;
+      capabilitiesKey = generateMachineKey();
+    },
     setOwnership,
     setFeatureLocks,
     publishBundle,
