@@ -143,7 +143,11 @@ Upstream tags never enter our tag namespace: local clones fetch them into `refs/
 
 ## Syncing
 
-`banneret-sync.yml` runs daily. It merges the newest upstream stable tag into `main`; on a clean merge (or conflicts only in brand assets and the route tree) it releases, otherwise it opens a `sync/<tag>` PR. To sync by hand:
+`banneret-sync.yml` runs daily. It merges the newest upstream stable tag into `main`; on a clean merge (or conflicts only in brand assets and the route tree) it releases, otherwise it opens a `sync/<tag>` PR.
+
+A sync reaches `main` as a merge commit, never squash or rebase. Otherwise git does not record the tag as merged, and the next sync conflicts in files that were already settled.
+
+To sync by hand:
 
 ```sh
 git fetch upstream

@@ -38,16 +38,14 @@ jobs:
       merged: ${{ steps.merge.outputs.merged }}
       ref: ${{ steps.merge.outputs.ref }}
     steps:
+      # A full clone, never sparse: sparse-checkout makes it a blob:none partial clone, and the merge
+      # then fails fetching upstream objects from origin ("upload-pack: not our ref").
       - name: Checkout main
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN }}
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
 
       - name: Find upstream tag
         id: tag
@@ -103,6 +101,8 @@ jobs:
               echo "PR for $branch already open."
             else
               {
+                echo "**MERGE COMMIT ONLY — do not squash.** Squash or rebase loses the record that $TAG was merged, and the next sync conflicts again."
+                echo
                 echo "Upstream T3 Code $TAG could not be merged automatically: $reason"
                 echo
                 echo "Resolve by merging this branch into main locally:"
@@ -117,7 +117,10 @@ jobs:
                 echo
                 echo "$2"
               } > pr-body.md
-              gh pr create --base main --head "$branch" --title "chore: sync upstream T3 Code $TAG" --body-file pr-body.md
+              if ! gh pr create --base main --head "$branch" --title "chore: sync upstream T3 Code $TAG" --body-file pr-body.md; then
+                echo "::error title=Sync pull request not opened::Pushed $branch, but could not open its pull request. Check that SYNC_TOKEN has Pull requests read/write. Open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+                exit 1
+              fi
             fi
           }
 
