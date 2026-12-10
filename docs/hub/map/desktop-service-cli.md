@@ -302,14 +302,14 @@ signals it. It runs on Linux with a systemd user manager. On another system, or 
 | `banneret job list`                     | this home's jobs, whoever started them: name, `running` or how it ended (`exited <code>`, `exited (SIG…)`, code unknown), start time, log path |
 | `banneret job stop <name>`              | stops a running job or removes an exited one; the log is kept; an unknown name exits non-zero                                                  |
 
-| Item   | Value                                                                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name   | 1 to 32 characters from `a-z`, `0-9` and `-`, starting with a letter or a digit                                                                                                 |
-| Unit   | transient user service `banneret-job-<hash>-<name>.service`; `<hash>` is the first 12 hex characters of the SHA-256 of the state folder                                         |
-| Slice  | `app-t3code-agents.slice`, which no server start stops. The agents' memory limit is set on it before each job; if that fails, nothing starts                                    |
-| Output | appended to `<home>/jobs/<hash>/<name>.log`                                                                                                                                     |
-| Values | the folder, environment and command reach the job in a mode 0600 script that deletes itself once read, so no environment value shows in a process list or the unit's properties |
-| Ends   | when its command ends, along with every process it left, so a command that detaches (`tmux new -d`) ends at once. A reboot ends it too, and so does logout without lingering    |
+| Item   | Value                                                                                                                                                                                                                        |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name   | 1 to 32 characters from `a-z`, `0-9` and `-`, starting with a letter or a digit                                                                                                                                              |
+| Unit   | transient user service `banneret-job-<hash>-<name>.service`; `<hash>` is the first 12 hex characters of the SHA-256 of the state folder                                                                                      |
+| Slice  | `app-t3code-agents.slice`, which no server start stops. The agents' memory limit is set on it before each job; if that fails, nothing starts                                                                                 |
+| Output | appended to `<home>/jobs/<hash>/<name>.log`                                                                                                                                                                                  |
+| Values | the folder, environment and command reach the job in a mode 0600 script that deletes itself once read, so no environment value shows in a process list or the unit's properties                                              |
+| Ends   | when its command ends, along with every process it left, so a command that detaches (`tmux new -d`) ends at once. A reboot ends it too, and so do logout without lingering and an out-of-memory kill under the agents' limit |
 
 `banneret service uninstall` and `banneret uninstall` leave jobs running and say how many.
 
