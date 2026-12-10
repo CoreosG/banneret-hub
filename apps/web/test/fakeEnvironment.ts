@@ -696,6 +696,32 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
   };
 }
 
+/** Removes a project as the server does: its threads are deleted, then the project. */
+export async function removeProject(projectId: ProjectId): Promise<{ readonly sequence: number }> {
+  const gone = threads.filter((thread) => (thread.projectId ?? PROJECT_ID) === projectId);
+  threads = threads.filter((thread) => !gone.includes(thread));
+  projects = projects.filter((entry) => entry.id !== projectId);
+  if (!shellSubscriber) throw new Error("No live shell subscription");
+  for (const { id } of gone) {
+    if (threadSubscribers.has(id))
+      await emitThreadEvent(id, { type: "thread.deleted", payload: {} as never });
+    sequence += 1;
+    await Effect.runPromise(
+      Queue.offer(shellSubscriber, {
+        kind: "thread.removed",
+        sequence,
+        location: "active",
+        threadId: id,
+      }),
+    );
+  }
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, { kind: "project.removed", sequence, projectId }),
+  );
+  return { sequence };
+}
+
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
   threadId: ThreadId,

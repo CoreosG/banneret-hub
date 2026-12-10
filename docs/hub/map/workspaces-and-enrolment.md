@@ -166,7 +166,10 @@ Rules:
   id that no longer names a live workspace falls back to Default [workspacesStore.ts:61-69, 106-114;
   workspaces.logic.ts:71-77].
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
-  the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+  the last view in the active workspace, else Home, and never reopens Settings or Usage
+  [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
+  Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's
   last view or Home. In Settings and Usage the page stays open and closing it goes Home
   [apps/web/src/banneret/useSwitchWorkspace.ts].
