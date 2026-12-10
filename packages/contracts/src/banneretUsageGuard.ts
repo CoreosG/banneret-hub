@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { IsoDateTime } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const UsagePercent = Schema.Number.check(
   Schema.isInt(),
@@ -159,6 +160,8 @@ export const UsageGuardAccountView = Schema.Struct({
   /** A company supplies this account: only that company's configuration edits it. */
   readOnly: Schema.Boolean,
   reading: UsageReading,
+  /** Set when usage can't be read: the account's instances still waiting for the person's OK to read it. */
+  needsUsageAccess: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   workspaces: Schema.Array(UsageGuardWorkspaceView),
 });
 export type UsageGuardAccountView = typeof UsageGuardAccountView.Type;

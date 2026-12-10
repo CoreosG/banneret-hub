@@ -6,6 +6,7 @@ import { T } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { PopoutWorkspace } from "../banneret/PopoutWorkspace";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { useStableCallback } from "../hooks/useStableCallback";
 import type { SideChatParentPanel } from "../lib/sideChatPane";
@@ -70,6 +71,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     void window.desktopBridge?.revealWindow();
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   });
+  const closePopout = useStableCallback(() => closeThreadPopout(threadRef));
   // A file, pull request, preview or diff opened from the pop-out lands in this thread's right
   // panel, which only the main window draws.
   const panelOpen = useRightPanelStore((state) => state.byThreadKey[popout.key]?.isOpen === true);
@@ -94,26 +96,26 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   return createPortal(
     // The attribute is how the embedded chat knows the keyboard is meant for it.
     <div data-side-chat-pane className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
-      {/* React moves a title to the head of the document it is drawn in: the native window's name. */}
-      <title>{shell?.title}</title>
-      <OwnerWindowContext value={popout.window}>
-        <PortalContainerContext value={popout.popups}>
-          <SharedTooltipProvider>
-            <BackgroundThreadContext value>
-              <ComposerHandleContext value={null}>
-                <Suspense fallback={null}>
-                  <ChatView
-                    environmentId={threadRef.environmentId}
-                    threadId={threadRef.threadId}
-                    routeKind="server"
-                    embedded={panel}
-                  />
-                </Suspense>
-              </ComposerHandleContext>
-            </BackgroundThreadContext>
-          </SharedTooltipProvider>
-        </PortalContainerContext>
-      </OwnerWindowContext>
+      <PopoutWorkspace threadRef={threadRef} title={shell?.title} onRefused={closePopout}>
+        <OwnerWindowContext value={popout.window}>
+          <PortalContainerContext value={popout.popups}>
+            <SharedTooltipProvider>
+              <BackgroundThreadContext value>
+                <ComposerHandleContext value={null}>
+                  <Suspense fallback={null}>
+                    <ChatView
+                      environmentId={threadRef.environmentId}
+                      threadId={threadRef.threadId}
+                      routeKind="server"
+                      embedded={panel}
+                    />
+                  </Suspense>
+                </ComposerHandleContext>
+              </BackgroundThreadContext>
+            </SharedTooltipProvider>
+          </PortalContainerContext>
+        </OwnerWindowContext>
+      </PopoutWorkspace>
     </div>,
     popout.chat,
   );
