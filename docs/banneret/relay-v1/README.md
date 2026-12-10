@@ -1248,7 +1248,10 @@ thread when the environment is its own, and otherwise says which machine holds i
     as `{}` when the company sets nothing;
   - `me {id, login, role, admission, permissions}`. Role references carry the current id and display name.
   - `sections[] {id, kind, version, flags}`. The Hub renders only these, and ignores kinds it does not know;
-  - `mcpTools[] {name, description, requires?, inputSchema?}`. An omitted `requires` offers the tool to everyone. Otherwise the caller needs that permission.
+  - `mcpTools[] {name, description, requires?, capability?, inputSchema?}`. An omitted `requires` offers the tool to everyone. Otherwise the caller needs that permission.
+    `capability` is one of the nine capability names. The Hub hides the tool when Banneret does not own that
+    capability. Without the field the Hub reads the capability from the tool's name. A value that contradicts
+    the capability in the name hides the tool.
     The Hub offers its agents exactly the tools named here that it implements, today the `banneret_*` agent
     toolkit (the Hub's `docs/banneret/agents.md`). For those, an entry only switches the tool on and names its required permission; the
     Hub keeps its own description and schema. The Hub ignores a name it does not implement;

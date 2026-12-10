@@ -3,7 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeURL from "node:url";
 
-import { PROVIDER_TASK_TOOLS, toolCapability } from "@t3tools/contracts";
+import {
+  PROVIDER_TASK_TOOLS,
+  capabilityContradictsName,
+  mcpToolCapability,
+} from "@t3tools/contracts";
 import type { RelayOwners, RelayOwnershipFields, RelayCapability } from "@t3tools/contracts";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -232,12 +236,18 @@ function sourceUrlAllowed(value: string): boolean {
   );
 }
 
-export function offersOwnedTool(owners: RelayOwners, name: string): boolean {
-  const capability = toolCapability(name);
+export function offersOwnedTool(
+  owners: RelayOwners,
+  tool: { name: string; capability?: RelayCapability },
+): boolean {
+  if (capabilityContradictsName(tool)) return false;
+  const capability = mcpToolCapability(tool);
   return (
     capability === null ||
     owners[capability].owner === "banneret" ||
-    (capability === "tasks" && owners.tasks.owner === "external" && PROVIDER_TASK_TOOLS.has(name))
+    (capability === "tasks" &&
+      owners.tasks.owner === "external" &&
+      PROVIDER_TASK_TOOLS.has(tool.name))
   );
 }
 
@@ -246,7 +256,7 @@ export function ownershipError({
   sources = [],
   mcpTools = [],
 }: RelayOwnershipFields & {
-  mcpTools?: readonly { name: string }[];
+  mcpTools?: readonly { name: string; capability?: RelayCapability }[];
 }): string | null {
   const byId = new Map(sources.map((source) => [source.id, source]));
   if (byId.size !== sources.length) return "Each source needs a unique id.";
@@ -256,7 +266,7 @@ export function ownershipError({
     if (owner.owner === "external" && !byId.get(owner.source)?.provides.includes(capability))
       return owner.source + " must declare that it provides " + capability + ".";
   }
-  const hidden = mcpTools.find((tool) => !offersOwnedTool(owners, tool.name));
+  const hidden = mcpTools.find((tool) => !offersOwnedTool(owners, tool));
   return hidden ? hidden.name + " belongs to a capability that Banneret does not own." : null;
 }
 

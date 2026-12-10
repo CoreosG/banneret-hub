@@ -7503,6 +7503,13 @@ components:
         name: { type: string, pattern: "^[a-z][a-z0-9_]{0,63}$" }
         description: { type: string, minLength: 1, maxLength: 500 }
         requires: {type: string, description: Required permission name. Omit for everyone.}
+        capability:
+          description: |
+            The capability the tool belongs to; the Hub hides it when Banneret does not own that capability.
+            When omitted, the Hub reads the capability from the tool's name, and a name of none follows no owner.
+            A value that contradicts the capability in the tool's name hides the tool.
+          type: string
+          enum: [tasks, skills, memory, chat, search, health, changes, identity, repoAccess]
         inputSchema:
           description: JSON Schema (2020-12) for the tool's arguments.
           type: object

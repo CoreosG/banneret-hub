@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import { parse } from "yaml";
-import { capabilityTools, skillUri, tools } from "../src/index.ts";
+import { capabilityTools, checkContractVersion, skillUri, tools } from "../src/index.ts";
 
 function requireResult(condition, hint) {
   if (!condition) throw new Error(hint);
@@ -20,7 +20,10 @@ async function discover(list, field) {
   return entries;
 }
 
-export async function check(manifest, client, { peer, taskId, workflow } = {}) {
+export async function check(manifest, client, { peer, taskId, workflow, today, versions } = {}) {
+  const { refused, warning } = checkContractVersion(manifest.contractVersion, today, versions);
+  if (refused)
+    return { passed: false, checks: [{ name: "contractVersion", status: "fail", hint: refused }] };
   const checks = [];
   const prefix = manifest.toolPrefix ?? "";
   async function run(name, fn) {
@@ -388,5 +391,6 @@ export async function check(manifest, client, { peer, taskId, workflow } = {}) {
       checks.every((c) => c.status !== "fail") &&
       checks.some((c) => c.name !== "tools/list" && c.status === "pass"),
     checks,
+    ...(warning && { warnings: [warning] }),
   };
 }

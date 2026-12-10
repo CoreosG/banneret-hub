@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- The kit and its bundled checker run without Effect.
 import { z } from "zod";
 import { BoardCard, Id, OpenToken, TaskRead } from "./tasks.ts";
 import { companyTools } from "./company.ts";
@@ -17,12 +18,44 @@ const capability = z.enum([
   "repoAccess",
 ]);
 const text = z.string().min(1);
+
+export interface ContractVersion {
+  readonly version: number;
+  /** Set once the version is deprecated: the last day it is accepted, as YYYY-MM-DD. */
+  readonly removalDate?: string;
+}
+/** The plugin contract versions the checker accepts. docs/banneret/plugin-contract-versions.md. */
+export const contractVersions: ReadonlyArray<ContractVersion> = [{ version: 1 }];
+
+export function checkContractVersion(
+  version: number,
+  today = new Date().toISOString().slice(0, 10),
+  versions = contractVersions,
+): { refused?: string; warning?: string } {
+  const accepted = versions.filter((v) => !v.removalDate || today <= v.removalDate);
+  const match = accepted.find((v) => v.version === version);
+  if (!match) {
+    const numbers = accepted.map((v) => v.version);
+    return {
+      refused: `This plugin uses contract version ${version}. The checker accepts versions ${Math.min(...numbers)} to ${Math.max(...numbers)}.`,
+    };
+  }
+  return match.removalDate
+    ? {
+        warning: `Plugin contract version ${version} is deprecated. It is accepted until ${match.removalDate}.`,
+      }
+    : {};
+}
+
 /**
  * A plugin's manifest. All nine capabilities are valid for a company source a relay names. A Solo install
  * takes only tasks, skills, memory, chat, search and health.
  */
 export const manifestSchema = z
   .object({
+    contractVersion: z
+      .int({ error: "Set contractVersion to a positive whole number, such as 1." })
+      .positive(),
     source: Id,
     description: text,
     auth: z.enum(["per-user-token", "service"]),

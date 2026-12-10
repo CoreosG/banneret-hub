@@ -12,6 +12,8 @@ Plugins that others publish are in the [community plugin list](plugins/community
 
 Open **Manage workspaces**, select your Solo workspace and enter the MCP endpoint under **Solo plugins**. The Hub reads `plugin.json` next to the endpoint. For a manifest distributed separately, enter its raw URL in **Manifest URL**. To try the unmodified starter, run it locally, enter `http://127.0.0.1:8787/mcp`, use the [starter manifest](https://raw.githubusercontent.com/CoreosG/banneret-plugin-template/main/plugin.json) and enter `demo-alice` as the access token. Click **Add a plugin by URL**.
 
+The Hub refuses a manifest without [`contractVersion`](plugin-contract-versions.md). If the starter manifest has none, serve a copy with `"contractVersion": 1` added and enter its URL in **Manifest URL**.
+
 Start a Claude or Codex chat in a project assigned to the workspace. Use task tools directly in chat. A memory plugin takes ownership of memory there. The plugin's skills tools also offer the provider's local skills, with the plugin's version taking precedence on duplicate names. Select **Remove** in the same workspace to restore the default for new chats.
 
 The Solo machine keeps credentials in its user's Hub secret store. The manifest request is anonymous. The Hub attaches the credential when contacting the configured MCP endpoint. Use HTTPS for network servers or HTTP on loopback for local development.
@@ -49,6 +51,7 @@ For example, a tracker behind a gateway could ship this manifest:
 
 ```json
 {
+  "contractVersion": 1,
   "source": "tracker",
   "description": "Work tracker",
   "capabilities": ["tasks"],
@@ -76,7 +79,7 @@ chat or health tools. The reference relay requires built-in identity and reposit
 relay can advertise external owners for those capabilities to the Hub. Its identity tools cover
 directory operations.
 
-Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
+Set `contractVersion` to the [plugin contract version](plugin-contract-versions.md) you wrote against. Use a stable source ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Supply a description, at least one capability, and one auth model. With `per-user-token`, the transport authenticates each user's credential and the provider enforces their tracker permissions. With `service`, the transport authenticates the installation. Bind the acting user, workspace, project and chat from trusted session context when the operation depends on them. Refuse calls when the required context is unavailable. Keep credentials outside the manifest and tool arguments.
 
 ## Setup translation
 
@@ -114,7 +117,7 @@ Advertise every tool for each capability you provide through `tools/list`. Names
 
 Accept the input object as `tools/call` arguments. Return the output object in MCP `structuredContent`. Use an MCP tool error for failed operations such as an unknown task or insufficient access. Expected claim conflicts and releases by a non-holder have explicit results below.
 
-The contract is versionless by shape. Both sides ignore unknown fields, including fields in nested objects. Validate required fields and known values, and apply only recognized inputs. When generating input JSON Schema from Zod, use `z.toJSONSchema(schema, { io: "input" })` so additional fields remain acceptable. Independently released plugins can then add optional information without coordinating upgrades. Relay-v1 takes the opposite approach and rejects unknown fields in closed payloads to detect defects at its versioned boundary.
+Both sides ignore unknown fields, including fields in nested objects. Validate required fields and known values, and apply only recognized inputs. When generating input JSON Schema from Zod, use `z.toJSONSchema(schema, { io: "input" })` so additional fields remain acceptable. Independently released plugins can then add optional information without coordinating upgrades. Relay-v1 takes the opposite approach and rejects unknown fields in closed payloads to detect defects at its versioned boundary.
 
 ## Sign people in to a company source
 
@@ -186,6 +189,16 @@ Offer this only if your server can decide who may do it. Without it, only the ho
 
 The Hub offers the action only when your server lists the tool, answers `releaseAllowed: true`, and the
 relay grants the person `leases.releaseOthers`. It is a person's action: agents never see the tool.
+
+### Take over a task
+
+With the board's `lease_takeover` capability, a task source that owns claims can opt in by
+returning `lease.takeoverAllowed: true` to an eligible caller. The person must be able to take
+the task. The source handles `tasks_takeover` with `taskId` and `idempotencyKey` and returns
+`{ "status": "pending" }` or `{ "status": "refused" }`. Read back a pending notice as
+`lease.takeover: { "by": "<login>", "deadline": "<timestamp>" }`. The source owns the deadline,
+objections and transfer for its tasks and must apply the relay's effective rules. The Hub uses
+the person's source sign-in for this call.
 
 ### Repeated claims and releases
 
@@ -296,7 +309,13 @@ To test your own server, connect an MCP client over your transport. Pass its too
 import { fakeHub } from "@t3tools/banneret-plugin-kit";
 
 const hub = fakeHub(
-  { source: "playbooks", description: "Team playbooks", capabilities: ["skills"], auth: "service" },
+  {
+    contractVersion: 1,
+    source: "playbooks",
+    description: "Team playbooks",
+    capabilities: ["skills"],
+    auth: "service",
+  },
   {
     callTool: (name, args) => mcp.callTool({ name, arguments: args }),
     readResource: (uri) => mcp.readResource({ uri }),
@@ -329,17 +348,3 @@ If your server lists `tasks_release_delegated`, the first actor (`BANNERET_CHECK
 For changes, identity and repository access the checker looks only for the required tool names in `tools/list`; it has no behaviour cases for them yet, so each shows as skipped. Optional tools may be absent.
 
 A failing check prints a hint and exits with status 1. Use `--json` for a report with a `passed` boolean and individual check statuses. Capabilities without a published contract show as skipped. A pass requires at least one tested provider contract, so a plugin that provides only changes, identity or repository access cannot pass yet.
-
-## Before launch
-
-When Banneret opens to other companies, the external plugin manifest will gain a `contractVersion`.
-Banneret will publish a deprecation policy. Authors will receive notice, then the relay and conformance
-runner will warn with the removal date. Removal follows the notice window.
-
-With the board's `lease_takeover` capability, a task source that owns claims can opt in by
-returning `lease.takeoverAllowed: true` to an eligible caller. The person must be able to take
-the task. The source handles `tasks_takeover` with `taskId` and `idempotencyKey` and returns
-`{ "status": "pending" }` or `{ "status": "refused" }`. Read back a pending notice as
-`lease.takeover: { "by": "<login>", "deadline": "<timestamp>" }`. The source owns the deadline,
-objections and transfer for its tasks and must apply the relay's effective rules. The Hub uses
-the person's source sign-in for this call.
