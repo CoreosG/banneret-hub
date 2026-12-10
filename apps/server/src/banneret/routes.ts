@@ -34,6 +34,7 @@ import { ThreadHandoff as ThreadHandoffService } from "../peer/handoff/ThreadHan
 
 import { offeredLayer } from "./plugins/threadSettings.ts";
 import * as SetupSync from "./setupSync/Service.ts";
+import * as CompanyFolderBackfill from "./companyFolderBackfill.ts";
 
 export const httpRoutes = RecipeSetupHttp.layer.pipe(Layer.provideMerge(httpDispatchLayer));
 
@@ -63,6 +64,7 @@ const services = Layer.mergeAll(
   Pause.layer,
   offeredLayer,
   SetupSync.layer.pipe(Layer.provide(ProjectStore.layer)),
+  CompanyFolderBackfill.layer.pipe(Layer.provide(ProjectStore.layer)),
   ProjectShellViews.layer,
   ScratchShellViews.layer,
   RecipeSetupGuest.layer,
