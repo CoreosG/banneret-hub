@@ -36,6 +36,7 @@ export async function makeOwnerDecision(
   change: Omit<OwnerConfirmation, "at">,
   sign: (url: string) => Promise<string | undefined>,
 ): Promise<SignedOwnerConfirmation | undefined> {
+  // @effect-diagnostics-next-line globalDate:off - web and mobile call this outside an Effect runtime.
   const payload = JSON.stringify({ ...change, at: Date.now() });
   const signature = await sign(ownerConfirmationUrl(payload));
   return signature ? { payload, signature, signer: "device" } : undefined;
