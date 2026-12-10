@@ -14,6 +14,7 @@ import { TaskDialogHost } from "./TaskDialog";
 import { useRouteProject, type RouteProject } from "./useRouteProject";
 import { WorkspaceDialog } from "./WorkspaceDialog";
 import { requestConfirmDialog } from "../confirmDialog";
+import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { scratchDraftOwner, subscribeScratchOwners, useScratchOwners } from "./scratchOwnership";
 import { ScratchOwnersRepairDialog } from "./ScratchOwnersRepair";
 import {
@@ -108,7 +109,8 @@ function useWorkspaceSwitchConfirmation() {
   const { routed, decision, activeId } = useWorkspaceRouteDecision(useRouteProject());
   const routeKey = routed?.key ?? null;
   const admitted = useRef<string | null>(null);
-  const previous = useRef("/");
+  // Where Cancel goes back to, and the workspace that was active there.
+  const previous = useRef({ href: "/", activeId: null as string | null });
   const current = useRouterState({
     select: (state) =>
       state.status === "idle" &&
@@ -127,13 +129,16 @@ function useWorkspaceSwitchConfirmation() {
     if (routeKey === null) {
       const match = router.state.matches.at(-1)?.params;
       if (!match || (!("threadId" in match) && !("draftId" in match))) {
-        previous.current = current;
+        // Settings and Usage open over a view; Cancel must not reopen them.
+        if (!isAppModalPage(router.state.location.pathname)) {
+          previous.current = { href: current, activeId };
+        }
         admitted.current = null;
       }
       return;
     }
     if (inWorkspace) {
-      previous.current = current;
+      previous.current = { href: current, activeId };
       admitted.current = routeKey;
       return;
     }
@@ -151,8 +156,13 @@ function useWorkspaceSwitchConfirmation() {
         useWorkspacesStore.getState().activeId !== activeId
       )
         return;
-      if (accepted) setActiveWorkspace(nextId);
-      else void router.navigate({ href: previous.current, replace: true });
+      if (accepted) {
+        setActiveWorkspace(nextId);
+        return;
+      }
+      // A view from another workspace would only ask again.
+      const back = previous.current;
+      void router.navigate({ href: back.activeId === activeId ? back.href : "/", replace: true });
     });
     return () => pending.abort();
   }, [activeId, current, inWorkspace, name, nextId, routeKey, router]);
