@@ -20,43 +20,6 @@ export function loadingSettingsMessage() {
   return loadingSettings[locale] ?? loadingSettings.en;
 }
 
-const mcpAutoLabels: Readonly<Record<string, readonly [string, string]>> & {
-  readonly en: readonly [string, string];
-} = {
-  de: ["Auto für diesen Server erlauben", "Unter „Deine Aufgaben“ bestätigen"],
-  en: ["Allow Auto for this server", "Confirm in Needs you"],
-  es: ["Permitir el modo Auto para este servidor", "Confirma en Requiere tu atención"],
-  fr: ["Autoriser le mode Auto pour ce serveur", "Confirmez dans À traiter"],
-  ja: ["このサーバーで自動承認を許可する", "要対応で確認してください"],
-  ko: ["이 서버에 자동 승인 허용", "확인 필요에서 승인하세요"],
-  pl: ["Zezwól na tryb Auto dla tego serwera", "Potwierdź w sekcji Wymaga uwagi"],
-  "pt-BR": ["Permitir o modo Auto para este servidor", "Confirme em Precisa de você"],
-  ru: ["Разрешить авторежим для этого сервера", "Подтвердите в разделе «Требует внимания»"],
-  sv: ["Tillåt Auto för den här servern", "Bekräfta under Behöver dig"],
-  zh: ["允许此服务器自动审批", "请在需要你处理的事项中确认"],
-};
-
-export const mcpAutoCopy = () => mcpAutoLabels[getI18nSnapshot().locale] ?? mcpAutoLabels.en;
-
-const mcpAutoDescriptions: Readonly<Record<string, string | undefined>> & { readonly en: string } =
-  {
-    de: "Die Werkzeuge dieses Servers können ohne Nachfrage ausgeführt werden und auch in verbundenen Diensten Beiträge veröffentlichen. Bei sensiblen Hub-Aktionen wird weiterhin nachgefragt.",
-    en: "Lets this server's tools run without asking, including posting to anything it connects to. Hub actions marked sensitive still ask.",
-    es: "Permite que las herramientas de este servidor se ejecuten sin preguntar, incluso para publicar en los servicios a los que se conecta. Las acciones sensibles del Hub siguen pidiendo confirmación.",
-    fr: "Les outils de ce serveur s’exécutent sans demander, y compris pour publier sur les services auxquels il se connecte. Les actions sensibles du Hub demandent toujours une confirmation.",
-    ja: "このサーバーのツールを確認なしで実行できるようにします。接続先への投稿も含まれます。Hub で機密扱いの操作には引き続き確認が必要です。",
-    ko: "연결된 서비스에 게시하는 작업을 포함해 이 서버의 도구를 확인 없이 실행합니다. Hub에서 민감한 작업으로 분류된 작업에는 계속 확인이 필요합니다.",
-    pl: "Narzędzia tego serwera mogą działać bez pytania, także publikować w usługach, z którymi się łączy. Wrażliwe działania w Hubie nadal wymagają potwierdzenia.",
-    "pt-BR":
-      "Permite executar as ferramentas deste servidor sem perguntar, inclusive para publicar nos serviços conectados. As ações sensíveis do Hub continuam pedindo confirmação.",
-    ru: "Инструменты этого сервера могут работать без запроса, в том числе публиковать записи в подключённых сервисах. Для чувствительных действий Hub по-прежнему запрашивает подтверждение.",
-    sv: "Serverns verktyg får köras utan att fråga, även för att publicera till anslutna tjänster. Känsliga Hub-åtgärder kräver fortfarande godkännande.",
-    zh: "允许此服务器的工具无需询问即可运行，包括向它连接的服务发布内容。标为敏感的 Hub 操作仍会要求确认。",
-  };
-
-export const mcpAutoDescription = () =>
-  mcpAutoDescriptions[getI18nSnapshot().locale] ?? mcpAutoDescriptions.en;
-
 const heldComposerEnglish = {
   connecting: "Waiting for the environment to connect",
   providers: "Waiting for providers…",

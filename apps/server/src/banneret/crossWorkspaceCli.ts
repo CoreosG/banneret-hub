@@ -1,3 +1,4 @@
+import { installStoredWorkspacePolicy } from "./safeguards.ts";
 import { hasWorkspacePolicy, resolveWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
@@ -92,11 +93,13 @@ const withGrants = Effect.fn("Banneret.crossWorkspaceCli")(
       quietLogs: true,
     });
     return yield* Effect.gen(function* () {
+      yield* installStoredWorkspacePolicy(config.stateDir);
       const grants = yield* crossWorkspaceGrants;
       const requests = yield* personRequests;
       if (yield* hasWorkspacePolicy) yield* requests.ready;
       return yield* run(grants, yield* linkSessions, requests, config);
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
       ),

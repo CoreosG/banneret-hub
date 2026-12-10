@@ -1,3 +1,4 @@
+import { BanneretRoleSafeguards } from "./banneretSafeguards.ts";
 import {
   ChatAnswerMode,
   ChatReviewFinding,
@@ -1115,6 +1116,8 @@ export const RoleWrite = Schema.Struct({
   forOutside: Schema.Boolean,
   // The relay judges the values. A key added later may hold anything, and a save sends it back as read.
   permissions: Schema.Record(Schema.String, Schema.Unknown),
+  /** Absent in a save keeps what the role has; `{}` clears it. Send it only when it changed. */
+  safeguards: Schema.optionalKey(BanneretRoleSafeguards),
 });
 export const RoleDetail = Schema.Struct({
   ...RoleWrite.fields,

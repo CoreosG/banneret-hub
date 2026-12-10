@@ -14,7 +14,6 @@ import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { McpAutoControl } from "../../banneret/McpAutoControl";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -394,7 +393,6 @@ function McpGatewayServerRow({
         }
         control={control}
       />
-      <McpAutoControl {...{ environmentId, server, config, canEdit, lockedReason }} />
       {dialog}
       <AlertDialog
         open={removing !== null}

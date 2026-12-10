@@ -56,7 +56,13 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
-import { Enrol, ManagedProjectFolders, PeerMcpClient, TextGeneration } from "../banneret/layers.ts";
+import {
+  Enrol,
+  ManagedProjectFolders,
+  PeerMcpClient,
+  Safeguards,
+  TextGeneration,
+} from "../banneret/layers.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
@@ -480,6 +486,12 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  // Banneret Hub: below everything that asks about safeguards, so none of it starts without them.
+  Layer.provide(
+    Safeguards.layer.pipe(
+      Layer.provide(Layer.merge(ProjectionStore.layer, layerManagedProjectFoldersProvided)),
+    ),
+  ),
   Layer.provideMerge(Enrol.layer.pipe(Layer.provide(layerThreadManagementProvided))),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
