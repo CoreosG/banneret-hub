@@ -8,8 +8,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as BuiltInDrivers from "../../sourceControl/builtInDrivers.ts";
-import { type CommentTimes, type FindTracker, trackerDrivers } from "../trackers.ts";
+import {
+  type CommentTimes,
+  type FindTracker,
+  loadedDriverEntries,
+  trackerDrivers,
+} from "../trackers.ts";
 
 export class CommentEditsError extends Schema.TaggedError<CommentEditsError>()(
   "CommentEditsError",
@@ -58,7 +62,7 @@ export const fromTrackers = (find: FindTracker): CommentEditsShape => ({
 
 export const layer = Layer.effect(
   CommentEdits,
-  Effect.map(BuiltInDrivers.SourceControlDrivers, (drivers) =>
+  Effect.map(loadedDriverEntries, (drivers) =>
     CommentEdits.of(fromTrackers(trackerDrivers(drivers))),
   ),
 );

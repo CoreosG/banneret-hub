@@ -10,8 +10,7 @@ import * as Layer from "effect/Layer";
 import { parse } from "yaml";
 
 import { ServerSettingsService } from "../../serverSettings.ts";
-import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
-import { isNamedHost } from "../trackers.ts";
+import { isNamedHost, loadedDriverEntries } from "../trackers.ts";
 
 interface CliConfig {
   readonly configEnv: string;
@@ -90,7 +89,7 @@ export const layer = Layer.effect(
   ReviewHosts,
   Effect.gen(function* () {
     const { getSettings } = yield* ServerSettingsService;
-    const drivers = yield* SourceControlDrivers;
+    const drivers = yield* loadedDriverEntries;
     const env = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
     return Effect.fn("ReviewHosts.configured")(

@@ -2029,7 +2029,8 @@ it.effect(
                 get: (runId) => {
                   const found = runs.find((detail) => detail.run.runId === runId);
                   return found
-                    ? Effect.succeed(found)
+                    ? // The fixture leaves out fields the scoping never reads.
+                      Effect.succeed(found as never)
                     : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId }));
                 },
                 list: () => Effect.succeed(runs.map((detail) => detail.run)),

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Digest from "effect/crypto/Digest";
 import { HttpClient } from "effect/http";
 
+import * as BuiltInDrivers from "../../sourceControl/builtInDrivers.ts";
 import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import * as ReviewHosts from "./ReviewHosts.ts";
 
@@ -17,8 +18,9 @@ export const reviewHostsWithCliConfig = (directory: string, env: NodeJS.ProcessE
     Layer.provide(
       Layer.effect(
         SourceControlDrivers,
-        Effect.forEach([github, gitlab], (driver) =>
-          Effect.map(driver.make, (instance) => ({ driver, instance })),
+        Effect.map(
+          Effect.forEach([github, gitlab], (driver) => driver.make),
+          BuiltInDrivers.fromInstances,
         ),
       ),
     ),

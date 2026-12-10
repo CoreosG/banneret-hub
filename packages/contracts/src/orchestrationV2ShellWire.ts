@@ -52,6 +52,8 @@ const isObject = (value: unknown): value is JsonObject =>
 
 // Exhaustive against OrchestrationV2ThreadShell.Encoded; matches ProjectionStore.shellFromState defaults.
 export const THREAD_SHELL_WIRE_POLICY = {
+  // Banneret Hub: absent on most threads, so it is already left out when unset.
+  scratchWorkspaceId: "keep",
   createdBy: { default: "user" },
   creationSource: { default: "web" },
   id: "keep",
