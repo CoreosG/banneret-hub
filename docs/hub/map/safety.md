@@ -355,7 +355,7 @@ id is `agent-ask:<askId>:<deliveryId>` [apps/server/src/banneret/chat/AnswerTurn
   `readOnly`. Codex and Claude apply the answer approval policy. Cursor opens the agent with read
   tools and MCP only [chat/turnPolicy.ts; plugins/cursor.ts; apps/server/src/orchestration-v2/RunExecutionService.ts].
 - A company and owner may allow the answering thread’s permissions. See [Effective answer permissions](#effective-answer-permissions).
-- Hub writes wait for an exact-call approval with no Always allow (above).
+- When workspace approvals are enabled, Hub writes wait for an exact-call approval with no Always allow.
 - Codex, Claude and Cursor threads can answer. Any other provider ends the ask with reason
   `provider_supervision_unavailable` [chat/Deliveries.ts:148-150].
 - Caps from the person's ask policy: `maxTokens` and `maxSeconds`, defaults 200,000 tokens and 900 seconds

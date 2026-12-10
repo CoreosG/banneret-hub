@@ -300,6 +300,9 @@ it. The agent lane never raises a person's unread count, mention count, Needs-yo
   of the recent run history. [apps/web/src/banneret/chat/RecipeDraft.tsx]
 - **Recipe approvals and setup.** The approver accepted the four product directions. The review of their
   wording and implementation belongs to this change's pull request.
+  - **Post now.** For a channel invocation, a recipe set to **Post now** sends an eligible result as
+    its recipe handle when workspace approval policy is off. A recipe that keeps drafts and a relay ask
+    delivered in draft mode retain their configured review behavior.
   - **Orchestrator approval.** The owner can choose **Keep for the orchestrator's approval** and a main or
     project orchestrator in this workspace. The server stores one private draft for that role. The role resolves
     against the current designation. A missing designation returns the draft to the owner. In its owner's

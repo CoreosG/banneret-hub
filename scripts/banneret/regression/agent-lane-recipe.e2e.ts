@@ -205,9 +205,6 @@ test(
                   threadRootId: channel.root,
                 }),
               ]);
-              expect(thread.items.map((item) => item.text)).not.toContain(
-                "Write held by the regression test",
-              );
             }),
           ),
         );

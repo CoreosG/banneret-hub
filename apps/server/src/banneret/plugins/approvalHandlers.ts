@@ -67,7 +67,7 @@ export const approvalHandlers = (actor: Effect.Effect<string>, person: Effect.Ef
               : { workspaceId: input.workspaceId }),
           }))
         )
-          return Stream.make<CallApproval[]>([]);
+          return Stream.succeed<CallApproval[]>([]);
         const m = yield* machine;
         if ("threadId" in input)
           return m.updates.pipe(
