@@ -35,6 +35,7 @@ import { ThreadSearch, type ThreadSearchHit } from "../orchestration-v2/ThreadSe
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { makeCrossWorkspaceScope } from "./crossWorkspace.ts";
+import { makeThreadGroupsFor } from "./threadGroupWorkspaces.ts";
 import { LocalCliSendDispatch } from "./localCliDispatch.ts";
 import {
   LocalThreadCliCall,
@@ -80,6 +81,7 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   engine: OrchestratorV2["Service"],
   projects: Pick<ProjectService["Service"], "listShells">,
 ) {
+  const groups = yield* makeThreadGroupsFor(threads, projects);
   const filter = yield* makeWorkspaceThreadListFilter;
   const reachesEveryWorkspace = yield* makeCrossWorkspaceScope;
   const cliWorkspace = yield* makeLocalThreadCliScope;
@@ -552,7 +554,15 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
             if (!caller || (isRecipeSetupThread(id) && caller.thread?.threadId === id)) {
               return service.getThreadShell(id);
             }
-            return visibleThread(caller, id, "read");
+            return visibleThread(caller, id, "read").pipe(
+              Effect.flatMap((thread) =>
+                thread === null
+                  ? Effect.succeed(null)
+                  : groups
+                      .hideForeignGroups(caller, [thread])
+                      .pipe(Effect.map(([shown]) => shown ?? null)),
+              ),
+            );
           }),
         ),
       getThreadRecords: (id, fields, options) =>
@@ -622,12 +632,22 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const orchestrator: OrchestratorV2["Service"] = {
     ...engine,
     ...protectReads(engine),
-    dispatch: (command) => checkCommand(command, engine.dispatch(command)),
+    dispatch: (command) => checkCommand(command, groups.guard(command, engine.dispatch)),
   };
   const management: ThreadManagementService["Service"] = {
     ...threads,
     ...protectReads(threads),
-    dispatch: (command) => checkCommand(command, threads.dispatch(command)),
+    dispatch: (command) => checkCommand(command, groups.guard(command, threads.dispatch)),
+    getShellSnapshot: Effect.fn("Banneret.workspaceShellSnapshot")(function* (options) {
+      const snapshot = yield* threads.getShellSnapshot(options);
+      const caller = yield* scope;
+      if (caller === undefined) return snapshot;
+      return {
+        ...snapshot,
+        threads: yield* groups.hideForeignGroups(caller, snapshot.threads),
+        archivedThreads: yield* groups.hideForeignGroups(caller, snapshot.archivedThreads),
+      };
+    }),
     getProjectThreadRecords: (input, fields, options) =>
       checkedWith(
         input.threadId,

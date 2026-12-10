@@ -1,3 +1,5 @@
+import { threadsInActiveWorkspace } from "../banneret/threadGroupScope";
+import { useWorkspaceScopedThreads } from "../banneret/useWorkspaceScopedThreads";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -64,7 +66,8 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
 export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
   if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
     return null;
-  return [...threadGroups(filterVisibleThreadListThreads(readThreadShells())).values()]
+  const shown = threadsInActiveWorkspace(readThreadShells());
+  return [...threadGroups(filterVisibleThreadListThreads(shown)).values()]
     .map((members) => members[0]!.group!)
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id))
     .toSorted((a, b) => a.name.localeCompare(b.name));
@@ -102,7 +105,7 @@ export function useSetThreadGroups() {
 
 function ThreadGroupDialog({ request }: { request: Request }) {
   const gt = useGT();
-  const shells = useThreadShells();
+  const shells = useWorkspaceScopedThreads(useThreadShells());
   const all = filterVisibleThreadListThreads(shells, {
     delegatedUnderParent: useDelegatedUnderParent(),
   });
