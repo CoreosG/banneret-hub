@@ -162,7 +162,7 @@ function WorkspaceEditor(props: {
         <DialogPanel>
           <div className="flex flex-col gap-4">
             <p className="text-muted-foreground text-sm">
-              You have no workspaces yet. Every project is in Default.
+              You have no named workspaces yet. Every project is in the Default workspace.
             </p>
             <NotSignedInRows />
           </div>
@@ -218,8 +218,7 @@ function WorkspaceEditor(props: {
       <DialogHeader>
         <DialogTitle>{editing === null ? "New workspace" : "Manage workspaces"}</DialogTitle>
         <DialogDescription>
-          A workspace shows only its projects in the sidebar. Projects you leave out stay in
-          Default.
+          Choose the projects to show here. Unassigned projects appear in the Default workspace.
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -281,7 +280,7 @@ function WorkspaceEditor(props: {
             variant={confirmingDelete ? "destructive" : "destructive-outline"}
             onClick={() => (confirmingDelete ? remove() : setConfirmingDelete(true))}
           >
-            {confirmingDelete ? "Delete; projects go back to Default" : "Delete workspace"}
+            {confirmingDelete ? "Delete and return projects to Default" : "Delete workspace"}
           </Button>
         ) : null}
         <Button type="button" variant="outline" onClick={props.onClose}>

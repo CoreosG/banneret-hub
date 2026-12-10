@@ -720,6 +720,11 @@ describe("EnterpriseWizard", () => {
       const chooser = page.getByRole("group", { name: "Workspace type" });
       await expect.element(chooser.getByRole("button", { name: "Enterprise" })).toBeVisible();
       await userEvent.click(chooser.getByRole("button", { name: "Solo (no company)" }));
+      await expect
+        .element(
+          page.getByText("Unassigned projects appear in the Default workspace.", { exact: false }),
+        )
+        .toBeVisible();
       await userEvent.fill(page.getByLabelText("Name"), "Client work");
       await userEvent.click(page.getByRole("button", { name: "Create workspace" }));
       await vi.waitFor(() => {
@@ -1056,7 +1061,7 @@ describe("Not signed in workspaces", () => {
     await openManage();
     await expect.element(list().getByText("Example Company · Not signed in")).toBeVisible();
     expect(rows().elements()).toHaveLength(1);
-    await expect.element(page.getByText(/You have no workspaces yet/)).toBeVisible();
+    await expect.element(page.getByText(/You have no named workspaces yet/)).toBeVisible();
 
     await userEvent.click(rows().getByRole("button", { name: "Sign in" }));
     await expect.element(page.getByLabelText("Relay address")).toHaveValue(ORIGIN);
