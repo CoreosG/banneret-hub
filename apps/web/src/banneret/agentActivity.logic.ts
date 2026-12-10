@@ -8,6 +8,8 @@ import {
   type BanneretLinkedAgentActivity,
   type BanneretTaskActivity,
   type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { workingNow } from "./today.logic";
 
@@ -27,6 +29,13 @@ export type WorkingRowItem = Omit<RelayWorkingItem, "person"> & {
   readonly threadTitle?: string;
 };
 
+/** An active thread on a connected environment, with what the workspace filter reads. */
+export interface DirectAgent extends ActiveAgent {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly source: { readonly scratchWorkspaceId?: string | null | undefined };
+}
+
 /**
  * Active threads on connected environments, read from the shells the sidebar draws: a thread with
  * a live run, or one the sidebar shows as working because its task runs on another machine. The
@@ -35,7 +44,7 @@ export type WorkingRowItem = Omit<RelayWorkingItem, "person"> & {
 export function directActiveAgents(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>,
-): ReadonlyArray<ActiveAgent> {
+): ReadonlyArray<DirectAgent> {
   const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
   return threads.flatMap((thread) => {
     if (thread.connectionPhase !== "connected") return [];
@@ -50,8 +59,10 @@ export function directActiveAgents(
           }
         : null);
     if (active === null) return [];
-    const { environmentId } = thread;
-    return [{ ...active, environmentId, label: labels.get(environmentId) ?? "" }];
+    const { environmentId, id, projectId } = thread;
+    const source = { scratchWorkspaceId: thread.source.scratchWorkspaceId };
+    const label = labels.get(environmentId) ?? "";
+    return [{ ...active, environmentId, label, id, projectId, source }];
   });
 }
 

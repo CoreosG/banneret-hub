@@ -257,7 +257,7 @@ export function TodayPage() {
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
   const activeAgents = useAgentActivity(
-    enabled && enterprise && offersSection(enterprise.feed, "today") ? environmentId : null,
+    enabled && enterprise && offersSection(enterprise.feed, "today") ? enterprise.target : null,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening Today (of this workspace's company) is the one read that counts as a visit

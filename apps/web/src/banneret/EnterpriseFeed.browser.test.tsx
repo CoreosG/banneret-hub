@@ -28,7 +28,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import relayDefaultsJson from "../../../../docs/banneret/template-pack/relay-defaults.json?raw";
 import { act, render } from "../../test/render";
 import { SidebarProvider } from "../components/ui/sidebar";
-import { useQuietThreadShell, useThreadShell } from "../state/entities";
+import { useProjects, useQuietThreadShell, useThreadShell } from "../state/entities";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { relayKey, storeEnrolmentView, useEnrolmentStore } from "./enrolmentStore";
@@ -1292,14 +1292,17 @@ it("shows the threads the sidebar shows as working when the relay has no activit
     title: string,
     run: string | null,
     remoteWorking = false,
+    workspaceId: string | null = WORKSPACE_ID,
   ) => ({
     environmentId,
     id,
+    projectId: "scratch",
     title,
     connectionPhase: "connected",
     remoteWorking,
     archivedAt: null,
     source: {
+      scratchWorkspaceId: workspaceId,
       id,
       title,
       activeRunId: run,
@@ -1313,7 +1316,22 @@ it("shows the threads the sidebar shows as working when the relay has no activit
     shell(LOCAL, "orchestrator", "Plan the release", null, true),
     shell("linked", "builder", "Build the release", "run"),
     shell(LOCAL, "idle", "Old notes", null),
+    shell(LOCAL, "private", "Personal errand", "run", false, null),
+    shell(LOCAL, "main", "Company orchestrator", "run", false, null),
   ];
+  vi.mocked(useProjects).mockReturnValue(
+    [LOCAL, "linked"].map((environmentId) => ({
+      environmentId,
+      id: "scratch",
+      isScratch: true,
+    })) as never,
+  );
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  const designations = useOrchestrators.getState().byRelay;
+  stack.defer(() => useOrchestrators.setState({ byRelay: designations }));
+  useOrchestrators.setState({
+    byRelay: { [relayKey(RELAY)]: { main: ThreadId.make("main"), projects: {} } },
+  });
   stack.defer(() => void (threadShells.current = []));
   const router = createFeedRouter("/today");
   // A fresh registry, so the shells above are read rather than an earlier test's cached list.
@@ -1327,7 +1345,9 @@ it("shows the threads the sidebar shows as working when the relay has no activit
   const rows = screen.getByRole("list", { name: "Working now items" });
   await expect.element(rows.getByText("Plan the release")).toBeVisible();
   await expect.element(rows.getByText("Build the release")).toBeVisible();
-  expect(rows.element().children).toHaveLength(2);
+  await expect.element(rows.getByText("Company orchestrator")).toBeVisible();
+  // The Personal thread and the idle one add no row.
+  expect(rows.element().children).toHaveLength(3);
 });
 
 forEachViewport("Today lays out its two columns", async (at) => {

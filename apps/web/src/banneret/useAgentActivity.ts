@@ -17,9 +17,12 @@ import { environmentThreadShells } from "../state/threads";
 import {
   collectAgentActivity,
   directActiveAgents,
-  type ActiveAgent,
   type AgentActivity,
+  type DirectAgent,
 } from "./agentActivity.logic";
+import { relayKey, type RelayTarget } from "./enrolmentStore";
+import { useOrchestrators } from "./orchestratorStore";
+import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 
 const linkedActivity = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:linked-agent-activity",
@@ -43,12 +46,22 @@ const localActivity = Atom.make((get) =>
     get(environmentSummaries.identitiesAtom),
   ),
 ).pipe(Atom.withEquality((before, after) => JSON.stringify(before) === JSON.stringify(after)));
-const noLocalActivity = Atom.make<ReadonlyArray<ActiveAgent>>([]);
+const noLocalActivity = Atom.make<ReadonlyArray<DirectAgent>>([]);
 
 const emptyActivity: AgentActivity = { agents: [], knownHosts: new Set() };
 
-export function useAgentActivity(environmentId: EnvironmentId | null): AgentActivity {
-  const agents = useAtomValue(environmentId === null ? noLocalActivity : localActivity);
+const threadOf = (agent: { environmentId: EnvironmentId; threadId: string }) =>
+  `${agent.environmentId}:${agent.threadId}`;
+
+/** Agents at work in the active workspace, whose relay is `target`. */
+export function useAgentActivity(target: RelayTarget | null): AgentActivity {
+  const environmentId = target?.environmentId ?? null;
+  const agents = useAtomValue(target === null ? noLocalActivity : localActivity);
+  const inWorkspace = new Set(useWorkspaceScopedThreads(agents));
+  // The sidebar shows the main orchestrator in its own row, whatever project it is in.
+  const main = useOrchestrators((state) =>
+    target === null ? undefined : state.byRelay[relayKey(target)]?.main,
+  );
   const live = useAtomValue(liveShellEnvironmentIdsAtom);
   const environments = useEnvironmentIdentities();
   const session = useAtomValue(
@@ -58,11 +71,25 @@ export function useAgentActivity(environmentId: EnvironmentId | null): AgentActi
     environmentId === null ? null : linkedActivity({ environmentId, input: {} }),
   );
   if (environmentId === null) return emptyActivity;
-  return collectAgentActivity({
+  const activity = collectAgentActivity({
     localAgents: agents,
     directHosts: environments.map(({ environmentId }) => environmentId),
     liveDirectHosts: live,
     peerReports: linked.data?.[1] ?? [],
     peerReportsAreCurrent: session !== null && linked.isSuccess && session === linked.data?.[0],
   });
+  // Filtered after the merge, so a peer's copy cannot bring back another workspace's thread.
+  const elsewhere = new Set(
+    agents
+      .filter(
+        (agent) =>
+          !inWorkspace.has(agent) &&
+          !(agent.environmentId === environmentId && agent.threadId === main),
+      )
+      .map(threadOf),
+  );
+  return {
+    ...activity,
+    agents: activity.agents.filter((agent) => !elsewhere.has(threadOf(agent))),
+  };
 }
