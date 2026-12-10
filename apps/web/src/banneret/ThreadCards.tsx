@@ -16,6 +16,7 @@ import { heldCallHash } from "./heldCallHash";
 import { ThreadHeldContinue } from "./HeldContinue";
 import { useMemoryStrip } from "./MemoryStrip";
 import { ThreadOpenItems } from "./orchestratorSurface/ThreadOpenItems";
+import { usePersonaChat } from "./personas/PersonaChat";
 import { ThreadSignIns } from "./SourceSignIns";
 import { MemoryRoundupCard } from "./memoryChip/MemoryRoundup";
 import { UsageSwitchCards } from "./usageGuard/UsageSwitchCard";
@@ -146,6 +147,7 @@ export function ThreadCards({
     isWorking,
     isServerThread,
   );
+  const persona = usePersonaChat(thread);
   const local = useCallApprovalCards(thread.environmentId, thread.threadId, isServerThread).filter(
     ({ call }) => call.threadId === thread.threadId,
   );
@@ -165,6 +167,7 @@ export function ThreadCards({
               ),
               cards: [
                 ...cards,
+                ...persona.cards,
                 ...local.flatMap(({ call, content }) =>
                   call.state !== "pending" && call.turn ? [{ turn: call.turn, content }] : [],
                 ),
@@ -174,6 +177,7 @@ export function ThreadCards({
                   {thread.threadId.startsWith("recipe-setup-") && (
                     <RecipeSetupNotice key={thread.threadId} thread={thread} />
                   )}
+                  {persona.footer}
                   {footer}
                   <ThreadHeldContinue {...thread} />
                   <ThreadOpenItems {...thread} />

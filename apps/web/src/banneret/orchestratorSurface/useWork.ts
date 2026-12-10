@@ -1,13 +1,23 @@
-// Banneret Hub: what the Work tab reads: the person's Needs you rows, the orchestrator's open items, the
-// agents and chats it started, its project orchestrators and their pull requests. Each is hidden when
+// Banneret Hub: what the Work tab reads: the person's Needs you rows, the orchestrator's open items, its
+// agents and chats, its project orchestrators and their pull requests. Each is hidden when
 // empty. Needs you reads the relay feed of the orchestrator's own company and this machine's held calls.
 import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useNeedsWaiting } from "./useNeedsWaiting";
 import { useEffect, useState } from "react";
 
-import { useQuietThreadShells } from "../../state/entities";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  useDescendantSubagentShells,
+  useHiddenThreadKeys,
+  useQuietThreadProjection,
+  useQuietThreadShells,
+  useReopenedRemoteTasks,
+} from "../../state/entities";
 import { useConnectedEnvironmentIds } from "../../state/environments";
+import { threadFamilies } from "../../state/threads";
 import { callApprovalsFeed } from "../CallApprovals";
 import { usePendingRecipes } from "../chat/pendingRecipes";
 import { recipesOffered } from "../chat/recipes";
@@ -40,6 +50,27 @@ function useNow() {
   return now;
 }
 
+/** The Subagents tab's tree of this thread, from the same reads that tab makes. */
+function useSubagentTree(thread: ScopedThreadRef) {
+  const { environmentId, threadId } = thread;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the thread's family, which carries the agents the thread list leaves out, while the tab shows
+  useEffect(
+    () => threadFamilies.mount(appAtomRegistry, environmentId, threadId),
+    [environmentId, threadId],
+  );
+  const projection = useQuietThreadProjection(thread)?.projection ?? null;
+  const shells = useDescendantSubagentShells(thread);
+  const reopenedRemoteTaskIds = useReopenedRemoteTasks(thread);
+  const hidden = useHiddenThreadKeys();
+  return deriveThreadSubagentsOverview({
+    currentThreadId: threadId,
+    projection,
+    shells,
+    reopenedRemoteTaskIds,
+    isThreadHidden: (child) => hidden.has(threadKey({ environmentId, threadId: child })),
+  });
+}
+
 export function useWork(
   thread: ScopedThreadRef,
   role: OrchestratorRole,
@@ -68,6 +99,7 @@ export function useWork(
     loadClosed,
   } = useOpenItems(thread.environmentId, workspaceId);
   const now = useNow();
+  const tree = useSubagentTree(thread);
 
   // Personal is `null`; a held call, a question or a link of another workspace never shows here.
   const here = workspaceId === "personal" ? null : workspaceId;
@@ -120,7 +152,7 @@ export function useWork(
 
   const live = [...items].sort(byNewestChange);
   const closed = [...closedItems].sort(byNewestChange);
-  const agents = workRows(shells, thread, now);
+  const agents = workRows(tree, shells, thread, now);
   const prs = pullRequestRows(shells, thread);
   const projects =
     role.role !== "main" || designations === undefined

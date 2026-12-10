@@ -54,15 +54,20 @@ export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;
 }
 
+/** Windows other than thread pop-outs that this page also draws into, such as a workspace's. */
+export const otherDrawnWindows = new Set<Window>();
+
 /**
  * The clipboard of the window the user is working in. A document can write to the clipboard only
  * while it has focus, and a click in a pop-out leaves this page's document without it.
  */
 export function focusedClipboard(): Clipboard {
-  const focused = useThreadPopoutStore
-    .getState()
-    .popouts.find((popout) => popout.window.document.hasFocus());
-  return (focused?.window.navigator ?? navigator).clipboard;
+  const drawn = [
+    ...useThreadPopoutStore.getState().popouts.map((popout) => popout.window),
+    ...otherDrawnWindows,
+  ];
+  const focused = drawn.find((view) => view.document.hasFocus());
+  return (focused?.navigator ?? navigator).clipboard;
 }
 
 /**
@@ -76,7 +81,7 @@ export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
 }
 
 /** Copies this page's styles and root attributes into `child`, and keeps them current. */
-function mirrorDocumentStyles(child: Document): () => void {
+export function mirrorDocumentStyles(child: Document): () => void {
   const copies = new Map<Node, Node>();
   const syncHead = () => {
     const sources = document.head.querySelectorAll('style, link[rel="stylesheet"]');
@@ -130,7 +135,7 @@ function mirrorDocumentStyles(child: Document): () => void {
  * into a node of their own, make nodes with the document they draw in. The pop-out's document
  * makes them with this page's document instead, and adopts them when they are inserted.
  */
-function makeNodesWithThisDocument(child: Document): void {
+export function makeNodesWithThisDocument(child: Document): void {
   Object.defineProperties(child, {
     createElement: { value: document.createElement.bind(document) },
     createElementNS: { value: document.createElementNS.bind(document) },
@@ -140,7 +145,7 @@ function makeNodesWithThisDocument(child: Document): void {
   });
 }
 
-function createPopoutContainer(child: Document): HTMLElement {
+export function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
   child.body.appendChild(container);
   return container;
@@ -150,7 +155,7 @@ function createPopoutContainer(child: Document): HTMLElement {
  * The packaged app loads its styles from files. A chat drawn before they arrive is measured
  * unstyled, and the timeline keeps the widest width it has measured.
  */
-function stylesLoaded(child: Document): Promise<unknown> {
+export function stylesLoaded(child: Document): Promise<unknown> {
   const pending = [
     ...child.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
   ].filter((link) => link.sheet === null);

@@ -15,7 +15,9 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { routerWorkspaceBinding } from "../banneret/routerWorkspace";
 import { AppSidebarLayout, BanneretDialogs } from "../banneret/WorkspaceSidebarLayout";
+import { WorkspaceWindowShell } from "../banneret/WorkspaceWindowShell";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
@@ -152,6 +154,10 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  const router = useRouter();
+  // Banneret Hub: a workspace window draws its own shell. The app's services, dialogs and event
+  // handling stay in the main window, so none of them runs twice.
+  if (routerWorkspaceBinding(router) !== undefined) return <WorkspaceWindowShell />;
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (

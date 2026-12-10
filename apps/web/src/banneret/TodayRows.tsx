@@ -1,4 +1,5 @@
 import { readActiveWorkspaceId } from "./featuresStore";
+import { useWorkspaceBinding } from "./workspaceScope";
 import { threadPlace } from "./orchestratorSurface/inWorkspace";
 import { ApprovalNeedRow } from "./ApprovalRequests";
 import { APPROVAL_REQUEST_NEEDS_KIND } from "@t3tools/contracts";
@@ -121,6 +122,7 @@ function OpenTarget(props: {
   readonly keepWorkspace?: boolean;
 }) {
   const navigate = useNavigate();
+  const binding = useWorkspaceBinding();
   const environmentId =
     props.deepLink === undefined ? null : EnvironmentId.make(props.deepLink.environmentId);
   const environment = useEnvironment(environmentId);
@@ -145,7 +147,8 @@ function OpenTarget(props: {
           onClick={() => {
             if (
               props.keepWorkspace &&
-              threadPlace(target.environmentId, target.threadId, readActiveWorkspaceId()) !== "here"
+              threadPlace(target.environmentId, target.threadId, readActiveWorkspaceId(binding)) !==
+                "here"
             )
               return;
             void navigate({

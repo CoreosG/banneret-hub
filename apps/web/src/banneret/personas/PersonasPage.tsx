@@ -1,7 +1,12 @@
 // Banneret Hub: company personas. The catalog, then one persona with its duty, hand-off note, queue
 // and reports. Only shown while the company relay advertises personas; what each person may do
 // comes from `personaAbilities`, and the relay refuses anything else.
-import type { PersonaHubItem, PersonaHubRequest, PersonaHubResult } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type PersonaHubItem,
+  type PersonaHubRequest,
+  type PersonaHubResult,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { BotIcon, EllipsisIcon, InboxIcon, NotebookPenIcon, ScrollTextIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -9,6 +14,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { cn } from "../../lib/utils";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import type { RelayTarget } from "../enrolmentStore";
 import { FeedFrame } from "../TodayRows";
 import { PageHeader } from "../ui/PageHeader";
@@ -17,7 +23,7 @@ import { RelativeTime } from "../ui/RelativeTime";
 import { Section, SectionRow } from "../ui/Section";
 import { TYPE, toneProps } from "../ui/tokens";
 import { useEnterpriseFeed } from "../useEnterpriseFeed";
-import { AssumeDialog, NoteDialog, ReasonDialog } from "./PersonaDialogs";
+import { NoteDialog, ReasonDialog, SessionDialog } from "./PersonaDialogs";
 import {
   dutyHint,
   dutyLine,
@@ -155,7 +161,7 @@ function Problem(props: { readonly text: string }) {
 }
 
 type Dialog =
-  | { readonly kind: "assume" }
+  | { readonly kind: "assume" | "chat" }
   | { readonly kind: "note" | "release" }
   | { readonly kind: "judge"; readonly request: PersonaHubRequest };
 
@@ -181,6 +187,8 @@ function PersonaDetail(props: {
   ];
   const tab = tabs.some(([id]) => id === props.tab) ? props.tab : "overview";
   const lead = leadAction(item, abilities);
+  const chatInMenu = abilities.use && item.ready && lead !== "chat";
+  const navigate = useNavigate();
   const run = async (action: Parameters<typeof runPersonaAction>[1]) => {
     setBusy(true);
     setProblem(null);
@@ -209,6 +217,11 @@ function PersonaDetail(props: {
               Assume duty
             </Button>
           )}
+          {lead === "chat" && (
+            <Button size="sm" disabled={busy} onClick={() => setDialog({ kind: "chat" })}>
+              Start personal chat
+            </Button>
+          )}
           {lead === "reload" && (
             <Button
               size="sm"
@@ -218,7 +231,7 @@ function PersonaDetail(props: {
               Load approved bundle
             </Button>
           )}
-          {mine && (
+          {(mine || chatInMenu) && (
             <Menu>
               <MenuTrigger
                 render={
@@ -228,7 +241,14 @@ function PersonaDetail(props: {
                 }
               />
               <MenuPopup align="end">
-                <MenuItem onClick={() => setDialog({ kind: "release" })}>Release duty</MenuItem>
+                {mine && (
+                  <MenuItem onClick={() => setDialog({ kind: "release" })}>Release duty</MenuItem>
+                )}
+                {chatInMenu && (
+                  <MenuItem onClick={() => setDialog({ kind: "chat" })}>
+                    Start personal chat
+                  </MenuItem>
+                )}
               </MenuPopup>
             </Menu>
           )}
@@ -270,14 +290,29 @@ function PersonaDetail(props: {
         />
       )}
       {tab === "reports" && abilities.reports && <Reports target={target} item={item} />}
-      {dialog?.kind === "assume" && (
-        <AssumeDialog
+      {(dialog?.kind === "assume" || dialog?.kind === "chat") && (
+        <SessionDialog
           target={target}
           item={item}
+          kind={dialog.kind}
           onClose={() => setDialog(null)}
-          onAssume={async (model) => {
-            const result = await run({ kind: "assume", personaId: item.id, model });
-            if (result.kind === "persona") setDialog(null);
+          onStart={async (model) => {
+            if (dialog.kind === "assume") {
+              const result = await run({ kind: "assume", personaId: item.id, model });
+              if (result.kind === "persona") setDialog(null);
+              return result;
+            }
+            const result = await run({ kind: "startChat", personaId: item.id, model });
+            if (result.kind === "chatStarted") {
+              setDialog(null);
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams({
+                  environmentId: target.environmentId,
+                  threadId: ThreadId.make(result.threadId),
+                }),
+              });
+            }
             return result;
           }}
         />

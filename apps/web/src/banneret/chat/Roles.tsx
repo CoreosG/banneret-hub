@@ -13,7 +13,8 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnrolmentViews } from "../enrolmentStore";
 import { effectiveWorkspaceId } from "../workspaces.logic";
 import { useSwitchWorkspace } from "../useSwitchWorkspace";
-import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "../workspacesStore";
+import { openWorkspaceDialog, useWorkspaces } from "../workspacesStore";
+import { useScopedWorkspaceChoice } from "../workspaceScope";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -69,10 +70,7 @@ function RolesElsewhere({ open }: { open: (workspaceId: string) => void }) {
   const workspaces = useWorkspaces();
   const switchWorkspace = useSwitchWorkspace();
   const companies = workspaces.filter((workspace) => workspace.relay);
-  const activeId = effectiveWorkspaceId(
-    useWorkspacesStore((state) => state.activeId),
-    workspaces,
-  );
+  const activeId = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const active = companies.find((workspace) => workspace.id === activeId);
   if (!active && views.some((view) => view.state === "configured")) {
     const joined = companies.flatMap((workspace) => {

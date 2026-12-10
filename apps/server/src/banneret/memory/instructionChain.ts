@@ -56,6 +56,27 @@ function foldersTo(folder: string): string[] {
   return parent === folder ? [folder] : [...foldersTo(parent), folder];
 }
 
+const inside = (folder: string, path: string) => {
+  const rest = NodePath.relative(folder, path);
+  return !!rest && !rest.startsWith("..") && !NodePath.isAbsolute(rest);
+};
+
+/**
+ * Whether a file, with its links followed, is still in the project it was found in (or else in its own
+ * folder). The Hub reads what it sends itself, so a repository's link must not make it send another file.
+ */
+async function staysPut(path: string, projectRoot: string | undefined) {
+  const home =
+    projectRoot && inside(projectRoot, path)
+      ? projectRoot
+      : NodePath.dirname(NodePath.resolve(path));
+  try {
+    return inside(await NodeFSP.realpath(home), await NodeFSP.realpath(path));
+  } catch {
+    return false;
+  }
+}
+
 /** The text's lines outside code blocks, with 1-based numbers. */
 function proseLines(text: string) {
   let fenced = false;
@@ -77,9 +98,13 @@ const importTargets = (text: string) =>
   );
 
 const projectNames = (profile: ProviderProfile) => {
-  const { names, fallback } = profile.instructions.project;
+  const { names, fallback, alsoRead } = profile.instructions.project;
   const other = known(fallback);
-  return [...(known(names)?.names ?? []), ...(other && other.when !== "never" ? other.names : [])];
+  return [
+    ...(known(names)?.names ?? []),
+    ...(other && other.when !== "never" ? other.names : []),
+    ...((alsoRead && known(alsoRead)) ?? []).map(({ name }) => name),
+  ];
 };
 
 async function markdownUnder(folder: string, depth = 0): Promise<string[]> {
@@ -101,6 +126,10 @@ export interface ChainInput {
   readonly home: string;
   /** The provider's home when it was moved; undefined is the profile's, null cannot be told. */
   readonly providerHome?: string | null | undefined;
+  /** False when the chat is not in full access. Some providers read no instruction file then. */
+  readonly fullAccess?: boolean;
+  /** True in a company workspace. Some providers read none there, and the Hub sends some of them. */
+  readonly company?: boolean;
   readonly platform: NodeJS.Platform;
   /** Reports whether a file that is read contains this text. */
   readonly find?: string;
@@ -134,8 +163,12 @@ export async function instructionChain(input: ChainInput) {
         ? NodePath.resolve(input.providerHome)
         : homeFolder && NodePath.resolve(home, homeFolder.path.slice(2));
   const managed = known(instructions.managed)?.[system];
+  const userRule = known(instructions.user);
   const userPaths = providerHome
-    ? (known(instructions.user)?.names ?? []).map((name) => NodePath.join(providerHome, name))
+    ? [
+        ...(userRule?.names ?? []).map((name) => NodePath.join(providerHome, name)),
+        ...(userRule?.otherwise ?? []).map((path) => NodePath.join(home, path.slice(2))),
+      ]
     : [];
   // A walk through the home folder meets every provider's personal files. They are not project files.
   const personal = new Set(
@@ -247,12 +280,15 @@ export async function instructionChain(input: ChainInput) {
             : [];
       for (const place of places)
         for (const file of await markdownUnder(place)) {
+          if (rules?.fileEnding && !file.endsWith(rules.fileEnding)) continue;
           const found = await read(file);
           if (!found) continue;
           const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(found.text)?.[1] ?? "";
-          const scoped =
-            !!rules?.pathScopeField &&
-            front.split("\n").some((line) => line.startsWith(`${rules.pathScopeField}:`));
+          const fields = front.split(/\r?\n/);
+          const scoped = rules?.alwaysField
+            ? !fields.some((line) => line.trim() === `${rules.alwaysField}: true`)
+            : !!rules?.pathScopeField &&
+              fields.some((line) => line.startsWith(`${rules.pathScopeField}:`));
           add({
             path: file,
             level,
@@ -344,6 +380,35 @@ export async function instructionChain(input: ChainInput) {
     });
   }
 
+  const unread = (file: Entry, detail: string) => {
+    file.state = "notLoaded";
+    file.detail = detail;
+    delete file.loadedBytes;
+  };
+  const hubSends =
+    input.company && instructions.hubSendsInCompany
+      ? known(instructions.hubSendsInCompany)
+      : undefined;
+  if (hubSends) {
+    // The provider reads none of these itself here, whatever the chat's access.
+    for (const file of files) {
+      if (file.state === "empty") continue;
+      const sends =
+        (file.state === "loaded" || file.state === "cut") &&
+        file.level === "project" &&
+        !personal.has(fileKey(file.path)) &&
+        hubSends.includes(NodePath.basename(file.path));
+      if (!sends) unread(file, `${profile.name} does not read this file in a company workspace.`);
+      else if (await staysPut(file.path, projectRoot))
+        file.detail = "The Hub sends this file with the chat's instructions.";
+      else unread(file, "It links outside its folder, so the Hub does not send it.");
+    }
+  } else if (input.fullAccess === false && instructions.fullAccessOnly) {
+    if (known(instructions.fullAccessOnly))
+      for (const file of files)
+        unread(file, `${profile.name} reads this file only when the chat has full access.`);
+  }
+
   const checks: ChatInstructionCheck[] = [];
   for (const file of files) {
     if (file.state === "cut" || file.state === "skipped")
@@ -417,7 +482,8 @@ export async function instructionChain(input: ChainInput) {
 /** Marks what the provider's size limit for a level cuts or leaves out. An unknown limit marks nothing. */
 function applyLimit(profile: ProviderProfile, level: "user" | "project", files: Entry[]) {
   const cap = profile.instructions.sizeCaps[level];
-  const limit = known(cap.limit)?.amounts.find(
+  const size = known(cap.limit);
+  const limit = size?.amounts.find(
     ({ unit, when }) => !when && (unit === "bytes" || unit === "characters"),
   )?.amount;
   const counts = known(cap.counts);
@@ -426,6 +492,7 @@ function applyLimit(profile: ProviderProfile, level: "user" | "project", files: 
   let left = limit;
   for (const file of files) {
     if (file.state !== "loaded") continue;
+    if (size?.onlyNames && !size.onlyNames.includes(NodePath.basename(file.path))) continue;
     const room = counts === "allFilesTogether" ? left : limit;
     if (counts === "allFilesTogether") left = Math.max(0, left - file.bytes);
     if (file.bytes <= room) continue;

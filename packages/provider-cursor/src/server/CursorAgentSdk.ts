@@ -173,6 +173,11 @@ const decodeCursorCheckpoint = Schema.decodeUnknownOption(CursorCheckpoint);
 
 export interface CursorAgentSdkSession {
   readonly agentId: string;
+  /**
+   * Banneret Hub: text the host adds to the runtime instructions, so it is sent when they are: on a
+   * new, compacted or rewound conversation, and when it changes. Read before each new message.
+   */
+  readonly instructions?: Effect.Effect<string | undefined>;
   readonly send: <Error>(
     input: CursorAgentSdkSendInput<Error>,
   ) => Effect.Effect<CursorAgentSdkRun, CursorAgentSdkRunnerError>;

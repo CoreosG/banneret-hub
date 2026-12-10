@@ -9,6 +9,7 @@ import {
   useActiveWorkspaceId,
   useFeature,
 } from "./featuresStore";
+import type { WorkspaceBinding } from "./workspaces.logic";
 import { currentWorkspaces, useWorkspaces } from "./workspacesStore";
 
 const switchWorkspace = (
@@ -25,7 +26,7 @@ export function useOwnTransferSwitch(environmentId: EnvironmentId | null) {
 }
 
 /** {@link useOwnTransferSwitch} outside React. */
-export function readOwnTransferSwitch(environmentId: EnvironmentId) {
-  const workspaceId = switchWorkspace(readActiveWorkspaceId(), currentWorkspaces());
+export function readOwnTransferSwitch(environmentId: EnvironmentId, binding: WorkspaceBinding) {
+  const workspaceId = switchWorkspace(readActiveWorkspaceId(binding), currentWorkspaces());
   return readFeature(environmentId, workspaceId, "workspaceFileTransfer");
 }

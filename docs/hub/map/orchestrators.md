@@ -69,8 +69,9 @@ would leave its own folder behind. See "Moving a thread".
 
 Company persona discovery and commands are defined in the [signed relay contract](../../banneret/relay-v1/README.md#personas).
 The Hub shows a company's personas, lets a permitted person hold a persona's duty from their machine with its
-hand-off note, and lists persona approvals in Needs you. See "Company personas". The persona's own work loop and
-personal sessions are not built; [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes them.
+hand-off note or chat with a persona privately, and lists persona approvals in Needs you. See "Company personas"
+and "Personal persona sessions". The persona's own work loop is not built;
+[PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) describes it.
 
 ## Parts
 
@@ -765,6 +766,10 @@ The current tab and folded sections are remembered on the device. Empty sections
 - **Work** shows [Needs you](today-and-needs-you.md#needs-you), open items, the orchestrator’s agents and chats,
   project orchestrators and pull requests. Open a Needs you row to answer at its source. Recipe reports addressed
   to this orchestrator also appear here.
+- **Agents and chats** lists the agents of the thread's **Subagents** tab, with that tab's status words: each
+  agent with the agents under it indented below, including agents on a linked machine. It also lists the other
+  chats the orchestrator started, side chats among them. An agent or chat that failed or was interrupted comes
+  first, and an agent moves together with everything under it. [apps/web/src/banneret/orchestratorSurface/workModel.ts]
 - **Memory** shows notes by layer. The main orchestrator has the **To review** queue and can restore dropped
   proposals. A project orchestrator shows what it still holds for its project.
   [Where memory appears](memory.md#where-memory-appears-in-the-ui)
@@ -853,6 +858,10 @@ Subagents are T3's own child threads (`delegate_task`) or provider-native subage
 They are never designated. A designation names one thread id, so a parent's children get no orchestrator role.
 Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
 
+On web and desktop, T3 opens the **Subagents** tab by itself when a thread delegates. On a main or project
+orchestrator thread it does not; the tab still opens by hand
+[apps/web/src/banneret/orchestratorSurface/subagentsAutoOpen.ts].
+
 ### Default model for a new orchestrator thread
 
 `create` and a "new thread" hand-off launch a thread with [apps/server/src/banneret/Orchestrator.ts:91-121]:
@@ -905,8 +914,9 @@ persona call [apps/server/src/banneret/relay/Personas.ts] [apps/web/src/banneret
   approved version says so and cannot be assumed.
 - A persona's page shows its duty status and, under the header, **Overview**, **Queue** (only while this machine
   holds the duty) and **Reports** (only with `persona.reports`).
-- The header's one action is **Assume duty** when nobody holds it, or **Load approved bundle** when this machine
-  holds it on an out-of-date version. **Release duty** is in the ⋯ menu while this machine holds it.
+- The header's one action is **Assume duty** when nobody holds it, **Load approved bundle** when this machine
+  holds it on an out-of-date version, and otherwise **Start personal chat**. The ⋯ menu holds **Release duty**
+  while this machine holds it, and **Start personal chat** when it is not the header action.
 - Assume asks for the model. It offers the persona's allowed models when the person may read its settings, and
   this machine's providers otherwise; the relay refuses a model outside the list.
 - The hand-off note (Goal, Done, Next) is shown and editable only while this machine holds the duty, and is shown
@@ -935,6 +945,40 @@ The Hub server holds the duty session for its machine, per persona:
 Heartbeats go out three times per hold timeout, on a timer only. They report no usage and nothing about what the
 person does. Sessions live in memory: after a restart the relay lets the duty time out, and the person's other
 machine shows as "You, on another machine" without controls.
+
+Only a verified person changes anything: an agent or an unverified session can read the catalog, queue, reports and
+approvals, and every other persona action is refused [apps/server/src/banneret/personas/PersonaChats.ts].
+
+### Personal persona sessions
+
+A person with `persona.use` starts a personal chat from the persona's page and picks the model. It is an ordinary
+thread named after the persona, on the person's own provider usage, in a No project folder of its own. Its id
+starts with `persona-chat-`, a namespace only the server creates
+[apps/server/src/banneret/personas/PersonaChats.ts].
+
+| State | Event                                                      | Next                                                        |
+| ----- | ---------------------------------------------------------- | ----------------------------------------------------------- |
+| none  | start: the relay admits the person on the model            | open; the thread exists and holds the approved bundle       |
+| none  | start refused (permission, model, no version, no provider) | none; nothing is created                                    |
+| open  | a turn starts: the relay admits it on the turn's model     | open; the bundle files are written again, the turn runs     |
+| open  | a turn is refused, or the relay cannot be asked            | open; the turn does not start and the chat says why         |
+| open  | a new version is approved                                  | open; the next turn starts a relay session on that version  |
+| open  | **Share to persona reports** under a reply, then confirmed | open; the relay holds that reply as a report, marked shared |
+| open  | the Hub restarts                                           | open; the next turn starts a new relay session              |
+
+- **Bundle.** The Hub accepts a bundle only if the SHA-256 of its canonical JSON is the approved hash. It writes
+  `AGENTS.md` and `CLAUDE.md` (instructions, tool list, settings, shared memory and the person's own notes) and one
+  `SKILL.md` per skill into the chat's folder, and the turn carries one line pointing the agent at them. A turn
+  from any other folder is refused [apps/server/src/banneret/personas/bundleFiles.ts].
+- **Private.** Only the verified person sees the chat: it is left out of other sessions' thread lists, search,
+  agents' thread tools and linked machines. It cannot be forked, moved, handed off or shared
+  [apps/server/src/banneret/chat/recipeSetupPrivacy.ts].
+- **Isolated.** The Hub's memory is neither read nor written in the chat or in the threads it delegates to. Of the
+  Banneret tools, the agent gets only those the approved bundle names. The provider's own tools run under the
+  chat's permission mode, as in any thread.
+- **Audit.** Each finished tool call is recorded on the relay by its name only, never its input or output.
+- **Reports.** Nothing from the chat reaches the report feed except a reply the person shares. The server reads
+  that reply's text from the thread; the client only names it.
 
 ## Interactions
 
@@ -1022,9 +1066,13 @@ Besides "Moving a thread", what ships:
 - The Main orchestrator row is hidden by admission, not by a named permission → no PRD.
 - No persona agent runs while a person holds the duty: the Hub holds it, but nothing reads the queue, acts or
   posts reports on its own → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R12.
-- Not built: personal sessions with a persona (R11), the company settings screen with templates, bundle approval
-  and memory proposals (R2, R23, R29), and usage reporting, so a hold never ends by usage exhaustion (R15)
+- Not built: the company settings screen with templates, bundle approval and memory proposals (R2, R23, R29),
+  proposing memory from a personal chat (R22), and usage reporting, so a hold never ends by usage exhaustion (R15)
   → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md).
+- A personal persona chat does not isolate what the provider itself loads or remembers, such as its own memory or a
+  machine-wide instructions file. Tool calls of threads it delegates to are not in the persona's audit log, and
+  search does not find persona chats even for their person → [PRD-ORCH-personas](../prd/PRD-ORCH-personas.md) R8,
+  R13.
 - Mobile has no persona screens.
 - Proactive checks read the company relay feed. Default has no check source yet.
 - Project orchestrator offer, server side only (no card yet): the main orchestrator's tool

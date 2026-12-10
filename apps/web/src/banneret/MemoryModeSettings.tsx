@@ -30,7 +30,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useChatRead } from "./chat/client";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 const read = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:read-memory-mode",
@@ -351,7 +352,7 @@ export function MemoryModeSettings({
   enabled: boolean;
 }) {
   const workspaces = useWorkspaces();
-  const active = useWorkspacesStore((state) => state.activeId);
+  const active = useScopedWorkspaceChoice();
   const [target, choose] = useState(active ?? "");
   const selected = workspaces.find(({ id }) => id === target);
   return (

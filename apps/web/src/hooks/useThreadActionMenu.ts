@@ -1,4 +1,5 @@
 import { useBanneretThreadMenu } from "../banneret/sidebarSeams";
+import { useWorkspaceBinding } from "../banneret/workspaceScope";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -86,6 +87,7 @@ export function useThreadActionMenu(input: {
 }) {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
   const withBanneretItems = useBanneretThreadMenu();
+  const workspaceBinding = useWorkspaceBinding();
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -147,7 +149,7 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-    const groups = joinableGroups([thread]);
+    const groups = joinableGroups([thread], workspaceBinding);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -209,7 +211,9 @@ export function useThreadActionMenu(input: {
       }
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
-        const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
+        const group = joinableGroups([thread], workspaceBinding)?.find(
+          (g) => g.id === action.slice("group:".length),
+        );
         if (group) void setThreadGroups([{ thread, group }]);
         return;
       }
@@ -224,7 +228,11 @@ export function useThreadActionMenu(input: {
       };
       switch (action) {
         case "group":
-          openThreadGroupDialog({ kind: "add", threads: [thread] });
+          openThreadGroupDialog({
+            kind: "add",
+            threads: [thread],
+            workspace: workspaceBinding,
+          });
           return;
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));

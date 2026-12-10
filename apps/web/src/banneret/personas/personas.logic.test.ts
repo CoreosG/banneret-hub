@@ -36,11 +36,12 @@ describe("personaAbilities", () => {
   it("is off without the capability and reads only the listed permissions", () => {
     expect(personaAbilities(undefined)).toBeNull();
     expect(personaAbilities({ dutyTimeoutSeconds: 60, permissions: [] })).toEqual({
+      use: false,
       assume: false,
       approve: false,
       reports: false,
     });
-    expect(all).toEqual({ assume: true, approve: true, reports: false });
+    expect(all).toEqual({ use: false, assume: true, approve: true, reports: false });
   });
 });
 
@@ -63,6 +64,14 @@ describe("duty", () => {
     expect(leadAction(held("other"), all)).toBeNull();
     expect(leadAction({ ...unheld, ready: false }, all)).toBeNull();
     expect(leadAction(unheld, { ...all, assume: false })).toBeNull();
+  });
+
+  it("leads with a personal chat once someone holds the duty", () => {
+    const user = { ...all, use: true };
+    expect(leadAction(unheld, user)).toBe("assume");
+    expect(leadAction(held("you"), user)).toBe("chat");
+    expect(leadAction(held("other"), user)).toBe("chat");
+    expect(leadAction({ ...unheld, ready: false }, user)).toBeNull();
   });
 });
 

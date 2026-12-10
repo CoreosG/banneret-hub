@@ -191,7 +191,7 @@ describe("the preview's and the media viewer's own Save", () => {
 
   it("saves a workspace file through the signed transfer, never the asset URL", async () => {
     reset();
-    expect(saveThroughTransfer(draft(`${CWD}/docs/a.pdf`))).toBe(true);
+    expect(saveThroughTransfer(draft(`${CWD}/docs/a.pdf`), undefined)).toBe(true);
     await vi.waitFor(() => expect(state.downloadEntry).toHaveBeenCalledTimes(1));
     expect(state.downloadEntry).toHaveBeenCalledWith({
       environmentId: ENVIRONMENT,
@@ -204,7 +204,7 @@ describe("the preview's and the media viewer's own Save", () => {
 
   it("saves a thread's media file from the thread's own folder", async () => {
     reset();
-    expect(saveThroughTransfer(thread(`${CWD}/shot.png`))).toBe(true);
+    expect(saveThroughTransfer(thread(`${CWD}/shot.png`), undefined)).toBe(true);
     await vi.waitFor(() => expect(state.downloadEntry).toHaveBeenCalledTimes(1));
     expect(state.downloadEntry).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: CWD, relativePath: "shot.png" }),
@@ -215,14 +215,17 @@ describe("the preview's and the media viewer's own Save", () => {
     reset();
     const environmentId = EnvironmentId.make(LINKED_SCRATCH.environmentId);
     expect(
-      saveThroughTransfer({
-        environmentId,
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make(LINKED_SCRATCH.threadId),
-          path: `${LINKED_SCRATCH.cwd}/notes/plan.md`,
+      saveThroughTransfer(
+        {
+          environmentId,
+          resource: {
+            _tag: "workspace-file",
+            threadId: ThreadId.make(LINKED_SCRATCH.threadId),
+            path: `${LINKED_SCRATCH.cwd}/notes/plan.md`,
+          },
         },
-      }),
+        undefined,
+      ),
     ).toBe(true);
     await vi.waitFor(() =>
       expect(state.downloadEntry).toHaveBeenCalledExactlyOnceWith({
@@ -243,7 +246,7 @@ describe("the preview's and the media viewer's own Save", () => {
       draftCwd: null,
       absolutePath: `${CWD}/big.log`,
     } as never;
-    expect(saveThroughTransfer(target)).toBe(true);
+    expect(saveThroughTransfer(target, undefined)).toBe(true);
     await vi.waitFor(() =>
       expect(state.downloadEntry).toHaveBeenCalledWith(
         expect.objectContaining({ cwd: CWD, relativePath: "big.log" }),
@@ -253,10 +256,10 @@ describe("the preview's and the media viewer's own Save", () => {
 
   it("refuses when the person's own switch is off, and when the file is outside the folder", async () => {
     reset({ transfer: false });
-    expect(saveThroughTransfer(draft(`${CWD}/a.pdf`))).toBe(true);
+    expect(saveThroughTransfer(draft(`${CWD}/a.pdf`), undefined)).toBe(true);
     await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
     reset();
-    expect(saveThroughTransfer(draft("/etc/passwd"))).toBe(true);
+    expect(saveThroughTransfer(draft("/etc/passwd"), undefined)).toBe(true);
     await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
     expect(state.downloadEntry).not.toHaveBeenCalled();
   });
@@ -267,7 +270,7 @@ describe("the preview's and the media viewer's own Save", () => {
       environmentId: ENVIRONMENT,
       resource: { _tag: "attachment", attachmentId: "a1" },
     } as never;
-    expect(saveThroughTransfer(attachment)).toBe(false);
+    expect(saveThroughTransfer(attachment, undefined)).toBe(false);
     expect(state.downloadEntry).not.toHaveBeenCalled();
   });
 });
@@ -275,9 +278,9 @@ describe("the preview's and the media viewer's own Save", () => {
 describe("readOwnTransferSwitch", () => {
   it("lets the transfer run in a company project when only the company's lock is off", () => {
     reset({ activeWorkspace: "company", companyTransfer: false });
-    expect(readOwnTransferSwitch(ENVIRONMENT)).toBe(true);
+    expect(readOwnTransferSwitch(ENVIRONMENT, undefined)).toBe(true);
     reset({ activeWorkspace: "company", transfer: false });
-    expect(readOwnTransferSwitch(ENVIRONMENT)).toBe(false);
+    expect(readOwnTransferSwitch(ENVIRONMENT, undefined)).toBe(false);
   });
 });
 

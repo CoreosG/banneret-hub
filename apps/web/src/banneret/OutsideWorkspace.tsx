@@ -6,7 +6,8 @@ import { enrolmentRpc, useEnrolmentView } from "./enrolmentStore";
 import { healthLine, outsideRefusal } from "./enterprise.logic";
 import { useChatRead } from "./chat/client";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { openWorkspaceDialog, useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 export function OutsideNotice({
   view,
@@ -68,10 +69,7 @@ function JoinedOutside({
 export function OutsideWorkspace() {
   const environmentId = usePrimaryEnvironmentId();
   const workspaces = useWorkspaces();
-  const active = effectiveWorkspaceId(
-    useWorkspacesStore((s) => s.activeId),
-    workspaces,
-  );
+  const active = effectiveWorkspaceId(useScopedWorkspaceChoice(), workspaces);
   const origin = workspaces.find((w) => w.id === active)?.relay?.origin;
   const view = useEnrolmentView(environmentId, origin);
   if (!view) return null;

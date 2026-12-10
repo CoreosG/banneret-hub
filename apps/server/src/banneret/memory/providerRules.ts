@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { safeMemoryPayload, scanMemory } from "./files.ts";
+import { realFolder } from "./providerFiles.ts";
 
 const known = <T>(fact: { value: T } | { unknown: string }) =>
   "value" in fact ? fact.value : undefined;
@@ -52,20 +53,33 @@ export function rulesOwnedBy<T extends { readonly path: string }>(
   });
 }
 
+function providerHome(driver: string, home: string) {
+  const profile = builtInProfileData.find(({ id }) => id === driver);
+  const folder = profile && known(profile.instructions.homeFolder);
+  return folder && NodePath.resolve(home, folder.path.replace(/^~\//, ""));
+}
+
+/** Each instruction file with the folder it belongs to: the project, or a provider's home. */
 function instructionFiles(root: string, home: string) {
   const project = builtInProfileData.flatMap((profile) =>
-    (known(profile.instructions.project.names)?.names ?? []).map((name) =>
-      NodePath.join(root, name),
+    (known(profile.instructions.project.names)?.names ?? []).map(
+      (name) => [NodePath.join(root, name), root] as const,
     ),
   );
   const personal = builtInProfileData.flatMap((profile) => {
-    const folder = known(profile.instructions.homeFolder);
+    const folder = providerHome(profile.id, home);
     const files = known(profile.instructions.user);
     return folder && files
-      ? files.names.map((name) => NodePath.resolve(home, folder.path.replace(/^~\//, ""), name))
+      ? files.names.map((name) => [NodePath.resolve(folder, name), folder] as const)
       : [];
   });
-  return [...new Set([...project, ...personal])];
+  return [...project, ...personal];
+}
+
+/** Whether `path` is reached through no symlink below `folder`. */
+async function plainBelow(folder: string, path: string) {
+  const expected = NodePath.join(await realFolder(folder), NodePath.relative(folder, path));
+  return (await NodeFSP.realpath(path).catch(() => "")) === expected;
 }
 
 function memoryFolders(driver: string, root: string, home: string) {
@@ -91,29 +105,33 @@ export async function providerRules(
   scan = scanMemory,
   includeLearned = true,
 ) {
-  const memory = memoryFolders("claudeAgent", root, home)[0]!;
+  const claudeHome = providerHome("claudeAgent", home)!;
+  const codexHome = providerHome("codex", home)!;
+  // Claude names a project's memory folder after the resolved path it runs in.
+  const memory = memoryFolders("claudeAgent", await realFolder(root), home)[0]!;
   const topics =
-    includeLearned && (await NodeFSP.realpath(memory).catch(() => "")) === memory
+    includeLearned && (await plainBelow(claudeHome, memory))
       ? (await NodeFSP.readdir(memory).catch(() => []))
           .filter((n) => n.endsWith(".md") && n !== "MEMORY.md")
           .sort()
           .slice(0, 12)
       : [];
-  const paths = [
+  // Keyed by path, so a file that two providers name is read once.
+  const paths = new Map([
     ...instructionFiles(root, home),
     ...(includeLearned
       ? [
-          ...memoryFolders("codex", root, home).map((folder) => NodePath.join(folder, "MEMORY.md")),
-          NodePath.join(memory, "MEMORY.md"),
-          ...topics.map((n) => NodePath.join(memory, n)),
+          ...memoryFolders("codex", root, home).map(
+            (folder) => [NodePath.join(folder, "MEMORY.md"), codexHome] as const,
+          ),
+          ...["MEMORY.md", ...topics].map((n) => [NodePath.join(memory, n), claudeHome] as const),
         ]
       : []),
-  ];
+  ]);
   const words = new Set(activity.toLowerCase().match(/[a-z0-9_-]{3,}/g));
   const matches = await Promise.all(
-    paths.map(async (path) => {
-      if (!safeMemoryPayload(path, scan) || (await NodeFSP.realpath(path).catch(() => "")) !== path)
-        return [];
+    Array.from(paths, async ([path, folder]) => {
+      if (!safeMemoryPayload(path, scan) || !(await plainBelow(folder, path))) return [];
       const file = await NodeFSP.open(
         path,
         NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,

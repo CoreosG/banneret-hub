@@ -1191,6 +1191,7 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 | `queue`, `judge` | Duty holder | `queue`, `request` |
 | `act` | Session mode permission. A request-bound action or channel post requires duty. A tool must appear in the bundle and the operator must hold its required permission. | `recorded` |
 | `report`, `reports` | Acting session for a write. `persona.reports` for a read. | `report`, `reports` |
+| `tool_used` | Acting session. | `recorded` |
 | `audit` | `persona.manage` | `audit` |
 | `propose_memory`, `memory_proposals`, `decide_memory` | Acting session to propose. `persona.manage` to review. | `memory`, `memory_proposals`, `memory` |
 | `start_agent_session` | The signed owner device of a registered agent handle starts that agent's current session. | `agent_session` |
@@ -1214,6 +1215,10 @@ capability on a fresh relay starts with an empty catalog. Templates belong to th
 - A persona has its own identity from the identity provider. The relay records operator and requester separately,
   resolves the requester from the accepted request, and records the operator as requester for self-directed work.
   Neither comes from client-supplied attribution. Audit is on by default and covers tool calls in both modes.
+- `tool_used {proof, tool}` records one tool call the session's own agent made on the operator's machine. It
+  carries the tool's name only, never its arguments or output. It is a record, not an admission: the name need
+  not be in the bundle, and the relay writes an audit entry with `target {kind: "tool", name}`. The operator is
+  recorded as the requester.
 - Channel posts require channel access and duty. Persona DMs are refused with `403 chat_dm_restricted`. A
   channel mention uses `@persona/<personaId>`, contributes its message once to the queue and wakes nothing.
   The relay derives the mention from the stored message. Any requester text is data and does not change the bundle.

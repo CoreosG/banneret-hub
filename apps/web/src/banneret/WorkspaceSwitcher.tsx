@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import {
+  AppWindowIcon,
   ChevronsUpDownIcon,
   HouseIcon,
   LaptopIcon,
@@ -45,6 +46,7 @@ import { effectiveWorkspaceId } from "./workspaces.logic";
 import { ScratchOwnersRepairItems } from "./ScratchOwnersRepair";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { openWorkspaceWindow, readWorkspaceWindowsOffered } from "./workspaceWindowStore";
 
 // Radio values are strings. The built-in workspace has no id.
 const PERSONAL_VALUE = "";
@@ -58,7 +60,8 @@ export function WorkspaceSwitcher(props: {
   readonly children?: ReactNode;
 }) {
   const [presenceOpen, showPresence] = useState(false);
-  const navigate = useRouter().navigate;
+  const router = useRouter();
+  const navigate = router.navigate;
   const environment = usePrimaryEnvironmentId();
   const switchWorkspace = useSwitchWorkspace();
   const selectWorkspace = (value: string) =>
@@ -239,6 +242,12 @@ export function WorkspaceSwitcher(props: {
             <Settings2Icon />
             Manage workspaces
           </MenuItem>
+          {readWorkspaceWindowsOffered(workspaces.length) ? (
+            <MenuItem onClick={() => void openWorkspaceWindow(activeId, router)}>
+              <AppWindowIcon />
+              Open workspace in new window
+            </MenuItem>
+          ) : null}
           <MenuSeparator />
           <MenuItem aria-label={props.homeLabel} onClick={() => void navigate({ to: "/" })}>
             <HouseIcon />

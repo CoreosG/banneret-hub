@@ -319,6 +319,9 @@ Upstream files touched: `orchestration-v2/Orchestrator.ts`, `mcp/spawnGroup.ts`,
 pop up on the main orchestrator thread all the time. Should it be suppressed on orchestrator threads, or
 replace "Agents and chats" there? Agent recommendation: suppress it on orchestrator threads.
 
+**Built, 2026-12-10.** Both parts. The five "keep both" files kept every line of the fork's layer through the
+sync. See [orchestrators](../map/orchestrators.md).
+
 ### 5.6 Input needed, Workflows and Needs you
 
 | Upstream                                     | Arrives | Verdict                                                                                 | Effort                                          |
@@ -483,6 +486,10 @@ Method:
 | Peer and device drafts #553, #552, #533         | Draft   | They touch `PeerLinks.ts` and device confirmation, which Stage 1 also changes. Land them before Stage 1, or rebase them right after it.                                                                                                                                                                   |
 
 ## 9. Follow-up: pop a whole workspace out into its own window
+
+**Status:** built, off by default. What the window does: [map](../map/workspaces-and-enrolment.md). It
+is drawn by the main page like a #49694 pop-out, with a router of its own, which needs neither a desktop
+change nor a second connection. The note below is what was known before building it.
 
 To do after the sync, building on #49694. **Feasibility note:**
 

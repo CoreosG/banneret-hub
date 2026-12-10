@@ -25,7 +25,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
-import { isRecipeSetupThread } from "./chat/recipeSetupPrivacy.ts";
+import { isPrivateThread } from "./chat/recipeSetupPrivacy.ts";
 import { makePeerReach } from "./crossWorkspacePeers.ts";
 import { verifiedPeerSender } from "./peerSenderIdentity.ts";
 import { unassignedScratchIds } from "./ScratchOwnership.ts";
@@ -87,7 +87,7 @@ const admitLink = Effect.gen(function* () {
   const target = params.get("thread");
   if (!target) return refusal(400, "invalid_request");
   const threadId = ThreadId.make(target);
-  if (isRecipeSetupThread(threadId)) return missing;
+  if (isPrivateThread(threadId)) return missing;
 
   const threads = yield* ThreadManagement.ThreadManagementService;
   const { reach } = yield* makePeerReach;

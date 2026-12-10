@@ -202,8 +202,31 @@ Rules:
 - _Agent decision, pending review:_ a refused pop-out closes, as upstream closes one whose thread is gone,
   instead of showing a message. The label is the native window's name; no label is drawn inside the window,
   which has no mockup.
-- Known gap: dialogs and new threads that an action in a pop-out opens in the main window, and a file download
-  started from a pop-out, still use the main window's workspace.
+- The sidebar's thread, project and draft filters, New thread, thread groups, and file transfers are handed
+  the workspace of the part of the app they act for, so a bound part never reads the main window's choice. A file download
+  started from a pop-out follows the pop-out's workspace
+  [apps/web/src/banneret/workspaceScope.ts] [apps/web/src/banneret/routerWorkspace.ts].
+- Known gap: dialogs and new threads that an action in a pop-out opens in the main window still use the main
+  window's workspace.
+- **Workspace window** (desktop only, off until this device's browser storage holds
+  `banneret:workspace-windows` = `on`): the workspace switcher's **Open workspace in new window** shows the
+  current workspace in a second window, named after it. The window has its own router and is bound to that
+  workspace, whatever the main window switches to: its sidebar, threads, drafts and company pages (Today,
+  Needs you, Board, Map, Feed, Team, Roles, Pool, Chats and channels). Asking again raises the same window.
+  It closes when the person leaves or deletes the workspace, and when the main window reloads.
+  [apps/web/src/banneret/workspaceWindowStore.ts] [apps/web/src/banneret/WorkspaceWindows.tsx]
+  [apps/web/src/banneret/WorkspaceWindowShell.tsx]
+  - A thread shows as a pop-out shows it. Its right panel and terminal, Settings, Usage and every other page
+    open in the main window, as do dialogs, toasts, the command palette and Add project. A thread of another
+    workspace sends the window home.
+    [apps/web/src/banneret/WorkspaceWindowThread.tsx] [apps/web/src/banneret/workspaceWindow.logic.ts]
+  - **New thread** in the window starts in the project being viewed, or else the workspace's default project,
+    without the project picker. The window's project filter is its own and is not saved.
+    [apps/web/src/banneret/workspaceWindowSidebar.ts]
+  - _Agent decision, pending review:_ the main window's page draws the window, as it draws a pop-out, because
+    the desktop app answers only its main window. So it needs no second connection and no desktop change.
+  - _Agent decision, pending review:_ the switch is a browser storage key with no settings row, and the window
+    has no workspace switcher, tabs or command palette. None of these has a mockup.
 - Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
   Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's
@@ -330,6 +353,9 @@ Transitions [Enrolment.ts:18-31, 940-1000, 1315-1475]:
   matches, and sets aside an unreadable state file [Enrolment.ts:9-11, 599-611].
 - Health values (memory only): `healthy`, `unreachable`, `outside_check_pending`, `clock_wrong`, `refused`,
   `unknown_machine`, `forbidden`, `invalid_reply` [packages/contracts/src/banneretRelay.ts:90-100].
+- A 403 sets `forbidden` only when it is about the connection: `network_identity_mismatch` on any call, the
+  capabilities read, the heartbeat, a setup call, or this machine's own removal. Any other 403 goes to whoever
+  asked and leaves health alone [apps/server/src/banneret/relay/Enrolment.ts].
 - Backoff doubles from 2 s to at most 60 s; a relay's `Retry-After` is clamped [Enrolment.ts:743, 322-328].
 - Leave keeps or tombstones the Enterprise workspace, as the person chooses [Enrolment.ts:1422-1475].
 - The web reads the join state from its own server only: every 2 s while the wizard is open, every 30 s

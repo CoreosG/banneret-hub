@@ -68,12 +68,15 @@ function useSubmit(action: () => Promise<PersonaHubResult>) {
   return { pending, problem, submit };
 }
 
-export function AssumeDialog(props: {
+/** Assume duty, or start a personal chat: both begin a session on a model the persona allows. */
+export function SessionDialog(props: {
   readonly target: RelayTarget;
   readonly item: PersonaHubItem;
+  readonly kind: "assume" | "chat";
   readonly onClose: () => void;
-  readonly onAssume: (model: PersonaHubModel) => Promise<PersonaHubResult>;
+  readonly onStart: (model: PersonaHubModel) => Promise<PersonaHubResult>;
 }) {
+  const title = props.kind === "assume" ? "Assume duty" : "Start personal chat";
   const providers = useEnvironmentProviders().get(props.target.environmentId);
   // Null until read; the persona's list when this person may read its settings, else this machine's.
   const [allowed, setAllowed] = useState<ReadonlyArray<PersonaHubModel> | null | undefined>();
@@ -98,15 +101,17 @@ export function AssumeDialog(props: {
   const [chosen, setChosen] = useState<string | null>(null);
   const selected = choices.find(({ model }) => modelKey(model) === chosen) ?? choices[0];
   const { pending, problem, submit } = useSubmit(() =>
-    selected ? props.onAssume(selected.model) : Promise.resolve({ kind: "modelNotAllowed" }),
+    selected ? props.onStart(selected.model) : Promise.resolve({ kind: "modelNotAllowed" }),
   );
   return (
     <Frame onClose={props.onClose}>
       <form className="contents" onSubmit={submit}>
         <DialogHeader>
-          <DialogTitle>Assume duty</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            You run {props.item.name}'s company work from this machine until you release it.
+            {props.kind === "assume"
+              ? `You run ${props.item.name}'s company work from this machine until you release it.`
+              : `A private chat with ${props.item.name} on your own provider usage. Only you can read it.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -117,7 +122,7 @@ export function AssumeDialog(props: {
                 <p className="text-muted-foreground text-sm">Loading the allowed models…</p>
               ) : choices.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
-                  Set up a provider on this machine to assume duty.
+                  Set up a provider on this machine first.
                 </p>
               ) : (
                 <Select
@@ -143,7 +148,40 @@ export function AssumeDialog(props: {
             Cancel
           </Button>
           <Button type="submit" disabled={pending || !selected}>
-            Assume duty
+            {title}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Frame>
+  );
+}
+
+/** The consent step before one reply of a personal chat becomes a persona report. */
+export function ShareDialog(props: {
+  readonly onClose: () => void;
+  readonly onShare: () => Promise<PersonaHubResult>;
+}) {
+  const { pending, problem, submit } = useSubmit(props.onShare);
+  return (
+    <Frame onClose={props.onClose}>
+      <form className="contents" onSubmit={submit}>
+        <DialogHeader>
+          <DialogTitle>Share to persona reports</DialogTitle>
+          <DialogDescription>
+            People with access to persona reports will see the reply and your name.
+          </DialogDescription>
+        </DialogHeader>
+        {problem && (
+          <DialogPanel>
+            <Problem text={problem} />
+          </DialogPanel>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending}>
+            Share report
           </Button>
         </DialogFooter>
       </form>

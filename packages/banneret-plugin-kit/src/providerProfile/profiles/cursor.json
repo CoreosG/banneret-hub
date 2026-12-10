@@ -3,8 +3,24 @@
   "name": "Cursor",
   "sources": {
     "rules": {
-      "url": "https://cursor.com/docs/context/rules",
-      "checked": "2026-12-02"
+      "url": "https://docs.grok.com/build/agents-window/rules",
+      "checked": "2026-12-10"
+    },
+    "sdk-package": {
+      "url": "https://www.npmjs.com/package/@cursor/sdk/v/1.5.5",
+      "checked": "2026-12-10"
+    },
+    "setting-sources": {
+      "code": "packages/provider-cursor/src/server/adapter.ts",
+      "symbol": "cursorLoadsProjectConfig",
+      "commit": "f3cf2824dc",
+      "checked": "2026-12-10"
+    },
+    "company-sources": {
+      "code": "apps/server/src/banneret/plugins/cursor.ts",
+      "symbol": "guardedOptions",
+      "commit": "6cd6b1ce84",
+      "checked": "2026-12-10"
     },
     "hooks": {
       "url": "https://cursor.com/docs/hooks",
@@ -20,79 +36,169 @@
   "instructions": {
     "agentsMd": {
       "value": "native",
-      "from": ["rules"],
-      "note": "The local SDK loads project rules when the project settings source is enabled."
+      "from": ["rules", "sdk-package"],
+      "note": "Measured with @cursor/sdk 1.5.5."
     },
     "nameSetting": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": null,
+      "from": ["sdk-package"],
+      "note": "The file names are fixed in the SDK."
     },
     "homeFolder": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": {
+        "path": "~/.cursor",
+        "env": null
+      },
+      "from": ["sdk-package"],
+      "note": "No personal instruction file is read from it."
     },
     "managed": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": null,
+      "from": ["rules"],
+      "note": "Team Rules are set in the dashboard, not in a file."
     },
     "user": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": null,
+      "from": ["rules", "sdk-package"],
+      "note": "User Rules are set in the app, not in a file the SDK reads. ~/.cursor/rules is read only when the home folder is above the chat's folder, like any folder above it. Measured with @cursor/sdk 1.5.5."
     },
     "project": {
       "walk": {
-        "unknown": "The local SDK does not document this behavior."
+        "value": {
+          "startsAt": "startFolder",
+          "stopsAt": "filesystemRoot"
+        },
+        "from": ["sdk-package"],
+        "note": "Every folder above the chat's folder, past the repository and the home folder. Measured with @cursor/sdk 1.5.5."
       },
       "root": {
-        "unknown": "The local SDK does not document this behavior."
+        "value": {
+          "markers": [".git"],
+          "markerSetting": null,
+          "withoutRoot": "startFolderOnly"
+        },
+        "from": ["sdk-package"],
+        "note": "Used for the files read in some folders only, and for the search below. Measured with @cursor/sdk 1.5.5."
       },
       "names": {
         "value": {
-          "names": ["AGENTS.md"],
+          "names": ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"],
           "take": "all"
         },
-        "from": ["rules"]
+        "from": ["rules", "sdk-package"],
+        "note": "The docs name only AGENTS.md. A file with the same text as one on the way up is sent once. Measured with @cursor/sdk 1.5.5."
       },
       "fallback": {
-        "unknown": "The local SDK does not document this behavior."
+        "value": {
+          "when": "never"
+        },
+        "from": ["sdk-package"],
+        "note": "Measured with @cursor/sdk 1.5.5."
+      },
+      "alsoRead": {
+        "value": [
+          {
+            "name": ".cursorrules",
+            "in": "rootOrStartFolder"
+          },
+          {
+            "name": ".claude/CLAUDE.md",
+            "in": "rootToStartFolder"
+          }
+        ],
+        "from": ["sdk-package"],
+        "note": "Measured with @cursor/sdk 1.5.5."
       }
     },
     "subdirectory": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": {
+        "load": "onDemand",
+        "names": {
+          "names": ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md"],
+          "take": "all"
+        },
+        "triggers": ["read", "write", "edit"],
+        "fallback": null,
+        "foldersBetween": "loaded"
+      },
+      "from": ["rules", "sdk-package"],
+      "note": "In a Git repository the SDK sends every one of these in the repository at the start, with .cursor/rules folders. The docs say they apply when the agent works with files there. Without a repository, nothing below is read. Measured with @cursor/sdk 1.5.5."
     },
     "sizeCaps": {
       "user": {
         "limit": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": null,
+          "from": ["sdk-package"],
+          "note": "There is no personal file."
         },
         "counts": {
-          "unknown": "The local SDK does not document this behavior."
+          "unknown": "There is no personal file."
         },
         "over": {
-          "unknown": "The local SDK does not document this behavior."
+          "unknown": "There is no personal file."
         }
       },
       "project": {
         "limit": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": {
+            "amounts": [
+              {
+                "amount": 102400,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null,
+            "onlyNames": ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"]
+          },
+          "from": ["sdk-package"],
+          "note": "Measured with @cursor/sdk 1.5.5. Rule files have no limit (measured on 300,000 bytes). The docs name no limit."
         },
         "counts": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": "eachFile",
+          "from": ["sdk-package"],
+          "note": "Measured with @cursor/sdk 1.5.5."
         },
         "over": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": "keepsStart",
+          "from": ["sdk-package"],
+          "note": "The SDK adds a line saying the file was cut. Measured with @cursor/sdk 1.5.5."
         }
       },
       "subdirectory": {
         "limit": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": {
+            "amounts": [
+              {
+                "amount": 102400,
+                "unit": "bytes"
+              }
+            ],
+            "setting": null,
+            "onlyNames": ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md"]
+          },
+          "from": ["sdk-package"],
+          "note": "Measured with @cursor/sdk 1.5.5. Rule files have no limit (measured on 300,000 bytes). The docs name no limit."
         },
         "counts": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": "eachFile",
+          "from": ["sdk-package"],
+          "note": "Measured with @cursor/sdk 1.5.5."
         },
         "over": {
-          "unknown": "The local SDK does not document this behavior."
+          "value": "keepsStart",
+          "from": ["sdk-package"],
+          "note": "The SDK adds a line saying the file was cut. Measured with @cursor/sdk 1.5.5."
         }
       }
     },
     "precedence": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": {
+        "order": ["managed", "user", "project"],
+        "folderOrder": "nearestFirst",
+        "onConflict": "notDefined"
+      },
+      "from": ["rules", "sdk-package"],
+      "note": "The SDK lists the nearest folder first without a repository; in one, the repository root and above come before the folders inside it. The docs say team rules win, then project rules, then user rules. Measured with @cursor/sdk 1.5.5."
     },
     "rules": {
       "value": {
@@ -102,12 +208,27 @@
             "path": ".cursor/rules"
           }
         ],
-        "pathScopeField": "globs"
+        "pathScopeField": "globs",
+        "fileEnding": ".mdc",
+        "alwaysField": "alwaysApply"
       },
-      "from": ["rules"]
+      "from": ["rules", "sdk-package"],
+      "note": "Read in each folder of the walk. A plain .md file there is ignored. Measured with @cursor/sdk 1.5.5."
     },
     "imports": {
-      "unknown": "The local SDK does not document this behavior."
+      "value": null,
+      "from": ["rules", "sdk-package"],
+      "note": "An @file line reaches the model as text; the agent may open the file with its tools. Measured with @cursor/sdk 1.5.5."
+    },
+    "fullAccessOnly": {
+      "value": true,
+      "from": ["setting-sources", "sdk-package"],
+      "note": "The Hub gives the SDK the project setting source only in a chat with full access. Without it the SDK reads no instruction file. Measured with @cursor/sdk 1.5.5."
+    },
+    "hubSendsInCompany": {
+      "value": ["AGENTS.md", "CLAUDE.md"],
+      "from": ["company-sources", "sdk-package"],
+      "note": "In a company workspace the Hub gives the SDK no project setting source, with full access or without, because it would also load the repository's hooks and MCP servers. The Hub sends these files with the chat's instructions, each cut at the SDK's own limit. Rule files are not sent."
     }
   },
   "memory": {
@@ -341,16 +462,31 @@
   "conformance": {
     "instructionLoads": {
       "mixed": {
-        "atStart": [],
-        "onDemand": [],
+        "atStart": [
+          "/home/ada/work/acme/services/CLAUDE.local.md",
+          "/home/ada/work/acme/services/AGENTS.md",
+          "/home/ada/work/acme/CLAUDE.md",
+          "/home/ada/work/acme/AGENTS.md",
+          "/home/ada/work/CLAUDE.md",
+          "/home/ada/work/AGENTS.md"
+        ],
+        "onDemand": [
+          "/home/ada/work/acme/services/payments/CLAUDE.md",
+          "/home/ada/work/acme/services/payments/AGENTS.md"
+        ],
         "undetermined": [],
-        "unknownLevels": ["managed", "user", "project", "subdirectory"]
+        "unknownLevels": []
       },
       "agentsOnly": {
-        "atStart": [],
-        "onDemand": [],
+        "atStart": ["/home/ada/work/acme/AGENTS.md", "/home/ada/work/AGENTS.md"],
+        "onDemand": [
+          "/home/ada/work/acme/services/payments/AGENTS.md",
+          "/home/ada/work/acme/services/ledger/AGENTS.md",
+          "/home/ada/work/acme/services/reports/CLAUDE.md",
+          "/home/ada/work/acme/services/reports/AGENTS.md"
+        ],
         "undetermined": [],
-        "unknownLevels": ["managed", "user", "project", "subdirectory"]
+        "unknownLevels": []
       }
     }
   }

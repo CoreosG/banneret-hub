@@ -6,8 +6,9 @@ Header (Requirements, Settled points, Acceptance): approved PRD · 2026-12-02. M
 2026-12-02.
 
 Orchestrator panel (last section): draft. The approver gave the direction on 2026-12-06. The wording is approved
-when this pull request merges. Nothing in it is built. Its defaults and the choices under "Open questions" are
-agent decisions.
+when this pull request merges. Its defaults and the choices under "Open questions" are agent decisions. What is
+built is described in [orchestrators](../map/orchestrators.md), including R2's agents list from the subagent tree
+(2026-12-10).
 
 ## Requirements
 
@@ -61,8 +62,11 @@ The panel shows inline on wide windows and as a popover below the inline breakpo
   **Orchestrator** entry. It opens as a tab, and other tabs can stay open beside it. Inside it are three tabs:
   **Work**, **Memory** and **Setup**. Each tab has collapsible sections. Ordinary threads do not get the entry.
 - **R2.** The Work tab holds these sections:
-  - **Agents and chats:** the agents and chats this orchestrator started, each with a status: running, stuck,
-    waiting or finished. Opening one goes to that thread.
+  - **Agents and chats:** the agents of this thread as its Subagents tab lists them, nested and with that tab's
+    status words, including agents on a linked machine, and the chats this orchestrator started, each with a
+    status: running, stuck, waiting or finished. Opening one goes to that thread. The Subagents tab does not open
+    by itself on an orchestrator thread. Agent decision, pending review: only that tab is held back there; the
+    pull request and diff panels open by themselves under the same rules as on any thread.
   - **Needs you:** the person's Needs you items, as a list. Every row opens its source directly (R11). No Needs you
     page is a landing place.
   - **Open items:** items waiting on the person, with briefings (R17 to R21).

@@ -1,8 +1,10 @@
 import { readActiveWorkspaceId } from "../featuresStore";
+import { useWorkspaceBinding } from "../workspaceScope";
 import { threadPlace } from "./inWorkspace";
 // Banneret Hub: the Orchestrator surface's Work tab. Sections in the order the person acts on them:
 // Needs you (each row only Opens its source), Open items, agents and chats, project orchestrators and
 // pull requests. A section with nothing in it is not drawn.
+import type { OrchestrationV2RemoteTaskChild, ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AtSignIcon,
@@ -19,6 +21,7 @@ import type { ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { cn } from "../../lib/utils";
+import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { heldCallHash } from "../heldCallHash";
 import { workflowRowSearch } from "../workflowQuestionNeeds.logic";
 import { CompanyChatList, type useCompanyChats, type ChatTarget } from "./CompanyChat";
@@ -26,7 +29,7 @@ import { OrchestratorIcon } from "./OrchestratorIcon";
 import { OpenItemCard } from "./OpenItemCard";
 import type { NeedsRow, NeedsSource } from "./needsYou";
 import { SurfaceSection } from "./SurfaceSection";
-import { ago, WORK_STATUS_WORD, type WorkStatus } from "./workModel";
+import { ago, type WorkRow, type WorkStatus } from "./workModel";
 import { useWork } from "./useWork";
 
 /** The icon of a Needs you row, from the relay's kind. */
@@ -108,7 +111,7 @@ function Row(props: {
   );
 }
 
-const StatusPill = ({ status }: { status: WorkStatus }) => (
+const StatusPill = ({ status, word }: { status: WorkStatus; word: string }) => (
   <span
     className={cn(
       "inline-flex h-5 items-center gap-1 rounded-full px-2 font-medium text-xs",
@@ -116,11 +119,38 @@ const StatusPill = ({ status }: { status: WorkStatus }) => (
     )}
   >
     <span aria-hidden className="size-1.5 rounded-full bg-current" />
-    {WORK_STATUS_WORD[status]}
+    {word}
   </span>
 );
 
+function AgentRow(props: { readonly row: WorkRow; readonly onClick?: (() => void) | undefined }) {
+  const { row } = props;
+  return (
+    <div style={row.depth > 0 ? { paddingInlineStart: `${row.depth}rem` } : undefined}>
+      <Row
+        testId="agent-row"
+        icon={<BotIcon className="size-3.5" />}
+        title={row.title}
+        meta={row.meta}
+        end={<StatusPill status={row.status} word={row.word} />}
+        onClick={props.onClick}
+      />
+    </div>
+  );
+}
+
+/** An agent on another machine opens the way the Subagents tab opens it: there, or read through a link. */
+function RemoteAgentRow(props: {
+  readonly row: WorkRow;
+  readonly remote: OrchestrationV2RemoteTaskChild;
+  readonly orchestrator: ScopedThreadRef;
+}) {
+  const opener = useLinkedThreadOpener(props.orchestrator, props.remote, props.row.title);
+  return <AgentRow row={props.row} onClick={opener ? () => opener.open("primary") : undefined} />;
+}
+
 export function WorkTab(props: {
+  readonly thread: ScopedThreadRef;
   readonly work: ReturnType<typeof useWork>;
   /** Company chat, where this company offers it. */
   readonly chat:
@@ -130,11 +160,15 @@ export function WorkTab(props: {
   readonly toggle: (section: string) => void;
 }) {
   const navigate = useNavigate();
+  const binding = useWorkspaceBinding();
   const { work } = props;
   const open = (source: NeedsSource) => {
     switch (source.kind) {
       case "thread":
-        if (threadPlace(source.environmentId, source.threadId, readActiveWorkspaceId()) !== "here")
+        if (
+          threadPlace(source.environmentId, source.threadId, readActiveWorkspaceId(binding)) !==
+          "here"
+        )
           return;
         void navigate({
           to: "/$environmentId/$threadId",
@@ -317,17 +351,20 @@ export function WorkTab(props: {
             .join(" · ")}
           warn={stuck > 0}
         >
-          {work.agents.map((row) => (
-            <Row
-              key={row.id}
-              testId="agent-row"
-              icon={<BotIcon className="size-3.5" />}
-              title={row.title}
-              meta={row.meta}
-              end={<StatusPill status={row.status} />}
-              onClick={() => openThread(row.environmentId, row.threadId)}
-            />
-          ))}
+          {work.agents.map((row) => {
+            const { thread, remote } = row;
+            return remote ? (
+              <RemoteAgentRow key={row.id} row={row} remote={remote} orchestrator={props.thread} />
+            ) : (
+              <AgentRow
+                key={row.id}
+                row={row}
+                onClick={
+                  thread ? () => openThread(thread.environmentId, thread.threadId) : undefined
+                }
+              />
+            );
+          })}
         </SurfaceSection>
       ) : null}
       {work.projects.length > 0 ? (

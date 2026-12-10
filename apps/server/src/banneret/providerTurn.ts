@@ -1,9 +1,12 @@
 import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { personaTurnRefusal } from "./personas/turnGate.ts";
+import { guardSandboxTurnStart } from "./sandbox/control.ts";
 import {
   ProviderSetupError,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type ProviderInstanceId,
+  type RunId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -67,7 +70,17 @@ export const personProviderAuth = Effect.fn("Banneret.personProviderAuth")(funct
   } satisfies Auth;
 });
 
-export { guardSandboxTurnStart } from "./sandbox/control.ts";
+/** What may stop a turn before its provider starts: a sandbox's rule, or a persona's admission. */
+export const guardTurnStart = <E>(
+  run: Pick<OrchestrationV2Run, "id" | "threadId" | "modelSelection">,
+  StartError: new (input: { readonly runId: RunId; readonly cause: string }) => E,
+): Effect.Effect<void, E> =>
+  guardSandboxTurnStart(run.id, StartError).pipe(
+    Effect.andThen(personaTurnRefusal(run)),
+    Effect.flatMap((cause) =>
+      cause === null ? Effect.void : Effect.fail(new StartError({ runId: run.id, cause })),
+    ),
+  );
 
 export const providerPromptAuthority = Effect.gen(function* () {
   const database = yield* Effect.serviceOption(SqlClient.SqlClient);
