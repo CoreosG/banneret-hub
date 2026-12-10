@@ -198,7 +198,8 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
           const key = keyOf(threadId, linkId);
           const [pending] = yield* pendingFor(key);
           const [row] = yield* storedGrant(threadId, linkId);
-          const signed = row && signedGrantFor(row.signed, threadId, linkId);
+          const signed = row?.signed ?? null;
+          const grant = signedGrantFor(signed, threadId, linkId);
           yield* sql`DELETE FROM banneret_cross_workspace_proofs WHERE target = ${key}`;
           yield* linkId === null
             ? sql`DELETE FROM banneret_cross_workspace_grants WHERE thread_id = ${threadId}`
@@ -211,11 +212,11 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
               status: receipt === undefined ? "pending" : receipt.removed ? "revoked" : "absent",
             } as const;
           }
-          if (!signed) return { id, status: "absent" } as const;
-          const receipt = yield* authority.revoke({ id, grant: signed });
+          if (signed === null || !grant) return { id, status: "absent" } as const;
+          const receipt = yield* authority.revoke({ id, grant });
           if (receipt === undefined) {
             yield* sql`INSERT INTO banneret_pending_grant_revocations (target, id, signed)
-              VALUES (${key}, ${id}, ${yield* encodeSigned(signed)})`;
+              VALUES (${key}, ${id}, ${signed})`;
             return { id, status: "pending" } as const;
           }
           return { id, status: receipt.removed ? "revoked" : "absent" } as const;
