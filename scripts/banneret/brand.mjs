@@ -93,6 +93,10 @@ const CLI_RULES = [
   [/(path\.join\((?:installBinDir|directory \|\| cwd), )"t3"\)/g, `$1"${CLI_NAME}")`],
   // The Windows launcher shim, looked up on PATH, in the install bin dir and in the recorded shims.
   [/"t3\.cmd"/g, `"${CLI_NAME}.cmd"`],
+  // The installer records the launchers it writes; the Hub's is named after the CLI.
+  [/(path\.basename\(launcher\) === )"t3"/g, `$1"${CLI_NAME}"`],
+  // The Linux process name `ps` and monitors show.
+  [/(writeFileSync\("\/proc\/self\/comm", )"t3"/g, `$1"${CLI_NAME}"`],
   // The update command the server tells the person to run.
   [/\["t3", "update"\]/g, `["${CLI_NAME}", "update"]`],
   // `t3 ...` and `t3` in messages, also as \`t3 ...\` inside template literals.
