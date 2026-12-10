@@ -24,8 +24,7 @@ const snapshot = (
   questions: ReadonlyArray<ReturnType<typeof question>>,
   runs: ReadonlyArray<ReturnType<typeof run>>,
 ) => ({ workflows: [], runs, questions }) as unknown as WorkflowRunsSnapshot;
-const placeOf = ({ threadId }: { readonly threadId: string }) =>
-  threadId.startsWith("ours") ? ("here" as const) : ("other" as const);
+const isHere = ({ threadId }: { readonly threadId: string }) => threadId.startsWith("ours");
 
 describe("workflowQuestionNeeds", () => {
   it("lists a question whose thread is this workspace's, oldest first, linking to its row", () => {
@@ -42,7 +41,7 @@ describe("workflowQuestionNeeds", () => {
           ),
         },
       ],
-      placeOf,
+      isHere,
     );
     expect(rows.map((row) => [row.title, row.runTitle])).toEqual([
       ["Ship a?", "Run a"],
@@ -68,7 +67,7 @@ describe("workflowQuestionNeeds", () => {
         },
         { environmentId: EnvironmentId.make("loading"), snapshot: undefined },
       ],
-      placeOf,
+      isHere,
     );
     expect(rows).toEqual([]);
   });

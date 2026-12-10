@@ -1,7 +1,9 @@
 // Banneret Hub: upstream's open workflow questions in a company workspace's Needs you. Each row opens
 // its row in Workflows, which is where it is answered.
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { requestGuarded } from "@t3tools/client-runtime/rpc";
+import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { NEEDS_LOCATOR_WS_METHODS, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -9,12 +11,9 @@ import { CircleHelpIcon, WorkflowIcon } from "lucide-react";
 
 import { Button } from "../components/ui/button";
 import { useWorkflowEnvironmentIds } from "../components/workflows/useWorkflowEnvironmentIds";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { cn } from "../lib/utils";
-import { useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
-import { environmentThreadShells } from "../state/threads";
-import { placeThread } from "./orchestratorSurface/inWorkspace";
-import { useScratchOwners } from "./scratchOwnership";
 import { RelativeTime } from "./ui/RelativeTime";
 import { Section, SectionRow } from "./ui/Section";
 import { TYPE } from "./ui/tokens";
@@ -26,23 +25,51 @@ import {
 } from "./workflowQuestionNeeds.logic";
 import { useWorkspaces } from "./workspacesStore";
 
-/** The named threads, read one by one so one the sidebar's tag filter hides is still read. */
-const shellsOf = Atom.family((refsKey: string) =>
-  Atom.make((get) =>
-    (JSON.parse(refsKey) as ReadonlyArray<ScopedThreadRef>).map((ref) =>
-      get(environmentThreadShells.threadShellAtom(ref)),
-    ),
-  ),
-);
+const inWorkspace = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:banneret:needs-in-workspace",
+  execute: (input: { readonly workspaceId: string; readonly threadIds: ReadonlyArray<ThreadId> }) =>
+    requestGuarded(NEEDS_LOCATOR_WS_METHODS.inWorkspace, input),
+});
+
+const threadKey = ({ environmentId, threadId }: ScopedThreadRef) => `${environmentId}:${threadId}`;
+
+/**
+ * Which of the named threads are the workspace's, as each thread's own machine says: the client's
+ * thread list leaves out long-settled threads, and a question can wait that long.
+ */
+const threadsHere = Atom.family((key: string) => {
+  const [workspaceId, refs] = JSON.parse(key) as [string, ReadonlyArray<ScopedThreadRef>];
+  const asked = [...new Set(refs.map((ref) => ref.environmentId))].map((environmentId) => ({
+    environmentId,
+    answer: inWorkspace({
+      environmentId,
+      input: {
+        workspaceId,
+        threadIds: [
+          ...new Set(
+            refs.flatMap((ref) => (ref.environmentId === environmentId ? [ref.threadId] : [])),
+          ),
+        ].toSorted(),
+      },
+    }),
+  }));
+  return Atom.make(
+    (get) =>
+      new Set(
+        asked.flatMap(({ environmentId, answer }) =>
+          Option.getOrElse(AsyncResult.value(get(answer)), () => []).map((threadId) =>
+            threadKey({ environmentId, threadId }),
+          ),
+        ),
+      ),
+  );
+});
 
 /** Empty outside a company workspace, which reads no workflows here. `null` is Personal. */
 export function useWorkflowQuestionNeeds(
   workspaceId: string | null,
 ): ReadonlyArray<WorkflowQuestionNeed> {
-  const workspaces = useWorkspaces();
-  const projects = useProjects();
-  const scratchOwners = useScratchOwners((state) => state.byEnvironment);
-  const company = workspaces.some(
+  const company = useWorkspaces().some(
     (workspace) => workspace.id === workspaceId && workspace.kind === "enterprise",
   );
   const environmentIds = useWorkflowEnvironmentIds();
@@ -52,17 +79,10 @@ export function useWorkflowQuestionNeeds(
     environmentId,
     snapshot: Option.getOrUndefined(AsyncResult.value(result)),
   }));
-  const shells = useAtomValue(shellsOf(JSON.stringify(workflowQuestionThreads(machines))));
-  return workflowQuestionNeeds(machines, ({ environmentId, threadId }) => {
-    const shell =
-      shells.find((entry) => entry?.environmentId === environmentId && entry.id === threadId) ??
-      null;
-    const project =
-      projects.find(
-        (entry) => entry.environmentId === environmentId && entry.id === shell?.projectId,
-      ) ?? null;
-    return placeThread(shell, project, workspaceId, workspaces, scratchOwners);
-  });
+  const here = useAtomValue(
+    threadsHere(JSON.stringify([workspaceId, workflowQuestionThreads(machines)])),
+  );
+  return workflowQuestionNeeds(machines, (ref) => here.has(threadKey(ref)));
 }
 
 export function WorkflowQuestionNeeds(props: {

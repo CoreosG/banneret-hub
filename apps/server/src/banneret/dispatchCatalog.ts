@@ -141,6 +141,7 @@ export const wsSafe = [
   "server.banneretLaneBriefs",
   "server.banneretMemoryBudget",
   "server.banneretMemoryModels",
+  "server.banneretNeedsInWorkspace",
   "server.banneretNeedsResolve",
   "server.banneretNeedsWaiting",
   "server.banneretOpenItems",

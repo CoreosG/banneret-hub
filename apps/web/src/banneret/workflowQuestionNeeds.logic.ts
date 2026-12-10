@@ -11,8 +11,6 @@ import {
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
 
-import type { ThreadPlace } from "./orchestratorSurface/inWorkspace";
-
 export interface WorkflowQuestionNeed {
   readonly id: string;
   readonly environmentId: EnvironmentId;
@@ -53,7 +51,7 @@ const openQuestions = (machines: MachineRuns) =>
     });
   });
 
-/** Every thread an open question names, for the caller to read. */
+/** Every thread an open question names, for the caller to ask about. */
 export const workflowQuestionThreads = (machines: MachineRuns) =>
   openQuestions(machines).flatMap(({ threads }) => threads);
 
@@ -64,10 +62,10 @@ export const workflowQuestionThreads = (machines: MachineRuns) =>
  */
 export function workflowQuestionNeeds(
   machines: MachineRuns,
-  placeOf: (ref: ScopedThreadRef) => ThreadPlace,
+  isHere: (ref: ScopedThreadRef) => boolean,
 ): ReadonlyArray<WorkflowQuestionNeed> {
   return openQuestions(machines)
-    .filter(({ threads }) => threads.length > 0 && threads.every((ref) => placeOf(ref) === "here"))
+    .filter(({ threads }) => threads.length > 0 && threads.every(isHere))
     .map(({ environmentId, question, run }) => ({
       id: `${environmentId}:${workflowQuestionKey(question)}`,
       environmentId,

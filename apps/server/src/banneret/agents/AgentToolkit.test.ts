@@ -1106,6 +1106,12 @@ describe("agent toolkit listing", () => {
               input,
             ),
           ),
+        needsInWorkspace: (workspaceId: string, threadIds: ReadonlyArray<ThreadId>) =>
+          asPerson(
+            Effect.flatMap(needsResolveRpcHandlers(Effect.succeed(true)), (rpc) =>
+              rpc["server.banneretNeedsInWorkspace"]({ workspaceId, threadIds }),
+            ),
+          ),
         waitingNeeds: (workspaceId: string, parentThreadId: ThreadId) =>
           asPerson(
             Effect.flatMap(needsResolveRpcHandlers(Effect.succeed(true)), (rpc) =>
@@ -3742,7 +3748,7 @@ describe("agent toolkit listing", () => {
           };
           const stale = Array.from({ length: 105 }, (_, index) => `stale-child-${index}`);
           const ids = [companyChild, completedChild, "scratch-solo"];
-          const { waitingNeeds, visibleRelayNeeds } = yield* serveAgents({
+          const { needsInWorkspace, waitingNeeds, visibleRelayNeeds } = yield* serveAgents({
             projectShells: [...PROJECTS.values()],
             threadServices: needsThreads(
               waitingSince(companyChild, "scratch-solo"),
@@ -3769,6 +3775,10 @@ describe("agent toolkit listing", () => {
           expect(
             (yield* waitingNeeds("personal", parentThreadId)).map((row) => row.threadId),
           ).toEqual(["scratch-solo"]);
+          // A workflow question is placed by its thread, however long ago that thread settled.
+          expect(
+            yield* needsInWorkspace("ent-company", [companyChild, ThreadId.make("scratch-solo")]),
+          ).toEqual([companyChild]);
           const cached = ids.map((threadId) => ({
             id: threadId,
             title: threadId,
