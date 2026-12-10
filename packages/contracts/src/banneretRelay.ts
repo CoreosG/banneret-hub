@@ -554,3 +554,4 @@ export {
 } from "./banneretMemory.ts";
 export * from "./banneretCapabilityOwners.ts";
 export * from "./banneretMemoryCopy.ts";
+export * from "./banneretMemoryFiles.ts";

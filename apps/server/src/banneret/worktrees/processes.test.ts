@@ -44,13 +44,15 @@ const started = async (script: string, args: string[], cwd: string) => {
   };
 };
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-  "processes inside a folder on Linux",
+const host = HostProcess.Platform.defaultValue();
+
+describe.skipIf(host !== "linux" && host !== "darwin")(
+  "processes inside a folder, against real processes",
   () => {
     it("finds a process by its working directory", async () => {
       await using area = await temporary();
       await using child = await started(":", [], area.folder);
-      expect(await processInside(area.folder, "linux")).toEqual({
+      expect(await processInside(area.folder, host)).toEqual({
         kind: "inside",
         detail: `sleep, pid ${child.pid}`,
       });
@@ -60,7 +62,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       await using area = await temporary();
       const log = NodePath.join(area.folder, "server.log");
       await using _child = await started('exec 3>>"$1"', [log], area.root);
-      expect((await processInside(area.folder, "linux")).kind).toBe("inside");
+      expect((await processInside(area.folder, host)).kind).toBe("inside");
     });
 
     it("ignores processes beside the folder, including one in a folder sharing its prefix", async () => {
@@ -68,10 +70,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       const sibling = `${area.folder}-2`;
       await NodeFSP.mkdir(sibling);
       await using _child = await started(":", [], sibling);
-      expect(await processInside(area.folder, "linux")).toEqual({ kind: "none" });
+      expect(await processInside(area.folder, host)).toEqual({ kind: "none" });
     });
 
-    it("answers unknown when the process list cannot be read", async () => {
+    it.skipIf(host !== "linux")("answers unknown when /proc cannot be read", async () => {
       await using area = await temporary();
       expect(
         (await processInside(area.folder, "linux", { procRoot: `${area.root}/missing` })).kind,

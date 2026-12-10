@@ -27,6 +27,7 @@ import { PERSONAL_KEY } from "../OrchestratorScope.ts";
 import * as Workspaces from "../Workspaces.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { memoryModeHandlers } from "../memory/mode.ts";
+import { providerFileHandlers } from "../memory/providerLinks.ts";
 import { storedNoteKind } from "../memory/personalNotes.ts";
 import { memoryEnabled, memorySettingsHandlers } from "../memory/settings.ts";
 import { switchNotice } from "../memory/providerSwitch.ts";
@@ -1384,6 +1385,11 @@ const releaseTaskImpl = Effect.fn("LeaseService.releaseTask")(function* (
       reason: "refused",
       detail: "Sandbox claims are unavailable for this task.",
     });
+  if (!owner && input.delegatedRelease)
+    return yield* new TaskLeaseError({
+      reason: "refused",
+      detail: "Releasing someone else's claim works only with a company task source.",
+    });
   return owner
     ? yield* ProviderLeases.release(input, owner, threadId)
     : yield* (yield* LeaseService).release(input, expectedAgent);
@@ -1617,6 +1623,7 @@ export const rpcHandlers = {
   ),
   ...memorySettingsHandlers,
   ...memoryModeHandlers,
+  ...providerFileHandlers,
   // Workflow registration imports orchestration, which also reaches the lease service.
   // Read these handlers at call time so module initialization order cannot omit them.
   "memory.workflow": (input: Parameters<(typeof workflowHandlers)["memory.workflow"]>[0]) =>
@@ -2236,6 +2243,8 @@ const personOnly = (person: Effect.Effect<boolean>) => {
     "memory.addNote": guard(rpcHandlers["memory.addNote"]),
     "memory.deleteNote": guard(rpcHandlers["memory.deleteNote"]),
     "memory.undoDelete": guard(rpcHandlers["memory.undoDelete"]),
+    // Reads files on this machine and takes words from them into memory.
+    "memory.providerFiles": guard(rpcHandlers["memory.providerFiles"]),
     // Only a verified person sees the controls that confirm or change notes, so the client reads it here.
     "memory.summary": (input: Parameters<(typeof rpcHandlers)["memory.summary"]>[0]) =>
       Effect.flatMap(rpcHandlers["memory.summary"](input), (summary) =>

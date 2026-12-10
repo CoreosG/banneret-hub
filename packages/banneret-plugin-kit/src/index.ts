@@ -88,6 +88,12 @@ export const workflowSchema = z.looseObject({
     .optional(),
 });
 
+/** The workflow document, given alone or inline as `workflow` in a joined capabilities response. */
+export function parseWorkflow(input: unknown) {
+  const inline = z.looseObject({ workflow: z.unknown() }).safeParse(input).data?.workflow;
+  return workflowSchema.parse(inline ?? input);
+}
+
 export const tools = {
   tasks_list_boards: {
     input: z.object({}),
@@ -109,6 +115,17 @@ export const tools = {
       freeToContinue: z.boolean(),
     }),
     output: z.object({ status: z.enum(["released", "not_holder"]) }),
+  },
+  // Releases someone else's claim, only while it is still the one named. docs/banneret/plugins.md.
+  tasks_release_delegated: {
+    input: taskWrite.extend({
+      claim: text.max(128),
+      holderId: Id,
+      reason: ReleaseReason,
+      note: text.max(2048).optional(),
+      freeToContinue: z.boolean(),
+    }),
+    output: z.object({ status: z.enum(["released", "claim_changed", "refused"]) }),
   },
   skills_list: { input: z.object({}), output: z.object({ skills: z.array(skill) }) },
   skills_get: { input: z.object({ name }), output: skill.extend({ text }) },
@@ -136,7 +153,7 @@ export const capabilityTools = {
       "tasks_claim",
       "tasks_release",
     ],
-    optional: [],
+    optional: ["tasks_release_delegated"],
   },
   skills: { required: ["skills_list", "skills_get"], optional: [] },
   search: { required: ["search_query"], optional: [] },

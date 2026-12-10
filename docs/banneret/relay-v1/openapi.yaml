@@ -7068,8 +7068,16 @@ components:
       properties:
         kind: {enum: [none, oauth, bearer_per_person]}
         help: {type: string}
-      if: {required: [help]}
-      then: {properties: {kind: {const: bearer_per_person}}}
+        supervisedShell:
+          type: boolean
+          description: >-
+            Only with kind none. True: threads of this company's workspace may not run in Full access
+            or Auto, so an agent's shell cannot call the server around the Hub's tool levels.
+      allOf:
+        - if: {required: [help]}
+          then: {properties: {kind: {const: bearer_per_person}}}
+        - if: {required: [supervisedShell]}
+          then: {properties: {kind: {const: none}}}
     SourceToolShape:
       type: object
       additionalProperties: false

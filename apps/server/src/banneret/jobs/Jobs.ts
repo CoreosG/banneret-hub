@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- run ids and RAM size come from the host.
 // Banneret Hub: a job is a command that outlives the server. On Linux it is its own systemd user
-// service in the shared agents slice, which no server start or stop signals. Windows has its own
-// file, windowsJobs.ts.
+// service in the shared agents slice, which no server start or stop signals. macOS and Windows have
+// their own files, launchdJobs.ts and windowsJobs.ts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
@@ -26,6 +26,7 @@ import {
   stateDirHash,
 } from "../../process/agentSlices.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import { launchdJobPrefix, listLaunchdJobs, runLaunchdJob, stopLaunchdJob } from "./launchdJobs.ts";
 import { alreadyRunning, commandNotFound, describeExit, JOB_NAME, JobError } from "./jobShared.ts";
 import {
   listWindowsJobs,
@@ -96,7 +97,7 @@ const quoteShell = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
  * The caller's folder, environment and command as a script, so systemd expands none of them and no
  * environment value shows in a process list or the unit's properties. It removes itself once read.
  */
-function jobScript(input: {
+export function jobScript(input: {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly logPath: string;
@@ -132,7 +133,7 @@ const checkName = (name: string) =>
         }),
       );
 
-const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHome) {
+export const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHome) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const hash = stateDirHash(home.stateDir);
@@ -155,12 +156,13 @@ const jobFiles = Effect.fn("banneret.jobs.files")(function* (home: JobHome) {
   });
   const removeRun = (name: string, runId: string) =>
     Effect.forEach(
-      // `sh` is Linux's; `ps1`, `spec`, `xml` and `pid` are Windows'.
-      ["sh", "exit", "ps1", "spec", "xml", "pid"],
+      // `sh` is Linux's and macOS's; `plist` is macOS's; `ps1`, `spec`, `xml` and `pid` are Windows'.
+      ["sh", "exit", "plist", "ps1", "spec", "xml", "pid"],
       (extension) => fs.remove(file(`${name}.${runId}.${extension}`), { force: true }),
       { discard: true },
     );
   return {
+    hash,
     directory,
     file,
     unitPrefix,
@@ -177,7 +179,9 @@ export type JobFiles = Effect.Success<ReturnType<typeof jobFiles>>;
 /** Fails, having created nothing, unless this machine can run a job. */
 const userManager = Effect.fn("banneret.jobs.userManager")(function* () {
   if ((yield* HostProcess.Platform) !== "linux") {
-    return yield* new JobError({ reason: "Jobs are only available on Linux and Windows so far." });
+    return yield* new JobError({
+      reason: "Jobs are only available on Linux, macOS and Windows so far.",
+    });
   }
   const unavailable = (why: string) =>
     new JobError({ reason: `No systemd user manager is available: ${why}` });
@@ -216,7 +220,7 @@ const userManager = Effect.fn("banneret.jobs.userManager")(function* () {
 });
 
 /** The script runs the command from the caller's folder, searching the caller's PATH. */
-const requireCommand = Effect.fnUntraced(function* (command: string) {
+export const requireCommand = Effect.fnUntraced(function* (command: string) {
   const cwd = yield* HostProcess.WorkingDirectory;
   const target = command.includes("/") && !command.startsWith("/") ? `${cwd}/${command}` : command;
   const found = yield* resolveCommandPath(target, { env: yield* HostProcess.Environment });
@@ -256,6 +260,9 @@ export const runJob = Effect.fn("banneret.jobs.run")(function* (
   }
   if ((yield* HostProcess.Platform) === "win32") {
     return yield* runWindowsJob(home, yield* jobFiles(home), name, command);
+  }
+  if ((yield* HostProcess.Platform) === "darwin") {
+    return yield* runLaunchdJob(home, name, command);
   }
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
@@ -336,6 +343,7 @@ export const listJobs = Effect.fn("banneret.jobs.list")(function* (home: JobHome
   if ((yield* HostProcess.Platform) === "win32") {
     return yield* listWindowsJobs(home, yield* jobFiles(home));
   }
+  if ((yield* HostProcess.Platform) === "darwin") return yield* listLaunchdJobs(home);
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
   const fs = yield* FileSystem.FileSystem;
@@ -392,6 +400,7 @@ export const stopJob = Effect.fn("banneret.jobs.stop")(function* (home: JobHome,
   if ((yield* HostProcess.Platform) === "win32") {
     return yield* stopWindowsJob(home, yield* jobFiles(home), name);
   }
+  if ((yield* HostProcess.Platform) === "darwin") return yield* stopLaunchdJob(home, name);
   const manager = yield* userManager();
   const files = yield* jobFiles(home);
   const fs = yield* FileSystem.FileSystem;
@@ -426,7 +435,9 @@ export const reportRunningJobs = Effect.fn("banneret.jobs.reportRunning")(
     const list =
       (yield* HostProcess.Platform) === "win32"
         ? yield* windowsListCommand(home)
-        : `systemctl --user list-units '${files.unitPrefix}*'`;
+        : (yield* HostProcess.Platform) === "darwin"
+          ? `launchctl list | grep ${launchdJobPrefix(files.hash)}`
+          : `systemctl --user list-units '${files.unitPrefix}*'`;
     yield* Console.log(
       `${running} ${running === 1 ? "job keeps" : "jobs keep"} running. List them with: ${list}`,
     );

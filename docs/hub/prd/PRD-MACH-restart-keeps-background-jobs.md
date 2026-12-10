@@ -6,11 +6,14 @@ Approved PRD · 2026-12-02. Partly built.
 
 ## Current behaviour
 
-- R1 to R4 on Linux and Windows, and R7, are in the code
+- R1 to R4 on Linux, macOS and Windows, and R7, are in the code
   ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Jobs").
-- Not built: R1 and R2 on macOS, R5 and R6.
+- Not built: R5 and R6.
 - No test runs criterion 1 or 2 through a restart of a real service. A test stops an agent slice beside a running
   job instead [apps/server/src/banneret/jobs/Jobs.test.ts].
+- Criterion 5 was run once by hand on macOS 26.6 with a stand-in launchd agent in place of the service: after its
+  `launchctl bootout` the job kept its process id and the stand-in's plain background child was gone. No test
+  repeats it, and none runs a launcher swap on macOS.
 - Criterion 6 has not been run on a real machine. The Windows tests fake Task Scheduler; one runs the job's
   PowerShell runner for real [apps/server/src/banneret/jobs/windowsJobs.test.ts].
 
@@ -235,6 +238,14 @@ makes a restart end jobs.
   at the next login. Basis: a restart-surviving job is not a login item.
 - **Jobs go in the shared agents slice on Linux.** A start never stops that slice, and it keeps the memory limit
   that protects the server. Basis: terminals already do this.
+- **Agent decision, pending review: on macOS `job stop` signals the job's whole process group (SIGTERM, SIGKILL
+  after 20 s), because with `AbandonProcessGroup` true `launchctl bootout` signals only the job's own process.**
+- **Agent decision, pending review: on macOS, processes a command leaves running when it ends keep running, as
+  `AbandonProcessGroup` true says, although on Linux they end with the job.**
+- **Agent decision, pending review: a macOS job removes itself from launchd when its command ends and keeps the exit
+  status in a file, so a status above 128 is shown as a signal.**
+- **Agent decision, pending review: a macOS job takes the caller's open-file limit, because launchd's default of
+  256 would limit it more than an agent's own processes (R4).**
 - **Counts, not names.** The warning names numbers per thread, not command lines, so a command line holding a secret
   is never printed. The classification of "other processes" may be refined by the implementer as long as criterion 7
   holds.

@@ -187,7 +187,11 @@ it.layer(NodeServices.layer)("jobs", (it) => {
   );
 
   it.effect.each([
-    { without: "Linux", platform: "darwin", says: "only available on Linux" },
+    {
+      without: "Linux, macOS or Windows",
+      platform: "freebsd",
+      says: "only available on Linux, macOS and Windows",
+    },
     { without: "XDG_RUNTIME_DIR", environment: {}, says: "XDG_RUNTIME_DIR is not set" },
     { without: "a reachable manager", fails: "probe", says: "No systemd user manager" },
     { without: "the memory controller", controllers: "cpu io pids", says: "no memory controller" },

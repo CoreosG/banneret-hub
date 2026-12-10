@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import task from "../../../docs/banneret/relay-v1/examples/task.json" with { type: "json" };
-import { capabilityTools, fakeHub, manifestSchema, tools, workflowSchema } from "./index.ts";
+import {
+  capabilityTools,
+  fakeHub,
+  manifestSchema,
+  parseWorkflow,
+  tools,
+  workflowSchema,
+} from "./index.ts";
 
 import { referenceSkills } from "./referenceSkills.fixture.ts";
 
@@ -94,6 +101,16 @@ describe("external plugin contract", () => {
     const result = workflowSchema.safeParse(workflow);
     expect(result.success).toBe(valid);
     if (result.success) expect(result.data).toEqual(workflow);
+  });
+
+  it("reads the workflow document alone or inline in a capabilities response", () => {
+    const workflow = {
+      release: {
+        reasons: [{ id: "waiting_on_vendor", label: "Vendor", freeToContinueDefault: true }],
+      },
+    };
+    expect(parseWorkflow(workflow)).toEqual(workflow);
+    expect(parseWorkflow({ displayName: "Example Company", workflow })).toEqual(workflow);
   });
 
   it("accepts a pause label of 50 code points", () => {

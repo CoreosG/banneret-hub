@@ -8,6 +8,8 @@ class MemoryFileError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("MemoryFileError", { message: Schema.String }) {}
 export const isMemoryFileError = Schema.is(MemoryFileError);
+/** A refusal whose words reach the person as they are. */
+export const memoryRefusal = (message: string) => new MemoryFileError({ message });
 
 export type MemoryScan = (value: string) => void;
 

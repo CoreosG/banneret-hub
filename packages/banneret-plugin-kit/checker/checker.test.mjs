@@ -76,8 +76,13 @@ const card = JSON.parse(
   ),
 );
 function fake(actor, state, broken) {
+  const delegate = actor === "one" || broken === "anyone-delegates";
   return {
-    listTools: async () => ({ tools: Object.keys(tools).map((name) => ({ name })) }),
+    listTools: async () => ({
+      tools: Object.keys(tools)
+        .filter((name) => state.delegates || name !== "tasks_release_delegated")
+        .map((name) => ({ name })),
+    }),
     async callTool({ name, arguments: args }) {
       const ok = (structuredContent) => ({ structuredContent });
       const note = (value) => ok({ data: JSON.stringify(value) });
@@ -98,6 +103,7 @@ function fake(actor, state, broken) {
               expiresAt: card.task.openedAt,
               claim: state.claim,
               machineLabel: state.machineLabel,
+              ...(state.delegates && { releaseAllowed: delegate && state.holder !== actor }),
             },
           }),
         });
@@ -124,6 +130,16 @@ function fake(actor, state, broken) {
             state.machineLabel = args.machineLabel;
           }
           return state.holder === actor ? "claimed" : "conflict";
+        });
+      }
+      if (name === "tasks_release_delegated") {
+        if (!tools.tasks_release_delegated.input.safeParse(args).success) return failed;
+        return once(() => {
+          if (!delegate) return "refused";
+          const named = state.claim === args.claim && state.holder === args.holderId;
+          if (broken !== "any-claim" && !named) return "claim_changed";
+          delete state.holder;
+          return "released";
         });
       }
       if (name === "tasks_release") {
@@ -171,6 +187,24 @@ test.each([
   );
   NodeAssert.equal(report.passed, !broken, JSON.stringify(report));
   if (broken) NodeAssert.ok(report.checks.at(-1).hint.includes(hint));
+});
+
+test.each([
+  [undefined],
+  ["any-claim", "claim and holderId"],
+  ["ignores-key", "repeated delegated release"],
+  ["anyone-delegates", undefined],
+])("delegated release with %s defect", async (broken, hint) => {
+  const state = { delegates: true };
+  const report = await check(
+    { ...manifest, toolPrefix: "", capabilities: ["tasks"], atomicClaim: true },
+    fake("one", state, broken),
+    { peer: fake("two", state, broken), taskId: card.task.id },
+  );
+  const delegated = report.checks.at(-1);
+  NodeAssert.match(delegated.name, /^delegated release/);
+  NodeAssert.equal(delegated.status, hint ? "fail" : "pass", delegated.hint);
+  if (hint) NodeAssert.ok(delegated.hint.includes(hint), delegated.hint);
 });
 
 test.each([
