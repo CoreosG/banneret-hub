@@ -646,8 +646,9 @@ select a link or grant access. A new link session needs a new grant.
 
 The peer transcript stream, history pages and items use the same incoming link and authenticated
 sender check. Each handler checks the resolved thread ID during admission. A link can read a
-thread it owns without a sender credential. Otherwise the server requires a current grant for the
-authenticated sending thread. Missing access and missing threads both return `404 thread_not_found`.
+thread it started without a sender credential. For any other thread, the server requires a Full access link
+and a current grant for the authenticated sending thread. Missing access and missing threads both return
+`404 thread_not_found`.
 An open stream checks access before sending each transcript item and closes when a periodic check
 finds access gone. A verified person's viewer sends a credential for
 the first configured outgoing sender on that link. The Hub reads the sender from its protected
