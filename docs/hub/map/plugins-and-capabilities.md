@@ -216,15 +216,18 @@ A sign-out the relay has not confirmed (`revokePending` on that record):
 | --------- | ------------------------------------------------------------ | --------- |
 | None      | **Sign out**                                                 | Owed      |
 | Owed      | `204`, or `404 not_found`, to the `DELETE`                   | Confirmed |
+| Owed      | 403 to the `DELETE`: the card shows why                      | Refused   |
 | Owed      | Any other answer, or none                                    | Owed      |
 | Owed      | The relay answers the machine and the wait is over           | `DELETE`  |
+| Owed      | The relay answers the machine and the token has expired      | Confirmed |
 | Owed      | **Sign in**: the `DELETE`, then a `POST` that gives a token  | None      |
 | Owed      | **Sign in**, and the relay gives no token                    | Owed      |
 | Owed      | New address, source dropped, leaving the relay, or a restart | Owed      |
 | Confirmed | New address, source dropped, or leaving the relay            | None      |
+| Refused   | New address, source dropped, or leaving the relay            | None      |
 
-The wait is `Retry-After`, or 30 seconds, kept in memory. The relay feed retries after a healthy answer, only
-for sources the relay currently names
+The wait is `Retry-After`, or 30 seconds doubling to 30 minutes, kept in memory. The relay feed retries after a
+healthy answer, from a saved list of owed sources, so a dropped source is retried too
 [apps/server/src/banneret/sources/tokens.ts; apps/server/src/banneret/relay/RelayFeed.ts].
 
 Limit: the Hub's secrets are files the person's own OS user can read, the machine key included. A Full access

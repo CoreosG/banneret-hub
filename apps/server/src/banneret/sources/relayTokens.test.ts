@@ -35,7 +35,7 @@ import {
 const hub = makeHub(McpServer.McpServer);
 const DAY = 86_400_000;
 /** The testkit's source, and others so tests do not share what the Hub keeps in memory. */
-const IDS = ["fixture-gw", "renew", "busy", "unasked", "offline"] as const;
+const IDS = ["fixture-gw", "renew", "busy", "unasked", "offline", "slow", "ends"] as const;
 
 /** A fake relay with this machine joined, and a company server that checks tokens with it. */
 const company = async () => {
@@ -347,7 +347,7 @@ describe("relay-issued tokens", () => {
         yield* sourceAccess(ORIGIN, source);
         const token = (yield* saved("offline"))!;
         const active = () => fixture.state.fake!.introspectSource("offline", token).active;
-        const retry = retrySignOuts(ORIGIN, fixture, [source.id]);
+        const retry = retrySignOuts(ORIGIN, fixture);
 
         fixture.relay.failure = unreachable(60_000);
         yield* signOutThroughRelay(ORIGIN, source);
@@ -360,6 +360,7 @@ describe("relay-issued tokens", () => {
         expect(fixture.relay.calls).toEqual(["POST offline", "DELETE offline"]);
 
         // The company moves or drops the server: still no new token, and the sign-out is still owed.
+        // `retry` is given no list of servers, so a dropped one is sent like any other.
         const moved = { ...source, url: source.url + "-moved" };
         expect(yield* sourceAccess(ORIGIN, moved)).toEqual({ state: "signed_out" });
         yield* applyCredential(ORIGIN, source.id, { type: "signed_out" });
@@ -405,7 +406,7 @@ describe("relay-issued tokens", () => {
 
         // Nothing is left to send, so the new token is not ended later.
         fixture.relay.failure = undefined;
-        yield* retrySignOuts(ORIGIN, fixture, ["fixture-gw"]);
+        yield* retrySignOuts(ORIGIN, fixture);
         expect(fixture.relay.calls).toHaveLength(4);
         expect(fixture.state.fake!.introspectSource("fixture-gw", second).active).toBe(true);
       }),
@@ -416,17 +417,89 @@ describe("relay-issued tokens", () => {
     withCompany("not-found", (fixture) =>
       Effect.gen(function* () {
         // The company's relay no longer issues for this source.
-        yield* write("retired", {
-          url: fixture.url("retired"),
-          status: "signed_out",
-          issuer: "relay",
-          revokePending: true,
-        });
-        yield* retrySignOuts(ORIGIN, fixture, ["retired"]);
+        fixture.relay.failure = unreachable(0);
+        yield* signOutThroughRelay(ORIGIN, { ...fixture.source("fixture-gw"), id: "retired" });
+        fixture.relay.failure = undefined;
+        yield* retrySignOuts(ORIGIN, fixture);
         expect(yield* owed("retired")).toBe(false);
         expect(yield* saved("retired")).toBe("signed_out");
-        yield* retrySignOuts(ORIGIN, fixture, ["retired"]);
-        expect(fixture.relay.calls).toEqual(["DELETE retired"]);
+        yield* retrySignOuts(ORIGIN, fixture);
+        expect(fixture.relay.calls).toEqual(["DELETE retired", "DELETE retired"]);
+      }),
+    ),
+  );
+
+  it.live("stops after a 403 to the sign-out, and the card says why", () =>
+    withCompany("refused-sign-out", (fixture, threadId) =>
+      Effect.gen(function* () {
+        yield* joinedHub(threadId, fixture);
+        yield* onlyRow(threadId);
+        fixture.relay.failure = new RelayCallError({
+          status: 403,
+          code: "forbidden",
+          message: "This machine may not do that.",
+          retryable: false,
+        });
+        yield* act({ kind: "sign_out", ...target });
+        expect(yield* owed("fixture-gw")).toBe(false);
+        const row = yield* onlyRow(threadId);
+        expect(row.state).toBe("signed_out");
+        expect(row.problem).toContain("refused the sign-out");
+        expect(row.problem).toContain("This machine may not do that.");
+
+        yield* retrySignOuts(ORIGIN, fixture);
+        expect(fixture.relay.calls).toEqual(["POST fixture-gw", "DELETE fixture-gw"]);
+      }),
+    ),
+  );
+
+  it.effect("doubles the wait between failed sign-outs, up to 30 minutes", () =>
+    withCompany("backoff", (fixture) =>
+      Effect.gen(function* () {
+        fixture.relay.failure = new RelayCallError({
+          status: 503,
+          code: "unavailable",
+          message: "Try later.",
+          retryable: true,
+        });
+        yield* signOutThroughRelay(ORIGIN, fixture.source("slow"));
+        const waits = [30, 60, 120, 240, 480, 960, 1800, 1800];
+        for (const [index, seconds] of waits.entries()) {
+          yield* TestClock.adjust(seconds * 1000 - 1);
+          yield* retrySignOuts(ORIGIN, fixture);
+          expect(fixture.relay.calls).toHaveLength(index + 1);
+          yield* TestClock.adjust(1);
+          yield* retrySignOuts(ORIGIN, fixture);
+          expect(fixture.relay.calls).toHaveLength(index + 2);
+        }
+        expect(yield* owed("slow")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("stops sending a sign-out once the token has ended by itself", () =>
+    withCompany("token-ends", (fixture) =>
+      Effect.gen(function* () {
+        const source = fixture.source("ends");
+        yield* write("ends", {
+          url: source.url,
+          status: "signed_in",
+          kind: "bearer",
+          issuer: "relay",
+          token: "old",
+          expiresAt: DAY,
+        });
+        fixture.relay.failure = unreachable(0);
+        yield* signOutThroughRelay(ORIGIN, source);
+        yield* TestClock.adjust(DAY - 1);
+        yield* retrySignOuts(ORIGIN, fixture);
+        expect(fixture.relay.calls).toHaveLength(2);
+
+        yield* TestClock.adjust(1);
+        yield* retrySignOuts(ORIGIN, fixture);
+        expect(yield* owed("ends")).toBe(false);
+        expect(yield* saved("ends")).toBe("signed_out");
+        expect(fixture.relay.calls).toHaveLength(2);
       }),
     ),
   );
