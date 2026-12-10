@@ -2,11 +2,12 @@ import { Features } from "./Features.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { type BanneretEnrolmentView, ProjectId, ThreadId } from "@t3tools/contracts";
+import { type BanneretEnrolmentView, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import {
   ThreadManagementService,
   ThreadManagementThreadNotFoundError,
@@ -540,4 +541,89 @@ it.effect("refuses pause writes when the relay does not advertise the resource",
       ),
     );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+// One running turn. A turn that obeys Stop ends on the interrupt; a stuck one stays running.
+const withRunningTurn = <A, E, R>(
+  obeysStop: boolean,
+  test: (forceStopped: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,title TEXT)`;
+    yield* sql`CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT,run_id TEXT,status TEXT,ordinal INTEGER)`;
+    yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('a','project','One turn')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('a','first','running',1)`;
+    const forceStopped: string[] = [];
+    const threads = Layer.mock(ThreadManagementService)({
+      interruptThread: () =>
+        (obeysStop
+          ? sql`UPDATE orchestration_v2_projection_runs SET status='interrupted'`.pipe(Effect.orDie)
+          : Effect.void
+        ).pipe(Effect.as({ type: "no_active_run" } as const)),
+      forceStopThread: (input) =>
+        Effect.sync(() => {
+          forceStopped.push(input.runId!);
+          return { outcome: "killed" as const, sharedWithThreadIds: [] };
+        }),
+    });
+    return yield* test(forceStopped).pipe(Effect.provide(threads));
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+
+it.effect("leaves a turn that stops on interrupt alone", () =>
+  withRunningTurn(true, (forceStopped) =>
+    Effect.gen(function* () {
+      const service = yield* makePause();
+      yield* service.change({ kind: "stopAll" });
+      yield* TestClock.adjust("1 minute");
+      expect(forceStopped).toEqual([]);
+      expect(yield* service.status()).not.toHaveProperty("forceStopped");
+    }),
+  ),
+);
+
+it.effect("force stops a turn that ignores Stop after the grace period, and reports it", () =>
+  withRunningTurn(false, (forceStopped) =>
+    Effect.gen(function* () {
+      const service = yield* makePause();
+      yield* service.change({
+        kind: "stop",
+        threadId: ThreadId.make("a"),
+        runId: RunId.make("first"),
+      });
+      yield* TestClock.adjust("20 seconds");
+      // A repeated Stop keeps the first deadline.
+      yield* service.change({ kind: "stopAll" });
+      yield* TestClock.adjust("9 seconds");
+      expect(forceStopped).toEqual([]);
+      yield* TestClock.adjust("1 second");
+      expect(forceStopped).toEqual(["first"]);
+      // Another client's service reports it until a resume.
+      const other = yield* makePause();
+      expect(yield* other.status()).toMatchObject({
+        forceStopped: [{ threadId: "a", runId: "first", title: "One turn" }],
+      });
+      expect(yield* other.change({ kind: "resume" })).not.toHaveProperty("forceStopped");
+    }),
+  ),
+);
+
+it.effect("cancels the force stop when Pause is released during the grace period", () =>
+  withRunningTurn(false, (forceStopped) =>
+    Effect.gen(function* () {
+      const service = yield* makePause();
+      yield* service.change({ kind: "stopAll" });
+      yield* TestClock.adjust("10 seconds");
+      // Released through another client's service, then paused again without Stop.
+      yield* (yield* makePause()).change({ kind: "resumeLocal" });
+      yield* service.change({ kind: "pause" });
+      yield* TestClock.adjust("1 minute");
+      expect(forceStopped).toEqual([]);
+      // Released without this machine's resume, as a resume from another machine is.
+      yield* service.change({ kind: "stopAll" });
+      yield* (yield* makePauseStore).set(false);
+      yield* TestClock.adjust("1 minute");
+      expect(forceStopped).toEqual([]);
+    }),
+  ),
 );

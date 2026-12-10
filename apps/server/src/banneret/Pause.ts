@@ -20,11 +20,21 @@ import {
 import { featureEnabled } from "./Features.ts";
 import { makeThreadRelayResolvers } from "./agents/AgentRelays.ts";
 import { admission, makePauseStore } from "./PauseStore.ts";
-import { changeRelayPause } from "./RelayPause.ts";
+import { changeRelayPause, type PauseRelay } from "./RelayPause.ts";
 import type { RelayCallError } from "./relay/RelayClient.ts";
 
 const relayError = (error: RelayCallError) =>
   new PauseError({ message: error.message, code: error.code, status: error.status });
+
+// Stop -> armed per run | resume -> dropped | 30 s, still paused and running -> force stopped.
+// Held in memory: a server restart drops a pending force stop.
+const FORCE_STOP_GRACE = "30 seconds";
+type PausedRun = { threadId: ThreadId; runId: RunId; title: string };
+// Each client session and agent call builds its own service, so they share this by database.
+const forceStopsByDatabase = new WeakMap<
+  SqlClient.SqlClient,
+  { armed: Map<RunId, symbol>; stopped: Map<RunId, PausedRun> }
+>();
 
 type ThreadRelay = (
   threadId: ThreadId,
@@ -44,6 +54,12 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
   const store = yield* makePauseStore;
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService;
+  const forceStops = forceStopsByDatabase.get(sql) ?? { armed: new Map(), stopped: new Map() };
+  forceStopsByDatabase.set(sql, forceStops);
+  const cancelForceStops = Effect.sync(() => {
+    forceStops.armed.clear();
+    forceStops.stopped.clear();
+  });
   // Include side chats and quiet provider runs that the sidebar omits.
   const running = sql<{ threadId: ThreadId; runId: RunId; projectId: ProjectId; title: string }>`
       SELECT r.thread_id AS threadId, r.run_id AS runId, t.project_id AS projectId, t.title
@@ -74,6 +90,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       held: yield* store.held,
       discarded: yield* store.discarded,
       running: paused || waiting ? yield* running : [],
+      ...(forceStops.stopped.size > 0 && { forceStopped: [...forceStops.stopped.values()] }),
       targets: (selected ? [selected] : []).map(({ relayOrigin, name, state, waiting }) => ({
         relayOrigin,
         name,
@@ -92,8 +109,29 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
     };
   });
 
+  const forceStopAfterGrace = Effect.fn("BanneretPause.forceStopAfterGrace")(function* (
+    { threadId, runId, title }: PausedRun,
+    relay: PauseRelay | null,
+    token: symbol,
+  ) {
+    yield* Effect.sleep(FORCE_STOP_GRACE);
+    // A resume from another of the person's machines shows only in the pause state.
+    const stillPaused = yield* store.whenRunning(
+      Effect.succeed(false),
+      Effect.succeed(true),
+      relay,
+    );
+    if (forceStops.armed.get(runId) !== token) return;
+    forceStops.armed.delete(runId);
+    if (!stillPaused || !(yield* running).some((run) => run.runId === runId)) return;
+    const { outcome } = yield* threads.forceStopThread({ threadId, runId });
+    forceStops.stopped.set(runId, { threadId, runId, title });
+    yield* Effect.logWarning("banneret.pause.force-stopped", { threadId, runId, outcome });
+  });
+
   const interrupt = Effect.fn("BanneretPause.interrupt")(function* (
     action: Extract<PauseAction, { kind: "stop" }> | { readonly kind: "stopAll" },
+    relay: PauseRelay | null,
   ) {
     const targets = (yield* running).filter(
       (run) =>
@@ -105,6 +143,16 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
         .interruptThread({ ...run, commandId: CommandId.make("pause-stop-" + run.runId) })
         .pipe(Effect.result),
     );
+    // A failed interrupt leaves its run going too. A repeated Stop keeps the first deadline.
+    for (const run of targets) {
+      if (forceStops.armed.has(run.runId)) continue;
+      const token = Symbol();
+      forceStops.armed.set(run.runId, token);
+      yield* forceStopAfterGrace(run, relay, token).pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkDetach,
+      );
+    }
     if (outcomes.some(Result.isFailure))
       return yield* new PauseError({
         code: "interrupt_failed",
@@ -134,6 +182,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
         Effect.andThen(drain),
         Effect.onError(() => store.set(wasPaused)),
       );
+      yield* cancelForceStops;
       return yield* status();
     }
     if (
@@ -164,7 +213,7 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       : store.setPersonal(action.kind !== "resume", target).pipe(Effect.mapError(relayError));
     if (action.kind === "stop" || action.kind === "stopAll") {
       const interrupted = yield* Effect.result(
-        interrupt(action.kind === "stop" ? action : { kind: "stopAll" }),
+        interrupt(action.kind === "stop" ? action : { kind: "stopAll" }, target ?? null),
       );
       const saved = yield* Effect.result(update);
       if (Result.isFailure(saved)) yield* store.set(true);
@@ -177,7 +226,10 @@ export const makePause = Effect.fn("BanneretPause.make")(function* (threadRelay?
       };
     }
     yield* update;
-    if (action.kind === "resume") yield* drain;
+    if (action.kind === "resume") {
+      yield* cancelForceStops;
+      yield* drain;
+    }
     return yield* status(action.relayOrigin);
   }, admission);
   return { status, change };
