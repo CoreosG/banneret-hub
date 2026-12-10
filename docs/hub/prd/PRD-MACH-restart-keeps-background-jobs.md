@@ -2,9 +2,16 @@
 
 ## Status
 
-Approved PRD · 2026-12-02. Not built.
+Approved PRD · 2026-12-02. Partly built.
 
 ## Current behaviour
+
+- R1 to R4 on Linux, and R7, are in the code ([map/desktop-service-cli.md](../map/desktop-service-cli.md), "Jobs").
+- Not built: R1 and R2 on macOS and Windows, R5 and R6.
+- No test runs criterion 1 or 2 through a restart of a real service. A test stops an agent slice beside a running
+  job instead [apps/server/src/banneret/jobs/Jobs.test.ts].
+
+The rest of this section describes what a restart does to processes that were not started as jobs.
 
 A person who starts a long job from a Hub thread (a build, a test loop, a watcher) can lose it when the server
 stops. What ends depends on how the server stops and on the system. Citations in this section are at fork
@@ -209,6 +216,8 @@ makes a restart end jobs.
 
 ## Open points (agent decisions)
 
+- **No job without its memory limit.** When the slice's memory limit cannot be set, or the user manager has no
+  memory controller to enforce it, `job run` starts nothing. Basis: R4 is a safety limit.
 - **Command, not a setting.** Agent shells are children of a provider's CLI, which the Hub does not start and cannot
   tell a long job from a short one. A per-job command is the one mechanism that works on all three systems.
   Basis: the issue's "mechanism only, no policy".

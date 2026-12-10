@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
+import { reportRunningJobs } from "../banneret/jobs/Jobs.ts";
 import * as BootService from "../cloud/bootService.ts";
 import {
   findPosixLauncher,
@@ -213,9 +214,11 @@ export const uninstallCommand = Command.make("uninstall", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
-      return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
-        Effect.provide(CliService.layer(config)),
-      );
+      return yield* runUninstall({
+        baseDir: config.baseDir,
+        stateDir: config.stateDir,
+        assumeYes: flags.yes,
+      }).pipe(Effect.provide(CliService.layer(config)));
     }),
   ),
 );
@@ -233,6 +236,7 @@ const logLeftService = (plan: UninstallPlan) =>
 
 const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   readonly baseDir: string;
+  readonly stateDir: string;
   readonly assumeYes: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -325,4 +329,5 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   yield* Console.log("");
   yield* Console.log("t3 is uninstalled. Thanks for trying T3 Code.");
   yield* logLeftService(plan);
+  yield* reportRunningJobs(input);
 });

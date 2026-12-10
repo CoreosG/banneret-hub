@@ -69,6 +69,7 @@ channel and the two service variables [brand.mjs:22-41]. The full list is `ENV_R
 | `archive/worktrees/`                            | patches saved before a kept worktree was removed                                                          | [apps/server/src/banneret/worktrees/Janitor.ts:487-491] |
 | `runtime/versions/<v>/`                         | installed runtimes                                                                                        | [maintaining.md:56]                                     |
 | `service.env`                                   | `KEY=VALUE` for the service; survives installs and updates                                                | [docs/user/background-service.md:27-37]                 |
+| `jobs/<hash>/`                                  | one log and one record per job                                                                            | [apps/server/src/banneret/jobs/Jobs.ts]                 |
 
 Thread deletion removes the thread's current and rotated provider event files, drops buffered records for
 that thread, and releases its log state. Global provider logs follow their normal rotation and retention.
@@ -289,6 +290,30 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 `service.env` cannot override `PATH`, the home variable or the two service variables
 [background-service.md:36].
 
+### Jobs
+
+A job is a command that keeps running when the server stops: no service restart or stop, update or uninstall
+signals it. It runs on Linux with a systemd user manager. On another system, without a reachable manager,
+without the memory controller delegated to that manager, or when the command is not found, `job run` exits
+non-zero, says why and starts nothing. [apps/server/src/banneret/jobs/Jobs.ts]
+
+| Command                                 | Does                                                                                                                                                       |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `banneret job run <name> -- <command…>` | starts the command in the caller's working folder and environment and prints the name and log path; a name that is already running in this home is refused |
+| `banneret job list`                     | this home's jobs, whoever started them: name, `running` or how it ended (`exited <code>`, `exited (SIG…)`, code unknown), start time, log path             |
+| `banneret job stop <name>`              | stops a running job or removes an exited one; the log is kept; an unknown name exits non-zero                                                              |
+
+| Item   | Value                                                                                                                                                                                                                        |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name   | 1 to 32 characters from `a-z`, `0-9` and `-`, starting with a letter or a digit                                                                                                                                              |
+| Unit   | transient user service `banneret-job-<hash>-<name>.service`; `<hash>` is the first 12 hex characters of the SHA-256 of the state folder                                                                                      |
+| Slice  | `app-t3code-agents.slice`, which no server start stops. The agents' memory limit is set on it before each job; if that fails, nothing starts                                                                                 |
+| Output | appended to `<home>/jobs/<hash>/<name>.log`                                                                                                                                                                                  |
+| Values | the folder, environment and command reach the job in a mode 0600 script that deletes itself once read, so no environment value shows in a process list or the unit's properties                                              |
+| Ends   | when its command ends, along with every process it left, so a command that detaches (`tmux new -d`) ends at once. A reboot ends it too, and so do logout without lingering and an out-of-memory kill under the agents' limit |
+
+`banneret service uninstall` and `banneret uninstall` leave jobs running and say how many.
+
 ### CLI
 
 `banneret` keeps every upstream command [apps/server/src/binCli.ts:72-121]:
@@ -297,6 +322,7 @@ login and stops at logout; Windows runs windowless via Task Scheduler while sign
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Run and connect         | `banneret [path]`, `start`, `serve`, `app`, `up`, `status`, `pair`                                                                                   |
 | Service and updates     | `service`, `update [version]`, `install`, `uninstall`                                                                                                |
+| Long jobs               | `job run`, `job list`, `job stop` (Linux)                                                                                                            |
 | Work                    | `thread`, `project`, `workflow`                                                                                                                      |
 | Environments and access | `environment`, `auth`, `device`, `theme`, `policy`                                                                                                   |
 | Diagnostics             | `doctor`, `browser setup`, `trace summary`, `triage`, `feedback`                                                                                     |
@@ -449,7 +475,8 @@ pairs, opens a company project thread, sends a message and answers a provider re
   the server stops. A unit restart ends them on macOS and on Linux without agent scopes; with scopes the next server
   start stops them. A launcher swap (an update handoff, a crash restart) leaves processes outside the server's tree
   running on macOS and on Linux without scopes. The warning before an update or restart names no count.
-  Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. `banneret service restart` asks nothing.
+  Terminal-pane jobs started with `tmux` or `nohup` survive on Linux. `banneret service restart` asks nothing. A
+  command started with `banneret job run` survives; macOS and Windows have no `job run`.
   → [PRD-MACH-restart-keeps-background-jobs](../prd/PRD-MACH-restart-keeps-background-jobs.md)
 - The public user docs (`docs/user/*.md`) are upstream text: they say `t3`, `~/.t3`, `t3code-<domain>-<user>`,
   telemetry on and T3 Connect recommended.
