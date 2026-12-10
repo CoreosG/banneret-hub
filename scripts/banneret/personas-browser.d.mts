@@ -1,14 +1,12 @@
-import type { Effect } from "effect/Effect";
-
-import type { PersonaFeature, PersonaHubAction, PersonaHubResult } from "@t3tools/contracts";
+import type { PersonaHubAction, PersonaHubResult } from "@t3tools/contracts";
+import type { PersonaDesk } from "../../apps/server/src/banneret/relay/Personas.ts";
 
 interface CompanyPerson {
   readonly login: string;
   readonly me: { readonly id: string; readonly login: string };
-  readonly desk: {
-    readonly heartbeat: Effect<void>;
-    readonly feature: () => PersonaFeature | null;
-  };
+  readonly desk: Pick<PersonaDesk, "heartbeat" | "feature" | "personal">;
+  /** A signed call to the relay, answering with the reply body. */
+  readonly call: (method: string, path: string, body?: unknown) => Promise<unknown>;
   readonly run: (action: PersonaHubAction) => Promise<PersonaHubResult>;
 }
 

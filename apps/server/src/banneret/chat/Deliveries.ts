@@ -1,4 +1,4 @@
-import { isRecipeSetupThread, publicThread } from "./recipeSetupPrivacy.ts";
+import { isPrivateThread, publicThread } from "./recipeSetupPrivacy.ts";
 import { loadRecipeRunContext } from "./RecipeRunContext.ts";
 import { resolveRecipeOrchestrator, writeRecipeReport } from "./RecipeReport.ts";
 import { registerAnswerGrant } from "./turnPolicy.ts";
@@ -478,7 +478,7 @@ export const makeDeliveries = Effect.gen(function* () {
   });
   yield* forkParked(answers.monitor);
   const target = Effect.fn("Chat.deliveryTarget")(function* (relay: RelayEnrolment, ref: string) {
-    if (isRecipeSetupThread(ref)) return null;
+    if (isPrivateThread(ref)) return null;
     const id = ThreadId.make(ref);
     const company = yield* resolve(id);
     if (company?.relayOrigin !== relay.origin) return null;
