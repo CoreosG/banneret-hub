@@ -65,6 +65,12 @@ export function rowBadge(chat: ChatConversation): RowBadge | null {
     : null;
 }
 
+/** The sidebar's dots leave muted chats out. The Chats screen still counts them. */
+export const sidebarAllChatsCount = (chats: ReadonlyArray<ChatConversation>) =>
+  allChatsCount(chats.filter((chat) => !chat.me.muted));
+
+export const sidebarRowBadge = (chat: ChatConversation) => (chat.me.muted ? null : rowBadge(chat));
+
 export function sortChats(
   chats: ReadonlyArray<ChatConversation>,
   tab: ChatTab,

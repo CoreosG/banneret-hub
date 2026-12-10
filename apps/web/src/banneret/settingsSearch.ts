@@ -44,6 +44,12 @@ export const banneretSettings = [
     searchTerms: ["tabs", "chats", "workspaces", "workspace tabs"],
   },
   {
+    id: "keep-new-items-visible",
+    title: "Keep new items visible when collapsed",
+    to: "/settings/general",
+    searchTerms: ["sidebar", "company", "collapse", "group", "needs you", "unread"],
+  },
+  {
     id: "worktree-disk",
     title: "Worktrees on each machine",
     to: "/settings/worktrees",

@@ -10,6 +10,8 @@ import {
   leaveRule,
   pinnedChats,
   rowBadge,
+  sidebarAllChatsCount,
+  sidebarRowBadge,
   sortChats,
   suggestedChannels,
 } from "./chats.logic";
@@ -123,6 +125,12 @@ describe("All chats badge", () => {
       "dms",
       "archived",
     ]);
+  });
+
+  it("lights no sidebar dot for a muted chat", () => {
+    expect(sidebarAllChatsCount(mixed)).toBe(allChatsCount(mixed) - 1);
+    expect(sidebarRowBadge(channel("a", { pin: 1, muted: true, unread: 3 }))).toBeNull();
+    expect(sidebarRowBadge(channel("a", { pin: 1, unread: 3 }))).not.toBeNull();
   });
 
   it("opens the first tab with a badge, else Joined", () => {
