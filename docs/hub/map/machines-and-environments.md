@@ -128,9 +128,22 @@ A machine can join several relays. Each relay gets its own Enterprise workspace,
 ### Machine resources
 
 The app reads resources from the viewer's own machine through its own server, every 15 seconds while the row is
-visible [MachineResources.tsx:12-33]. The relay never measures a person's machine. Readings: disk and inode
-meters, memory with floor and OOM kills, CPU quota and throttling, pids, pressure [banneretResources.ts:20-35].
-On macOS and Windows the own reading is "not measured" (`notMeasured: macos | windows`) [banneretResources.ts:12].
+visible. The relay never measures a person's machine.
+
+One reading and one judgement serve the sidebar warning and the Machines dialog
+[apps/server/src/banneret/resources/MachineReading.ts]:
+
+- Host memory, disk, pressure and the levels on them are upstream's
+  [apps/server/src/resourceTelemetry/HostResources.ts]. Only a severe level warns, in both places, and the dialog's
+  chip uses the sidebar's wording. A company's shared machine judges them by its pool warnings (POOL); every other
+  machine keeps upstream's fixed levels.
+- The fork adds only what upstream does not read: the person's own cgroup memory cap and CPU quota, process count,
+  inodes, out-of-memory kills and pool memory [apps/server/src/banneret/resources/OwnCgroup.ts]. Pressure inside the
+  person's own slice warns only against a pool's thresholds.
+- macOS and Windows have no cgroup limits; the dialog shows the host's memory, disk and CPU cores instead. On Windows,
+  a field with no reading says "Not available on Windows". Memory, CPU and I/O pressure are among them, so only disk
+  space can warn there.
+
 Shared-machine pressure and quotas are POOL's [pool-and-shared-machines.md](pool-and-shared-machines.md).
 
 ### Remote access

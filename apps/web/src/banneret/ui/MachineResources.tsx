@@ -1,4 +1,5 @@
 import { useRelayFeature } from "../featuresStore";
+import { machineView } from "./machineResources.logic";
 import type { EnvironmentId, PoolResources, ResourceReport } from "@t3tools/contracts";
 import { useEffectEvent, useEffect, useState } from "react";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../../components/ui/tooltip";
@@ -207,19 +208,8 @@ function ResourceSummary({
   environmentId: EnvironmentId | null;
 }) {
   const [folders, setFolders] = useState<string | null>(null);
-  const pressure = (host?.reporting ? host.contention : null) ?? (mine ? report?.host : null);
-  const measured = pressure && (pressure.busy || Object.values(pressure.pressure).every(Boolean));
-  const windows = mine ? report?.windowsHost : undefined;
-  const unavailable = windows ? "Not available on Windows" : "Not measured";
-  const chip = windows
-    ? windows.memory.warn
-      ? "High host memory use"
-      : "Host memory available"
-    : measured
-      ? pressure.busy
-        ? "Host busy"
-        : "Host available"
-      : "Host pressure not measured";
+  const { pressure, measured, busy, chip, detail, windows, hostOnly, unavailable, hostMemory } =
+    machineView(mine ? report : null, host?.reporting ? host.contention : null);
   const own = mine ? report?.own : null;
   const quota = mine && host?.reporting ? workspace?.resources : null;
   const disk = quota?.disk ?? own?.disk ?? null,
@@ -231,20 +221,6 @@ function ResourceSummary({
     own?.pids?.warn ||
     own?.cpu?.warn ||
     Object.values(own?.pressure ?? {}).some((p) => p?.warn);
-  const hostText =
-    pressure &&
-    ["cpu", "io", "memory"]
-      .map((key) => {
-        const sample = pressure.pressure[key as keyof typeof pressure.pressure];
-        return (
-          key.toUpperCase() +
-          " " +
-          (sample
-            ? (key === "memory" ? sample.full : sample.some).avg60.toFixed(1) + "%"
-            : "not measured")
-        );
-      })
-      .join(" · ");
   return (
     <span className="flex min-w-0 flex-col gap-1.5 py-1 text-xs">
       <Tooltip>
@@ -253,7 +229,7 @@ function ResourceSummary({
             <button
               type="button"
               className={
-                pressure?.busy
+                busy
                   ? "w-fit rounded-full border border-destructive px-2 py-0.5 text-xs text-destructive"
                   : "w-fit rounded-full border px-2 py-0.5 text-xs"
               }
@@ -262,15 +238,9 @@ function ResourceSummary({
         >
           {chip}
         </TooltipTrigger>
-        <TooltipPopup>
-          {windows
-            ? "Based on host memory use. PSI is not available on Windows."
-            : hostText
-              ? hostText + " · 60s pressure"
-              : "No current pressure reading is available for this host."}
-        </TooltipPopup>
+        <TooltipPopup>{detail}</TooltipPopup>
       </Tooltip>
-      {mine && measured && <span className="text-muted-foreground">{hostText} · 60s pressure</span>}
+      {mine && measured && <span className="text-muted-foreground">{detail}</span>}
       {mine && pressure && (
         <span className="text-muted-foreground">
           {[
@@ -302,15 +272,18 @@ function ResourceSummary({
             <ResourceBar
               name={quota?.disk ? "Storage quota" : windows ? "Workspace drive" : "Home storage"}
               meter={disk}
+              unavailable={unavailable}
               format={bytes}
             />
             <ResourceBar
-              name={windows ? "Host memory" : "Memory"}
-              meter={windows?.memory ?? own?.memory ?? null}
+              name={hostOnly ? "Host memory" : "Memory"}
+              meter={own?.memory ?? hostMemory}
+              unavailable={unavailable}
               format={bytes}
             />
             <ResourceBar
-              name={windows ? "Host CPU cores" : "CPU cores"}
+              unavailable={unavailable}
+              name={hostOnly ? "Host CPU cores" : "CPU cores"}
               meter={
                 report?.cpuCores == null
                   ? null
@@ -325,8 +298,8 @@ function ResourceSummary({
             <ResourceBar unavailable={unavailable} name="Processes" meter={own?.pids ?? null} />
             <ResourceBar unavailable={unavailable} name="Inodes" meter={inodes} />
           </span>
-          {windows?.diskFreeBytes != null && (
-            <span>{bytes(windows.diskFreeBytes)} free on workspace drive</span>
+          {windows && own?.disk?.limit != null && (
+            <span>{bytes(own.disk.limit - own.disk.used)} free on workspace drive</span>
           )}
           <span className="text-muted-foreground">
             {own?.cpu

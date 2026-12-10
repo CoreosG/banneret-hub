@@ -128,7 +128,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import { ownResources, biggestFolders } from "../resources/OwnCgroup.ts";
+import { readMachine } from "../resources/MachineReading.ts";
+import { biggestFolders } from "../resources/OwnCgroup.ts";
 import packageJson from "../../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { PersistenceDecodeError } from "../../persistence/Errors.ts";
@@ -3110,15 +3111,8 @@ export const seatRequestHandlers = (person: Effect.Effect<boolean>) => ({
 
 export const rpcHandlers = {
   [BANNERET_RELAY_WS_METHODS.tailscaleLogin]: () => Effect.promise(() => readTailscaleLogin()),
-  [BANNERET_RELAY_WS_METHODS.resources]: Effect.fn("BanneretEnrolment.resources")(
-    function* (input: { readonly policy?: WarningPolicy | undefined }) {
-      const { cwd } = yield* ServerConfig.ServerConfig;
-      return yield* Effect.tryPromise({
-        try: () => ownResources(input.policy, cwd),
-        catch: () => new BanneretRelayError({ message: "Resources could not be read." }),
-      });
-    },
-  ),
+  [BANNERET_RELAY_WS_METHODS.resources]: (input: { readonly policy?: WarningPolicy | undefined }) =>
+    readMachine(input.policy),
   [BANNERET_RELAY_WS_METHODS.folders]: () =>
     Effect.tryPromise({
       try: biggestFolders,

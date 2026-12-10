@@ -27,6 +27,10 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import {
+  CompanyThresholds,
+  companyPressureLevels,
+} from "../banneret/resources/CompanyThresholds.ts";
 import * as Config from "../config.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
@@ -146,6 +150,49 @@ function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg6
   const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
   return value === undefined ? null : Number(value);
 }
+
+interface Stall {
+  readonly some: { readonly avg10: number; readonly avg60: number };
+  readonly full: { readonly avg10: number; readonly avg60: number };
+}
+
+/** The host's own PSI averages by resource; null where unreadable, as off Linux. */
+export interface HostStalls {
+  readonly cpu: Stall | null;
+  readonly io: Stall | null;
+  readonly memory: Stall | null;
+}
+
+function parseStall(text: string): Stall | null {
+  const line = (kind: "some" | "full") => {
+    const avg10 = psiAverage(text, kind, "avg10");
+    const avg60 = psiAverage(text, kind, "avg60");
+    return avg10 === null || avg60 === null ? null : { avg10, avg60 };
+  };
+  const some = line("some");
+  const full = line("full");
+  return some && full ? { some, full } : null;
+}
+
+const hostStalls = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, platform: string) {
+  const read = (kind: "cpu" | "io" | "memory") =>
+    platform === "linux"
+      ? fs.readFileString(`/proc/pressure/${kind}`).pipe(
+          Effect.map(parseStall),
+          Effect.orElseSucceed(() => null),
+        )
+      : Effect.succeed(null);
+  return {
+    cpu: yield* read("cpu"),
+    io: yield* read("io"),
+    memory: yield* read("memory"),
+  } satisfies HostStalls;
+});
+
+/** The numbers behind the levels, for views that show them. */
+export const readHostStalls = Effect.gen(function* () {
+  return yield* hostStalls(yield* FileSystem.FileSystem, yield* HostProcess.Platform);
+});
 
 export interface PressureSample {
   /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
@@ -615,6 +662,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const config = yield* Config.ServerConfig;
+  const companyThresholds = yield* CompanyThresholds;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
   const lastSampledAt = yield* Ref.make<number | null>(null);
@@ -1017,7 +1065,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       io: sample.ioFull === null ? counts.io + 1 : 0,
       disk: disk === null ? counts.disk + 1 : 0,
     }));
-    const graded = nextPressureLevels(previous, sample);
+    const builtIn = nextPressureLevels(previous, sample);
+    const warnings = yield* Ref.get(companyThresholds);
+    const graded =
+      warnings === null
+        ? builtIn
+        : companyPressureLevels(
+            previous,
+            builtIn,
+            { ...sample, stalls: yield* hostStalls(fs, platform) },
+            warnings,
+          );
     // A dead sidecar or a vanished mount must not leave a warning up long after it ended.
     const next = {
       memory: unread.memory >= MAX_UNREAD_PRESSURE_SAMPLES ? "none" : graded.memory,

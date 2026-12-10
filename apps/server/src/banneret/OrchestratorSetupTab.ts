@@ -5,6 +5,7 @@ import {
   CROSS_WORKSPACE_WS_METHODS,
   ORCHESTRATOR_SETUP_METHOD,
   OrchestratorSetupError,
+  severeHostPressureKinds,
   type BanneretPeerGrant,
   type OrchestratorSetupRequest,
   type SetupAccess,
@@ -21,9 +22,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { PeerLinks } from "../peer/PeerLinks.ts";
-import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { ownResources } from "./resources/OwnCgroup.ts";
+import { readMachine } from "./resources/MachineReading.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { PERSONAL_KEY, loadScopes } from "./OrchestratorScope.ts";
 import { readDesignations } from "./OrchestratorState.ts";
@@ -195,11 +195,11 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const makeLiveSources = Effect.fn("BanneretSetupTab.liveSources")(function* (
   person: Effect.Effect<boolean>,
 ) {
-  const config = yield* ServerConfig;
   const environment = yield* ServerEnvironment;
   const enrolment = yield* BanneretEnrolment;
   const peerLinks = yield* Effect.serviceOption(PeerLinks);
   const cross = grantSources(yield* crossWorkspaceRpcHandlers(person));
+  const resourceContext = yield* Effect.context<Effect.Services<ReturnType<typeof readMachine>>>();
   const catalogContext = yield* Effect.context<Effect.Services<ReturnType<typeof skillCatalog>>>();
   const scopes =
     yield* Effect.context<
@@ -211,20 +211,27 @@ const makeLiveSources = Effect.fn("BanneretSetupTab.liveSources")(function* (
     : peerLinks.value.list.pipe(Effect.orElseSucceed(() => []));
 
   /** What this machine reports of itself, or nothing when it cannot be read. */
-  const here = Effect.tryPromise({
-    try: () => ownResources(undefined, config.cwd),
-    catch: () => undefined,
-  }).pipe(
+  const here = readMachine().pipe(
+    Effect.provideContext(resourceContext),
     Effect.option,
     Effect.map(
       Option.match({
         onNone: () => ({ loadPercent: null, diskPercent: null, warning: null }),
-        onSome: (resources) => {
-          const own = resources.own;
+        onSome: ({ own, host, machine }) => {
           const disk = own.disk;
-          const busy = own.memory?.warn === true || own.cpu?.warn === true;
+          const busy =
+            own.memory?.warn === true ||
+            own.cpu?.warn === true ||
+            severeHostPressureKinds(machine.pressure).some((kind) => kind !== "disk");
           return {
-            loadPercent: percent(own.memory?.used ?? 0, own.memory?.limit ?? null),
+            // A seat's own memory cap where it has one, otherwise the host's memory.
+            loadPercent:
+              own.memory?.limit != null
+                ? percent(own.memory.used, own.memory.limit)
+                : percent(
+                    machine.memoryTotalBytes - host.memAvailableBytes,
+                    machine.memoryTotalBytes,
+                  ),
             diskPercent: disk === null ? null : percent(disk.used, disk.limit),
             warning: disk?.warn
               ? "Disk is almost full: new agents may fail to save work."
