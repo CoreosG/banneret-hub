@@ -247,18 +247,19 @@ export const personaRpcHandlers = (person: Effect.Effect<boolean>) => ({
   }) {
     const { relayOrigin, action } = input;
     if (!READS.has(action.kind) && !(yield* person)) return { kind: "forbidden" } as const;
-    const run = (() => {
+    // One generator, so the branches' errors and services add up to one type.
+    const run = Effect.gen(function* () {
       switch (action.kind) {
         case "startChat":
-          return start(relayOrigin, action.personaId, action.model);
+          return yield* start(relayOrigin, action.personaId, action.model);
         case "chat":
-          return info(action.threadId);
+          return yield* info(action.threadId);
         case "shareReply":
-          return share(action.threadId, action.messageId);
+          return yield* share(action.threadId, action.messageId);
         default:
-          return Effect.flatMap(BanneretRelayFeed, (feed) => feed.personas(relayOrigin, action));
+          return yield* (yield* BanneretRelayFeed).personas(relayOrigin, action);
       }
-    })();
+    });
     return yield* run.pipe(
       Effect.catch((error) =>
         isRefused(error)
