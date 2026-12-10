@@ -1,6 +1,7 @@
 // Experimental: the shape may change in any release. It is not part of the plugin manifest contract.
 // Objects are strict, unlike the plugin manifest: a misspelled key must fail, not silently drop a fact.
 import { z } from "zod";
+import { instructionLevels } from "./levels.ts";
 
 const text = z.string().min(1);
 const sourceId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -49,29 +50,33 @@ const fileName = z
 const nameRule = z.strictObject({
   names: z.array(fileName).min(1).describe("File names, in the order they are read."),
   take: z
-    .enum(["all", "firstNonEmpty"])
-    .describe("Read every name that exists, or only the first one that has content."),
+    .enum(["all", "firstNonEmpty", "firstExisting"])
+    .describe(
+      "Read every name that exists, only the first one that has content, or only the first one that exists even when it is empty.",
+    ),
 });
 
 const trigger = z.enum(["read", "write", "edit"]);
 const level = z.enum(["managed", "user", "project", "local", "subdirectory"]);
-export const instructionLevels = ["managed", "user", "project", "subdirectory"] as const;
+export { instructionLevels };
 
 const sizeCap = z.strictObject({
   limit: fact(
-    z.strictObject({
-      amounts: z
-        .array(
-          z.strictObject({
-            amount: z.int().positive(),
-            unit: z.enum(["bytes", "characters", "lines", "tokens"]),
-            when: text.optional(),
-          }),
-        )
-        .min(1),
-      setting: text.nullable().describe("The setting that changes the limit, or null."),
-    }),
-    "The size limit.",
+    z
+      .strictObject({
+        amounts: z
+          .array(
+            z.strictObject({
+              amount: z.int().positive(),
+              unit: z.enum(["bytes", "characters", "lines", "tokens"]),
+              when: text.optional(),
+            }),
+          )
+          .min(1),
+        setting: text.nullable().describe("The setting that changes the limit, or null."),
+      })
+      .nullable(),
+    "The size limit. Null when there is none.",
   ),
   counts: fact(z.enum(["eachFile", "allFilesTogether"]), "What the limit is measured over."),
   over: fact(
