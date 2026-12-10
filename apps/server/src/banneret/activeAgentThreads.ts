@@ -2,12 +2,20 @@ import {
   activeAgentThread,
   linkOriginIsFenced,
   UNASSIGNED_SCRATCH_OWNER,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import { publicThread } from "./chat/recipeSetupPrivacy.ts";
 import { readScratchOwners } from "./ScratchOwnership.ts";
+import {
+  filterPeerThreadWorkspaces,
+  makeWorkspaceThreadListFilter,
+} from "./workspaceThreadListFilter.ts";
 
 /** A link bearer can read its own work. The signed owner request can also read unfenced work. */
 export function visibleLinkedAgentThread(
@@ -23,25 +31,44 @@ export function visibleLinkedAgentThread(
   return activeAgentThread(thread);
 }
 
-export const readActiveAgentThreads = Effect.fn("BanneretAgentActivity.activeThreads")(function* (
-  sessionId: string,
-  owner: boolean,
-) {
-  const service = (yield* Effect.serviceOption(ThreadManagementService)).valueOrUndefined;
-  if (!service) return undefined;
-  const threadIds = (yield* service.listActiveShellIndex())
-    .filter(({ mayBeLive }) => mayBeLive)
-    .map(({ id }) => id);
-  if (threadIds.length === 0) return [];
-  const { threads } = yield* service.getShellSnapshot({ location: "active", threadIds });
-  const owners = yield* readScratchOwners;
-  const unassigned = new Set(
-    Object.entries(owners).flatMap(([id, owner]) =>
-      owner === UNASSIGNED_SCRATCH_OWNER ? [id] : [],
-    ),
-  );
-  return threads.flatMap((shell) => {
-    const active = visibleLinkedAgentThread(shell, sessionId, owner, unassigned);
-    return active === null ? [] : [active];
-  });
-});
+export const readActiveAgentThreads = Effect.fn("BanneretAgentActivity.activeThreads")(
+  function* (input: {
+    readonly sessionId: string;
+    readonly environmentId: EnvironmentId;
+    readonly access: AuthMcpClientAccess;
+    readonly owner: boolean;
+  }) {
+    const service = (yield* Effect.serviceOption(ThreadManagementService)).valueOrUndefined;
+    if (!service) return undefined;
+    const threadIds = (yield* service.listActiveShellIndex())
+      .filter(({ mayBeLive }) => mayBeLive)
+      .map(({ id }) => id);
+    if (threadIds.length === 0) return [];
+    const { threads } = yield* service.getShellSnapshot({ location: "active", threadIds });
+    const owners = yield* readScratchOwners;
+    const unassigned = new Set(
+      Object.entries(owners).flatMap(([id, owner]) =>
+        owner === UNASSIGNED_SCRATCH_OWNER ? [id] : [],
+      ),
+    );
+    const candidates = threads.flatMap((shell) => {
+      const active = visibleLinkedAgentThread(shell, input.sessionId, input.owner, unassigned);
+      return active === null ? [] : [{ id: shell.id, projectId: shell.projectId, active }];
+    });
+    if (input.owner || candidates.length === 0) return candidates.map(({ active }) => active);
+    const projects = (yield* Effect.serviceOption(ProjectService)).valueOrUndefined;
+    const folders = (yield* Effect.serviceOption(ManagedProjectFolders)).valueOrUndefined;
+    if (!projects || !folders) return undefined;
+    const filter = yield* makeWorkspaceThreadListFilter.pipe(
+      Effect.provideService(ManagedProjectFolders, folders),
+    );
+    const visible = yield* filterPeerThreadWorkspaces(
+      filter,
+      projects,
+      input.environmentId,
+      input.access,
+      candidates,
+    );
+    return visible.map(({ active }) => active);
+  },
+);

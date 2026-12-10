@@ -7,6 +7,7 @@ import {
 import { expect, it } from "vite-plus/test";
 import {
   agentWorkOnTasks,
+  collectAgentActivity,
   uniqueActiveAgents,
   workingAgentRows,
   type ActiveAgent,
@@ -58,7 +59,7 @@ it("shows one row per live thread across hosts and keeps other relay sessions", 
     { ...local, environmentId: remote.environmentId },
   ]);
   const rows = workingAgentRows(
-    { agents, liveHosts: new Set(["local", "remote"]) },
+    { agents, knownHosts: new Set(["local", "remote"]) },
     [
       { person: { login: "relay" }, state: "working", deepLink: remote },
       {
@@ -89,24 +90,72 @@ it("counts live agents with or without tasks and supplements them with relay-onl
   const another = { ...remote, threadId: ThreadId.make("reviewer") };
   expect(
     agentWorkOnTasks(
-      { agents: [local, remote, another], liveHosts: new Set() },
+      { agents: [local, remote, another], knownHosts: new Set() },
       [first, extra, first],
-      ["first", "extra", "extra", "hidden"],
-      [],
+      ["first", "extra", "extra", "hidden"].map((taskId) => ({ taskId })),
     ),
   ).toEqual({
     count: 4,
     atWork: new Set(["first", "extra"]),
   });
   expect(
-    agentWorkOnTasks({ agents: [local, remote], liveHosts: new Set() }, [first], [], []).count,
+    agentWorkOnTasks({ agents: [local, remote], knownHosts: new Set() }, [first], []).count,
   ).toBe(2);
-  expect(
-    agentWorkOnTasks(
-      { agents: [local], liveHosts: new Set(["remote"]) },
-      [first],
-      [first.id],
-      [{ person: { login: "relay" }, state: "working", task: first, deepLink: remote }],
-    ),
-  ).toEqual({ count: 1, atWork: new Set() });
+});
+
+it("clears ended and disconnected host activity without reviving stale relay records", () => {
+  const third = { environmentId: "third", threadId: "third-thread" };
+  const relayToday = [
+    { person: { login: "relay" }, state: "waiting", deepLink: remote, task: first },
+    { person: { login: "relay" }, state: "working", deepLink: local },
+    { person: { login: "relay" }, state: "working", deepLink: third, task: extra },
+  ] as const;
+  const relayTasks = [
+    { taskId: first.id, ...remote },
+    { taskId: first.id, ...local },
+    { taskId: extra.id, ...third },
+  ];
+  const peer = { environmentId: remote.environmentId, label: remote.label, threads: [remote] };
+  const connected = {
+    localAgents: [local],
+    directHosts: [local.environmentId],
+    liveDirectHosts: new Set([local.environmentId]),
+    peerReports: [peer],
+    peerReportsAreCurrent: true,
+  };
+  const tasks = [first, extra];
+  const expectOnlyRelay = (activity: ReturnType<typeof collectAgentActivity>) => {
+    expect(
+      workingAgentRows(activity, relayToday, tasks).map((row) => row.deepLink?.threadId),
+    ).toEqual([third.threadId]);
+    expect(agentWorkOnTasks(activity, tasks, relayTasks)).toEqual({
+      count: 1,
+      atWork: new Set([extra.id]),
+    });
+  };
+  const online = collectAgentActivity(connected);
+  expect(workingAgentRows(online, relayToday, tasks).map((row) => row.state)).toEqual([
+    "working",
+    "working",
+    "working",
+  ]);
+  expect(agentWorkOnTasks(online, tasks, relayTasks)).toEqual({
+    count: 3,
+    atWork: new Set([first.id, extra.id]),
+  });
+  expectOnlyRelay(
+    collectAgentActivity({
+      ...connected,
+      localAgents: [],
+      peerReports: [{ ...peer, threads: [] }],
+    }),
+  );
+  expectOnlyRelay(
+    collectAgentActivity({
+      ...connected,
+      localAgents: [],
+      liveDirectHosts: new Set(),
+      peerReportsAreCurrent: false,
+    }),
+  );
 });

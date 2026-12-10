@@ -76,6 +76,7 @@ import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts
 import { ProjectService } from "../project/ProjectService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import { readActiveAgentThreads } from "./activeAgentThreads.ts";
 import {
   makeAgentWorkspaceThreads,
   scopedThreads,
@@ -187,6 +188,49 @@ const ownWorkspaces = Effect.gen(function* () {
   yield* put({ workspaces: [company] });
   yield* recordScratchOwner(companyThread, company.id);
 });
+
+it.effect("hides another workspace's active thread from a restricted peer that started it", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const entries = shells
+      .filter(({ id }) => id === personalThread || id === companyThread)
+      .map((shell) => ({ ...shell, linkOrigin: { sessionId: "peer", label: "Peer" } }));
+    const activity = yield* readActiveAgentThreads({
+      sessionId: "peer",
+      environmentId,
+      access: "approval-required",
+      owner: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) }),
+          Layer.mock(ThreadManagementService)({
+            listActiveShellIndex: () =>
+              Effect.succeed(
+                entries.map(({ id, projectId, lineage }) => ({
+                  id,
+                  projectId,
+                  lineage,
+                  settledOverride: null,
+                  settledAt: null,
+                  pinnedAt: null,
+                  pinOrderKey: null,
+                  snoozedUntil: null,
+                  mayBeLive: true,
+                  hasRemoteTasks: false,
+                })),
+              ),
+            getShellSnapshot: (options) =>
+              Effect.succeed(shellSnapshot(options?.threadIds, entries)),
+          }),
+        ),
+      ),
+    );
+    expect(activity?.map(({ threadId, title }) => [threadId, title])).toEqual([
+      [personalThread, personalThread],
+    ]);
+  }).pipe(Effect.provide(testLayer)),
+);
 
 const grantTo = (threadId: ThreadId) =>
   Effect.flatMap(crossWorkspaceGrants, (grants) =>

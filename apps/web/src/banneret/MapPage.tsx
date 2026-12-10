@@ -421,7 +421,6 @@ export function MapPage() {
     activeAgents,
     map?.items.flatMap(({ task }) => (task ? [task] : [])) ?? [],
     read?.atWork ?? [],
-    feed.today?.working.items ?? [],
   );
   const hasItems =
     map !== null &&

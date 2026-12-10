@@ -24,6 +24,7 @@ import type {
   BanneretMapEntry,
   BanneretMapItem,
   BanneretTask,
+  BanneretTaskActivity,
   BanneretTeamMachine,
 } from "@t3tools/contracts";
 import {
@@ -690,20 +691,28 @@ export const machinesByOwner = (
 /** Live means an agent session is working or waiting; idle, stopped and unheard ones are not. */
 const LIVE_WORK = new Set(["working", "waiting"]);
 
-/** Task ids with a live session in the `work` file (SnapshotWork), for the "agent at work" ring. */
-export function liveTaskIds(body: unknown): Array<string> {
-  const ids = new Set<string>();
+/** Working task sessions retain their host so live Hub reports can supersede relay facts. */
+export function liveTaskActivity(body: unknown): ReadonlyArray<BanneretTaskActivity> {
+  const activity = new Map<string, BanneretTaskActivity>();
   for (const value of list(fields(fields(body)?.working)?.items, 100)) {
     const item = fields(value);
-    const id = text(fields(item?.task)?.id, 64);
+    const taskId = text(fields(item?.task)?.id, 64);
     const state = text(item?.state, 32);
     const live =
       state === undefined
         ? typeof item?.sessions === "number" && item.sessions > 0
         : LIVE_WORK.has(state);
-    if (id !== undefined && live) ids.add(id);
+    if (taskId === undefined || !live) continue;
+    const link = fields(item?.deepLink);
+    const environmentId = text(link?.environmentId, 128);
+    const threadId = environmentId === undefined ? undefined : text(link?.threadId, 128);
+    activity.set(JSON.stringify([taskId, environmentId, threadId]), {
+      taskId,
+      ...optional("environmentId", environmentId),
+      ...optional("threadId", threadId),
+    });
   }
-  return [...ids].toSorted();
+  return [...activity.keys()].toSorted().map((key) => activity.get(key)!);
 }
 
 export interface BoardTaskEntry {

@@ -14,7 +14,12 @@ import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { linkedAgentActivityPath } from "./httpDispatchCatalog.ts";
 import { visibleLinkedAgentThread } from "./activeAgentThreads.ts";
-import { linkedAgentActivityHandlers } from "./linkedAgentActivity.ts";
+import {
+  LinkedAgentActivity,
+  linkedAgentActivityHandlers,
+  makeLinkedAgentActivity,
+} from "./linkedAgentActivity.ts";
+import * as Deferred from "effect/Deferred";
 
 it("uses the active run even when the latest turn is queued, and stops when the run ends", () => {
   const shell = liveThreadShell(ThreadId.make("orchestrator"));
@@ -43,7 +48,7 @@ it("keeps bearer-only activity scoped to the threads the link started", () => {
   expect(visibleLinkedAgentThread(privateSetup, sessionId, true, unassigned)).toBeNull();
 });
 
-it.effect("reads each outgoing link and still shows the healthy hosts when one refuses", () =>
+it.effect("shares one sample across subscribers and retains an unreachable host without runs", () =>
   Effect.gen(function* () {
     const hosts = ["builder", "orchestrator", "unavailable"].map((id) => EnvironmentId.make(id));
     const seen: EnvironmentId[] = [];
@@ -80,7 +85,6 @@ it.effect("reads each outgoing link and still shows the healthy hosts when one r
         environmentId === "unavailable"
           ? new Response(null, { status: 403 })
           : Response.json({
-              owner: false,
               threads: [
                 { threadId: environmentId, title: environmentId, issues: [], state: "working" },
               ],
@@ -90,15 +94,26 @@ it.effect("reads each outgoing link and still shows the healthy hosts when one r
     const read = (person: boolean) =>
       Effect.gen(function* () {
         const handlers = yield* linkedAgentActivityHandlers(Effect.succeed(person));
-        return (yield* Stream.runHead(
-          handlers[BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity](),
-        )).valueOrUndefined;
-      }).pipe(Effect.provide(peers), Effect.provideService(HttpClient.HttpClient, http));
-    expect(yield* read(false)).toEqual([]);
-    expect(seen).toEqual([]);
-    expect((yield* read(true))?.map(({ environmentId }) => environmentId)).toEqual(
-      hosts.slice(0, 2),
+        return handlers[BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]();
+      });
+    const shared = yield* makeLinkedAgentActivity.pipe(
+      Effect.provide(peers),
+      Effect.provideService(HttpClient.HttpClient, http),
     );
+    const subscribe = (person: boolean) =>
+      read(person).pipe(Effect.provideService(LinkedAgentActivity, shared));
+    expect((yield* Stream.runHead(yield* subscribe(false))).valueOrUndefined).toEqual([]);
+    expect(seen).toEqual([]);
+    const first = yield* Deferred.make<ReadonlyArray<string>>();
+    yield* Stream.runForEach(yield* subscribe(true), (snapshot) =>
+      Deferred.succeed(
+        first,
+        snapshot.map(({ environmentId }) => environmentId),
+      ).pipe(Effect.andThen(Effect.never)),
+    ).pipe(Effect.forkScoped);
+    expect(yield* Deferred.await(first)).toEqual(hosts);
+    const second = (yield* Stream.runHead(yield* subscribe(true))).valueOrUndefined;
+    expect(second?.map(({ threads }) => threads.length)).toEqual([1, 1, 0]);
     expect(seen.toSorted()).toEqual(hosts.toSorted());
   }),
 );

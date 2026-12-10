@@ -1284,7 +1284,7 @@ it("shows a live Hub run when the relay has no activity", async () => {
         issues: [],
       },
     ],
-    liveHosts: new Set([LOCAL]),
+    knownHosts: new Set([LOCAL]),
   });
   stack.defer(() => vi.mocked(useAgentActivity).mockRestore());
   const router = createFeedRouter("/today");

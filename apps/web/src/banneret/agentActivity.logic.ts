@@ -3,6 +3,8 @@ import {
   type BanneretActiveThread,
   type BanneretBoardTask,
   type BanneretFeedToday,
+  type BanneretLinkedAgentActivity,
+  type BanneretTaskActivity,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { workingNow } from "./today.logic";
@@ -14,7 +16,7 @@ export interface ActiveAgent extends BanneretActiveThread {
 
 export interface AgentActivity {
   readonly agents: ReadonlyArray<ActiveAgent>;
-  readonly liveHosts: ReadonlySet<string>;
+  readonly knownHosts: ReadonlySet<string>;
 }
 
 type RelayWorkingItem = BanneretFeedToday["working"]["items"][number];
@@ -32,6 +34,30 @@ export function uniqueActiveAgents(agents: ReadonlyArray<ActiveAgent>): ActiveAg
   return [...byThread.values()];
 }
 
+export function collectAgentActivity(input: {
+  readonly localAgents: ReadonlyArray<ActiveAgent>;
+  readonly directHosts: ReadonlyArray<EnvironmentId>;
+  readonly liveDirectHosts: ReadonlySet<EnvironmentId>;
+  readonly peerReports: BanneretLinkedAgentActivity;
+  readonly peerReportsAreCurrent: boolean;
+}): AgentActivity {
+  const peers = input.peerReportsAreCurrent ? input.peerReports : [];
+  return {
+    agents: uniqueActiveAgents([
+      ...input.localAgents,
+      ...peers.flatMap(({ environmentId, label, threads }) =>
+        input.liveDirectHosts.has(environmentId)
+          ? []
+          : threads.map((thread) => ({ ...thread, environmentId, label })),
+      ),
+    ]),
+    knownHosts: new Set([
+      ...input.directHosts,
+      ...input.peerReports.map(({ environmentId }) => environmentId),
+    ]),
+  };
+}
+
 function linkedTasks(agent: ActiveAgent, tasks: ReadonlyArray<BanneretBoardTask>) {
   if (agent.issues.length === 0) return [];
   return tasks.filter(({ ref }) =>
@@ -43,23 +69,24 @@ function linkedTasks(agent: ActiveAgent, tasks: ReadonlyArray<BanneretBoardTask>
   );
 }
 
-function currentRelayActivity(activity: AgentActivity, items: ReadonlyArray<RelayWorkingItem>) {
-  const active = new Set<string>(activity.agents.map(({ threadId }) => threadId));
-  return workingNow(items).filter(
-    ({ state, deepLink }) =>
-      state !== "working" ||
-      !deepLink?.threadId ||
-      !activity.liveHosts.has(deepLink.environmentId) ||
-      active.has(deepLink.threadId),
+const activeHostsByThread = (activity: AgentActivity) =>
+  new Map<string, string>(
+    activity.agents.map(({ threadId, environmentId }) => [threadId, environmentId]),
   );
-}
 
 export function workingAgentRows(
   activity: AgentActivity,
   relayItems: ReadonlyArray<RelayWorkingItem>,
   tasks: ReadonlyArray<BanneretBoardTask>,
 ): ReadonlyArray<WorkingRowItem> {
-  const relay = currentRelayActivity(activity, relayItems);
+  const activeHosts = activeHostsByThread(activity);
+  const relay = workingNow(relayItems).filter(
+    ({ deepLink }) =>
+      !deepLink ||
+      !activity.knownHosts.has(deepLink.environmentId) ||
+      (deepLink.threadId !== undefined &&
+        activeHosts.get(deepLink.threadId) === deepLink.environmentId),
+  );
   const relayByThread = new Map<string, RelayWorkingItem>();
   for (const item of relay) {
     const threadId = item.deepLink?.threadId;
@@ -93,33 +120,28 @@ export function workingAgentRows(
 export function agentWorkOnTasks(
   activity: AgentActivity,
   tasks: ReadonlyArray<BanneretBoardTask>,
-  relayTaskIds: ReadonlyArray<string>,
-  relayItems: ReadonlyArray<RelayWorkingItem>,
+  relay: ReadonlyArray<BanneretTaskActivity>,
 ) {
-  const currentRelay = currentRelayActivity(activity, relayItems);
-  const tasksByThread = new Map(
-    currentRelay.flatMap(({ task, deepLink }) =>
-      task?.id && deepLink?.threadId ? [[deepLink.threadId, task.id] as const] : [],
-    ),
-  );
+  const activeHosts = activeHostsByThread(activity);
   const currentTaskIds = new Set<string>();
   for (const agent of activity.agents) {
     for (const task of linkedTasks(agent, tasks)) currentTaskIds.add(task.id);
-    const relayTask = tasksByThread.get(agent.threadId);
-    if (relayTask) currentTaskIds.add(relayTask);
   }
   const shown = new Set(tasks.map(({ id }) => id));
-  const remaining = new Set(currentRelay.map(({ task }) => task?.id));
-  const stale = new Set(
-    workingNow(relayItems)
-      .filter((item) => item.state === "working")
-      .map(({ task }) => task?.id),
-  );
-  const relayOnly = new Set(
-    relayTaskIds.filter(
-      (id) => shown.has(id) && !currentTaskIds.has(id) && (!stale.has(id) || remaining.has(id)),
-    ),
-  );
+  const relayOnly = new Set<string>();
+  for (const row of relay) {
+    if (!shown.has(row.taskId)) continue;
+    const activeHost = row.threadId === undefined ? undefined : activeHosts.get(row.threadId);
+    if (
+      activeHost !== undefined &&
+      (row.environmentId === undefined || activeHost === row.environmentId)
+    ) {
+      currentTaskIds.add(row.taskId);
+    } else if (row.environmentId === undefined || !activity.knownHosts.has(row.environmentId)) {
+      relayOnly.add(row.taskId);
+    }
+  }
+  for (const id of currentTaskIds) relayOnly.delete(id);
   return {
     atWork: new Set([...currentTaskIds, ...relayOnly]),
     count: activity.agents.length + relayOnly.size,

@@ -101,7 +101,7 @@ Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:11
 | ----------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Needs you   | The person's Needs you items (see below), first 20 items, `nextCursor` continues in `GET /needs` | Ordered by class, then oldest first                                                                                                                                                                                                                  | [relay internal/hub/enrolment/needs.go:447-457] [docs/banneret/relay-v1/README.md:272-275]            |
 | Shipped     | Merged pull requests from the work source                                                        | Only merges strictly after `since` when the Hub sends one                                                                                                                                                                                            | [relay internal/hub/relayviews/relayviews.go:285-295]                                                 |
-| Working now | Active runs on the Hub and its linked hosts, supplemented by relay agent sessions                | One row per active thread. Relay records with a thread ID merge into the same row. Relay-only working and waiting sessions also appear.                                                                                                              | [apps/web/src/banneret/useAgentActivity.ts] [apps/web/src/banneret/agentActivity.logic.ts]            |
+| Working now | Active runs on the Hub and its linked hosts, supplemented by relay agent sessions                | One row per active thread. Relay records for the same thread merge into its row. Relay sessions outside the known hosts also appear.                                                                                                                 | [apps/web/src/banneret/useAgentActivity.ts] [apps/web/src/banneret/agentActivity.logic.ts]            |
 | Stuck       | Stuck rows from the work source, merged per task and pull-request author                         | Rules in fixed priority; items without a task are one per subject and rule. When the relay sends a cutoff, items older than it fold into one "N older items" line; with more than one board a board filter narrows the block (see Stuck block below) | [relay internal/hub/relayviews/relayviews.go:257, 329-374] [docs/banneret/relay-v1/README.md:221-251] |
 | Health      | Configured health sources and active alarms                                                      | Shown only to holders of `hub.health` and only when sources are configured                                                                                                                                                                           | [relay internal/hub/enrolment/needs.go:427-431] [relay internal/hub/enrolment/alarms.go:127-161]      |
 
@@ -110,13 +110,16 @@ The Hub keeps at most 20 relay items per block and 32 not-measured lines
 [apps/server/src/banneret/relay/RelayFeed.ts:351-357].
 
 **Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. Queued and
-ended runs add no row. The Hub reads the live shell of each directly connected environment. A confirmed client
-also gets activity from the Hub's outgoing links through `banneretRelay.linkedAgentActivity`, refreshed every
-10 seconds while a view reads it. Each peer read times out after 4 seconds. The peer authenticates the link and
-shows the work it started. Confirmed Full access links use the source host's signing key to read other
+ended runs add no row. The Hub reads the live shell of each directly connected environment, including threads
+hidden by sidebar tag filters. A confirmed client gets activity from the Hub's outgoing links through
+`banneretRelay.linkedAgentActivity`. The server shares a poll across subscribers and refreshes it every 10 seconds
+while at least one subscribes. Each peer read times out after 4 seconds. The peer authenticates the link and
+shows the work it started that it can see through thread discovery. Confirmed Full access links use the
+source host's signing key to read other
 active threads the receiving host allows them to discover. A directly connected environment supplies its own
 state when the same host is also linked. The thread ID deduplicates observations across hosts and the relay.
-A live shell or signed owner snapshot supersedes a relay `working` record for a run that has ended
+A host's live activity supersedes its relay `working` and `waiting` records. When that host disconnects,
+its rows disappear until the Hub observes new activity there
 [packages/contracts/src/banneretRelayFeed.ts] [apps/web/src/banneret/useAgentActivity.ts]
 [apps/server/src/banneret/linkedAgentActivity.ts].
 

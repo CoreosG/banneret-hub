@@ -2,11 +2,14 @@ import {
   BanneretActiveThreads,
   BANNERET_RELAY_FEED_WS_METHODS,
   type EnvironmentId,
+  type BanneretLinkedAgentActivity,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -36,7 +39,6 @@ const denied = HttpServerResponse.empty({ status: 403, headers: noStore });
 const decodeActivity = Schema.decodeUnknownEffect(
   Schema.Struct({
     threads: BanneretActiveThreads,
-    owner: Schema.Boolean,
   }),
 );
 
@@ -85,10 +87,16 @@ export const linkedAgentActivityRoute = HttpRouter.add(
       caller.access === "full-access" &&
       (ceiling === undefined || ceiling === "full-access") &&
       (yield* isSignedOwnerRead(caller.sessionId, request.headers));
-    const threads = yield* readActiveAgentThreads(caller.sessionId, owner);
+    const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const threads = yield* readActiveAgentThreads({
+      sessionId: caller.sessionId,
+      environmentId,
+      access: caller.access,
+      owner,
+    });
     if (threads === undefined) return denied;
     return HttpServerResponse.jsonUnsafe(
-      { threads, owner },
+      { threads },
       {
         headers: {
           ...noStore,
@@ -139,38 +147,64 @@ const readPeer = Effect.fn("BanneretAgentActivity.readPeer")(function* (
     if (renewed._tag === "Some")
       yield* peers.recordExpiry(environmentId, DateTime.toUtc(renewed.value));
   }
-  return {
-    environmentId,
-    label: destination.link.label,
-    threads: activity.threads,
-    owner: proof !== undefined && activity.owner,
-  };
+  return activity.threads;
+});
+
+export class LinkedAgentActivity extends Context.Reference<
+  Stream.Stream<BanneretLinkedAgentActivity>
+>("banneret/LinkedAgentActivity", { defaultValue: () => Stream.empty }) {}
+
+export const makeLinkedAgentActivity = Effect.gen(function* () {
+  const peers = (yield* Effect.serviceOption(PeerLinks)).valueOrUndefined;
+  const http = (yield* Effect.serviceOption(HttpClient.HttpClient)).valueOrUndefined;
+  const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
+  const knownHosts = yield* Ref.make<BanneretLinkedAgentActivity>([]);
+  const snapshot = Effect.gen(function* () {
+    if (!peers || !http || !(yield* peers.enabled)) return [];
+    const links = yield* peers.names;
+    yield* Ref.set(
+      knownHosts,
+      links.map((link) => ({ ...link, threads: [] })),
+    );
+    return yield* Effect.forEach(
+      links,
+      ({ environmentId, label }) =>
+        readPeer(peers, http, environmentId, secrets).pipe(
+          Effect.timeout("4 seconds"),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((threads) => ({ environmentId, label, threads: threads ?? [] })),
+        ),
+      { concurrency: 6 },
+    );
+  }).pipe(Effect.catch(() => Ref.get(knownHosts)));
+  return yield* Stream.fromEffectSchedule(snapshot, Schedule.spaced("10 seconds")).pipe(
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+  );
 });
 
 export const linkedAgentActivityHandlers = Effect.fnUntraced(function* (
   person: Effect.Effect<boolean>,
 ) {
-  const peers = (yield* Effect.serviceOption(PeerLinks)).valueOrUndefined;
-  const http = (yield* Effect.serviceOption(HttpClient.HttpClient)).valueOrUndefined;
-  const secrets = (yield* Effect.serviceOption(ServerSecretStore)).valueOrUndefined;
-  const snapshot = Effect.gen(function* () {
-    if (!peers || !http || !(yield* peers.enabled) || !(yield* person)) return [];
-    const links = yield* peers.names;
-    const reads = yield* Effect.forEach(
-      links,
-      ({ environmentId }) =>
-        readPeer(peers, http, environmentId, secrets).pipe(
-          Effect.timeout("4 seconds"),
-          Effect.option,
-        ),
-      { concurrency: 6 },
-    );
-    return reads.flatMap((read) => (read._tag === "Some" && read.value ? [read.value] : []));
-  }).pipe(Effect.orElseSucceed(() => []));
+  const shared = yield* LinkedAgentActivity;
   return {
     [BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]: () =>
-      Stream.fromEffectSchedule(snapshot, Schedule.spaced("10 seconds")).pipe(
-        Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
+      Stream.unwrap(
+        person.pipe(
+          Effect.map((verified) =>
+            verified
+              ? shared.pipe(
+                  Stream.mapEffect((snapshot) =>
+                    Effect.map(person, (allowed) => (allowed ? snapshot : null)),
+                  ),
+                  Stream.takeUntil((snapshot) => snapshot === null),
+                  Stream.map((snapshot) => snapshot ?? []),
+                  Stream.changesWith(
+                    (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+                  ),
+                )
+              : Stream.make([]),
+          ),
+        ),
       ),
   };
 });

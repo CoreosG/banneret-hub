@@ -57,6 +57,13 @@ export const BanneretFeedDeepLink = Schema.Struct({
 });
 export type BanneretFeedDeepLink = typeof BanneretFeedDeepLink.Type;
 
+const BanneretTaskActivity = Schema.Struct({
+  taskId: Schema.String,
+  environmentId: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(Schema.String),
+});
+export type BanneretTaskActivity = typeof BanneretTaskActivity.Type;
+
 export const BanneretFeedPerson = Schema.Struct({ login: Schema.String });
 
 export const BanneretFeedTask = Schema.Struct({
@@ -165,9 +172,9 @@ const BanneretLinkedAgentActivity = Schema.Array(
     environmentId: EnvironmentId,
     label: Schema.String,
     threads: BanneretActiveThreads,
-    owner: Schema.Boolean,
   }),
 );
+export type BanneretLinkedAgentActivity = typeof BanneretLinkedAgentActivity.Type;
 
 export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretActiveThread | null {
   const { activeRunId, activityRunStatus, pendingRuntimeRequest } = thread;
@@ -468,13 +475,13 @@ export function allBoardCards(
 
 /**
  * The boards as last read from the relay's snapshot, kept with their age when the relay is away.
- * `atWork` are task ids with a live agent session in the snapshot `work` file (the ring);
+ * `atWork` identifies live task sessions in the snapshot `work` file (the ring);
  * `leases` and `checked` are the board section's flags of those names.
  */
 export const BanneretFeedBoardRead = Schema.Struct({
   value: Schema.NullOr(BanneretBoards),
   fetchedAt: Schema.NullOr(Schema.String),
-  atWork: Schema.Array(Schema.String),
+  atWork: Schema.Array(BanneretTaskActivity),
   leases: Schema.Boolean,
   checked: Schema.Boolean,
   problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),
@@ -587,7 +594,7 @@ export type BanneretMapEntry = typeof BanneretMapEntry.Type;
 
 /**
  * The map as last read from the relay's snapshot, kept with its age when the relay is away.
- * `atWork` are task ids with a live agent session in the `work` file (the ring); `restsOn` is the
+ * `atWork` identifies live task sessions in the `work` file (the ring); `restsOn` is the
  * map section's flag of that name; `checked` says the relay applies the sign-off rule.
  */
 export const BanneretFeedMapRead = Schema.Struct({
@@ -595,7 +602,7 @@ export const BanneretFeedMapRead = Schema.Struct({
   /** Present when the relay publishes a readable multi-map index. Order comes from the relay. */
   maps: Schema.optional(Schema.Array(BanneretMapEntry)),
   fetchedAt: Schema.NullOr(Schema.String),
-  atWork: Schema.Array(Schema.String),
+  atWork: Schema.Array(BanneretTaskActivity),
   restsOn: Schema.Boolean,
   checked: Schema.Boolean,
   problem: Schema.optional(Schema.Struct({ message: Schema.String, since: Schema.String })),

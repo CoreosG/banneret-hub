@@ -692,7 +692,6 @@ export function BoardPage() {
     activeAgents,
     cards.map(({ task }) => task),
     read?.atWork ?? [],
-    feed.today?.working.items ?? [],
   );
   const counts = statusCounts(cards);
   const statuses = legendStatuses(counts).filter(

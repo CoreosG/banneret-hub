@@ -39,7 +39,12 @@ import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { layerTest as settingsLayer } from "../serverSettings.ts";
 import { pairingRedirect } from "./linkedOrchestratorProof.ts";
-import { linkedAgentActivityHandlers, linkedAgentActivityRoute } from "./linkedAgentActivity.ts";
+import {
+  LinkedAgentActivity,
+  linkedAgentActivityHandlers,
+  linkedAgentActivityRoute,
+  makeLinkedAgentActivity,
+} from "./linkedAgentActivity.ts";
 import { ownerConfirmationsRoute, syncOwnerConfirmations } from "./ownerConfirmations.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
 import { readPersonDevices } from "./personDeviceStore.ts";
@@ -243,29 +248,31 @@ it.live("reads a one-way linked host's live threads only after the host confirms
     const builder = yield* host("builder");
     const paired = yield* connect(source, builder);
     const read = Effect.gen(function* () {
-      const handlers = yield* linkedAgentActivityHandlers(Effect.succeed(true));
+      const shared = yield* makeLinkedAgentActivity;
+      const handlers = yield* linkedAgentActivityHandlers(Effect.succeed(true)).pipe(
+        Effect.provideService(LinkedAgentActivity, shared),
+      );
       return (yield* Stream.runHead(handlers[BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]()))
         .valueOrUndefined;
-    }).pipe(Effect.provide(transport([builder])), Effect.provideContext(source.context));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(transport([builder])),
+      Effect.provideContext(source.context),
+    );
 
-    expect(yield* read).toEqual([
-      { environmentId: builder.id, label: builder.id, owner: false, threads: [] },
-    ]);
+    expect(yield* read).toEqual([{ environmentId: builder.id, label: builder.id, threads: [] }]);
     yield* builder.confirm(paired);
     expect(yield* read).toEqual([
       {
         environmentId: builder.id,
         label: builder.id,
-        owner: true,
         threads: [
           { threadId: "release-planning", title: "Plan the release", state: "working", issues: [] },
         ],
       },
     ]);
     yield* builder.confirm(paired, false);
-    expect(yield* read).toEqual([
-      { environmentId: builder.id, label: builder.id, owner: false, threads: [] },
-    ]);
+    expect(yield* read).toEqual([{ environmentId: builder.id, label: builder.id, threads: [] }]);
   }),
 );
 
