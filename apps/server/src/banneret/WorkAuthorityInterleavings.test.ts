@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
@@ -294,14 +295,19 @@ it.effect("a direct thread write revokes the bound schedule before it fires", ()
       Effect.gen(function* () {
         const tasks = yield* Schedules.ScheduledTaskService;
         yield* tasks.upsert(w.schedule).pipe(person);
+        const record = tasks.list().pipe(Effect.map((list) => list.tasks[0]!));
         const fire = Effect.gen(function* () {
-          const previous = (yield* w.latest)?.id;
+          const { lastRunAt } = yield* record;
           yield* TestClock.adjust("65 seconds");
           yield* Effect.flatten(Ref.get(w.scheduledTick));
-          // The tick starts the run in the background.
-          while ((yield* w.latest)?.id === previous) {
-            yield* TestClock.withLive(Effect.sleep("10 millis"));
-          }
+          // The tick forks each run, so wait until this one is recorded.
+          yield* tasks.subscribeList().pipe(
+            Stream.map((list) => list.tasks[0]!),
+            Stream.filter(
+              (task) => task.lastRunAt !== lastRunAt && task.lastRunStatus !== "running",
+            ),
+            Stream.runHead,
+          );
           return yield* w.queued;
         });
         expect(yield* fire).toMatchObject({ personVerified: true });
