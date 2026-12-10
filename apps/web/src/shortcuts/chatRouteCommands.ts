@@ -2,6 +2,7 @@ import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts"
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
+import { inActiveWorkspace, readWorkspaceScopedProjects } from "../banneret/newThreadScope";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
@@ -83,11 +84,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         ? drafts.getDraftThread(target.threadRef)
         : drafts.getDraftSession(target.draftId)
       : null;
+    const projects = readProjects();
+    const scopedProjects = readWorkspaceScopedProjects();
     return {
-      activeDraftThread,
-      activeThread: activeThread ?? undefined,
+      activeDraftThread: inActiveWorkspace(activeDraftThread, projects, scopedProjects),
+      activeThread: inActiveWorkspace(activeThread, projects, scopedProjects) ?? undefined,
       defaultProjectRef: resolveDefaultProjectRef(
-        readProjects(),
+        scopedProjects,
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
@@ -99,7 +102,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
   const readProjectGroups = () =>
     buildSidebarProjectSnapshots({
-      projects: readProjects(),
+      projects: readWorkspaceScopedProjects(),
       groupScratchProjects: true,
       settings: selectProjectGroupingSettings(getClientSettings()),
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
