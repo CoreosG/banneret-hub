@@ -178,9 +178,8 @@ prevents an invalid soft navigation timestamp from terminating the renderer duri
 the application URL reloads with a bounded retry rate while the service keeps running
 [apps/desktop/src/window/DesktopWindow.ts, `render-process-gone`].
 
-The main window keeps rendering while it is not in the foreground: Chromium's background throttling stays off
-for its whole life [apps/desktop/src/window/DesktopWindow.ts, `createWindow`], so the page also reports itself
-visible when covered or minimized. On Windows the app also disables `CalculateNativeWinOcclusion`
+On Windows, the app disables Chromium's `CalculateNativeWinOcclusion` feature before Electron is ready, so a
+visible window that is not in the foreground is not treated as covered
 [apps/desktop/src/banneret/chromiumSwitches.ts].
 
 While attached, the app checks the home every second [apps/desktop/src/banneret/serviceAttach.ts, `poll`]

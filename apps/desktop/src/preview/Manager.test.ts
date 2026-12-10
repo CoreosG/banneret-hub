@@ -1294,10 +1294,11 @@ describe("PreviewManager", () => {
             .mockResolvedValueOnce(makeStillImage("discarded-warmup"))
             .mockReturnValueOnce(first.promise)
             .mockReturnValueOnce(second.promise);
+          const hostThrottling = vi.fn();
           yield* manager.setMainWindow({
             isDestroyed: () => false,
             once: vi.fn(),
-            webContents: {},
+            webContents: { setBackgroundThrottling: hostThrottling },
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
           const two = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1305,6 +1306,7 @@ describe("PreviewManager", () => {
           expect(capturePage).toHaveBeenCalledTimes(2);
           expect(pendingPaints).toHaveLength(0);
           expect(writeFile).not.toHaveBeenCalled();
+          expect(hostThrottling.mock.calls).toEqual([[false]]);
           expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false]]);
           paints.forEach((paint) => paint.resolve());
           yield* TestClock.adjust(0);
@@ -1316,6 +1318,7 @@ describe("PreviewManager", () => {
           yield* Fiber.join(two);
           const saved = writeFile.mock.calls.map(([, bytes]) => bytes);
           expect(saved).toEqual([image.toPNG(), image.toPNG()]);
+          expect(hostThrottling.mock.calls).toEqual([[false], [true]]);
           expect(wc.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         }),
       ),
@@ -1341,6 +1344,7 @@ describe("PreviewManager", () => {
   effectIt.effect("keeps every recorded guest unthrottled until its frame capture stops", () =>
     withManager((manager) =>
       Effect.gen(function* () {
+        const setBackgroundThrottling = vi.fn();
         const capturePage = vi.fn(async () => ({
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
@@ -1363,20 +1367,23 @@ describe("PreviewManager", () => {
         yield* manager.setMainWindow({
           isDestroyed: () => false,
           once: vi.fn(),
-          webContents: {},
+          webContents: { setBackgroundThrottling },
         } as never);
 
         yield* manager.startRecording("tab_capture_throttling_1");
         host.displayMediaHandler()?.({ frame: host.mainFrame }, () => {});
         yield* manager.startRecording("tab_capture_throttling_2");
+        expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
         expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
 
         yield* manager.stopRecording("tab_capture_throttling_1");
+        expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
         expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
 
         yield* manager.stopRecording("tab_capture_throttling_2");
+        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
       }),
     ),
@@ -1421,7 +1428,10 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-        const mainWebContents = makeTestHostWebContents();
+        const windowThrottling = vi.fn<(enabled: boolean) => void>();
+        const mainWebContents = Object.assign(makeTestHostWebContents(), {
+          setBackgroundThrottling: windowThrottling,
+        });
         const contents = Object.assign(
           makeTestPreviewWebContents(
             async () => {
@@ -1489,10 +1499,12 @@ describe("PreviewManager", () => {
         );
         expect(yield* Queue.take(capturing)).toBe(true);
         // A locked or covered window paints a guest it had hidden only while unthrottled.
+        expect(windowThrottling.mock.calls).toEqual([[false]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
         screenshot.resolve({ data: "" });
         expect(yield* Queue.take(capturing)).toBe(false);
+        expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         // Navigating kept the size, so the next change is the next size.
         yield* viewerSize({ width: 1000, height: 700 });

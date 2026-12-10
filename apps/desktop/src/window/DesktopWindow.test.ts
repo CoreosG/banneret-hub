@@ -483,7 +483,6 @@ describe("DesktopWindow", () => {
         const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
         const reveal = vi.fn();
         const painted = Promise.withResolvers<void>();
-        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
         yield* Effect.gen(function* () {
           const windows = yield* DesktopWindow.DesktopWindow;
           yield* windows.ensureMain;
@@ -505,16 +504,12 @@ describe("DesktopWindow", () => {
           yield* windows.handleBackendNotReady;
           yield* windows.activate;
           assert.equal(reveal.mock.calls.length, 2);
-          // A window that is not in the foreground must keep rendering, also after the reveal.
-          assert.isFalse(createdWindowOptions[0]?.webPreferences?.backgroundThrottling);
-          assert.equal(fake.setBackgroundThrottling.mock.calls.length, 0);
         }).pipe(
           Effect.provide(
             layerTest({
               window: fake.window,
               createCount,
               mainWindow,
-              createdWindowOptions,
               onReveal: () => {
                 reveal();
                 painted.resolve();
