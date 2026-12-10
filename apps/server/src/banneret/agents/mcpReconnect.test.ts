@@ -85,7 +85,12 @@ it.live(
         const orchestration = ProviderReplayHarness.layerWithRegistry(
           { name: "mcp-reconnect" },
           ProviderAdapterRegistry.layerFromAdapters([]),
-          { databaseLayer: SqlitePersistence.layerFromPath(dbPath), runEffectWorker: false },
+          {
+            databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+            runEffectWorker: false,
+          },
         );
         const routes = McpHttpServer.layerMcpTransport(
           McpHttpServer.toolkitRegistration(

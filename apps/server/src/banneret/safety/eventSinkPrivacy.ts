@@ -1,4 +1,4 @@
-import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import type { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { McpSessionRegistry } from "../../mcp/McpSessionRegistry.ts";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -7,13 +7,15 @@ import { ProviderLogCleanup } from "./providerLogFiles.ts";
 import { makeToolActivityRedactor } from "./toolActivitySecrets.ts";
 import { openWorkAuthority } from "../workAuthority.ts";
 
-export const eventSinkPrivacy = Effect.gen(function* () {
+export const eventSinkPrivacy = Effect.fn("Banneret.eventSinkPrivacy")(function* (
+  projection?: Pick<ProjectionStoreV2["Service"], "listActiveThreads">,
+) {
   const { normalizeEvents } = yield* makeToolActivityRedactor;
   const { onCommitted } = yield* ProviderLogCleanup;
   const authority = yield* openWorkAuthority();
   const credentials = yield* Effect.serviceOption(McpSessionRegistry);
-  if (Option.isSome(credentials)) {
-    const active = yield* (yield* ProjectionStoreV2).listActiveThreads().pipe(Effect.orDie);
+  if (projection !== undefined && Option.isSome(credentials)) {
+    const active = yield* projection.listActiveThreads().pipe(Effect.orDie);
     const ids = new Set(active.map(({ id }) => id));
     yield* credentials.value.revokeMatching(({ threadId }) => !ids.has(threadId));
   }

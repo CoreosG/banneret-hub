@@ -219,7 +219,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.thread.threadId === threadId);
     }),
-    revokeMatching: (matches) => revokeWhere(({ scope }) => matches(scope.thread)),
+    revokeMatching: Effect.fn("McpSessionRegistry.revokeMatching")((matches) =>
+      revokeWhere(({ scope }) => matches(scope.thread)),
+    ),
   });
 });
 

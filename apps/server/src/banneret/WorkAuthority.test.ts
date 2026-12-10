@@ -61,7 +61,7 @@ const auth = {
 
 const world = Effect.fn("test.WorkAuthority.world")(function* (scheduled: boolean) {
   const sql = yield* SqlClient.SqlClient;
-  const normalized = yield* eventSinkPrivacy;
+  const normalized = yield* eventSinkPrivacy();
   const taskId = ScheduledTaskId.make("held-schedule");
   if (scheduled) {
     yield* installScheduleRevisions;
