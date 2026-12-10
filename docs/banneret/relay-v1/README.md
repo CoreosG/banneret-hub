@@ -25,6 +25,7 @@ All under `/relay/v1`.
 |---|---|
 | `GET /personas`, `POST /personas/{personaId}` | Signed company persona catalog and commands. Available only when the enrolled capabilities advertise `personas`. |
 | `GET /capabilities` | Display name, icon and enrolment entry point for anyone; sections, MCP tools, adapters and `me` for an enrolled caller. |
+| `GET /machine-policy` | The company's signed machine policy, when enrolled capabilities advertise `machinePolicy`. See "Signed machine policy". |
 | `POST /enroll/start` | Start enrolment with the machine's public key and facts; returns a pairing id, confirm code and browser URL. |
 | `POST /enroll/poll` | `pending`, `awaiting_approval`, `approved`, `refused` or `expired`; the device token once, on approval. |
 | `GET /machines` | The Team machines list, paged: named machines for viewers with hub.machinesAll, all machines for founders, revoked ones for their owner and founders. |
@@ -1390,6 +1391,32 @@ record alone changes nothing, so a relay may send it before it starts signing wi
 
 A relay keeps sending the record until its next rotation. A Hub that was away through two rotations cannot
 follow the second record and needs Join again, as does any Hub when the previous key is lost.
+
+## Signed machine policy
+
+Optional. A company admin signs one policy document with a key the relay never holds. The relay stores the
+bytes and the signature and serves them unchanged.
+
+- **Key.** The approved poll (`/enroll/poll` and `/pool/hosts/enroll/poll`) carries `machinePolicyPublicKey`.
+  The machine keeps it for the life of the join; a later approval that offers a different key replaces it, one
+  that offers none leaves it. The Hub refuses an approval whose key is malformed or equals
+  `capabilitiesPublicKey`.
+- **Advertising.** Enrolled capabilities carry `machinePolicy: {fingerprint}`, the `sha256:` digest of the
+  document bytes. `GET /machine-policy` returns `{document, signature}`, both base64, or 404 when none is
+  published.
+- **Signature.** Ed25519 over the UTF-8 bytes `relay/v1/machine-policy\n<origin>\n` followed by the exact
+  document bytes, where `<origin>` is the enrolled origin.
+- **Document.** `{"schemaVersion": 1, "revision": 3, "sandboxImages": ["sha256:..."]}`. `sandboxImages` is
+  optional. A machine refuses a document with any other key, since it cannot enforce what it does not know.
+- **Revisions** only go up. The same revision must be the same bytes.
+- **Outdated.** A Hub fetches when the advertised fingerprint differs from the one it applies, and reports the
+  applied one as `policyFingerprint` in its facts. A pool host reads the policy after each facts call and
+  reports it the same way. A machine whose reported fingerprint differs from the advertised one is outdated.
+- **Sandbox pins.** A Hub books no shared sandbox while it is outdated, and never one with an image outside
+  `sandboxImages`. A pool host starts only listed images. The Hub does not pin bookings on personal hosts.
+- **Failure.** A document that fails verification keeps the applied policy. Until one verifies, the Hub turns
+  company features off and a pool host starts no sandbox. A 404 or an unreachable relay keeps the applied
+  policy. A pool host that holds the key, has applied nothing and gets no clear answer starts nothing.
 
 ## Workflow document
 

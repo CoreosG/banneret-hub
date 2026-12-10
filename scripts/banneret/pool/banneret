@@ -24,7 +24,7 @@ import personal_pool
 import outside_endpoint
 from outside_proof import ATTENDED_OPERATION, RUN_ID, host_key, live_proof
 from sandbox import Bookings, Podman
-from relay import join, pool_post, post, revoke_seat_machine, save, utc
+from relay import join, pool_post, post, refresh_machine_policy, revoke_seat_machine, save, utc
 
 
 def personal_host(file):
@@ -182,6 +182,11 @@ def main():
                 activity=activity, authorize=authorize_outside_tool)
             outside = outside_endpoint.start(server)
         history = {}
+        # Only a join whose approval offered the company admin's key has a signed machine policy.
+        signed_policy = directory / "machine-policy.json"
+        machine_policy = {}
+        if "machinePolicyPublicKey" in state and signed_policy.exists():
+            machine_policy = json.loads(signed_policy.read_text())
         while True:
             previous = json.loads(policy.read_text()) if policy.exists() else {}
             warnings = previous.get("warnings", config["warnings"])
@@ -223,6 +228,8 @@ def main():
                     if personal:
                         facts["mappedAccountCount"] = 1
                     facts["limits"] = {**facts["limits"], "noSeatBookings": "off" if personal else runner.get("noSeatBookings", "off")}
+            if "fingerprint" in machine_policy:
+                facts["policyFingerprint"] = machine_policy["fingerprint"]
             try:
                 try:
                     effective = post(state, "facts", facts, enrolled=True)
@@ -248,6 +255,10 @@ def main():
                 save(policy, effective)
                 flags = effective.get("flags", ())
                 directives = effective["directives"]
+                if "machinePolicyPublicKey" in state:
+                    machine_policy = refresh_machine_policy(state, signed_policy)
+                    if bookings:
+                        bookings.machine_policy = machine_policy
                 if bookings and config.get("runner"):
                     for size, free in facts["contention"]["freeSlots"].items():
                         if (free <= 0 or facts["contention"]["busy"]

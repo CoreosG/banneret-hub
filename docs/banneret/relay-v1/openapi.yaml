@@ -2758,6 +2758,30 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /machine-policy:
+    get:
+      tags: [enrolment]
+      operationId: getMachinePolicy
+      summary: The company's signed machine policy.
+      description: |
+        The bytes a company admin signed and the signature, returned unchanged. The relay never holds the signing key.
+        404 `not_found` when none is published. See README.md, "Signed machine policy".
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - $ref: "#/components/parameters/Counter"
+        - $ref: "#/components/parameters/SentAt"
+        - $ref: "#/components/parameters/Signature"
+      responses:
+        "200":
+          description: The signed policy.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignedMachinePolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /enroll/start:
     post:
       tags: [enrolment]
@@ -4245,6 +4269,10 @@ components:
                 enum: [asked, approved, ready_to_join, active, suspended, removed]
               resources: {$ref: '#/components/schemas/PoolQuota'}
         running: {type: array, items: {$ref: '#/components/schemas/Id'}}
+        policyFingerprint:
+          description: Fingerprint of the signed machine policy the host applies. Absent when it applies none.
+          type: string
+          pattern: "^sha256:[0-9a-f]{64}$"
     PoolNextRequest:
       type: object
       additionalProperties: false
@@ -7351,7 +7379,7 @@ components:
         mcpTools omit tools for capabilities owned elsewhere. If an external source has leases: provider,
         mcpTools may still list banneret_task, banneret_lease_check, banneret_lease_take and banneret_lease_release.
         When chat is external or off, omit chat and its section. Pause resource routes remain available when advertised.
-      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me]}
+      dependentRequired: {owners: [me], sources: [me], me: [workflow], workflow: [me], pauseResource: [me], featureSwitchLocks: [me], expiresAt: [me], pool: [me], personas: [me], memory: [me], feedback: [me], machinePolicy: [me]}
       allOf:
         - if: {required: [featureSwitchLocks], properties: {featureSwitchLocks: {const: true}}}
           then: {properties: {workflow: {required: [featureLocks]}}}
@@ -7422,6 +7450,15 @@ components:
               type: string
               maxLength: 2048
               description: An https address, or empty to hide the button.
+        machinePolicy:
+          description: Present for enrolled callers when a signed machine policy is published.
+          type: object
+          required: [fingerprint]
+          properties:
+            fingerprint:
+              description: '`sha256:` and the hex SHA-256 of the signed document bytes.'
+              type: string
+              pattern: "^sha256:[0-9a-f]{64}$"
         skills:
           description: Present for enrolled callers when the company registry is enabled.
           type: object
@@ -7767,6 +7804,12 @@ components:
           minLength: 32
           maxLength: 256
         account: {"type": "object", "additionalProperties": false, "required": ["login"], "properties": {"login": {"$ref": "#/components/schemas/Login"}}}
+        machinePolicyPublicKey:
+          description: |
+            Only on `approved`, when the company signs its machine policy: standard base64 of the company admin's raw
+            32-byte Ed25519 public key. It differs from the relay's `capabilitiesPublicKey`.
+          type: string
+          pattern: "^[A-Za-z0-9+/]{43}=$"
         reason:
           description: |
             Why a pairing is `refused` (`declined`, `not_staff`, `network_identity_mismatch`,
@@ -7785,7 +7828,31 @@ components:
         - if: { properties: { state: { const: expired } } }
           then: { properties: { reason: { enum: [code_expired, too_many_attempts, approval_expired] } } }
         - if: { properties: { state: { not: { const: approved } } } }
-          then: { not: { anyOf: [{ required: [token] }, { required: [machineId] }] } }
+          then: { not: { anyOf: [{ required: [token] }, { required: [machineId] }, { required: [machinePolicyPublicKey] }] } }
+    SignedMachinePolicy:
+      type: object
+      required: [document, signature]
+      properties:
+        document:
+          description: Standard base64 of the signed JSON document, a `MachinePolicyDocument`.
+          type: string
+          maxLength: 65536
+        signature:
+          description: Standard base64 Ed25519 signature. README.md, "Signed machine policy", gives the signed bytes.
+          type: string
+          pattern: "^[A-Za-z0-9+/]{86}==$"
+    MachinePolicyDocument:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, revision]
+      properties:
+        schemaVersion: { const: 1 }
+        revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        sandboxImages:
+          description: The only sandbox image digests machines may start. Absent leaves images unpinned.
+          type: array
+          minItems: 1
+          items: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
     Machine:
       type: object
       required: [id, environmentId, ownerId, ownerLogin, label, kind, hostname, os, hubVersion, policyFingerprint, sandbox, enrolledAt, lastHeardAt, connected]

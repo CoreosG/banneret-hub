@@ -1,5 +1,6 @@
 export * from "./banneretCapabilities.ts";
 export * from "./banneretProjectShell.ts";
+export * from "./banneretMachinePolicy.ts";
 // Banneret Hub: the fork's contracts, behind one line in index.ts.
 export * from "./workspaceFiles.ts";
 export * from "./banneretPorts.ts";

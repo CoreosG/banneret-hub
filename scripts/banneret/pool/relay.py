@@ -10,11 +10,12 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from urllib import request
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 
 def utc():
@@ -120,6 +121,48 @@ def revoke_seat_machine(origin, home, uid):
     return True
 
 
+def refresh_machine_policy(state, path):
+    """Fetches the company's signed machine policy and returns what this host holds of it."""
+    held = json.loads(path.read_text()) if path.exists() else {}
+    try:
+        reply = signed_request(state, "GET", "/relay/v1/machine-policy")
+    except (URLError, TimeoutError, ValueError) as error:
+        # 404: no policy is published. Any failure keeps the applied one; with none yet and no
+        # clear answer, nothing starts.
+        unpublished = isinstance(error, HTTPError) and error.code == 404
+        return held if held or unpublished else {"refused": True}
+    held = receive_machine_policy(held, state, reply)
+    save(path, held)
+    return held
+
+
+def receive_machine_policy(held, state, reply):
+    """A policy that fails verification keeps the applied one and marks the record refused."""
+    try:
+        data = base64.b64decode(reply["document"], validate=True)
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(state["machinePolicyPublicKey"], validate=True))
+        key.verify(base64.b64decode(reply["signature"], validate=True),
+                   f"relay/v1/machine-policy\n{state['origin']}\n".encode() + data)
+        document = json.loads(data)
+        revision, images = document["revision"], document.get("sandboxImages")
+        if (not set(document) <= {"schemaVersion", "revision", "sandboxImages"}
+                or document["schemaVersion"] != 1 or type(revision) is not int or revision < 1
+                or "sandboxImages" in document and not (isinstance(images, list) and images and all(
+                    re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in images))):
+            raise ValueError("Unsupported machine policy")
+        fingerprint = "sha256:" + hashlib.sha256(data).hexdigest()
+        applied = held.get("revision", 0)
+        if revision < applied or revision == applied and fingerprint != held["fingerprint"]:
+            raise ValueError("Older machine policy")
+    except (InvalidSignature, KeyError, TypeError, ValueError):
+        return {**held, "refused": True}
+    return dict(revision=revision, fingerprint=fingerprint, images=images)
+
+
+def allows_image(held, digest):
+    return not held.get("refused") and (held.get("images") is None or digest in held["images"])
+
+
 def join(file, origin, host, version):
     if host.startswith("personal-"):
         raise ValueError("Shared pool host IDs cannot start with personal-")
@@ -147,6 +190,8 @@ def join(file, origin, host, version):
         reply = post(state, "enroll/poll", {"pairingId": pairing["pairingId"]})
         if reply["state"] == "approved":
             state.update(token=reply["token"], machineId=reply["machineId"])
+            if "machinePolicyPublicKey" in reply:
+                state["machinePolicyPublicKey"] = reply["machinePolicyPublicKey"]
             del state["pairing"]
             save(file, state)
             return
