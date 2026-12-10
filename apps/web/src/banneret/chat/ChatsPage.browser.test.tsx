@@ -55,6 +55,9 @@ const listed = () =>
 const expectListed = (...names: string[]) => expect.poll(() => listed().toSorted()).toEqual(names);
 const badge = (element: Element | null | undefined) =>
   element?.querySelector("[data-chat-badge] [aria-hidden]")?.textContent ?? null;
+/** What the sidebar's unread dot says to a screen reader, or null with no dot. */
+const dot = (element: Element | null | undefined) =>
+  element?.querySelector("[data-chat-badge] .sr-only")?.textContent ?? null;
 const tabBadge = (name: string) =>
   badge(
     main()
@@ -159,7 +162,7 @@ it("badges All chats for an unpinned mention, in step with Needs you, until it i
   const hub = await company(resources);
   const mentioned = async () =>
     (await commands.companyChat("chats:needs")).items.filter((item) => item.kind === "mention");
-  await expect.poll(() => badge(allChats().query())).toBe("1");
+  await expect.poll(() => dot(allChats().query())).toBe("1 unread in All chats");
   expect(await mentioned()).toHaveLength(1);
   await allChats().click();
   await expect.element(main().getByRole("heading", { name: "Chats" })).toBeVisible();
@@ -172,19 +175,20 @@ it("badges All chats for an unpinned mention, in step with Needs you, until it i
   // Opening the channel reads it; the relay's next change tells the lists.
   await expect.poll(mentioned).toHaveLength(0);
   await hub.publishFeed();
-  await expect.poll(() => badge(allChats().query())).toBeNull();
+  await expect.poll(() => dot(allChats().query())).toBeNull();
 });
 
-it("keeps a muted channel's mention in Needs you and on All chats", async () => {
+it("keeps a muted channel's mention in Needs you, with no dot on All chats", async () => {
   await using resources = new AsyncDisposableStack();
   const hub = await company(resources);
+  await expect.poll(() => dot(allChats().query())).toBe("1 unread in All chats");
   await hub.asAda({
     kind: "notifications",
     id: hub.platform,
     settings: { notify: "nothing", muted: true },
   });
   await hub.publishFeed();
-  await expect.poll(() => badge(allChats().query())).toBe("1");
+  await expect.poll(() => dot(allChats().query())).toBeNull();
   const needs = await commands.companyChat("chats:needs");
   expect(needs.items.map((item) => item.kind)).toContain("mention");
 });
@@ -354,7 +358,7 @@ it("unpins from a pinned row's context menu, opened with the pointer or the keyb
 it("offers no pin control to a relay that stores no pins", async () => {
   await using resources = new AsyncDisposableStack();
   const hub = await company(resources, { flags: CHAT_FLAGS.filter((flag) => flag !== "pins") });
-  await expect.poll(() => badge(allChats().query())).toBe("1");
+  await expect.poll(() => dot(allChats().query())).toBe("1 unread in All chats");
   expect(sidebar().getByText("Chats you pin show here.").elements()).toHaveLength(0);
   await hub.openChats();
   await expectListed("general", "platform", "releases");
@@ -695,7 +699,7 @@ forEachViewport("Joined with pins and badges", async (at) => {
     expectNoOverlap(numbered("chat row", rows));
   });
   // An archived pin is not in the sidebar; All chats counts the unpinned: 2 + 1 mentions and 1 DM.
-  expect(badge(allChats().element())).toBe("4");
+  expect(dot(allChats().element())).toBe("4 unread in All chats");
   expect([tabBadge("Joined"), tabBadge("DMs"), tabBadge("Archived")]).toEqual(["3", "1", null]);
   await at.screenshot();
 });
@@ -741,25 +745,37 @@ forEachViewport("many pins leave the thread list room", async (at) => {
     // The pin list keeps two rows and a sliver of the third.
     expect(pins.height, "two pin rows and a sliver").toBeGreaterThanOrEqual(87);
     // Where the window is too short for that, the company group scrolls instead. Either way the
-    // visible area ends in the middle of a pin, so eleven pins visibly go on.
+    // visible area ends in the middle of a chat row, so the list visibly goes on. Under the Company
+    // header the shortest window ends on All chats, with the pins just below.
     const edge = Math.min(
       document
         .querySelector("[data-chat-pins] [data-slot=scroll-area-viewport]")!
         .getBoundingClientRect().bottom,
       document.querySelector("[data-banneret-company]")!.getBoundingClientRect().bottom,
     );
-    const rows = [...document.querySelectorAll("[data-chat-pins] [data-pin-shortcut]")].map((n) =>
+    const rows = [...document.querySelectorAll("[data-chat-sidebar] li")].map((n) =>
       n.getBoundingClientRect(),
     );
     expect(
       rows.some((row) => row.top < edge && row.bottom > edge),
-      "a pin is cut at the bottom of the visible area at " + at.id,
+      "a chat row is cut at the bottom of the visible area at " + at.id,
     ).toBe(true);
     expect(pins.height, "pins stop at 24rem").toBeLessThanOrEqual(385);
     const footer = document.querySelector('[data-slot="sidebar-footer"]')!;
     expectInside(footer, windowRect(), "the sidebar footer");
   });
   await at.screenshot();
+  // Scrolled to its foot, the company group shows the pin list at every size.
+  const company = document.querySelector("[data-banneret-company]")!;
+  const scroller = company.querySelector("[data-slot=scroll-area-viewport]")!;
+  scroller.scrollTop = scroller.scrollHeight;
+  await vi.waitFor(() =>
+    expectInside(
+      document.querySelector("[data-chat-pins]")!,
+      company.getBoundingClientRect(),
+      "the pin list",
+    ),
+  );
 });
 
 forEachViewport("many pins with two-line thread cards", async (at) => {

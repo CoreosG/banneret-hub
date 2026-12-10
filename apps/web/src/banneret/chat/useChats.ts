@@ -20,13 +20,13 @@ export const useChatEditRevision = () => useChatEdits((state) => state.revision)
  * The person's conversations. A failed read keeps the last list and sets `error` until a later one
  * works; `retry` reads again.
  */
-export function useChatList(enterprise: EnterpriseFeed) {
+export function useChatList(enterprise: EnterpriseFeed, offered = true) {
   const { environmentId, relayOrigin } = enterprise.target;
   const [attempt, retry] = useState(0);
   const edits = useChatEditRevision();
   const list = useChatRead(
-    () => conversations({ environmentId, relayOrigin }),
-    [enterprise.feed.chatRevision ?? 0, edits, attempt].join(":"),
+    () => (offered ? conversations({ environmentId, relayOrigin }) : Promise.resolve(undefined)),
+    [offered, enterprise.feed.chatRevision ?? 0, edits, attempt].join(":"),
   );
   return { ...list, retry: () => retry((n) => n + 1) };
 }
