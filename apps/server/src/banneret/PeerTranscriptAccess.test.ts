@@ -177,6 +177,24 @@ const codes = (
     ),
   );
 
+it.live.each([
+  { access: "full-access", status: 200 },
+  { access: "read-only", status: 404 },
+] as const)("checks $access transcript reach without a workspace policy", ({ access, status }) =>
+  Effect.gen(function* () {
+    const { peer, token, sessionId, grants, owner } = yield* fixture(access);
+    const routes = [PEER_LINK_THREAD_HISTORY_ROUTE, PEER_LINK_THREAD_ITEM_ROUTE];
+    expect(yield* grants.hasLink(sessionId, sender)).toBe(false);
+    expect(yield* codes(peer.url, token, {}, target, routes)).toEqual([status, status]);
+    expect(yield* codes(peer.url, token, {}, privateTarget, routes)).toEqual([404, 404]);
+    yield* Ref.set(owner, sessionId);
+    expect(yield* codes(peer.url, token, {}, target, routes)).toEqual([200, 200]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer)),
+  ),
+);
+
 it.effect(
   "uses the same 404 for an unknown thread, no grant, a forged sender, and a revoked grant on all transcript routes",
   () =>

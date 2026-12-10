@@ -11,7 +11,7 @@ const PERSON_ONLY = /only (a|the) (confirmed device|person)/i;
 const thread = ThreadId.make("regression-no-such-thread");
 
 test(
-  "A CLI session and an unconfirmed pairing cannot approve, confirm, grant or change MAIN",
+  "Authenticated sessions use normal access without workspace approvals",
   WEB,
   async ({ app }) => {
     const origin = app.baseUrl ?? "";
@@ -71,9 +71,15 @@ test(
         }),
       ),
     );
-    for (const refused of [answers.cli, answers.paired])
-      for (const message of Object.values(refused)) expect(message).toMatch(PERSON_ONLY);
-    for (const message of Object.values(answers.person)) expect(message).not.toMatch(PERSON_ONLY);
+    for (const result of Object.values(answers)) {
+      expect(result.approve).toBe("No approval is required.");
+      expect(result.grant).toBe("reached");
+      expect(result.device).toBe("reached");
+      expect(result.worktree).not.toMatch(PERSON_ONLY);
+      expect(result.main).not.toMatch(PERSON_ONLY);
+    }
+    expect(answers.cli.confirm).toMatch(PERSON_ONLY);
+    expect(answers.paired.confirm).not.toMatch(PERSON_ONLY);
 
     const rootChange = await runPromise(
       Effect.gen(function* () {
@@ -91,7 +97,7 @@ test(
         );
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    expect(rootChange.status).toBe(403);
-    expect(await runPromise(rootChange.text)).toMatch(PERSON_ONLY);
+    expect(rootChange.status).toBe(400);
+    expect(await runPromise(rootChange.json)).toMatchObject({ reason: "invalid_command" });
   },
 );

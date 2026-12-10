@@ -1,43 +1,14 @@
 // The Banneret menu (the "Banneret" chip under the composer) in a Personal No project chat: its
-// Tools list is exactly the tools the chat's agent is offered, it reopens where it was left, and
-// its chip names what changed. The home also holds a company it never joined.
+// Approval controls stay hidden without a workspace policy, and the menu remembers its section.
 import { expect } from "e2e";
 
 import { test, WEB } from "./hub.ts";
-import {
-  addWorkspace,
-  noProjectId,
-  startThread,
-  TOOL_AGENT_ID,
-  useToolAgent,
-  type ListedTool,
-} from "./support.ts";
+import { addWorkspace, noProjectId, startThread, TOOL_AGENT_ID, useToolAgent } from "./support.ts";
 
 const TITLE = "Menu check";
 
-/**
- * The listed tools a thread's Banneret menu should offer a setting for: the ones the server holds
- * for a person's say. Every Banneret tool carries explicit read-only and destructive hints, so
- * that is each one not marked read-only, or marked destructive.
- */
-const settable = (tools: ReadonlyArray<ListedTool>) =>
-  tools
-    .filter(
-      (tool) =>
-        tool.name.startsWith("banneret_") &&
-        ![
-          "banneret_agent_answer",
-          "banneret_agent_ask",
-          "banneret_open_item",
-          "banneret_project_orchestrator",
-        ].includes(tool.name) &&
-        (tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint === true),
-    )
-    .map((tool) => tool.name)
-    .toSorted();
-
 test(
-  "Banneret menu lists the chat's own tools, reopens on its last section and names changes",
+  "Banneret menu remembers its section and hides approval controls without policy",
   WEB,
   async ({ t3, app, browser }) => {
     await t3.project("menu-check");
@@ -59,7 +30,7 @@ test(
         model: "default",
         title: TITLE,
       });
-      const offered = settable(await agent.read());
+      expect((await agent.read()).map((tool) => tool.name)).toContain("banneret_thread_move");
 
       await t3.open(thread);
       const chip = browser.locator("[data-banneret-chip]");
@@ -75,7 +46,7 @@ test(
           .filter((id) => id.startsWith("banneret_"))
           .toSorted(),
       );
-      expect(listed).toEqual(offered);
+      expect(listed).toEqual([]);
 
       // Closed and opened again, the menu shows the section it was left on.
       await browser.keyboard.press("Escape");
@@ -84,26 +55,7 @@ test(
       await expect(sections.getByRole("button", "Tools")).toHaveAttribute("aria-pressed", "true");
 
       await sections.getByRole("button", "Relay").tap();
-      await menu.getByRole("radio", /^Allow/).tap();
-      await expect(chip).toHaveText("Banneret · Allow");
-      await menu.getByRole("radio", /^Ask first/).tap();
-      await expect(chip).toHaveText("Banneret");
-
-      await sections.getByRole("button", "Tools").tap();
-      const first = offered[0];
-      expect(first).toBeDefined();
-      const row = browser.locator(`[data-banneret-setting="${first}"]`);
-      const current = await browser.evaluate(
-        (id) =>
-          document
-            .querySelector(`[data-banneret-setting="${id}"] [role=radio][aria-checked=true]`)
-            ?.textContent?.trim() ?? "",
-        first!,
-      );
-      const other = current === "Off" ? "Ask" : "Off";
-      await row.getByRole("radio", other).tap();
-      await expect(chip).toHaveText("Banneret · 1 change");
-      await row.getByRole("radio", current).tap();
+      await expect(menu.getByRole("radio", /^Ask first/)).toBeHidden();
       await expect(chip).toHaveText("Banneret");
     } finally {
       await agent.restore();

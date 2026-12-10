@@ -15,14 +15,14 @@ import { runPromise } from "../../scenarios/t3.ts";
 import { HUB_HOME, test, WEB } from "./hub.ts";
 import { startMachine } from "./machines.ts";
 import { enrolPerson, fakeRelayModule } from "./relay-people.ts";
-import { cliClient, pairedClient, personClient } from "./sessions.ts";
+import { cliClient, pairedClient } from "./sessions.ts";
 import { joinRelay } from "./support.ts";
 
 const image = poolConfig.sandboxes.images[0]!.digest;
 const prefix = "/relay/v1/pool";
 
 test.skipIf((await runPromise(HostProcess.Platform)) !== "linux")(
-  "Personal sandbox registration and bookings stay with the verified owner",
+  "A paired owner can register a personal sandbox without device confirmation",
   WEB,
   async ({ app }) => {
     const { startFakeRelay, RelayClient, keyFromSeed } = await fakeRelayModule();
@@ -63,15 +63,10 @@ test.skipIf((await runPromise(HostProcess.Platform)) !== "linux")(
             const register = BANNERET_RELAY_WS_METHODS.poolRegisterPersonal;
             const input = { relayOrigin: relay.url };
             const cli = yield* cliClient(host, home);
-            const botPairing = yield* pairedClient(host, home);
-            const person = yield* personClient(host, home);
-            for (const unverified of [cli, botPairing]) {
-              const refusal = yield* Effect.flip(unverified[register](input));
-              expect(refusal.message).toMatch(
-                /only (?:a confirmed device|the owner.*confirmed session)/i,
-              );
-            }
-            return yield* person[register](input);
+            const paired = yield* pairedClient(host, home);
+            const refusal = yield* Effect.flip(cli[register](input));
+            expect(refusal.message).toMatch(/only the owner/i);
+            return yield* paired[register](input);
           }),
         ),
       );

@@ -306,9 +306,13 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   const confirmation = yield* resolveWorkspacePolicy("deviceConfirmation", policyTarget);
   const unconfirmed = confirmation ? unconfirmedPeer(yield* localMachineLabel) : linkDenied;
   if (!confirmation && client.access !== "full-access") return yield* linkDenied;
-  const pairedDevice = Effect.map(linkedOrchestratorDevices(client.sessionId), (rows) => rows[0]);
-  const checkLink = confirmation ? confirmedIncomingDevice(client.sessionId) : pairedDevice;
-  const link = yield* checkLink.pipe(Effect.mapError(() => linkDenied));
+  const checkLink = confirmation
+    ? confirmedIncomingDevice(client.sessionId)
+    : linkedOrchestratorDevices(client.sessionId).pipe(
+        Effect.map((rows) => rows[0]),
+        Effect.mapError(() => linkDenied),
+      );
+  const link = yield* checkLink;
   if (!link) return yield* unconfirmed;
   if (!link.publicKey || !link.environmentId)
     return yield* refuse(
@@ -319,7 +323,7 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   const whileConfirmed = Effect.fn("BanneretLinkedOrganization.checkPairing")(
     function* <A, E, R>(write: Effect.Effect<A, E, R>) {
       const checkWrite = Effect.gen(function* () {
-        const current = yield* checkLink.pipe(Effect.mapError(() => linkDenied));
+        const current = yield* checkLink;
         if (
           !current ||
           current.publicKey !== link.publicKey ||

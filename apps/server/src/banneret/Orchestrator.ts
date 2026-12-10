@@ -319,7 +319,7 @@ const select = Effect.fn("BanneretOrchestrator.select")(function* (
 ) {
   const projectId = input.action === "set" ? input.projectId : undefined;
   const gated = yield* resolveWorkspacePolicy("approvals", {
-    ...(input.threadId && { threadId: input.threadId }),
+    ...(input.action === "set" && input.threadId && { threadId: input.threadId }),
   });
   if (
     gated &&

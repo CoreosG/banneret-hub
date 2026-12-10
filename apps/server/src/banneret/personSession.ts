@@ -125,7 +125,7 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
   if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: session.sessionId }))) {
     const canManage = session.scopes.includes(AuthAccessWriteScope);
     const rows = canManage ? yield* auth.listClientSessions(session.sessionId) : [];
-    return {
+    const dormant: PersonDeviceStates = {
       canConfirm: canManage,
       firstDeviceAvailable: false,
       firstDeviceCode: null,
@@ -140,7 +140,8 @@ const statesOf = Effect.fn("BanneretPersonDevices.states")(function* (
         counts: true,
         confirmable: false,
       })),
-    } satisfies PersonDeviceStates;
+    };
+    return dormant;
   }
   const rows = yield* auth.listClientSessions(session.sessionId);
   const state = yield* readPersonDevices;

@@ -1,10 +1,5 @@
 // @effect-diagnostics globalDate:off -- Names the workspace per attempt.
-import {
-  BANNERET_RELAY_WS_METHODS,
-  BANNERET_SETTINGS_WS_METHODS,
-  ChatThread,
-  ThreadId,
-} from "@t3tools/contracts";
+import { BANNERET_RELAY_WS_METHODS, ChatThread, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,7 +21,7 @@ const decodeThread = Schema.decodeUnknownEffect(ChatThread);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 test(
-  "A lane recipe holds a write and posts one reply after its owner approves it",
+  "A lane recipe posts one reply after the owner starts it without a tool approval",
   WEB,
   async ({ app, t3, screen }) => {
     const origin = app.baseUrl ?? "";
@@ -80,19 +75,6 @@ test(
                   },
                 ],
               });
-              // Even with this setting, the recipe output needs the owner to approve posting.
-              yield* person[BANNERET_SETTINGS_WS_METHODS.set]({
-                target: null,
-                id: "relay",
-                value: "auto",
-              });
-              yield* Effect.addFinalizer(() =>
-                person[BANNERET_SETTINGS_WS_METHODS.set]({
-                  target: null,
-                  id: "relay",
-                  value: null,
-                }).pipe(Effect.ignore),
-              );
               const model = { instanceId: TOOL_AGENT_ID, model: "default" } as const;
               // The settings watcher publishes the model after registering the test agent.
               yield* person.subscribeServerConfig({}).pipe(
@@ -170,27 +152,21 @@ test(
               expect(waiting.threadId).toBeUndefined();
               yield* Effect.promise(() => screen.getByRole("button", "Run", { exact: true }).tap());
 
-              const approvals = yield* person["plugins.approvals"]({
-                workspaceId: workspace.id,
-              }).pipe(
-                Stream.filter((rows) =>
-                  rows.some((row) => row.name === "banneret_chat_post" && row.state === "pending"),
-                ),
-                Stream.runHead,
+              const posted = yield* readRuns().pipe(
+                Effect.repeat({
+                  until: (runs) => runs.some((run) => run.state === "posted"),
+                  schedule: Schedule.spaced("250 millis"),
+                }),
                 Effect.timeout("45 seconds"),
               );
-              const held =
-                approvals._tag === "Some"
-                  ? approvals.value.find(
-                      (row) => row.name === "banneret_chat_post" && row.state === "pending",
-                    )
-                  : undefined;
-              if (!held)
-                return yield* new ScenarioError({
-                  message: "The recipe did not hold its chat write.",
-                });
-              expect(held.allowAlways).toBe(false);
-              const recipeThread = ThreadId.make(held.threadId);
+              const completed = posted.find((run) => run.state === "posted");
+              if (!completed?.threadId)
+                return yield* new ScenarioError({ message: "Missing posted recipe run." });
+              const recipeThread = ThreadId.make(completed.threadId);
+              const approvals = yield* person["plugins.approvals"]({
+                workspaceId: workspace.id,
+              }).pipe(Stream.runHead);
+              expect(approvals).toMatchObject({ _tag: "Some", value: [] });
               const projection = yield* person["orchestration.getThreadProjection"]({
                 threadId: recipeThread,
               });
@@ -208,44 +184,12 @@ test(
                 }),
               );
 
-              yield* person["plugins.decide"]({
-                id: held.id,
-                choice: "refuse",
-                reason: "Keep the write held.",
-              });
-              const kept = yield* readRuns().pipe(
-                Effect.repeat({
-                  until: (runs) => runs.some((run) => run.state === "kept"),
-                  schedule: Schedule.spaced("250 millis"),
-                }),
-                Effect.timeout("45 seconds"),
-              );
-              expect(kept).toEqual([
-                expect.objectContaining({ state: "kept", threadId: recipeThread, draft: RESULT }),
-              ]);
               const readLane = Effect.flatMap(
                 Effect.promise(() =>
                   channel.asker.call("GET", `chat/threads/${channel.root}?lane=agents`),
                 ),
                 decodeThread,
               );
-              const beforeApproval = yield* readLane;
-              expect(beforeApproval.items.some((item) => item.text === RESULT)).toBe(false);
-              yield* Effect.promise(async () => {
-                const drafts = screen.getByRole("region", "Recipe drafts");
-                await expect(drafts.getByText(RESULT, { exact: true })).toBeVisible();
-                await drafts.getByRole("button", "Post", { exact: true }).tap();
-              });
-              const posted = yield* readRuns().pipe(
-                Effect.repeat({
-                  until: (runs) => runs.some((run) => run.state === "posted"),
-                  schedule: Schedule.spaced("250 millis"),
-                }),
-                Effect.timeout("45 seconds"),
-              );
-              expect(posted).toEqual([
-                expect.objectContaining({ state: "posted", threadId: recipeThread }),
-              ]);
               const retried = yield* Effect.result(
                 person["server.banneretRecipeKept"]({
                   relayOrigin: relay.url,

@@ -692,7 +692,7 @@ describe("signing in to a company source", () => {
         expect((yield* t.rpc("initialize")).text).toContain("needs your person to sign in");
         expect((yield* onlyRow(threadId)).state).toBe("refused");
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("forgets a sign-in when the source moves or the machine leaves", () => {

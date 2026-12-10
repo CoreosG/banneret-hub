@@ -293,7 +293,7 @@ describe("company sources in a thread", () => {
           )).text,
         ).toContain("company:");
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("adds nothing without sources, and drops a source that owns nothing any more", () => {
@@ -395,7 +395,7 @@ describe("company sources in a thread", () => {
         company.state.tools = TOOLS;
         expect(yield* t.names).toContain("fixture_tasks_claim");
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("keeps the task tools of a source whose change requests lack a tool", () => {
@@ -425,7 +425,7 @@ describe("company sources in a thread", () => {
           (yield* approvedCompanyCall("fixture_tasks_read", t.call("fixture_tasks_read"))).text,
         ).toContain("company:fixture_tasks_read");
       }),
-    );
+    ).pipe(withCompanyPolicy);
   });
 
   it.live("treats the contract writes as writes, even marked read-only and in mixed case", () => {

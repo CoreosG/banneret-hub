@@ -569,7 +569,8 @@ caller's workspace before counting or paging. Direct reads and actions on a thre
 return the same not-found result as a missing thread [apps/server/src/banneret/agentWorkspaceThreads.ts].
 
 With no workspace policy, authenticated local agents can discover eligible threads across workspaces on the
-same machine. Linked callers retain the reach conferred by their pairing and the originating link session.
+same machine. An authenticated Full-access link can reach eligible threads by ID across workspaces,
+including their transcripts. Read-only links can reach only threads their own links started.
 No device confirmation or cross-workspace grant is needed for those operations. The tool and target still
 have to fit the caller's runtime mode, and Enterprise actions that require relay membership still check it.
 

@@ -590,7 +590,8 @@ relay-v1/examples/facts-request.json].
 The dispatch registry classifies HTTP routes, WebSocket methods, MCP tools and workflow forge actions.
 Authentication and tool access still apply to every call, and unknown routes and built-in tools are denied.
 Gateway tools come from the configured upstream and require a credential bound to the calling thread
-and server. Linked sessions retain their access ceilings, narrower modes and thread-origin limits.
+and server. Linked sessions retain their access ceilings and narrower modes. Below Full access, links
+can reach only the threads their link started.
 
 When a workspace policy enables person authority, sensitive HTTP and WebSocket actions require a
 verified session. The action's inputs determine whether it needs the check. When the policy enables
