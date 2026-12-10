@@ -591,4 +591,24 @@ everyone go through review in the project or company repository.
 | Proposed                      | Owner confirms or edits and confirms | The reviewed version replaces the previous version in that scope.   |
 | Confirmed                     | Owner removes it                     | The next eligible layer supplies the procedure.                     |
 
+### Default skills
+
+Banneret Hub ships these as examples. Each is listed only where what it needs is offered.
+
+| Name                   | Purpose                                          | Needs   | To change it    |
+| ---------------------- | ------------------------------------------------ | ------- | --------------- |
+| `ask-a-human`          | Ask the right person when a decision blocks work | nothing | replace by name |
+| `how-to-write-a-skill` | Write or revise a procedure for owner approval   | nothing | replace by name |
+| `move-a-task`          | Move work on a task to another machine           | tasks   | replace by name |
+| `release-a-task`       | Release a claim when finishing or stopping       | tasks   | replace by name |
+| `save-memory`          | Propose a fact or preference for the person      | memory  | replace by name |
+| `start-a-task`         | Start a task in this thread, or route it         | tasks   | replace by name |
+| `take-a-task`          | Check ownership before changing work on a task   | tasks   | replace by name |
+| `using-banneret-hub`   | Find the right project, thread and tools         | nothing | replace by name |
+| `write-a-hand-off`     | Leave enough context for the next worker         | tasks   | replace by name |
+
+To replace one, add a skill of the same name in the company registry, the checkout's `skills/` folder, or your
+own skills. Replacing `take-a-task` also removes its rules from the join page, which then tells agents to read
+your skill.
+
 The effective catalog is resolved for the calling thread. Reading the catalog in chat does not count as a use.

@@ -230,6 +230,89 @@ describe("agent setup sync", () => {
     expect((await run({ kind: "status" })).preview).toBeNull();
   });
 
+  it("measures a changed batch window from the latest edit", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    const preview = await run({ kind: "preview" });
+    await run({ kind: "apply", token: preview.preview!.token });
+    expect((await run({ kind: "batch", minutes: 20 })).batchMinutes).toBe(20);
+    await f.write(f.skill(".claude"), "An edit");
+    await engine.tick("p", f.project);
+    expect((await run({ kind: "status" })).deadline).toBe(20 * 60_000);
+    f.advance(3 * 60_000);
+    expect((await run({ kind: "batch", minutes: 10 })).deadline).toBe(10 * 60_000);
+    f.advance(7 * 60_000);
+    await engine.tick("p", f.project);
+    expect((await run({ kind: "status" })).status).toBe("syncing");
+  });
+
+  it.skipIf(platformUnderTest !== "linux" && platformUnderTest !== "darwin")(
+    "never writes on a reference-only machine, in any scope",
+    async () => {
+      const f = await fixture();
+      const engine = f.make();
+      const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+      const first = await run({ kind: "preview" });
+      await run({ kind: "apply", token: first.preview!.token });
+      await f.write(f.skill(".claude"), "An edit");
+      await engine.tick("p", f.project);
+      f.advance(DEFAULT_BATCH_MS);
+      await engine.tick("p", f.project);
+      const automatic = await run({ kind: "status" });
+      expect(automatic.preview?.kind).toBe("automatic");
+
+      const marked = await engine.run("global", null, {
+        kind: "referenceOnly",
+        referenceOnly: true,
+      });
+      expect(marked.referenceOnly).toBe(true);
+      f.advance(PREVIEW_MS);
+      await engine.tick("p", f.project);
+      for (const action of [
+        { kind: "preview" },
+        { kind: "syncNow" },
+        { kind: "apply", token: automatic.preview!.token },
+        { kind: "undo" },
+      ] as const) {
+        await expect(run(action)).rejects.toThrow("referenceOnly");
+        // A restarted service reads the same mark.
+        await expect(f.make().run("p", f.project, action)).rejects.toThrow("referenceOnly");
+      }
+      expect(await run({ kind: "status" })).toMatchObject({
+        referenceOnly: true,
+        preview: null,
+        canUndo: false,
+      });
+      expect(await f.read(f.skill(".agents"))).toBeNull();
+
+      await run({ kind: "referenceOnly", referenceOnly: false });
+      await engine.tick("p", f.project);
+      expect((await run({ kind: "status" })).status).toBe("pending");
+      expect(await f.read(f.skill(".agents"))).toBeNull();
+    },
+  );
+
+  it("stops the rest of a batch when the machine is marked reference only", async () => {
+    const f = await fixture();
+    const engine = f.make();
+    const run = (action: Parameters<typeof engine.run>[2]) => engine.run("p", f.project, action);
+    await f.write(f.skill(".claude", "first"), "First");
+    await f.write(f.skill(".claude", "second"), "Second");
+    const preview = await run({ kind: "preview" });
+    let marked: Promise<unknown> = Promise.resolve();
+    f.guard(async () => {
+      f.guard(async () => {});
+      marked = run({ kind: "referenceOnly", referenceOnly: true });
+    });
+    await run({ kind: "apply", token: preview.preview!.token });
+    await marked;
+    const written = await Promise.all(
+      ["first", "second"].map((name) => f.read(f.skill(".agents", name))),
+    );
+    expect(written.filter((text) => text !== null)).toHaveLength(1);
+  });
+
   it("keeps conflicting native versions separate by default", async () => {
     const f = await fixture();
     const engine = f.make();
@@ -579,27 +662,31 @@ describe("agent setup sync", () => {
   it("checks a local adapter contract before sending sanitized data and previews the proposal", async () => {
     const f = await fixture();
     const seen: string[] = [];
+    let reply: object = { proposal: { text: "Check headings." } };
     const server = NodeHttp.createServer((request, response) => {
       request.setEncoding("utf8");
       request.on("data", (chunk: string) => seen.push(chunk));
-      request.on("end", () =>
-        response.end(JSON.stringify({ proposal: { text: "Check headings." } })),
-      );
+      request.on("end", () => response.end(JSON.stringify(reply)));
     });
     try {
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing test port");
       const manifest = NodePath.join(f.state, "banneret/setup-adapters/codex.json");
-      const register = (contractVersion: number) =>
+      const register = (contractVersion: number, items = ["prompt"]) =>
         f.write(
           manifest,
           JSON.stringify({
+            source: "example-adapter",
+            description: "Example setup adapter",
+            capabilities: ["setupTranslation"],
             contractVersion,
-            capability: "setup-translation",
-            provider: "codex",
-            providerVersions: ["1.2.3"],
-            port: address.port,
+            setupTranslation: {
+              provider: "codex",
+              providerVersions: ["1.2.3"],
+              items,
+              port: address.port,
+            },
           }),
         );
       const platform = platformUnderTest;
@@ -620,7 +707,18 @@ describe("agent setup sync", () => {
       const rejected = await run(action);
       expect(rejected.skips[0]?.detail).toContain("declares contract 2");
       expect(seen).toHaveLength(0);
+      await register(1, ["hook"]);
+      expect((await run(action)).skips[0]?.detail).toContain("no mapping for this item kind");
+      expect(seen).toHaveLength(0);
       await register(1);
+      reply = { refusal: "Arguments have no equivalent." };
+      expect((await run(action)).skips[0]?.detail).toBe(
+        "The local adapter declined this item: Arguments have no equivalent.",
+      );
+      reply = { proposal: { kind: "skill", text: "Check headings." } };
+      expect((await run(action)).skips[0]?.detail).toContain("no mapping for this item kind");
+      seen.length = 0;
+      reply = { proposal: { text: "Check headings." } };
       const preview = await run(action);
       const input = JSON.parse(seen.join(""));
       expect(input).toMatchObject({

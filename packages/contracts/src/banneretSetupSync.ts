@@ -71,6 +71,8 @@ export const SetupSyncView = Schema.Struct({
   skips: Schema.Array(Skip),
   outcomes: Schema.Array(Change),
   canUndo: Schema.Boolean,
+  /** Setup sync never writes on this machine, in any scope. Absent means it may. */
+  referenceOnly: Schema.optional(Schema.Boolean),
 });
 export type SetupSyncView = typeof SetupSyncView.Type;
 const Action = Schema.Union([
@@ -79,6 +81,8 @@ const Action = Schema.Union([
     includeInstructions: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literals(["preview", "disable", "syncNow", "undo"]) }),
+  /** Marks or unmarks the whole machine, whatever project the request names. */
+  Schema.Struct({ kind: Schema.Literal("referenceOnly"), referenceOnly: Schema.Boolean }),
   Schema.Struct({ kind: Schema.Literals(["apply", "cancel"]), token: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal("batch"),

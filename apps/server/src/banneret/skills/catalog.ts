@@ -10,7 +10,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
-import { memoryAccess, unavailable } from "../memory/access.ts";
+import { memoryAccess, offeredToSkills, unavailable, type SkillNeed } from "../memory/access.ts";
 import { agentMemoryBoxes, notesFor } from "../memory/agentAccess.ts";
 import type { NoteScope } from "../memory/store.ts";
 import { defaultText } from "./defaults.ts";
@@ -19,8 +19,22 @@ import { parseSkill, skillName } from "./format.ts";
 export const defaults = defaultText.map((text) => ({
   ...parseSkill(text),
   layer: "default",
-  trust: "trusted",
+  trust: "shipped",
 }));
+/** What a default's procedure cannot work without. A default not named here needs nothing. */
+const defaultNeeds: Readonly<Record<string, SkillNeed>> = {
+  "move-a-task": "tasks",
+  "release-a-task": "tasks",
+  "save-memory": "memory",
+  "start-a-task": "tasks",
+  "take-a-task": "tasks",
+  "write-a-hand-off": "tasks",
+};
+export const defaultsFor = (offered: ReadonlySet<SkillNeed>) =>
+  defaults.filter((skill) => {
+    const need = defaultNeeds[skill.name];
+    return need === undefined || offered.has(need);
+  });
 type Skill = ReturnType<typeof parseSkill> & {
   layer: string;
   trust: string;
@@ -146,7 +160,7 @@ export const skillCatalog = Effect.fn("BanneretSkills.catalog")(
       : [];
     // Later layers win: personal, workspace, the checkout's skills, then the project's notes.
     const skills = mergeSkills(
-      registry ? defaults : [],
+      registry ? defaultsFor(yield* offeredToSkills(thread, environment)) : [],
       company,
       own,
       stored.filter((s) => s.layer === "workspace"),

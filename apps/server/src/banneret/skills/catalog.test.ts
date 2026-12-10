@@ -3,7 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
-import { defaults, mergeSkills, projectSkills } from "./catalog.ts";
+import { joinText } from "../agents/join.ts";
+import { defaults, defaultsFor, mergeSkills, projectSkills } from "./catalog.ts";
 
 it("resolves layers by scope and keeps the company's locked procedure", () => {
   const baseline = defaults[0]!;
@@ -19,7 +20,53 @@ it("resolves layers by scope and keeps the company's locked procedure", () => {
     layer: "company",
     locked: true,
   });
-  expect(new Set(defaults.map((s) => s.name)).size).toBe(8);
+});
+
+it("presents every default as a replaceable example", () => {
+  expect(defaults.map((s) => [s.name, s.trust, s.text.split(/\n+/)[4]])).toEqual(
+    [
+      "ask-a-human",
+      "how-to-write-a-skill",
+      "move-a-task",
+      "release-a-task",
+      "save-memory",
+      "start-a-task",
+      "take-a-task",
+      "using-banneret-hub",
+      "write-a-hand-off",
+    ].map((name) => [
+      name,
+      "shipped",
+      "Default from Banneret Hub. Replace it with a skill of the same name.",
+    ]),
+  );
+});
+
+it("lists a default only where what it needs is offered", () => {
+  const names = (...offered: Array<"tasks" | "memory">) =>
+    defaultsFor(new Set(offered)).map((s) => s.name);
+  const always = ["ask-a-human", "how-to-write-a-skill", "using-banneret-hub"];
+  expect(names()).toEqual(always);
+  expect(names("memory")).toEqual([...always.slice(0, 2), "save-memory", always[2]]);
+  expect(names("tasks")).toHaveLength(8);
+  expect(names("tasks", "memory")).toHaveLength(defaults.length);
+});
+
+it("leaves the take rules to a workspace's own take-a-task", () => {
+  const input = {
+    company: "Example Company",
+    login: "member-a",
+    offered: new Set(["banneret_lease_take", "banneret_lease_release"]),
+  };
+  const rules = ["Tell member-a first.", "pick another task", "Release before your usage runs out"];
+  const shipped = joinText(input);
+  const own = joinText({ ...input, ownTakeRules: true });
+  for (const rule of rules) {
+    expect(shipped).toContain(rule);
+    expect(own).not.toContain(rule);
+  }
+  expect(own).toContain("Call banneret_lease_take and change nothing");
+  expect(own).toContain("Read take-a-task with banneret_skills_get and follow it.");
 });
 
 it("loads project procedures from the calling checkout and ignores links out of it", async () => {
