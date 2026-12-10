@@ -188,7 +188,11 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
   const confirmedPeerLink = Effect.fn("Banneret.confirmedThreadLink")(function* (
     sessionId: string,
   ) {
-    if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId }))) return false;
+    if (
+      !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId })) ||
+      !(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId }))
+    )
+      return false;
     if (!(yield* wasConfirmedDevice(sessionId).pipe(Effect.provideService(ServerConfig, config))))
       return false;
     return yield* isLiveIncomingPeer(sql, sessionId).pipe(Effect.orElseSucceed(() => false));
@@ -218,6 +222,8 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (!(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { sessionId: link.sessionId })))
       return;
     if (link.access !== "full-access") return yield* Ref.set(call.refusal, "access");
+    if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { sessionId: link.sessionId })))
+      return;
     if (!link.senderThread && (yield* confirmedPeerLink(link.sessionId)))
       return yield* Ref.set(call.refusal, "agent");
     yield* Ref.set(call.refusal, "unconfirmed");
