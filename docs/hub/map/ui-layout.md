@@ -245,6 +245,10 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
   "Enrolment…" when this machine has a join record but has not joined)
   [apps/web/src/banneret/WorkspaceSwitcher.tsx:159-212].
 - Always: New workspace…, Manage workspaces, Home [apps/web/src/banneret/WorkspaceSwitcher.tsx:213-228].
+- **New workspace…** opens the Solo form from any workspace. **Solo (no company)** and **Enterprise**
+  remain available throughout the Enterprise wizard, including for a linked company. Choosing Solo opens
+  the name and project form. Saving it creates a workspace with no relay or company policy.
+  [apps/web/src/banneret/WorkspaceDialog.tsx] [apps/web/src/banneret/EnterpriseWizard.tsx]
 - The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:109-113].
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].
 - Sidebar rows keep the current workspace. A direct link, a notification or a widened palette search can open a

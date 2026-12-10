@@ -696,6 +696,7 @@ export function EnterpriseWizard(props: {
       </DialogHeader>
       <DialogPanel>
         <div className="flex flex-col gap-4">
+          <WorkspaceKindChoice kind="enterprise" />
           <Select
             value={environmentId}
             onValueChange={(id) => {
@@ -718,7 +719,6 @@ export function EnterpriseWizard(props: {
               ))}
             </SelectPopup>
           </Select>
-          {step === "address" ? <WorkspaceKindChoice kind="enterprise" /> : null}
           {environmentId === null ? (
             <p className="text-muted-foreground text-sm">Connect to an environment first.</p>
           ) : step === "address" || target === null || view === null ? (

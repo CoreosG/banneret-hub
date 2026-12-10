@@ -276,8 +276,6 @@ function Harness() {
   );
 }
 
-const relaySpies = (spies: ReturnType<typeof setup>["spies"]) => Object.values(spies);
-
 describe("EnterpriseWizard", () => {
   it("lets a person explicitly remove a saved join while its repair is pending", async () => {
     using stack = new DisposableStack();
@@ -696,21 +694,45 @@ describe("EnterpriseWizard", () => {
       .toBeVisible();
   });
 
-  it("creating a Solo workspace calls no relay RPC", async () => {
-    using stack = new DisposableStack();
-    await prepareScreen(stack);
-    const server = setup();
-    await using _screen = await render(<Harness />);
+  it.each(["without a company", "with a linked company"])(
+    "creates a Solo workspace %s",
+    async (connection) => {
+      using stack = new DisposableStack();
+      await prepareScreen(stack);
+      const server = setup();
+      await using _screen = await render(<Harness />);
 
-    await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "New workspace…" }));
-    await userEvent.fill(page.getByLabelText("Name"), "Client work");
-    await userEvent.click(page.getByRole("button", { name: "Create workspace" }));
-    await vi.waitFor(() =>
-      expect(server.stored().map((entry) => entry.name)).toEqual(["Client work"]),
-    );
-    for (const spy of relaySpies(server.spies)) expect(spy).not.toHaveBeenCalled();
-  });
+      if (connection === "with a linked company") {
+        server.serverWritesWorkspace();
+        await server.setView({ ...server.pending, state: "configured" });
+        await act(() =>
+          openWorkspaceDialog({ kind: "enterprise", origin: ORIGIN, environmentId: LOCAL }),
+        );
+        await expect.element(page.getByRole("button", { name: "Save projects" })).toBeVisible();
+      } else {
+        await userEvent.click(page.getByRole("button", { name: "Switch workspace" }));
+        await userEvent.click(page.getByRole("menuitem", { name: "New workspace…" }));
+      }
+
+      const company = server.stored().find((workspace) => workspace.id === WORKSPACE_ID);
+      const { status, ...relaySpies } = server.spies;
+      const relayCalls = Object.values(relaySpies).map((spy) => spy.mock.calls.length);
+      const chooser = page.getByRole("group", { name: "Workspace type" });
+      await expect.element(chooser.getByRole("button", { name: "Enterprise" })).toBeVisible();
+      await userEvent.click(chooser.getByRole("button", { name: "Solo (no company)" }));
+      await userEvent.fill(page.getByLabelText("Name"), "Client work");
+      await userEvent.click(page.getByRole("button", { name: "Create workspace" }));
+      await vi.waitFor(() => {
+        const solo = server.stored().find((workspace) => workspace.name === "Client work");
+        expect(solo).toMatchObject({ kind: "solo", projectKeys: [] });
+        expect(solo).not.toHaveProperty("relay");
+        expect(useWorkspacesStore.getState().activeId).toBe(solo?.id);
+        expect(server.stored().find((workspace) => workspace.id === WORKSPACE_ID)).toEqual(company);
+      });
+      expect(Object.values(relaySpies).map((spy) => spy.mock.calls.length)).toEqual(relayCalls);
+      if (company === undefined) expect(status).not.toHaveBeenCalled();
+    },
+  );
 
   it("joins a second company from the address step, and each workspace keeps its own status", async () => {
     using stack = new DisposableStack();

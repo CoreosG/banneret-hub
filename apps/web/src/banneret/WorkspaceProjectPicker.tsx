@@ -139,22 +139,26 @@ export function ProjectChecklist(props: {
 /** Solo is plain T3 Code; Enterprise joins this machine to a company relay. */
 export function WorkspaceKindChoice(props: { readonly kind: "solo" | "enterprise" }) {
   return (
-    <div className="flex gap-1.5" role="group" aria-label="Workspace type">
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Workspace type">
       <Button
         size="xs"
         type="button"
-        variant={props.kind === "solo" ? "secondary" : "ghost"}
+        variant={props.kind === "solo" ? "secondary" : "outline"}
         aria-pressed={props.kind === "solo"}
-        onClick={() => openWorkspaceDialog({ kind: "create" })}
+        onClick={
+          props.kind === "enterprise" ? () => openWorkspaceDialog({ kind: "create" }) : undefined
+        }
       >
-        Solo
+        Solo (no company)
       </Button>
       <Button
         size="xs"
         type="button"
-        variant={props.kind === "enterprise" ? "secondary" : "ghost"}
+        variant={props.kind === "enterprise" ? "secondary" : "outline"}
         aria-pressed={props.kind === "enterprise"}
-        onClick={() => openWorkspaceDialog({ kind: "enterprise" })}
+        onClick={
+          props.kind === "solo" ? () => openWorkspaceDialog({ kind: "enterprise" }) : undefined
+        }
       >
         Enterprise
       </Button>
