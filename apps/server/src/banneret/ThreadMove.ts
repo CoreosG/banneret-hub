@@ -8,9 +8,9 @@ import { clearScratchOwner, moveScratchOwner, readScratchOwners } from "./Scratc
 import { leaveForeignGroup } from "./threadGroupWorkspaces.ts";
 import { isScratchThread } from "./scratchThread.ts";
 // Banneret Hub: move a thread to another project, or copy it there (docs/hub/map/orchestrators.md).
-// A move is three steps, each one that the same move asked again can start from: the folder, the
-// project, then the thread's scheduled tasks. A failure of the project step puts the folder back,
-// and removes the worktree the folder step made.
+// A move to a project's root in the thread's workspace is upstream's `moveWorkspace`. Every other
+// move and copy is steps the same call can resume: folder, project, scheduled tasks. A failed project
+// step puts the folder back and removes the worktree it made.
 import {
   BANNERET_THREAD_MOVE_WS_METHODS,
   BanneretThreadMoveError,
@@ -34,6 +34,7 @@ import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectService } from "../project/ProjectService.ts";
+import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { designationLock, dropThreadRoles, readDesignations } from "./OrchestratorState.ts";
 import {
@@ -322,7 +323,7 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
       }),
     );
   }
-  yield* authorizeWorkspaceTransfer(thread, input, session, scratchWorkspace);
+  const access = yield* authorizeWorkspaceTransfer(thread, input, session, scratchWorkspace);
   yield* requireNoThreadLease(thread.id);
   const target = yield* resolveTarget(input.projectId, false);
   const base = { endedRoles: [] } as const;
@@ -363,6 +364,23 @@ export const plan = Effect.fn("BanneretThreadMove.plan")(function* (
     return {
       mode: "refused",
       reason: "Finish or stop the current turn first.",
+      ...roles,
+    } as ThreadMovePlan;
+  // Upstream's move waits for the last turn's checkpoint. A move kept for the calling turn's end
+  // waits for it there.
+  if (
+    !ignoreTurns &&
+    ownRunId === undefined &&
+    progress === "start" &&
+    !intoScratch &&
+    access.source.owner?.id === access.target?.id &&
+    (yield* (yield* ThreadManagementService)
+      .hasUnsettledCheckpointCapture(thread.id)
+      .pipe(Effect.mapError(failed("Could not read the thread."))))
+  )
+    return {
+      mode: "refused",
+      reason: "This thread is still saving a checkpoint. Try again after it finishes.",
       ...roles,
     } as ThreadMovePlan;
   return { mode: "move", ...roles } as ThreadMovePlan;
@@ -443,80 +461,128 @@ const moveWorkspaceLocked = Effect.fn("BanneretThreadMove.moveWorkspace")(functi
   return { threadId: thread.id };
 });
 
+/** The orchestrator's own refusal when it gave one: upstream's service puts a general line over it. */
+const refusalOf = (error: ThreadWorkspaceService.ThreadWorkspaceError) =>
+  typeof (error.cause as { readonly cause?: unknown } | undefined)?.cause === "string"
+    ? error.cause
+    : error;
+
 /**
- * Takes a thread from where `progress` says it is to the target: folder, project, then its scheduled
- * tasks. A failed project step puts the old folder back only from "start", where it is still known.
- * Any designation clean-up is the caller's.
+ * Upstream's move to a project's root. The service the app holds is the Hub's guarded one, which
+ * takes the thread lease lock this move already holds, so upstream's own is built here. The guard's
+ * rules are the ones this move has checked, and upstream's RPC waits on the same lock.
  */
-const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
+const moveToProjectRoot = Effect.fn("BanneretThreadMove.moveToProjectRoot")(function* (
+  threadId: ThreadId,
+  projectId: ProjectId,
+) {
+  yield* Effect.flatMap(ThreadWorkspaceService.ThreadWorkspaceService, (upstream) =>
+    upstream.moveWorkspace({ threadId, target: { type: "project", projectId } }),
+  ).pipe(
+    Effect.provide(ThreadWorkspaceService.layer, { local: true }),
+    Effect.catch((error) =>
+      // Upstream moves the scheduled tasks too. When only that failed the thread is there already,
+      // and the caller's own task step finishes it, or says why not.
+      Effect.flatMap(readThread(threadId), (now) =>
+        now.projectId === projectId
+          ? Effect.void
+          : Effect.fail(failed("Could not move the thread.")(refusalOf(error))),
+      ),
+    ),
+  );
+});
+
+/**
+ * The folder step, then the project step. A failed project step puts the old folder back only from
+ * "start", where it is still known.
+ */
+const moveInSteps = Effect.fn("BanneretThreadMove.moveInSteps")(function* (
   thread: OrchestrationV2ThreadShell,
   target: Target,
-  progress: Progress,
+  progress: Exclude<Progress, "project">,
+  worktree: Effect.Success<ReturnType<typeof createMoveWorktree>>,
 ) {
   const threads = yield* ThreadManagementService;
   const random = yield* SecureRandom.SecureRandom;
   const command = (label: string) =>
     random.uuidV4().pipe(Effect.map((id) => CommandId.make(`thread-move:${label}:${id}`)));
+  const current = yield* (yield* ProjectService).getById(thread.projectId).pipe(Effect.option);
+  const cwd =
+    thread.worktreePath ??
+    Option.getOrUndefined(Option.flatten(current))?.workspaceRoot ??
+    undefined;
+  const folder = target.scratch
+    ? cwd
+    : progress === "folder"
+      ? (thread.worktreePath ?? undefined)
+      : (worktree?.path ?? target.workspaceRoot);
+  if (folder === undefined) return yield* refuse("Could not read the thread's folder.");
+  const setFolder = (worktreePath: string | null, branch: string | null) =>
+    command("folder").pipe(
+      Effect.flatMap((commandId) =>
+        threads.dispatch({
+          type: "thread.metadata.update",
+          commandId,
+          threadId: thread.id,
+          worktreePath,
+          branch,
+        }),
+      ),
+    );
+  if (progress === "start" && !target.scratch)
+    yield* setFolder(folder, worktree?.branch ?? null).pipe(
+      Effect.tapError(() => worktree?.remove ?? Effect.void),
+      Effect.mapError(failed("Could not move the thread.")),
+    );
+  yield* command("project").pipe(
+    Effect.flatMap((commandId) =>
+      threads.dispatch({
+        type: "thread.project.adopt-folder",
+        commandId,
+        threadId: thread.id,
+        projectId: target.projectId,
+        // Without a folder the thread works in the project's root.
+        ...(target.scratch || folder !== target.workspaceRoot ? { folder } : {}),
+      }),
+    ),
+    Effect.catch((error) =>
+      (progress === "start" && !target.scratch
+        ? // The worktree goes only once the thread no longer points at it.
+          setFolder(thread.worktreePath, thread.branch).pipe(
+            Effect.andThen(worktree?.remove ?? Effect.void),
+            Effect.ignore,
+          )
+        : Effect.void
+      ).pipe(Effect.andThen(Effect.fail(failed("Could not move the thread.")(error)))),
+    ),
+  );
+});
+
+/**
+ * Takes a thread from where `progress` says it is to the target: its folder and project, then its
+ * scheduled tasks. Any designation clean-up is the caller's.
+ */
+const relocate = Effect.fn("BanneretThreadMove.relocate")(function* (
+  thread: OrchestrationV2ThreadShell,
+  target: Target,
+  progress: Progress,
+  /** A move that stays in the thread's workspace. A copy, or a move out of it, does not. */
+  inWorkspace = false,
+) {
   if (progress !== "project") {
     // On the same machine a move into No project never changes where the thread works: it keeps its
     // folder, or its old project's root. A move into a project works in the project's root, or in a
     // new worktree of it when the project asks for one.
-    const current = yield* (yield* ProjectService).getById(thread.projectId).pipe(Effect.option);
-    const cwd =
-      thread.worktreePath ??
-      Option.getOrUndefined(Option.flatten(current))?.workspaceRoot ??
-      undefined;
     const worktree =
       progress === "start" && !target.scratch
         ? yield* createMoveWorktree(thread.id, target).pipe(
             Effect.mapError(failed("Could not create a worktree for the thread.")),
           )
         : null;
-    const folder = target.scratch
-      ? cwd
-      : progress === "folder"
-        ? (thread.worktreePath ?? undefined)
-        : (worktree?.path ?? target.workspaceRoot);
-    if (folder === undefined) return yield* refuse("Could not read the thread's folder.");
-    const setFolder = (worktreePath: string | null, branch: string | null) =>
-      command("folder").pipe(
-        Effect.flatMap((commandId) =>
-          threads.dispatch({
-            type: "thread.metadata.update",
-            commandId,
-            threadId: thread.id,
-            worktreePath,
-            branch,
-          }),
-        ),
-      );
-    if (progress === "start" && !target.scratch)
-      yield* setFolder(folder, worktree?.branch ?? null).pipe(
-        Effect.tapError(() => worktree?.remove ?? Effect.void),
-        Effect.mapError(failed("Could not move the thread.")),
-      );
-    yield* command("project").pipe(
-      Effect.flatMap((commandId) =>
-        threads.dispatch({
-          type: "thread.project.adopt-folder",
-          commandId,
-          threadId: thread.id,
-          projectId: target.projectId,
-          // Without a folder the thread works in the project's root.
-          ...(target.scratch || folder !== target.workspaceRoot ? { folder } : {}),
-        }),
-      ),
-      Effect.catch((error) =>
-        (progress === "start" && !target.scratch
-          ? // The worktree goes only once the thread no longer points at it.
-            setFolder(thread.worktreePath, thread.branch).pipe(
-              Effect.andThen(worktree?.remove ?? Effect.void),
-              Effect.ignore,
-            )
-          : Effect.void
-        ).pipe(Effect.andThen(Effect.fail(failed("Could not move the thread.")(error)))),
-      ),
-    );
+    // Upstream's move only goes to the project's root, and would make No project a new folder.
+    if (inWorkspace && progress === "start" && !target.scratch && worktree === null)
+      yield* moveToProjectRoot(thread.id, target.projectId);
+    else yield* moveInSteps(thread, target, progress, worktree);
   }
   if (!target.scratch) yield* clearScratchOwner(thread.id);
   yield* moveTasks(thread.id, target.projectId);
@@ -585,7 +651,9 @@ const moveWithAccess = Effect.fn("BanneretThreadMove.moveLocked")(function* (
     if (target.scratch && !fromScratch) {
       yield* moveScratchOwner(thread.id, access?.target?.id ?? linked?.workspaceId ?? "personal");
     }
-    yield* relocate(thread, target, progress);
+    // A linked machine's move has no `access`: its check refuses any other workspace.
+    const inWorkspace = access === undefined || access.source.owner?.id === access.target?.id;
+    yield* relocate(thread, target, progress, inWorkspace);
     // Leaving No project leaves the thread's own folder behind; it goes if nothing of the person's is in it.
     if (fromScratch && !target.scratch) yield* cleanUpThreadScratchFolder(thread);
     yield* dropThreadRoles(thread.id, (workspace, role) => {

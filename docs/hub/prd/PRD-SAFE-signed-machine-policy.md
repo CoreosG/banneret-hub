@@ -37,16 +37,21 @@ Rollout: Hubs update first, then servers enforce introspection, then `hub.json` 
   tokens, and a pasted one counts as none where the relay issues them.
 
 A sign-out the relay does not confirm is saved on the machine and sent again until it does
-([map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). Nothing new is shown to the person.
+([map](../map/plugins-and-capabilities.md#signing-in-to-a-company-source)). The person sees something only when the
+relay refuses it.
 
 - Agent decision, pending review: the owed sign-out is a flag on the signed-out record, written before the
   `DELETE`, so a Hub that stops mid-call still sends it.
-- Agent decision, pending review: only `204` and `404 not_found` settle it. Every other refusal, 403 included, is
-  sent again, with no limit.
+- Agent decision, pending review: `204`, `404 not_found` and any 403 end it. Every other failure is sent again
+  until the token expires.
+- Agent decision, pending review: after a 403 the signed-out sign-in card says the old token may still work, with
+  the relay's message. The relay connection's own state does not change.
+- Agent decision, pending review: the wait doubles from 30 s to 30 min and restarts at 30 s after a Hub restart.
+  A `Retry-After` replaces it.
 - Agent decision, pending review: the flag outlives a moved or dropped server and leaving the relay, so the Hub
   asks for no token there until the relay confirms.
-- Agent decision, pending review: the Hub retries only for servers the relay currently names. A dropped server's
-  owed sign-out is sent if the relay names it again; otherwise the token ends within 30 days.
+- Agent decision, pending review: the owed servers are listed in the secret store, so a dropped server is retried
+  too. Where the Hub no longer knows when the token expires, it retries for 30 days.
 
 ## Built: supervised shell for network-trusting sources
 

@@ -75,7 +75,8 @@ export const OutsideSandboxEndpoint = S.Struct({
 });
 export const SandboxControlMode = S.Literals(poolControlModes);
 export const SandboxControlSetting = S.Union([
-  S.Struct({ kind: S.Literal("read") }),
+  // `relayOrigin` names the company whose default applies while the person has saved none.
+  S.Struct({ kind: S.Literal("read"), relayOrigin: S.optionalKey(S.String) }),
   S.Struct({ kind: S.Literal("set"), control: SandboxControlMode }),
 ]);
 export const SandboxReceipt = S.Struct({

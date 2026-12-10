@@ -47,13 +47,20 @@ export function useSandboxControlPerson(environmentId: EnvironmentId | null, ena
   return verified?.key === key && verified.allowed;
 }
 
-export function useSandboxControlDefault(environmentId: EnvironmentId, enabled = true) {
+export function useSandboxControlDefault(
+  environmentId: EnvironmentId,
+  enabled = true,
+  relayOrigin?: string | null,
+) {
   const [mode, setMode] = useState<PoolControlMode>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- read the server's preference for this machine
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    void runAtomCommand(appAtomRegistry, command, { environmentId, input: { kind: "read" } }).then(
+    void runAtomCommand(appAtomRegistry, command, {
+      environmentId,
+      input: { kind: "read", ...(relayOrigin && { relayOrigin }) },
+    }).then(
       (result) => {
         if (live && result._tag === "Success") setMode(result.value);
       },
@@ -62,7 +69,7 @@ export function useSandboxControlDefault(environmentId: EnvironmentId, enabled =
     return () => {
       live = false;
     };
-  }, [enabled, environmentId]);
+  }, [enabled, environmentId, relayOrigin]);
   return [mode, setMode] as const;
 }
 
@@ -103,11 +110,13 @@ export function SandboxControlSelect(props: {
 
 export function SandboxControlSettings({
   environmentId,
+  relayOrigin,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly relayOrigin?: string | null | undefined;
 }) {
   const writable = useAtomValue(command.permissionAtom(environmentId));
-  const [mode, setMode] = useSandboxControlDefault(environmentId);
+  const [mode, setMode] = useSandboxControlDefault(environmentId, true, relayOrigin);
   const verified = useSandboxControlPerson(environmentId, writable);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState(false);

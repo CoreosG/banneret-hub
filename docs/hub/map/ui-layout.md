@@ -4,8 +4,7 @@
 
 > Reflects fork `dc78f29f` (0.1.1307) and relay `1b83753c`. Map = shipped and approved.
 >
-> The sections "Workspace switcher" and "Tabs show: Workspaces", and the Known gap about the UX guide, cite fork
-> `3435387e59`.
+> The sections "Workspace switcher" and "Tabs show: Workspaces" cite fork `3435387e59`.
 
 ## What it is
 
@@ -19,8 +18,8 @@ This page describes:
   palette items, settings search entries and right-panel surfaces;
 - the layout rules the fork already enforces with lint and tests, including the six-size viewport matrix.
 
-The fork has no UX guide for placement, density, scaling, empty states and copy; see Known gaps and
-[PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
+The [UX guide](../../banneret/ux-guide.md) holds the contributor rules for placement, density, scaling, empty
+states and copy.
 
 ## Parts
 
@@ -154,7 +153,9 @@ reconciliation loop per relay when the switch is on.
   quiet, after "Not now" or "I don't want one"), Today, Needs you with the same count as Today, Board, Map, Feed, Pool, Offer a machine (`relay.admin` plus maintain scope), Team
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107-207]. Each row shows only when the relay offers its section
   [apps/web/src/banneret/EnterpriseSidebarRows.tsx:83-88]. Board, Map and Feed reopen with the filters last set in
-  this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100].
+  this window [apps/web/src/banneret/EnterpriseSidebarRows.tsx:3-5, 90-100]. _Agent decision, pending review:_
+  T3's setting that hides unused navigation entries does not cover the company rows. A workspace's own
+  feature switches decide which of them show.
 - **Sidebar thread list:** each workspace shows its own project and No project threads. Each machine with No project
   threads has one **No project · <machine>** heading, named with the machine's label and never a folder path. This
   machine's heading comes first, the others follow by name, and a machine with no such threads has none. All of a
@@ -443,6 +444,9 @@ and [memory](memory.md#where-memory-appears-in-the-ui). [apps/web/src/banneret/c
 | `3440x1440`    | 3440 × 1440    | 1     | ultrawide            |
 | `3840x2160`    | 3840 × 2160    | 1     | a 4K screen at 100 % |
 
+A screen that lays out differently below 768 px also has a case at 700 × 700 (`NARROW_VIEWPORT`). The narrow
+workspace switcher has one [apps/web/src/banneret/tabs/NarrowSwitcher.browser.test.tsx].
+
 - A test declares itself with `forEachViewport`, which names each case `[layout] … at <size>`
   [apps/web/src/banneret/test/viewports.ts:151-167].
 - The helper checks the window really has the size and scale [apps/web/src/banneret/test/viewports.ts:89-96].
@@ -484,12 +488,7 @@ a feature screen never asks its width or platform). It is T3's and covers no Ban
 
 ## Known gaps
 
-- There is no UX guide (`docs/banneret/ux-guide.md`). The `hub-ux` skill holds the layout, mockup-first and design
-  review rules [.agents/skills/hub-ux/SKILL.md]; `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither
-  of the last two, and no CI check requires them. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
-- The matrix has no size below 900 px wide. The narrow switcher (below 768 px) has its own test at 700 px
-  [apps/web/src/banneret/tabs/NarrowSwitcher.browser.test.tsx]; other screens are not checked there.
-  → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md) open points.
+- No CI check requires an approved mockup or a design review. → [PRD-UI-ux-guide](../prd/PRD-UI-ux-guide.md).
 - The Main orchestrator row is hidden by admission, not by a permission [apps/web/src/banneret/EnterpriseSidebarRows.tsx:107]. → no PRD.
 - Planned, not built: Focus mode, one view across the workspaces a person opts in. → [Focus mode issue](https://github.com/CoreosG/banneret-hub/issues/590).
 

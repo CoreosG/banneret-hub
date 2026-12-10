@@ -370,8 +370,18 @@ export interface FakeRelayOptions extends Omit<RelayOwnershipFields, "sources" |
       };
   readonly officeFixture?: "company" | "community";
   readonly teamPreset?: "company" | "community";
-  /** The Team features the relay advertises (`team.features`); all four when unset. */
-  readonly teamFeatures?: readonly ("presence" | "status" | "sharing" | "meeting_links")[];
+  /**
+   * The Team features the relay advertises (`team.features`). Unset advertises the four office features;
+   * `wake` and `usage` show only when listed.
+   */
+  readonly teamFeatures?: readonly (
+    | "presence"
+    | "status"
+    | "sharing"
+    | "meeting_links"
+    | "wake"
+    | "usage"
+  )[];
   readonly promote?: boolean;
   readonly search?: boolean;
   readonly pool?: PoolConfig;
@@ -3037,6 +3047,58 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     return scoped;
   };
 
+  /** The chat handle of a person's main orchestrator, when this caller's message would wake it now. */
+  const wakeableMain = (caller: Person, ownerId: string): string | undefined => {
+    const main = designations.get(ownerId)?.get("main");
+    const found =
+      main &&
+      [...handles].find(
+        ([, h]) =>
+          h.view.owner.id === ownerId &&
+          h.view.machine.id === main.machineId &&
+          h.threadRef === main.threadId,
+      );
+    if (!found || held(ownerId)) return undefined;
+    const [id, { view }] = found;
+    if (view.wake === "nobody") return undefined;
+    if (!dmAllowed(caller, new Set([caller.id, id]))) return undefined;
+    if (caller.id === ownerId) return id;
+    return view.wake === "everyone" &&
+      (reviewPolicy || caller.admission !== "outside") &&
+      has(caller, "agents.wakeOthers")
+      ? id
+      : undefined;
+  };
+
+  /**
+   * The highest percentage per provider window across the machines a person shares usage from, past
+   * resets left out.
+   */
+  const personUsage = (personId: string): UsageFact[] => {
+    const now = Date.now();
+    const highest = new Map<string, UsageFact>();
+    for (const machine of liveMachines()) {
+      if (
+        machine.personId !== personId ||
+        !machine.facts.share ||
+        machine.facts.share === "hidden" ||
+        !machine.facts.shareUsage ||
+        machine.lastHeardAt === null ||
+        now - machine.lastHeardAt > TEAM_FORGET_MS
+      )
+        continue;
+      for (const fact of machine.usage) {
+        if (fact.resetsAt !== null && Date.parse(fact.resetsAt) <= now) continue;
+        const key = `${fact.provider} ${fact.window}`;
+        if (fact.usedPercent > (highest.get(key)?.usedPercent ?? -1)) highest.set(key, fact);
+      }
+    }
+    return [...highest]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, fact]) => fact)
+      .slice(0, 32);
+  };
+
   const teamPage = <K extends string, T>(
     key: K,
     rows: readonly T[],
@@ -4890,8 +4952,16 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
               pool: { sandboxes: queueSettings(poolConfig.sandboxes) },
             }),
           },
-          ...(poolConfig?.sandboxes.required === "on" && {
-            pool: { sandboxes: { required: "on" } },
+          ...((poolConfig?.sandboxes.required === "on" ||
+            poolConfig?.sandboxes.default_control) && {
+            pool: {
+              sandboxes: {
+                ...(poolConfig.sandboxes.required === "on" && { required: "on" as const }),
+                ...(poolConfig.sandboxes.default_control && {
+                  default_control: poolConfig.sandboxes.default_control,
+                }),
+              },
+            },
           }),
           ...(personas && { personas: personas.capability }),
           ...(skills && { skills: { registry: true } }),
@@ -8677,6 +8747,29 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
         response.writeHead(204);
         response.end();
         return;
+      }
+      const personPath = /^\/team\/people\/([^/]+)$/.exec(route);
+      if (method === "GET" && personPath) {
+        const wake = options.teamFeatures?.includes("wake") === true;
+        const usage = options.teamFeatures?.includes("usage") === true;
+        const target = people.get(personPath[1]!);
+        if (
+          (!wake && !usage) ||
+          !target ||
+          target.removed ||
+          !peopleAllowed(caller.person, target.id)
+        )
+          throw new RelayError("not_found", "Unknown person.");
+        const handleId = wake ? wakeableMain(caller.person, target.id) : undefined;
+        const windows =
+          usage && (target.id === caller.person.id || has(caller.person, "usage.seeShared"))
+            ? personUsage(target.id)
+            : [];
+        return sendJson(response, 200, "TeamPersonAgents", {
+          id: target.id,
+          ...(handleId && { wake: { handleId } }),
+          ...(windows.length && { usage: windows }),
+        });
       }
       if (method === "GET" && route === "/team/heartbeats") {
         const ids = query.get("sessions")?.split(",") ?? [];

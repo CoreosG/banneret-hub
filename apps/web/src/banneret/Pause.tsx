@@ -12,7 +12,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useActiveWorkspaceId, useFeature } from "./featuresStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
-import { useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useWorkspaces } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 const read = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "banneret:pause:status",
@@ -122,7 +123,7 @@ const unsupportedPause = "This company's relay doesn't support pause yet";
 
 function useSelectedRelay() {
   const workspaces = useWorkspaces();
-  const active = useWorkspacesStore((state) => state.activeId);
+  const active = useScopedWorkspaceChoice();
   return workspaces.find(
     (workspace) =>
       workspace.kind === "enterprise" && workspace.id === effectiveWorkspaceId(active, workspaces),

@@ -23,6 +23,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -33,7 +35,10 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import type { ThreadWorkspaceDestination } from "@t3tools/contracts";
-import { ThreadWorkspaceService } from "../project/ThreadWorkspaceService.ts";
+import {
+  layer as threadWorkspaceLayer,
+  ThreadWorkspaceService,
+} from "../project/ThreadWorkspaceService.ts";
 import { layer as promotionGuard } from "./scratchPromotionGuard.ts";
 import {
   departureForwarding,
@@ -78,7 +83,7 @@ import {
 import { threadWorkspace } from "./plugins/workspace.ts";
 import { moveHandler, orchestratorHandler } from "./agents/threadHandlers.ts";
 import { movesAtTurnEnd } from "./agents/threadTools.ts";
-import { TurnEndMoves } from "./agents/turnEndMoves.ts";
+import { layer as turnEndMovesLayer, TurnEndMoves } from "./agents/turnEndMoves.ts";
 import * as Workspaces from "./Workspaces.ts";
 import {
   trackThreadRelease,
@@ -163,6 +168,13 @@ function world(options: Options = {}) {
     moved: false,
     /** What `git status` says in a worktree. */
     worktreeStatus: "",
+    /** Why the orchestrator refuses upstream's move command. */
+    refuseMove: null as string | null,
+    /** The last turn's checkpoint is still being saved. */
+    savingCheckpoint: false,
+    askedForCheckpoint: Deferred.makeUnsafe<void>(),
+    /** A turn that has ended. */
+    endedTurn: null as RunId | null,
     /** Runs right after a thread's project changes to the one it joins. */
     afterAdopt: Effect.void,
   };
@@ -183,7 +195,9 @@ function world(options: Options = {}) {
       thread: threads.get(threadId),
       runs: options.running?.includes(threadId)
         ? [{ id: threads.get(threadId)?.activeRunId, status: "running" }]
-        : [],
+        : control.endedTurn
+          ? [{ id: control.endedTurn, status: "completed" }]
+          : [],
       runtimeRequests: [],
     })) as OrchestratorV2["Service"]["getThreadRecords"];
   const infra = Layer.mergeAll(
@@ -322,6 +336,13 @@ function world(options: Options = {}) {
           } as never),
         ),
       getThreadRecords,
+      getWorkspaceMoveBlocker: () =>
+        Effect.sync(() => (control.savingCheckpoint ? ("checkpoint-capture" as const) : null)),
+      hasUnsettledCheckpointCapture: () =>
+        Deferred.succeed(control.askedForCheckpoint, undefined).pipe(
+          Effect.andThen(Effect.sync(() => control.savingCheckpoint)),
+        ),
+      streamDomainEvents: Stream.never,
       dispatch: ((command: { type: string; threadId: string; [key: string]: unknown }) =>
         Effect.gen(function* () {
           commands.push(command);
@@ -330,7 +351,14 @@ function world(options: Options = {}) {
               worktreePath: command["worktreePath"] as string | null,
               branch: command["branch"] as string | null,
             });
-          else if (command.type === "thread.project.adopt-folder") {
+          else if (command.type === "thread.workspace.move") {
+            if (control.refuseMove) return yield* Effect.fail({ cause: control.refuseMove });
+            patch(command.threadId, {
+              projectId: command["projectId"] as ProjectId,
+              worktreePath: command["worktreePath"] as string | null,
+              branch: null,
+            });
+          } else if (command.type === "thread.project.adopt-folder") {
             if (options.failAdopt) return yield* Effect.fail({ cause: "The project is busy." });
             patch(command.threadId, {
               projectId: command["projectId"] as ProjectId,
@@ -667,6 +695,123 @@ it.effect("a failed project change puts the folder back", () => {
       });
       expect(w.tasksMoved).toEqual([]);
     }),
+  );
+});
+
+describe("a move to a project's root, inside the thread's workspace, is upstream's move", () => {
+  const input = { threadId: id("in-company"), projectId: other };
+
+  it.effect("moves the thread in one command, with its scheduled tasks", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* move(input);
+        expect(w.commands).toMatchObject([
+          { type: "thread.workspace.move", projectId: other, worktreePath: null },
+        ]);
+        expect(w.threads.get("in-company")).toMatchObject({
+          projectId: other,
+          worktreePath: null,
+          branch: null,
+        });
+        expect(w.tasksMoved.at(-1)).toEqual({ threadIds: ["in-company"], projectId: other });
+      }),
+    );
+  });
+
+  it.effect("into a project that asks for worktrees takes the Hub's own steps", () => {
+    const w = world({ worktrees: true });
+    return w.run(
+      Effect.gen(function* () {
+        yield* move(input);
+        expect(w.commands.map((command) => command.type)).toEqual([
+          "thread.metadata.update",
+          "thread.project.adopt-folder",
+        ]);
+        expect(w.threads.get("in-company")).toMatchObject({
+          projectId: other,
+          worktreePath: "/wt/1",
+        });
+      }),
+    );
+  });
+
+  it.effect("says why the orchestrator refused, after the Hub's own words", () => {
+    const w = world();
+    w.control.refuseMove = "The current session is still running background agents.";
+    return w.run(
+      Effect.gen(function* () {
+        expect((yield* Effect.flip(move(input))).message).toBe(
+          "Could not move the thread. The current session is still running background agents.",
+        );
+        expect(w.threads.get("in-company")?.projectId).toBe(company);
+        expect(w.tasksMoved).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("is refused while the thread's checkpoint is being saved, and plan says so", () => {
+    const w = world();
+    w.control.savingCheckpoint = true;
+    const reason = "This thread is still saving a checkpoint. Try again after it finishes.";
+    return w.run(
+      Effect.gen(function* () {
+        expect(yield* plan(input)).toMatchObject({ mode: "refused", reason });
+        expect((yield* Effect.flip(move(input))).message).toBe(reason);
+        expect(w.commands).toEqual([]);
+        // The Hub's own steps never waited for a checkpoint, so No project still takes the thread.
+        expect((yield* plan({ ...input, projectId: null })).mode).toBe("move");
+      }),
+    );
+  });
+
+  it.effect("says the thread moved when only its scheduled tasks did not", () => {
+    const w = world();
+    w.tasks.push({ threadId: "in-company", projectId: company });
+    w.control.failTasks = true;
+    return w.run(
+      Effect.gen(function* () {
+        expect((yield* Effect.flip(move(input))).message).toBe(
+          "The thread moved, but its scheduled tasks did not. The task store is busy.",
+        );
+        expect(w.threads.get("in-company")?.projectId).toBe(other);
+        w.control.failTasks = false;
+        yield* move(input);
+        expect(w.tasks).toEqual([{ threadId: "in-company", projectId: other }]);
+      }),
+    );
+  });
+
+  // The Hub's guard takes the thread lease lock, which this move already holds.
+  it.effect("does not wait on itself when the app's move service is the guarded one", () => {
+    const w = world();
+    return w.run(
+      Effect.gen(function* () {
+        yield* move(input).pipe(
+          Effect.provide(promotionGuard.pipe(Layer.provide(threadWorkspaceLayer))),
+        );
+        expect(w.threads.get("in-company")?.projectId).toBe(other);
+      }),
+    );
+  });
+});
+
+it.effect("a move kept for a turn's end waits until the turn's checkpoint is saved", () => {
+  const w = world();
+  w.control.savingCheckpoint = true;
+  w.control.endedTurn = RunId.make("turn-ended");
+  return w.run(
+    Effect.gen(function* () {
+      const ran = yield* Deferred.make<string>();
+      const moves = yield* TurnEndMoves;
+      yield* moves.register((caller) => Deferred.succeed(ran, caller));
+      yield* moves.keep(id("in-company"), RunId.make("turn-ended"), { action: "move" });
+      yield* Deferred.await(w.control.askedForCheckpoint);
+      expect(yield* Deferred.isDone(ran)).toBe(false);
+      w.control.savingCheckpoint = false;
+      yield* TestClock.adjust("1 second");
+      expect(yield* Deferred.await(ran)).toBe("in-company");
+    }).pipe(Effect.provide(turnEndMovesLayer)),
   );
 });
 

@@ -263,10 +263,17 @@ it("keeps another provider's own files from a provider's model", () => {
     { path: "/work/repo/AGENTS.md" },
     { path: "/home/p/.claude/CLAUDE.md" },
     { path: "/home/p/.codex/memories/MEMORY.md" },
+    // Neither profile names a home folder; their personal agent and MCP files say which is theirs.
+    { path: "/home/p/.config/opencode/AGENTS.md" },
+    { path: "/home/p/.cursor/rules/style.md" },
   ];
+  const [project, claude, codex, opencode, cursor] = rules.map(({ path }) => path);
   const seen = (driver: string | undefined) =>
     rulesOwnedBy(rules, driver, "/home/p").map(({ path }) => path);
-  expect(seen("claudeAgent")).toEqual([rules[0]!.path, rules[1]!.path]);
-  expect(seen("codex")).toEqual([rules[0]!.path, rules[2]!.path]);
-  expect(seen(undefined)).toEqual([rules[0]!.path]);
+  expect(seen("claudeAgent")).toEqual([project, claude]);
+  expect(seen("codex")).toEqual([project, codex]);
+  expect(seen("opencode")).toEqual([project, opencode]);
+  expect(seen("cursor")).toEqual([project, cursor]);
+  expect(seen("someNewProvider")).toEqual([project]);
+  expect(seen(undefined)).toEqual([project]);
 });

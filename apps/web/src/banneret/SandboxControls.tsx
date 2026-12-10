@@ -260,6 +260,8 @@ export function SandboxControls({
   const [defaultControl] = useSandboxControlDefault(
     target.environmentId,
     offered !== undefined && (!canChooseMode || offered.length > 1),
+    // A local Pool has no company default.
+    request ? undefined : target.relayOrigin,
   );
   const selectedControl = pickedControl ?? defaultControl;
   const control =

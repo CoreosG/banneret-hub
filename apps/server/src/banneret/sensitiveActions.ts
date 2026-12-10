@@ -155,6 +155,11 @@ const registry: Record<DispatchSurface, ReadonlyMap<string, Classification>> = {
       },
     ],
     [
+      "server.banneretTeamPerson",
+      // A wake posts a message and spends the owner's usage: classified like a chat post.
+      (args) => (field(field(args, "action"), "kind") === "read" ? "safe" : "sensitive"),
+    ],
+    [
       "orchestration.dispatchCommand",
       (args) =>
         threadCommands.has(String(field(args, "type")))

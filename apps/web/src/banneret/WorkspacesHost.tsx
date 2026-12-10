@@ -91,14 +91,20 @@ export function readRouteWorkspaceId(routed: RouteProject | null) {
   );
 }
 
-export function useWorkspaceRouteDecision(routed: RouteProject | null) {
+/** The workspace the route guard puts a thread or draft in, whichever workspace is active. */
+export function useRouteWorkspaceId(routed: RouteProject | null) {
   const workspacesLoaded = useWorkspacesLoaded(routed?.environmentId ?? null);
   const workspaces = useWorkspaces();
-  const activeId = useWorkspacesStore((state) => state.activeId);
   const owners = useScratchOwners((state) => state.byEnvironment);
   // The machine's workspace list always settles, so this wait is bounded.
-  const targetId =
-    routed && workspacesLoaded ? routeWorkspaceId(routed, workspaces, owners) : undefined;
+  const loaded = routed !== null && workspacesLoaded;
+  const targetId = loaded ? routeWorkspaceId(routed, workspaces, owners) : undefined;
+  return { loaded, workspaces, targetId };
+}
+
+export function useWorkspaceRouteDecision(routed: RouteProject | null) {
+  const { workspaces, targetId } = useRouteWorkspaceId(routed);
+  const activeId = useWorkspacesStore((state) => state.activeId);
   const decision =
     targetId === undefined ? undefined : workspaceSwitchTarget({ targetId, workspaces, activeId });
   return { routed, decision, activeId };

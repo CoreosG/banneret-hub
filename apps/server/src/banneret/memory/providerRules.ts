@@ -6,27 +6,51 @@ import * as NodeOS from "node:os";
 import { builtInProfileData } from "../../../../../packages/banneret-plugin-kit/src/providerProfile/builtIn.ts";
 import { safeMemoryPayload, scanMemory } from "./files.ts";
 
+const known = <T>(fact: { value: T } | { unknown: string }) =>
+  "value" in fact ? fact.value : undefined;
+
+/**
+ * The folders under the home directory that are one provider's own, as its profile tells them: its home
+ * folder, and the folders holding its personal agents and MCP files. Skill folders are left out, since
+ * providers read each other's.
+ */
+function ownFolders(profile: (typeof builtInProfileData)[number], home: string) {
+  const { homeFolder } = profile.instructions;
+  const personalFiles = [
+    ...(known(profile.agents.locations) ?? []),
+    ...(known(profile.mcp.configs) ?? []),
+  ];
+  return [
+    ...(known(homeFolder) ? [known(homeFolder)!.path] : []),
+    ...personalFiles
+      .filter(({ level, path }) => level === "user" && path.startsWith("~/"))
+      .map(({ path }) => path.slice(0, path.lastIndexOf("/"))),
+  ]
+    .filter((path) => path !== "~")
+    .map((path) => NodePath.resolve(home, path.replace(/^~\//, "")));
+}
+
 /**
  * The excerpts a provider's own model may read under "Same provider only": the project's files, and the
- * files in that provider's own folder under the home directory. Another provider's folder stays out.
+ * files in that provider's own folders under the home directory. Another provider's folders stay out.
  */
 export function rulesOwnedBy<T extends { readonly path: string }>(
   rules: ReadonlyArray<T>,
   driver: string | undefined,
   home = NodeOS.homedir(),
 ): ReadonlyArray<T> {
-  const folders = [
-    { folder: NodePath.join(home, ".claude"), owner: "claudeAgent" },
-    { folder: NodePath.join(home, ".codex"), owner: "codex" },
-  ];
+  const folders = builtInProfileData.map((profile) => ({
+    owner: profile.id,
+    folders: ownFolders(profile, home),
+  }));
   return rules.filter((rule) => {
-    const owned = folders.find(({ folder }) => rule.path.startsWith(folder + NodePath.sep));
-    return !owned || owned.owner === driver;
+    const path = NodePath.resolve(rule.path);
+    const owners = folders.filter((each) =>
+      each.folders.some((folder) => path.startsWith(folder + NodePath.sep)),
+    );
+    return !owners.length || owners.some(({ owner }) => owner === driver);
   });
 }
-
-const known = <T>(fact: { value: T } | { unknown: string }) =>
-  "value" in fact ? fact.value : undefined;
 
 function instructionFiles(root: string, home: string) {
   const project = builtInProfileData.flatMap((profile) =>

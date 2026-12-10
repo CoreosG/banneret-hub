@@ -191,7 +191,9 @@ window. The Pool card shows its machine ID when enrolment completes.
 
 For members without managed workspace seats, set `runner.accounts` to a map
 from relay person IDs to their dedicated OS logins on this host. Sign-ins use that account's home.
-When sign-in mounts are configured, an account shared by two people cannot start a booking.
+When sign-in mounts are configured, an account shared by two people cannot start a booking. A removed seat
+still counts as its person's, and a running booking ends if its account gains a second person. Never move a
+mapped account to someone else: its home may still hold the earlier person's sign-ins.
 After correcting
 a cleanup failure, stop the agent and run `banneret pool cleanup SANDBOX_ID
 OFFER_ID --apply` using the kit executable. Restart the agent. Cleanup verifies

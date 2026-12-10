@@ -142,6 +142,13 @@ the old one.
 
 If you want changes outside our scope, you are welcome to fork the MIT-licensed source code. That license covers the source code only, not the **T3 Code** name, wordmark, logos, or branding. Any fork or derivative project must use its own branding and make it unmistakably clear that it is unofficial and not affiliated with T3 Tools, Inc. Using our name, wordmark, logo, or branding without making it unmistakably clear that your project is unofficial, or indicating that an unofficial project is an official version of T3 Code, is unlawful and will be pursued to the full extent of the law. Truthful, plain-text attribution is fine; see [TRADEMARK.md](./TRADEMARK.md).
 
+## Mockups first in Banneret Hub
+
+A new screen or a large change to the Banneret Hub UI starts with mockups at the six viewport sizes. Someone who
+can approve pull requests on the repository approves them before any code; a pull request without that approval is
+not merged. Before merge, a design review checks the change against the
+[UX guide](docs/banneret/ux-guide.md), and a clutter finding blocks the merge.
+
 ## Setup
 
 See the [development runbook](docs/operations/00_development.md#first-checkout).

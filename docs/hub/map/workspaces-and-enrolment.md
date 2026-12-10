@@ -191,6 +191,19 @@ Rules:
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
   the last view in the active workspace, else Home, and never reopens Settings or Usage
   [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- A thread popped out into its own window (T3's Labs setting, desktop only) is bound to the workspace it was
+  opened from. Switching the main window's workspace leaves it open. While the person has workspaces, the
+  window's name starts with its workspace's name. Everything the pop-out draws reads that workspace: its relay
+  feed, feature switches and pause state, never the main window's. It shows the thread only while the route
+  rules above would with that workspace active, and closes when they would not: the person leaves or deletes
+  the workspace, the thread moves to another one, or its No project owner is lost. Until the app can tell, it
+  draws nothing. [apps/web/src/banneret/PopoutWorkspace.tsx] [apps/web/src/banneret/popoutWorkspace.logic.ts]
+  [apps/web/src/banneret/workspaceScope.ts]
+- _Agent decision, pending review:_ a refused pop-out closes, as upstream closes one whose thread is gone,
+  instead of showing a message. The label is the native window's name; no label is drawn inside the window,
+  which has no mockup.
+- Known gap: dialogs and new threads that an action in a pop-out opens in the main window, and a file download
+  started from a pop-out, still use the main window's workspace.
 - Removing a project closes the tabs of its chats. If the open chat was one of them, the app goes Home; in
   Settings, closing it goes Home [apps/web/src/banneret/leaveRemovedProject.ts].
 - Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's

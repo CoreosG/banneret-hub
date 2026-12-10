@@ -68,7 +68,7 @@ interface Clash {
  * Keys held in more than one box, and the box that wins each. Seam: notes with different keys that
  * disagree are the memory models' judgement (docs/hub/map/memory.md#memory-boxes), which this does not make.
  */
-const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Access) {
+export const clashes = Effect.fn("BanneretMemory.layerClashes")(function* (access: Access) {
   if (!access.notes || !access.personal) return [] as Clash[];
   const own = new Map(
     (yield* access.openPersonal((s) => s.liveKeys(), "watcher")).map((n) => [n.key, n.layer]),

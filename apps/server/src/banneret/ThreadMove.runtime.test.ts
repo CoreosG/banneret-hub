@@ -1,4 +1,4 @@
-// Moving a thread against the real orchestrator: the two commands a move is made of, with nothing
+// Moving a thread against the real orchestrator: the commands a move is made of, with nothing
 // about the thread's own commands mocked. The harness repeats the one in runtimeLayer.test.ts.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -147,6 +147,11 @@ const projects = [...roots].map(([id, workspaceRoot]) => ({
   deletedAt: null,
 }));
 
+/** The orchestrator moves a thread only into a folder that is there. */
+const makeRoots = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  Effect.forEach(roots.values(), (root) => fs.makeDirectory(root, { recursive: true })),
+);
+
 /** How the real folder names carry a thread id. */
 const normalized = (threadId: string) => threadId.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -177,6 +182,7 @@ const layerAround = Layer.mergeAll(
 it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it) => {
   it.effect("changes the folder and the project, and keeps the thread", () =>
     Effect.gen(function* () {
+      yield* makeRoots;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const store = yield* ProjectStore.ProjectStoreV2;
       for (const project of projects)
@@ -335,6 +341,7 @@ it.layer(layerOrchestrator)("moving a thread against the real orchestrator", (it
 
   it.effect("a thread that leaves No project takes its empty folder along, never its files", () =>
     Effect.gen(function* () {
+      yield* makeRoots;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "scratch-move-runtime-" });

@@ -33,6 +33,7 @@ import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/en
 import { type RelayTarget, useEnrolmentStore } from "./enrolmentStore";
 import { effectiveWorkspaceId } from "./workspaces.logic";
 import { currentWorkspaces, useWorkspaces, useWorkspacesStore } from "./workspacesStore";
+import { useScopedWorkspaceChoice } from "./workspaceScope";
 
 const watch = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "banneret:features:watch",
@@ -200,9 +201,10 @@ export function useThreadWorkspaceId(ref: ScopedThreadRef | null, fallback: stri
     : fallback;
 }
 
+/** The active workspace, or the one a popped-out thread is bound to. */
 export function useActiveWorkspaceId() {
   const workspaces = useWorkspaces();
-  const activeId = useWorkspacesStore((state) => state.activeId);
+  const activeId = useScopedWorkspaceChoice();
   return effectiveWorkspaceId(activeId, workspaces);
 }
 

@@ -2,7 +2,8 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Partly built: the read-only mounts (R1 to R5) and the rules in
+[Defaults and account ownership](#defaults-and-account-ownership).
 
 The two sections added below, [Sandboxes on personal machines](#sandboxes-on-personal-machines) and
 [Outside control mode](#outside-control-mode), are Approved PRD · 2026-12-06. Not built. Their direction is the
@@ -152,8 +153,9 @@ require one.
 
 - O1. A booking carries `control`: `inside` or `outside`. It is part of the signed request, so the host checks it.
   The mode cannot change during a booking. To change it, the person books again.
-- O2. The mode comes from the booking's own choice, else the person's default, else `inside`. A person sets their
-  default in their Hub settings. The Pool page and `banneret_sandbox_request` accept the mode.
+- O2. The mode comes from the booking's own choice, else the person's default, else the company's default, else
+  `inside` (see [Defaults and account ownership](#defaults-and-account-ownership)). A person sets their default in
+  their Hub settings. The Pool page and `banneret_sandbox_request` accept the mode.
 - O3. Policy. The relay's `pool.sandboxes.control` and the host file's `runner.control` each list the modes they
   allow. A key that is absent allows both (agent decision). The effective list is the modes in both. A booking for a mode outside
   the effective list is refused with 403 `not_offered`. When one mode is left, it is required for every booking on
@@ -252,8 +254,7 @@ require one.
 
 Mechanism: the booking `control` field, the `control` lists, `noSeatBookings`, the throwaway account, Banneret Hub's
 sandbox tools and the idle rule. The mechanism holds no policy value: an absent `control` list allows both modes,
-and an absent `noSeatBookings` means `off`. Shipped default template (agent decision): a person's default mode is
-`inside`. `noSeatBookings` is `off` in the default host example and `on` in the sandbox-only host template, where
+and an absent `noSeatBookings` means `off`. The shipped default template sets no default mode. `noSeatBookings` is `off` in the default host example and `on` in the sandbox-only host template, where
 no seats exist. A company may change or empty any of it. Safety: no throwaway account is shared or reused, no sign-in is
 mounted in outside mode, and the person's own files are out of reach.
 
@@ -270,6 +271,40 @@ mounted in outside mode, and the person's own files are out of reach.
 | Where does the image of a throwaway account come from?                                 | A read-only image store the host admin fills, shared by all throwaway accounts. `--pull=never` and the hash check stay.                                                                      |
 | What if a provider cannot turn its tools off per chat?                                 | Outside mode is off for that provider. Banneret Hub says so.                                                                                                                                 |
 | Do the lease clocks need a change for a claim whose thread is on another machine?      | Check against [PRD-TASK-lease-clocks-and-takeover](PRD-TASK-lease-clocks-and-takeover.md). Recommended: the person's machine posts the heartbeat facts for the sandbox claim (O14).          |
+
+## Defaults and account ownership
+
+### Requirements
+
+- D1. A company may set `pool.sandboxes.default_control`. The relay sends it on the signed caller's capabilities.
+- D2. A booking with no choice and no saved default uses it. When it is absent or unreadable, the booking is
+  `inside`.
+- D3. The sandbox reads sign-ins only through the read-only mounts, and cleanup unmounts them. An account tied to
+  two people never runs a booking with sign-ins, and a running one ends when its account gains a second person.
+
+Agent decision, pending review: a person's saved default wins over the company default; the company forces a mode with `pool.sandboxes.control`.
+
+Agent decision, pending review: the company default is one value per signed caller, so the relay does any per-person variation and the Hub keeps no person map.
+
+Agent decision, pending review: with no company default, the fallback stays `inside`; companies opt into `outside` with `default_control`.
+
+Agent decision, pending review: a company or fallback default the host does not offer gives way to the mode it does offer, so an inside-only host works as before.
+
+Agent decision, pending review: a relay without `sandbox_control`, and the Personal Pool with no company, keep `inside`.
+
+Agent decision, pending review: a removed seat's account counts as that person's for good, purged or not.
+
+Agent decision, pending review: a booking whose account gains a second person ends with the existing reason `cancelled`.
+
+### For the security review:
+
+- The host keeps no history of `runner.accounts`. Moving a mapped account from one person to another, with no seat
+  record for it, is not detected: the new person's sandbox gets whatever sign-ins the old one left in that home.
+- The pool service reads `runner.accounts` when it starts, so a mapping edit takes effect on restart.
+- If container removal fails, the booking is `cleanup_failed` and the mounts stay until a host admin retries.
+  Only the booking account can reach them.
+- With no company default, a booking mounts the booking person's own sign-ins. The company default arrives in
+  signed capabilities, and a relay can choose either mode, but only within the modes the host file allows.
 
 ## Folds into
 

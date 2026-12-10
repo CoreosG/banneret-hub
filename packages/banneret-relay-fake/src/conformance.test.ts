@@ -4321,6 +4321,105 @@ describe("team", () => {
   );
   // An external relay was started with its own list: name it in BANNERET_RELAY_TEAM_FEATURES (none by default).
   const externalTeamFeatures = parseTeamFeatures(process.env.BANNERET_RELAY_TEAM_FEATURES ?? "");
+  const externalPersonControls =
+    externalTeamFeatures.includes("wake") && externalTeamFeatures.includes("usage");
+  /** Runs against a fake with these Team features, or against the external relay as it was started. */
+  const withTeamFeatures = async (
+    features: NonNullable<Parameters<typeof startFakeRelay>[0]>["teamFeatures"],
+    run: () => Promise<void>,
+  ) => {
+    const relay = external
+      ? undefined
+      : await startFakeRelay({
+          ...(features && { teamFeatures: features }),
+          chat: true,
+          autoApprove: false,
+        });
+    const original = client;
+    if (relay) client = new RelayClient(relay.url);
+    try {
+      await run();
+    } finally {
+      client = original;
+      await relay?.close();
+    }
+  };
+  /** A person with a main orchestrator registered in chat, whose machine reports one usage window. */
+  const personWithOrchestrator = async (shareUsage: boolean) => {
+    const machine = await enrol({ role: "staff" });
+    const threadId = "thread-" + randomText(6);
+    const handleId = "h_" + randomText(8);
+    const registered = await call(machine, "PUT", "/relay/v1/chat/handles/" + handleId, {
+      threadRef: threadId,
+      name: "chief",
+      provider: "claude",
+      machineId: machine.machineId,
+      wake: "everyone",
+    });
+    expectSchema("ChatHandle", registered.body);
+    const designated = await call(machine, "PUT", "/relay/v1/orchestrators/main?revision=absent", {
+      threadId,
+    });
+    expect(designated.status).toBe(201);
+    const facts = factsFor(machine) as unknown as {
+      machine: { share: string; shareUsage: boolean };
+      usage: unknown[];
+    };
+    facts.machine.share = "agents_only";
+    facts.machine.shareUsage = shareUsage;
+    facts.usage = [{ provider: "claude", window: "weekly", usedPercent: 17, resetsAt: null }];
+    expect((await call(machine, "POST", "/relay/v1/facts", facts)).status).toBe(200);
+    const id = (registered.body as { owner: { id: string } }).owner.id;
+    return { machine, handleId, threadId, id };
+  };
+
+  it.skipIf(external && !externalPersonControls)(
+    "serves a person's usage and offers Wake only to a caller whose message would wake them",
+    () =>
+      withTeamFeatures(["wake", "usage"], async () => {
+        const ada = await personWithOrchestrator(true);
+        const staff = await enrol({ role: "staff" });
+        const contractor = await enrol({ role: "contractor" });
+        const read = async (as: Enrolled) => {
+          const reply = await call(as, "GET", "/relay/v1/team/people/" + ada.id);
+          expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+          expectSchema("TeamPersonAgents", reply.body);
+          return reply.body;
+        };
+        const usage = [{ provider: "claude", window: "weekly", usedPercent: 17, resetsAt: null }];
+        expect(await read(staff)).toEqual({ id: ada.id, wake: { handleId: ada.handleId }, usage });
+        // A contractor may wake others but holds no `usage.seeShared`.
+        expect(await read(contractor)).toEqual({ id: ada.id, wake: { handleId: ada.handleId } });
+
+        const closed = await call(ada.machine, "PUT", "/relay/v1/chat/handles/" + ada.handleId, {
+          threadRef: ada.threadId,
+          provider: "claude",
+          machineId: ada.machine.machineId,
+          wake: "owner",
+        });
+        expect(closed.status).toBe(200);
+        expect(await read(staff)).not.toHaveProperty("wake");
+      }),
+  );
+
+  it.skipIf(external && !externalPersonControls)(
+    "keeps the usage of a person who does not share it",
+    () =>
+      withTeamFeatures(["wake", "usage"], async () => {
+        const ada = await personWithOrchestrator(false);
+        const staff = await enrol({ role: "staff" });
+        const reply = await call(staff, "GET", "/relay/v1/team/people/" + ada.id);
+        expect(reply.body).toEqual({ id: ada.id, wake: { handleId: ada.handleId } });
+      }),
+  );
+
+  it.skipIf(external)("has no person read until the company turns Wake or usage on", () =>
+    withTeamFeatures(undefined, async () => {
+      const ada = await personWithOrchestrator(true);
+      const staff = await enrol({ role: "staff" });
+      expectError(await call(staff, "GET", "/relay/v1/team/people/" + ada.id), 404, "not_found");
+    }),
+  );
   it.each(external ? [[externalTeamFeatures]] : ([[[]], [["presence", "meeting_links"]]] as const))(
     "advertises only the Team features the company turned on: %j",
     async (features) => {

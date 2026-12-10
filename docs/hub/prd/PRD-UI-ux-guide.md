@@ -2,18 +2,17 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Partly built: the guide, the skill and the contributor rules ship. No CI check enforces
+the mockup approval or the design review.
 
 ## Current behaviour (the known gap)
 
 - The fork documents component and styling rules [docs/internals/10_web-ui.md:3-77], a UI kit with a type scale,
   spacing steps and a 1200 px page width [apps/web/src/banneret/ui/tokens.ts:20-56]
   [apps/web/src/banneret/ui/tokens.css:131-133], and the six-size layout tests [docs/banneret/maintaining.md:17-45].
-- The `hub-ux` skill holds the placement, density, scaling, empty-state and copy rules, the mockup-first rule and a
-  design review in which clutter blocks the merge [.agents/skills/hub-ux/SKILL.md]. `docs/banneret/agent-rules.md`
-  states that a new screen or a big change needs an approved mockup.
-- There is no `docs/banneret/ux-guide.md`. `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state neither the
-  mockup-first rule nor the design review.
+- [The UX guide](../../banneret/ux-guide.md) holds R1–R8, and the `hub-ux` skill links it
+  [.agents/skills/hub-ux/SKILL.md]. `CONTRIBUTING.md` and `docs/banneret/maintaining.md` state the mockup-first rule
+  and the design review.
 - Screens built without such rules show these problems: duplicated controls (the Team meeting link twice
   [apps/web/src/banneret/offices/OfficeViews.tsx:412-423, 260-263]), filters on tiny data (the Needs filters
   [apps/web/src/banneret/NeedsPage.tsx:101-114]; Team filters for one person), fixed-size art in a corner (the
@@ -99,10 +98,15 @@ reference)
   [the pinned sidebar and Chats screen](../map/chat.md), the roles editor
   (CHAT), orchestrator onboarding ([PRD-ORCH-onboarding](PRD-ORCH-onboarding.md)).
 
+## Settled points
+
+- Agent decision, pending review: 700 × 700 is a size a screen adds to its layout test when it lays out
+  differently below 768 px. The six default sizes stay, so the other layout cases are unchanged.
+- Agent decision, pending review: the guide's references are T3 screenshots already in the repository, so several
+  rules share one.
+
 ## Open points
 
-- **Tabs at narrow widths.** The matrix has no size under 900 px wide, so the narrow tabs fallback (below 768 px) is
-  not tested. Whether to add one (for example 700 × 700) is open.
 - **Approver for outside contributors.** Who holds approval rights on the repository, and so may approve mockups, is set by the project.
 
 ## Folds into

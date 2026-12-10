@@ -10,10 +10,9 @@ The Hub keeps T3 Code's visual identity: its components, colours, type and spaci
 The problem this skill fixes is layout: screens built by agents come out cluttered, break at other window sizes
 and put controls in random places. Every rule below is about placement and information, not style.
 
-A full guide with reference screenshots of T3's own screens belongs at `docs/banneret/ux-guide.md`. If it is not
-in your checkout, this skill is the rule set; the component and style rules are in `docs/internals/10_web-ui.md`.
-If the guide is there, read the section for the area you touch. Where this skill and `docs/hub/` differ,
-`docs/hub/` wins.
+This skill is the short checklist. The full rules, numbered and with reference screenshots of T3's own screens,
+are in the [UX guide](../../../docs/banneret/ux-guide.md): read the section for the area you touch. The component
+and style rules are in `docs/internals/10_web-ui.md`. Where this skill and `docs/hub/` differ, `docs/hub/` wins.
 
 ## Before any code
 
@@ -63,6 +62,7 @@ If the guide is there, read the section for the area you touch. Where this skill
   | 3840 × 2160    | 1     |
   | 1920 × 1080    | 2     |
 
+- A screen that lays out differently below 768 px is also checked at 700 × 700.
 - A layout test uses `forEachViewport` (see `docs/banneret/maintaining.md`, "Layout tests"). Capture the
   screenshots with the layout-shot run, not in a parallel browser run.
 

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import memoryCopyExample from "../../../../../docs/banneret/relay-v1/examples/memory-copy-note.json" with { type: "json" };
+import poolExample from "../../../../../docs/banneret/relay-v1/examples/pool.json" with { type: "json" };
 
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -298,6 +299,74 @@ describe("BanneretEnrolment", () => {
         publish(3);
         const restored = yield* waitFor(status, (view) => view.machinePolicy?.state === "current");
         expect(restored.featurePolicy).not.toBeNull();
+      }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("books the company's sandbox control default, and inside without one", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        let companyDefault: "outside" | undefined;
+        let offered: ReadonlyArray<"inside" | "outside"> = ["inside", "outside"];
+        relay.rewriteSignedCapabilities = (body) => {
+          const capabilities = JSON.parse(body);
+          return JSON.stringify({
+            ...capabilities,
+            sections: [
+              ...capabilities.sections,
+              { id: "pool", kind: "pool", version: 1, flags: ["sandbox_control"] },
+            ],
+            ...(companyDefault && { pool: { sandboxes: { default_control: companyDefault } } }),
+          });
+        };
+        const host = poolExample.hosts[0]!;
+        const booked: unknown[] = [];
+        relay.intercept = (request) => {
+          if (request.url === "/relay/v1/pool")
+            return {
+              status: 200,
+              body: JSON.stringify({
+                ...poolExample,
+                hosts: [{ ...host, policy: { ...host.policy, control: offered } }],
+              }),
+            };
+          if (request.url !== "/relay/v1/pool/sandboxes") return undefined;
+          booked.push(JSON.parse(request.body).control);
+          return {
+            status: 200,
+            body: JSON.stringify({
+              id: "booking",
+              state: "waiting",
+              taskId: null,
+              place: 1,
+              waitSeconds: null,
+              machineId: null,
+              endsAt: null,
+              reason: null,
+            }),
+          };
+        };
+        yield* join(fake, relay);
+        const instance = (yield* (yield* Enrolment.BanneretEnrolment).relay(relay.origin))!;
+        const launch = {
+          kind: "launch",
+          hostId: host.hostId,
+          size: "small",
+          image: `sha256:${"a".repeat(64)}`,
+        } as const;
+
+        yield* instance.sandbox(launch);
+        expect(yield* Enrolment.companySandboxControl(relay.origin)).toBe("inside");
+        offered = ["outside"];
+        yield* instance.sandbox(launch);
+        offered = ["inside", "outside"];
+        companyDefault = "outside";
+        fake.bumpCapabilities();
+        yield* instance.sandbox(launch);
+        expect(yield* Enrolment.companySandboxControl(relay.origin)).toBe("outside");
+        yield* instance.sandbox({ ...launch, control: "inside" });
+
+        expect(booked).toEqual(["inside", "outside", "outside", "inside"]);
       }).pipe(onFreshHub()),
     ),
   );
@@ -1653,6 +1722,30 @@ describe("BanneretEnrolment", () => {
         expect(refreshed.me?.permissions).toEqual(joined.me?.permissions);
         expect(refreshed.me?.namedPermissions).toBeUndefined();
       }).pipe(onFreshHub()),
+    ),
+  );
+
+  it.live("stays healthy when the relay refuses to end one source's token", () =>
+    withFake((fake, relay) =>
+      Effect.gen(function* () {
+        yield* join(fake, relay);
+        const enrolment = yield* Enrolment.BanneretEnrolment;
+        const enrolled = (yield* enrolment.relay(relay.origin))!;
+        relay.intercept = (request) =>
+          request.url === "/relay/v1/sources/tracker/token"
+            ? {
+                status: 403,
+                body: JSON.stringify({
+                  error: { code: "forbidden", message: "No.", retryable: false },
+                }),
+              }
+            : undefined;
+        expect(
+          yield* enrolled.signedSourceToken("tracker", "DELETE").pipe(Effect.flip),
+        ).toMatchObject({ status: 403, code: "forbidden" });
+        expect((yield* status).health).toBe("healthy");
+        // No health check came in between to repair it.
+      }).pipe(onFreshHub({ healthIntervalMs: 60_000 })),
     ),
   );
 
