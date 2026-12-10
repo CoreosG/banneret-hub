@@ -93,13 +93,13 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
     scopes,
     ...(ownerKey && { proofKeyThumbprint: ownerKey }),
   });
-  const signPairing = Effect.fnUntraced(function* (origin: string) {
+  const signPairing = Effect.fnUntraced(function* (origin: string, audience: EnvironmentId) {
     const proof = yield* pairingRedirect(
       "http://127.0.0.1/t3code-peer-link",
       { getDescriptor: Effect.succeed(descriptor) },
       Context.get(context, ServerSecretStore),
       Effect.fail,
-    )(origin);
+    )(origin, audience);
     const challenge = Base64Url.encode(
       yield* Context.get(context, Digest.Digest)
         .digest(Digest.sha256, new TextEncoder().encode(proof.verifier))
@@ -222,7 +222,7 @@ const host = Effect.fnUntraced(function* (name: string, ownerKey?: string) {
       bindPeerLinkEnvironment(
         sessionId,
         { peerLink: true, redirectUri, resource, codeChallenge },
-        verifier,
+        { verifier, audience: id },
       ).pipe(Effect.provideContext(context)),
     signPairing,
     shellKey: ownerShellKey.pipe(Effect.provideContext(context)),
@@ -260,7 +260,7 @@ type Host = Effect.Success<ReturnType<typeof host>>;
 const connect = Effect.fnUntraced(function* (from: Host, to: Host) {
   const session = yield* to.issueLink(from.id);
   const resource = `${to.origin}/mcp`;
-  const proof = yield* from.signPairing(to.origin);
+  const proof = yield* from.signPairing(to.origin, to.id);
   yield* to.bindLink(
     session.sessionId,
     proof.redirectUri,
@@ -449,7 +449,7 @@ it.live(
       yield* receiver.confirm(genuine);
       const fake = yield* receiver.issueLink(sender.id);
       const resource = `${receiver.origin}/mcp`;
-      const copied = yield* sender.signPairing(receiver.origin);
+      const copied = yield* sender.signPairing(receiver.origin, receiver.id);
       yield* receiver.bindLink(
         fake.sessionId,
         copied.redirectUri,
@@ -469,6 +469,33 @@ it.live(
         true,
       );
     }).pipe(withCompanyPolicy),
+);
+
+it.live("a pairing proof made for one host proves nothing to another it is replayed to", () =>
+  Effect.gen(function* () {
+    const sender = yield* host("sender");
+    const first = yield* host("first");
+    const second = yield* host("second");
+    // `first` receives the whole proof, then replays it to `second` under its own address, which
+    // is the one `second` reads from a request that names it.
+    const proof = yield* sender.signPairing(first.origin, first.id);
+    const present = (receiver: typeof first) =>
+      Effect.gen(function* () {
+        const session = yield* receiver.issueLink(sender.id);
+        yield* receiver.bindLink(
+          session.sessionId,
+          proof.redirectUri,
+          `${first.origin}/mcp`,
+          proof.challenge,
+          proof.verifier,
+        );
+        return yield* hasVerifiedPeerKey(session.sessionId).pipe(
+          Effect.provideContext(receiver.context),
+        );
+      });
+    expect(yield* present(second)).toBe(false);
+    expect(yield* present(first)).toBe(true);
+  }).pipe(withCompanyPolicy),
 );
 
 it.live("withdraws a signing key before checking the next record in the batch", () =>
@@ -600,7 +627,7 @@ it.live("asks for proof of a pairing's key only where device confirmation is on"
     const sender = yield* host("sender");
     const receiver = yield* host("receiver");
     const unproven = yield* receiver.issueLink(sender.id);
-    const pairing = yield* sender.signPairing(receiver.origin);
+    const pairing = yield* sender.signPairing(receiver.origin, receiver.id);
     // An older host names its key but signs no challenge.
     yield* receiver.bindLink(
       unproven.sessionId,

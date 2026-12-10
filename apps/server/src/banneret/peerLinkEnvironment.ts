@@ -81,7 +81,8 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
     readonly resource?: string;
     readonly codeChallenge?: string;
   },
-  verifier?: string,
+  /** The PKCE verifier and this environment's id, which a proof of the peer's key has to name. */
+  proof?: { readonly verifier: string; readonly audience: EnvironmentId },
 ) {
   if (!pending.peerLink) return;
   const environmentId = linkEnvironmentOf(pending.redirectUri) ?? null;
@@ -99,7 +100,8 @@ export const bindPeerLinkEnvironment = Effect.fn("Banneret.bindPeerLinkEnvironme
       environmentId,
       pending.resource,
       pending.codeChallenge,
-      verifier,
+      proof?.verifier,
+      proof?.audience,
     );
   yield* db
     .withTransaction(

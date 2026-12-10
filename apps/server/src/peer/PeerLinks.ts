@@ -370,8 +370,13 @@ const make = Effect.gen(function* () {
 
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
-    function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
-      const { redirectUri: LINK_REDIRECT_URI, verifier } = yield* signedRedirect(origin);
+    function* (
+      origin: string,
+      input: PeerLinkCreateInput,
+      clientName: string,
+      peerId: EnvironmentId,
+    ) {
+      const { redirectUri: LINK_REDIRECT_URI, verifier } = yield* signedRedirect(origin, peerId);
       const client = yield* clientFor(origin);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
@@ -614,7 +619,7 @@ const make = Effect.gen(function* () {
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const issued = yield* restore(
-          signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`),
+          signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`, peer.environmentId),
         );
         const now = yield* DateTime.now;
         const linked: PeerLink = {

@@ -44,7 +44,7 @@ it.effect("admits an agent assertion signed by the paired host for this request"
       { getDescriptor: Effect.succeed(source) },
       secrets,
       Effect.fail,
-    )("https://destination.invalid");
+    )("https://destination.invalid", destination);
     yield* bindPeerLinkEnvironment(link.sessionId, { peerLink: true, redirectUri });
     const body = JSON.stringify({ method: "tools/call", params: { name: "t3_thread_read" } });
     const request = HttpClientRequest.post("https://destination.invalid/mcp").pipe(
