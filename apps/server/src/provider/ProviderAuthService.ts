@@ -11,10 +11,12 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
+import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -95,6 +97,8 @@ export const makeProviderAuthService = Effect.gen(function* () {
     return instance.auth;
   });
 
+  const credentials = yield* Effect.serviceOption(McpSessionRegistry);
+
   // Invalidate credentials using session bindings; model selection may already point to another provider.
   const stopSessions = Effect.fn("ProviderAuthService.stopSessions")(function* (
     instanceId: ProviderInstanceId,
@@ -161,6 +165,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
         ),
       { discard: true },
     );
+    if (Option.isSome(credentials)) {
+      yield* credentials.value.revokeMatching(({ providerInstanceId }) =>
+        affectedIds.has(providerInstanceId),
+      );
+    }
     if (binding) {
       yield* Effect.forEach(
         (yield* registry.listInstances).filter(

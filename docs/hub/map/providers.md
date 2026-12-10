@@ -69,6 +69,25 @@ use the provider integration registry for supervision:
 The message for `provider_supervision_unavailable` says the agent’s provider doesn’t support that
 question or review in the Hub. [apps/web/src/banneret/chat/askEnding.ts:35-36].
 
+#### Hub MCP reconnect
+
+Provider adapters pass the Hub endpoint and a thread-scoped bearer to the agent. The Hub stores the bearer
+hash, its thread and capabilities, and its idle checkpoint in its private secret store. It saves issuance
+and revocation before returning. It saves a new idle checkpoint when activity advances it by a minute. The idle window is 24 hours. An explicit provider stop or credential replacement revokes the old
+bearer. Provider logout revokes bearers for the affected instances. Archiving or deleting a thread revokes
+its bearers when the change commits. Startup discards records for inactive threads. If the wall clock is
+behind a saved checkpoint, startup saves the credential as expired. Hub shutdown preserves valid credentials
+so a client still holding one can reconnect.
+
+| Request after restart                                              | Result                                                                                     |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Valid bearer and an earlier HTTP MCP session ID on a JSON-RPC POST | `404`. The client initializes without the old session ID and lists tools with the new one. |
+| Unknown, expired, or revoked bearer                                | `401`.                                                                                     |
+
+A tool listing shares the thread's access level, active run, and workspace lookup within that request. Each
+actual tool call checks current policy and thread state. Thread search limits results to the caller’s workspace visibility.
+[apps/server/src/banneret/agents/mcpCredentials.ts; apps/server/src/banneret/agents/mcp.ts; apps/server/src/mcp/McpSessionRegistry.ts]
+
 #### Sending while a connection or provider loads
 
 The thread composer holds Return and Send for up to 10 seconds while the environment connects,

@@ -19,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
@@ -539,6 +540,35 @@ describe("ProviderAuthService", () => {
         "native-logout",
       ]);
       assert.deepStrictEqual(released, ["running-session", "starting-session", "idle-session"]);
+    }),
+  );
+
+  it.effect("revokes restored bearer records for the signed-out instance", () =>
+    Effect.gen(function* () {
+      let restored = [instanceId, otherInstanceId].map((providerInstanceId) => ({
+        providerInstanceId,
+        threadId: ThreadId.make(`restored:${providerInstanceId}`),
+        providerSessionId: `stopped:${providerInstanceId}`,
+      }));
+      const { service, released } = yield* makeHarness({
+        beforeLogout: Effect.sync(() => {
+          assert.deepStrictEqual(
+            restored.map(({ providerInstanceId }) => providerInstanceId),
+            [otherInstanceId],
+          );
+        }),
+      }).pipe(
+        Effect.provide(
+          Layer.mock(McpSessionRegistry)({
+            revokeMatching: (matches) =>
+              Effect.sync(() => {
+                restored = restored.filter((record) => !matches(record));
+              }),
+          }),
+        ),
+      );
+      yield* service.logout({ instanceId });
+      assert.deepStrictEqual(released, []);
     }),
   );
 

@@ -860,6 +860,11 @@ const scopedThreadSearch = (
   });
 };
 
+export const ScopedMcpThreadSearch = Context.Reference<ThreadSearch["Service"] | undefined>(
+  "banneret/ScopedMcpThreadSearch",
+  { defaultValue: () => undefined },
+);
+
 export const scopedThreads = Layer.effectContext(
   Effect.gen(function* () {
     const [
@@ -879,6 +884,7 @@ export const scopedThreads = Layer.effectContext(
     return Context.make(ThreadManagementService, threads).pipe(
       Context.add(OrchestratorV2, engine),
       Context.add(ThreadSearch, search),
+      Context.add(ScopedMcpThreadSearch, search),
       Context.add(
         ThreadDiscovery,
         ThreadDiscovery.of({ discoverableItems, discoverableUnbound, creatorOf, canWaitOn }),

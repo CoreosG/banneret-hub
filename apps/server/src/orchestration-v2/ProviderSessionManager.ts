@@ -1817,7 +1817,7 @@ export const layerWithOptions = (
                 ),
             }),
           ([entry]) =>
-            Option.match(entry, {
+            Option.match(input.reason === "server_shutdown" ? Option.none() : entry, {
               onNone: () => Effect.void,
               onSome: (entry) =>
                 // Revoke recorded credentials after process death, except those held by live replacements.
@@ -3915,6 +3915,7 @@ export const layerWithOptions = (
           },
           (effect, instanceId) =>
             effect.pipe(
+              Effect.ensuring(McpSessionRegistry.revokeInstance(mcpSessionRegistry, instanceId)),
               Effect.mapError(
                 (cause) =>
                   new ProviderSessionCloseError({

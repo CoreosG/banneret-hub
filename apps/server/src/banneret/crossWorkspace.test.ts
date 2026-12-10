@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
@@ -48,6 +49,7 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import { Tool, Toolkit } from "effect/ai";
+import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import { Command } from "effect/cli";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -60,6 +62,9 @@ import { SessionStore } from "../auth/SessionStore.ts";
 import { resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import { McpSessionRegistry } from "../mcp/McpSessionRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { OrchestratorMcpService } from "../mcp/OrchestratorMcpService.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -783,6 +788,106 @@ const searchHit = (threadId: ThreadId, source: "title" | "user") => ({
   title: threadId,
   source,
 });
+it.live("keeps workspace search scoped when the HTTP request supplies a search service", () =>
+  Effect.gen(function* () {
+    yield* ownWorkspaces;
+    const search = ThreadSearch.of({
+      searchThreads: () =>
+        Effect.succeed({
+          matches: [searchHit(companyThread, "title"), searchHit(personalThread, "title")],
+        }),
+      search: () => Effect.succeed({ matches: [] }),
+      searchOlderSettled: () => Effect.succeed([]),
+    });
+    const toolkit = Toolkit.make(
+      Tool.make("t3_thread_search", {
+        parameters: Schema.Struct({ query: Schema.String }),
+        success: Schema.Struct({ matches: Schema.Array(ThreadId) }),
+        failure: OrchestratorMcpFailure,
+        failureMode: "return",
+        dependencies: [ThreadSearch],
+      }),
+    );
+    const registrations = McpHttpServer.toolkitRegistration(
+      toolkit,
+      McpToolAccess.toLayer(toolkit, {
+        t3_thread_search: McpToolAccess.reads(({ query }) =>
+          Effect.gen(function* () {
+            const { matches } = yield* (yield* ThreadSearch).searchThreads({ query }).pipe(
+              Effect.mapError(
+                () =>
+                  new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: "Search could not be completed.",
+                  }),
+              ),
+            );
+            return { matches: matches.map(({ threadId }) => threadId) };
+          }),
+        ),
+      }),
+    ).pipe(Layer.provide(scopedThreads));
+    const routes = McpHttpServer.layerMcpTransport(registrations).pipe(
+      Layer.provide(threadMocks),
+      Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
+      Layer.provide(Layer.succeed(ThreadSearch, search)),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        Layer.mock(McpSessionRegistry)({
+          resolve: () =>
+            Effect.succeed({
+              ...orchestratorCaller,
+              thread: orchestratorCaller.thread!,
+            }),
+        }),
+      ),
+    );
+    yield* Layer.build(
+      HttpRouter.serve(routes, {
+        disableListenLog: true,
+        disableLogger: true,
+        middleware: (effect) => Effect.provideService(effect, ThreadSearch, search),
+      }),
+    );
+    const client = yield* HttpClient.HttpClient;
+    const send = (method: string, params: object, sessionId?: string) =>
+      client.post("/mcp", {
+        headers: {
+          authorization: "Bearer fixture",
+          accept: "application/json, text/event-stream",
+          ...(sessionId === undefined
+            ? {}
+            : { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }),
+        },
+        body: HttpBody.jsonUnsafe({
+          jsonrpc: "2.0",
+          ...(method === "notifications/initialized" ? {} : { id: 1 }),
+          method,
+          params,
+        }),
+      });
+    const initial = yield* send("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "search-fixture", version: "1" },
+    });
+    const sessionId = initial.headers["mcp-session-id"];
+    expect(initial.status).toBe(200);
+    expect(yield* initial.json).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
+    expect(sessionId).toBeDefined();
+    yield* send("notifications/initialized", {}, sessionId);
+    const result = yield* send(
+      "tools/call",
+      { name: "t3_thread_search", arguments: { query: "work" } },
+      sessionId,
+    );
+    expect(result.status).toBe(200);
+    expect(yield* result.json).toMatchObject({
+      result: { structuredContent: { matches: [personalThread] } },
+    });
+  }).pipe(Effect.provide(Layer.mergeAll(testLayer, NodeHttpServer.layerTest)), Effect.scoped),
+);
+
 const searchMatch = (threadId: ThreadId) => ({
   threadId,
   projectId: scratch,

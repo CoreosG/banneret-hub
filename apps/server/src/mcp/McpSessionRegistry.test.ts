@@ -255,7 +255,7 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       yield* {
         "provider-session": registry.revokeProviderSession(issued.config.providerSessionId),
         thread: registry.revokeThread(threadId),
-        all: registry.revokeAll,
+        all: registry.revokeMatching(() => true),
       }[revocation];
       yield* registry.touch(threadId);
       expect(yield* registry.resolve(token)).toBeUndefined();

@@ -10,35 +10,45 @@ export const refusalCases = [
 ] as const;
 
 /** Exercise the normal departure or settle one that lost its reply before a restart. */
-export const attemptRefusedHandoff = Effect.fn("Banneret.testHandoffRefusal")(function* (
+export const attemptRefusedHandoff = (
   source: {
     readonly handoff: Pick<ThreadHandoff["Service"], "start" | "settle">;
     readonly orchestrator: Pick<OrchestratorV2["Service"], "dispatch" | "getThreadProjection">;
   },
-  threadId: ThreadId,
-  environmentId: EnvironmentId,
   recovering: boolean,
-) {
-  if (recovering) {
-    yield* source.orchestrator.dispatch({
-      type: "thread.handoff.update",
-      commandId: CommandId.make("command:handoff:recover-refusal"),
-      threadId,
-      expected: null,
-      handoff: {
-        state: "departing",
-        handoffId: "recover-refusal",
-        environmentId,
-        label: "Box",
-        projectId: ProjectId.make("project:box"),
-        confirmingImport: true,
-      },
+) => ({
+  start: Effect.fn("Banneret.testHandoffRefusal")(function* ({
+    threadId,
+    environmentId,
+  }: {
+    readonly threadId: ThreadId;
+    readonly environmentId: EnvironmentId;
+  }) {
+    if (recovering) {
+      yield* source.orchestrator
+        .dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("command:handoff:recover-refusal"),
+          threadId,
+          expected: null,
+          handoff: {
+            state: "departing",
+            handoffId: "recover-refusal",
+            environmentId,
+            label: "Box",
+            projectId: ProjectId.make("project:box"),
+            confirmingImport: true,
+          },
+        })
+        .pipe(Effect.orDie);
+      yield* source.handoff.settle(threadId);
+    } else {
+      yield* Effect.flip(source.handoff.start({ threadId, environmentId })).pipe(Effect.orDie);
+    }
+    const projection = yield* source.orchestrator.getThreadProjection(threadId).pipe(Effect.orDie);
+    const handoff = projection.thread.handoff;
+    return yield* Effect.fail({
+      message: handoff?.state === "failed" ? handoff.lastError : undefined,
     });
-    yield* source.handoff.settle(threadId);
-  } else {
-    yield* Effect.flip(source.handoff.start({ threadId, environmentId }));
-  }
-  const projection = yield* source.orchestrator.getThreadProjection(threadId);
-  const handoff = projection.thread.handoff;
-  return { message: handoff?.state === "failed" ? handoff.lastError : undefined };
+  }),
 });
