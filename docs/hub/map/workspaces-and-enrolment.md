@@ -101,6 +101,25 @@ damaged file alongside the original under a unique `features.json.unreadable-*` 
 fails, the service retries it before saving a replacement. Settings shows the recovery message
 until a new choice is saved. Pause recovery and other Hub operations remain available.
 
+### Thread groups
+
+Thread groups are upstream's Labs feature: `group: {id, name}` on each thread, with no group table. **Agent
+decision, pending approval:** a group stays inside one workspace. A group never decides a thread's workspace;
+claims do. With no workspace set up, groups behave as upstream's
+[apps/server/src/banneret/threadGroupWorkspaces.ts].
+
+- Joining a group that another workspace's thread on the machine carries is refused. A thread created with such a
+  group, or handed over with it, starts without one. A thread that arrives unassigned has no group.
+- A thread that moves to another workspace leaves its group. A copy into another workspace starts without one.
+- The app offers only the active workspace's groups, including those with threads on other machines
+  [apps/web/src/banneret/threadGroupScope.ts].
+- Across a link, only the Default workspace's threads are grouped by agents: neither machine can compare the two
+  workspaces. Grouping a company thread over a link leaves it ungrouped.
+- An agent or linked machine outside a thread's workspace does not see the thread's group. Relay facts carry no
+  group.
+- Known gap: assigning a whole project to another workspace does not change its threads' groups. A group that
+  covered other projects then shows in each workspace with only that workspace's threads.
+
 ### Workspace record
 
 | Field         | Meaning                                                                          | Source                                                     |

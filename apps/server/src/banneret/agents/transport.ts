@@ -3,6 +3,7 @@ import type * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as ToolFailures from "../../mcp/ToolFailures.ts";
 import { importLayer } from "../handoffGuard.ts";
 import { scopedThreads } from "../agentWorkspaceThreads.ts";
+import { groupForwarding } from "../threadGroupWorkspaces.ts";
 import { scopedMilestoneHub } from "../scopedMilestones.ts";
 import { scopedScheduledTasks, scopedWorkflows } from "../scopedTasksAndWorkflows.ts";
 import { peerApprovalHandlers, peerApprovalToolkit } from "../peerApproval.ts";
@@ -29,7 +30,13 @@ export const withAgentTools =
       Layer.mergeAll(
         registrations.pipe(
           Layer.provide(
-            Layer.mergeAll(scopedScheduledTasks, scopedWorkflows, scopedMilestoneHub, importLayer),
+            Layer.mergeAll(
+              scopedScheduledTasks,
+              scopedWorkflows,
+              scopedMilestoneHub,
+              importLayer,
+              groupForwarding,
+            ),
           ),
         ),
         layer(register).pipe(Layer.provide(ToolFailures.layer)),

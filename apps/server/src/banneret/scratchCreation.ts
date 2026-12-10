@@ -31,7 +31,7 @@ import {
 } from "./ScratchOwnership.ts";
 import { readForMemory } from "./Workspaces.ts";
 
-const LaunchWorkspace = Context.Reference<string | null | undefined>(
+export const LaunchWorkspace = Context.Reference<string | null | undefined>(
   "Banneret/ScratchLaunchWorkspace",
   {
     defaultValue: () => undefined,
