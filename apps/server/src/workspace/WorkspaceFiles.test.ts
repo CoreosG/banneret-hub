@@ -15,7 +15,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
-import { EnvironmentId, ProjectId, type OrchestrationProjectShell } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type AssetResource,
+  type OrchestrationProjectShell,
+} from "@t3tools/contracts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Workspaces from "../banneret/Workspaces.ts";
 import { issueAssetUrl } from "../assets/AssetAccess.ts";
@@ -165,23 +171,14 @@ const layerFileRpcRoute = HttpRouter.add(
   ),
 );
 
-// Upstream's own download link, signed as `assets.createUrl` signs it for a draft's file.
+// Signs one of upstream's asset links, as `assets.createUrl` does once it knows the workspace.
 const layerAssetUrlRoute = HttpRouter.add(
   "POST",
   "/test-asset-url",
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const { cwd, relativePath } = (yield* request.json) as { cwd: string; relativePath: string };
-    return HttpServerResponse.jsonUnsafe(
-      yield* issueAssetUrl({
-        resource: {
-          _tag: "draft-workspace-file",
-          cwd,
-          path: relativePath,
-          disposition: "attachment",
-        },
-      }),
-    );
+    const input = (yield* request.json) as unknown as Parameters<typeof issueAssetUrl>[0];
+    return HttpServerResponse.jsonUnsafe(yield* issueAssetUrl(input));
   }),
 );
 
@@ -373,28 +370,81 @@ describe("a company's file transfer lock", () => {
     }
   });
 
-  it("covers upstream's download link, which is stock without a company lock", async () => {
-    const signUrl = async (input: { cwd: string; relativePath: string }) => {
+  // One link per way upstream's asset route serves a file from disk.
+  const assetLinks = async (root: string) => {
+    for (const name of ["shot.png", "page.html", "page.css"]) {
+      NodeFS.writeFileSync(NodePath.join(root, name), name);
+    }
+    const sign = async (resource: AssetResource) => {
       const signed = await app.handler(
-        new Request(base + "/test-asset-url", { method: "POST", body: JSON.stringify(input) }),
+        new Request(base + "/test-asset-url", {
+          method: "POST",
+          body: JSON.stringify({ resource, workspaceRoot: root }),
+        }),
       );
-      const { relativeUrl } = (await signed.json()) as { relativeUrl: string };
-      return () => app.handler(new Request(base + relativeUrl));
+      return ((await signed.json()) as { relativeUrl: string }).relativeUrl;
     };
-    try {
-      const download = await signUrl(await signIn());
-      write("own.txt", "personal work");
-      const downloadOwn = await signUrl({ cwd, relativePath: "own.txt" });
+    const threadId = ThreadId.make("asset-thread");
+    const page = await sign({ _tag: "workspace-file", threadId, path: "page.html" });
+    return {
+      download: await sign({
+        _tag: "draft-workspace-file",
+        cwd: root,
+        path: "shot.png",
+        disposition: "attachment",
+      }),
+      inlineMediaFile: await sign({
+        _tag: "media-file",
+        threadId,
+        path: NodePath.join(root, "shot.png"),
+      }),
+      workspaceFile: await sign({ _tag: "workspace-file", threadId, path: "shot.png" }),
+      page,
+      pageStylesheet: page.replace(/page\.html$/, "page.css"),
+    };
+  };
+  const statuses = async (links: Record<string, string>) =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.entries(links).map(async ([name, url]) => {
+          const response = await app.handler(new Request(base + url));
+          await response.arrayBuffer();
+          return [name, response.status] as const;
+        }),
+      ),
+    );
+  const every = (status: number) => ({
+    download: status,
+    inlineMediaFile: status,
+    workspaceFile: status,
+    page: status,
+    pageStylesheet: status,
+  });
 
+  it("covers upstream's asset links, downloads and previews alike", async () => {
+    try {
+      const company = await assetLinks((await signIn()).cwd);
       process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
-      expect(await (await download()).text()).toBe("company work");
+      expect(await statuses(company)).toEqual(every(200));
       companyTransfersOn = false;
-      expect((await download()).status).toBe(404);
-      // A file no company workspace owns, then a locked one on the person's own machine.
-      expect(await (await downloadOwn()).text()).toBe("personal work");
+      expect(await statuses(company)).toEqual(every(404));
       Reflect.deleteProperty(process.env, "BANNERET_POOL_HOST_ID");
-      expect(await (await download()).text()).toBe("company work");
+      expect(await statuses(company)).toEqual(every(200));
     } finally {
+      reset();
+    }
+  });
+
+  it("leaves files no company owns alone, whatever the person's own switch says", async () => {
+    try {
+      await signIn();
+      const own = await assetLinks(cwd);
+      process.env.BANNERET_POOL_HOST_ID = "pool-host-1";
+      companyTransfersOn = false;
+      transfersOn = false;
+      expect(await statuses(own)).toEqual(every(200));
+    } finally {
+      transfersOn = true;
       reset();
     }
   });
