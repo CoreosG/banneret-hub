@@ -284,6 +284,7 @@ export const wsSensitive = [
   "memory.confirmProposals",
   "memory.deleteNote",
   "memory.exportFiles",
+  "memory.gitCopyKey",
   "memory.importFile",
   "memory.importProvider",
   "memory.preferences",

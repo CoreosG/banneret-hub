@@ -4,8 +4,27 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
+import { MEMORY_REMOTE_UNCONFIRMED, type MemoryCopyEnvelope } from "@t3tools/contracts";
 import { formatNote, parseNote, scanMemory, isMemoryFileError, type MemoryScan } from "./files.ts";
+import {
+  GIT_COPY_MARKER,
+  SEALED_NOTE_NAME,
+  openNoteFile,
+  opensMarker,
+  parseMarker,
+  sealMarker,
+  sealNoteFile,
+  sealedNotePath,
+} from "./gitCopyCrypto.ts";
+import type { CopyKey } from "./relayCopy.ts";
 import { withNotes, type NoteStore } from "./store.ts";
+
+const PLAIN_NOTE_NAME = /^note-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+/** The files the Hub itself writes: notes and indexes in a workspace, project or personal folder. */
+const HUB_FILE = /^(personal|[^/]+\/workspace|[^/]+\/project\/[^/]+)\/(MEMORY\.md|note-[^/]+)$/;
+const INDEX_MARK = "<!-- Banneret index -->";
+export const COPY_LOCKED =
+  "This copy is encrypted. Unlock it with its recovery phrase to sync on this machine.";
 
 const hash = (s: string | undefined) =>
   s === undefined ? "" : NodeCrypto.createHash("sha256").update(s).digest("hex");
@@ -112,6 +131,37 @@ export async function verifyRepo(url: string, lookup = repositoryVisibility) {
     throw new Error("Git copy requires a private repository you own.");
 }
 
+/**
+ * HTTPS and SSH only: other Git transports can run commands. Deliberately stricter than a URL
+ * parser, so the host checked here is the host Git connects to.
+ */
+function remoteHost(url: string) {
+  const match =
+    /^(?:https|ssh):\/\/(?:\w[\w.-]*@)?([a-z0-9][a-z0-9.-]*)(?::\d{1,5})?\/[\w.~%/-]+$/i.exec(
+      url,
+    ) ?? /^\w[\w.-]*@([a-z0-9][a-z0-9.-]*):(?!\/\/)[\w.~%/-]+$/i.exec(url);
+  return match?.[1]!.toLowerCase().replace(/\.+$/, "");
+}
+
+/**
+ * A GitHub remote must pass GitHub's own check. No other host has one yet, so the person has to say
+ * the repository is private before anything is copied to it.
+ */
+export async function verifyRemote(url: string, confirmed: boolean, lookup = repositoryVisibility) {
+  const host = remoteHost(url);
+  if (!host) throw new Error("Enter the HTTPS or SSH address of a private Git repository.");
+  if (host === "github.com" || host.endsWith(".github.com")) return verifyRepo(url, lookup);
+  if (!confirmed) throw new Error(MEMORY_REMOTE_UNCONFIRMED);
+}
+export type VerifyRemote = (url: string, confirmed: boolean) => Promise<void>;
+
+/** Where this note store keeps encrypted copy keys, by salt. The recovery phrase is never kept. */
+export interface CopyKeys {
+  get: (salt: string) => Promise<Uint8Array | undefined>;
+  set: (copyKey: CopyKey) => Promise<void>;
+  remove: (salt: string) => Promise<void>;
+}
+
 export interface CopyContext {
   scan?: () => Promise<MemoryScan>;
   file: string;
@@ -123,23 +173,40 @@ export interface CopyContext {
   projectFolder: string;
   enterprise: boolean;
   allowed: () => Promise<boolean>;
+  /** Without it this Hub cannot read or write an encrypted copy. */
+  keys?: CopyKeys | undefined;
 }
 
-export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
-  const scan = (await ctx.scan?.()) ?? scanMemory;
-  const open = <T>(f: (s: NoteStore) => T) =>
-    withNotes(ctx.file, ctx.project, ctx.now(), f, undefined, true, scan);
-  const openPersonal = <T>(f: (s: NoteStore) => T) =>
-    withNotes(ctx.personalFile!, "", ctx.now(), f, undefined, true, scan, undefined, true);
+/** The saved destination, and a check that it is still saved, allowed and private. */
+export function copyGate(ctx: CopyContext, verify: VerifyRemote = verifyRemote) {
+  const open = <T>(f: (s: NoteStore) => T) => withNotes(ctx.file, ctx.project, ctx.now(), f);
   const { url, projects } = open((s) => s.repo.setting());
-  if (!url) return "Choose a private repository in Memory settings.";
   const check = async () => {
     const current = open((s) => s.repo.setting());
     if (current.url !== url || current.projects !== projects || !(await ctx.allowed()))
       throw new Error("Git copy is disabled for this workspace.");
-    await verify(url);
+    await verify(
+      url,
+      open((s) => s.repo.confirmedPrivate(url)),
+    );
   };
-  await check();
+  return { url, projects, check };
+}
+
+interface Remote {
+  /** Present when the repository is encrypted. */
+  marker: MemoryCopyEnvelope | undefined;
+  /** The entries of a folder or file; every file in the repository without a path. */
+  list: (path?: string) => Promise<{ path: string; oid: string; file: boolean }[]>;
+  read: (oid: string) => Promise<string>;
+  write: (path: string, content: string) => Promise<void>;
+  remove: (path: string) => Promise<void>;
+  /** One commit on the default branch. Never forced: losing a race changes nothing. */
+  publish: (message: string) => Promise<void>;
+}
+
+/** A temporary bare clone: files are read from and staged into its object database only. */
+async function withClone<T>(url: string, run: (remote: Remote) => Promise<T>) {
   const tmp = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "banneret-memory-"));
   const git = (args: string[], input?: string) =>
     command(
@@ -166,12 +233,153 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
     const ref = (await git(["symbolic-ref", "HEAD"])).trim();
     const head = (await git(["for-each-ref", "--format=%(objectname)", ref])).trim();
     if (head) await git(["read-tree", head]);
+    const list: Remote["list"] = async (path) => {
+      if (!head) return [];
+      const out = await git(["ls-tree", "-z", ...(path ? [head, "--", path] : ["-r", head])]);
+      return out
+        .split("\0")
+        .filter(Boolean)
+        .map((entry) => {
+          const [info = "", name = ""] = entry.split("\t");
+          const [mode, type, oid = ""] = info.split(" ");
+          return { path: name, oid, file: mode === "100644" && type === "blob" };
+        });
+    };
+    const read = (oid: string) => git(["cat-file", "blob", oid]);
+    const [marker] = await list(GIT_COPY_MARKER);
+    return await run({
+      marker: marker ? parseMarker(await read(marker.oid)) : undefined,
+      list,
+      read,
+      write: async (path, content) => {
+        const oid = (await git(["hash-object", "-w", "--stdin"], content)).trim();
+        await git(["update-index", "--add", "--cacheinfo", "100644", oid, path]);
+      },
+      remove: async (path) => {
+        await git(["update-index", "--index-info"], "0 " + "0".repeat(40) + "\t" + path + "\n");
+      },
+      publish: async (message) => {
+        const tree = (await git(["write-tree"])).trim();
+        const commit = (
+          await git(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message])
+        ).trim();
+        await git(["push", "origin", commit + ":" + ref]);
+      },
+    });
+  } finally {
+    await NodeFSP.rm(tmp, { recursive: true, force: true });
+  }
+}
+
+export const readCopyMarker = (url: string) => withClone(url, async (remote) => remote.marker);
+
+export async function heldCopyKey(ctx: CopyContext, marker: MemoryCopyEnvelope) {
+  const key = await ctx.keys?.get(marker.salt);
+  const copyKey = key && { salt: marker.salt, key };
+  return copyKey && opensMarker(copyKey, marker) ? copyKey : undefined;
+}
+
+/** A folder's notes as plaintext by key. Throws before returning anything it cannot authenticate. */
+async function readFolder(remote: Remote, folder: string, copyKey: CopyKey | undefined) {
+  const notes = new Map<string, string>();
+  for (const entry of await remote.list(folder + "/")) {
+    const name = entry.path.slice(folder.length + 1);
+    if (!name.startsWith("note-")) continue;
+    if (copyKey && PLAIN_NOTE_NAME.test(name))
+      throw new Error(
+        "The encrypted copy holds an unencrypted note. Change the recovery phrase to encrypt it, then sync again.",
+      );
+    if (!entry.file || !(copyKey ? SEALED_NOTE_NAME : PLAIN_NOTE_NAME).test(name))
+      throw new Error("Invalid file in the memory folder.");
+    const content = await remote.read(entry.oid);
+    if (!copyKey) notes.set(name.slice(5, -3), content);
+    else {
+      const { key, plaintext } = openNoteFile(copyKey, folder, name, content);
+      notes.set(key, plaintext);
+    }
+  }
+  return notes;
+}
+
+/**
+ * Encrypt every note in the repository under `to`, in one commit. `from` is the key the repository
+ * holds now; undefined for a plaintext one. Earlier commits keep what they already held.
+ */
+export async function resealCopy(
+  ctx: CopyContext,
+  to: CopyKey,
+  from: CopyKey | undefined,
+  verify?: VerifyRemote,
+) {
+  const { url, check } = copyGate(ctx, verify);
+  await check();
+  await withClone(url, async (remote) => {
+    if (remote.marker?.salt !== from?.salt || (from && !opensMarker(from, remote.marker!)))
+      throw new Error("The repository changed. Start again.");
+    const notes = new Map<string, { folder: string; key: string; plaintext: string }>();
+    const replaced: string[] = [];
+    for (const entry of await remote.list()) {
+      const [, folder, name] = HUB_FILE.exec(entry.path) ?? [];
+      if (!folder || !name || !entry.file) continue;
+      const content = await remote.read(entry.oid);
+      if (name === "MEMORY.md") {
+        // The index names every note, so an encrypted copy has none.
+        if (content.includes(INDEX_MARK)) replaced.push(entry.path);
+        continue;
+      }
+      if (from && SEALED_NOTE_NAME.test(name)) {
+        const note = openNoteFile(from, folder, name, content);
+        notes.set(JSON.stringify([folder, note.key]), { folder, ...note });
+      } else if (PLAIN_NOTE_NAME.test(name)) {
+        const key = name.slice(5, -3);
+        const id = JSON.stringify([folder, key]);
+        if (!notes.has(id)) notes.set(id, { folder, key, plaintext: content });
+      } else throw new Error("Invalid file in the memory folder.");
+      replaced.push(entry.path);
+    }
+    for (const path of replaced) await remote.remove(path);
+    for (const { folder, key, plaintext } of notes.values()) {
+      const sealed = sealNoteFile(to, folder, key, plaintext);
+      await remote.write(sealed.path, sealed.content);
+    }
+    await remote.write(GIT_COPY_MARKER, sealMarker(to));
+    await check();
+    await remote.publish(from ? "memory: change copy key" : "memory: encrypt copy");
+  });
+}
+
+export async function syncCopy(ctx: CopyContext, verify?: VerifyRemote) {
+  const scan = (await ctx.scan?.()) ?? scanMemory;
+  const open = <T>(f: (s: NoteStore) => T) =>
+    withNotes(ctx.file, ctx.project, ctx.now(), f, undefined, true, scan);
+  const openPersonal = <T>(f: (s: NoteStore) => T) =>
+    withNotes(ctx.personalFile!, "", ctx.now(), f, undefined, true, scan, undefined, true);
+  const { url, projects, check } = copyGate(ctx, verify);
+  if (!url) return "Choose a private repository in Memory settings.";
+  await check();
+  return withClone(url, async (repository) => {
+    const { marker } = repository;
+    const required = open((s) => s.repo.encryption());
+    // Plaintext goes only to a repository with no marker that this store never saw encrypted.
+    if (!marker && required)
+      throw new Error(
+        "This repository is not encrypted. Set up encryption for it, or clear the address and save to start again.",
+      );
+    if (marker) open((s) => s.repo.encrypt(marker.salt));
+    const copyKey = marker && (await heldCopyKey(ctx, marker));
+    if (marker && !copyKey) {
+      // The key changed elsewhere. Forget the old one so a rolled-back repository is not accepted.
+      if (required && required !== marker.salt) await ctx.keys?.remove(required);
+      throw new Error(COPY_LOCKED);
+    }
     const issues = new Set<string>();
     let dirty = false;
     const records: { folder: string; key: string; digest: string; personal: boolean }[] = [];
     const scopes = ctx.personalFile
       ? (["workspace", "project", "personal"] as const)
       : (["workspace", "project"] as const);
+    // Every remote file is read and authenticated before any local note changes.
+    const folders = [];
     for (const scope of scopes) {
       if (scope === "project" && ctx.enterprise && !projects) continue;
       // Personal notes sit in a folder of their own, outside any workspace's.
@@ -179,18 +387,10 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
         scope === "personal"
           ? "personal"
           : ctx.workspace + "/" + (scope === "workspace" ? scope : "project/" + ctx.projectFolder);
+      folders.push({ scope, folder, blobs: await readFolder(repository, folder, copyKey) });
+    }
+    for (const { scope, folder, blobs } of folders) {
       const store = scope === "personal" ? openPersonal : open;
-      const blobs = new Map<string, string>();
-      if (head) {
-        for (const entry of (await git(["ls-tree", "-z", head, folder + "/"])).split("\0")) {
-          const match = /^100644 blob ([a-f0-9]+)\t(.+)$/.exec(entry);
-          const name = entry.split("\t")[1]?.slice(folder.length + 1);
-          if (!name?.startsWith("note-")) continue;
-          if (!match || !/^note-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(name))
-            throw new Error("Invalid file in the memory folder.");
-          blobs.set(name.slice(5, -3), await git(["cat-file", "blob", match[1]!]));
-        }
-      }
       const updates = store((s) => {
         const base = s.repo.baseline(url, folder);
         const notes = new Map(
@@ -263,44 +463,37 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
         }
         return changes;
       });
-      const stage = async (path: string, content: string) => {
-        scan(content);
-        const oid = (await git(["hash-object", "-w", "--stdin"], content)).trim();
-        await git(["update-index", "--add", "--cacheinfo", "100644", oid, path]);
-      };
       for (const [key, value] of updates) {
-        const path = folder + "/note-" + key + ".md";
-        if (value === undefined) {
-          await git(["update-index", "--index-info"], "0 " + "0".repeat(40) + "\t" + path + "\n");
-          blobs.delete(key);
+        if (value !== undefined) scan(value);
+        if (copyKey) {
+          if (value === undefined) await repository.remove(sealedNotePath(copyKey, folder, key));
+          else {
+            const sealed = sealNoteFile(copyKey, folder, key, value);
+            await repository.write(sealed.path, sealed.content);
+          }
         } else {
-          await stage(path, value);
-          blobs.set(key, value);
+          const path = folder + "/note-" + key + ".md";
+          if (value === undefined) await repository.remove(path);
+          else await repository.write(path, value);
         }
+        if (value === undefined) blobs.delete(key);
+        else blobs.set(key, value);
         records.push({ folder, key, digest: hash(value), personal: scope === "personal" });
       }
       if (updates.size) {
         dirty = true;
-        const names = [...blobs.keys()].sort().map((k) => "note-" + k + ".md");
-        await stage(
-          folder + "/MEMORY.md",
-          "# Memory\n\n<!-- Banneret index -->\n" + names.map((n) => `- [${n}](${n})`).join("\n"),
-        );
+        if (!copyKey) {
+          const names = [...blobs.keys()].sort().map((k) => "note-" + k + ".md");
+          const index =
+            "# Memory\n\n" + INDEX_MARK + "\n" + names.map((n) => `- [${n}](${n})`).join("\n");
+          scan(index);
+          await repository.write(folder + "/MEMORY.md", index);
+        }
       }
     }
     if (dirty) {
       await check();
-      const tree = (await git(["write-tree"])).trim();
-      const commit = (
-        await git([
-          "commit-tree",
-          tree,
-          ...(head ? ["-p", head] : []),
-          "-m",
-          "memory: update notes",
-        ])
-      ).trim();
-      await git(["push", "origin", commit + ":" + ref]);
+      await repository.publish("memory: update notes");
       for (const [personal, run] of [
         [false, open],
         [true, openPersonal],
@@ -313,7 +506,5 @@ export async function syncCopy(ctx: CopyContext, verify = verifyRepo) {
           });
     }
     return [...issues].join(" ") || "Memory synced.";
-  } finally {
-    await NodeFSP.rm(tmp, { recursive: true, force: true });
-  }
+  });
 }

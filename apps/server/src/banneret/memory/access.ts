@@ -23,7 +23,7 @@ import { threadWorkspace } from "../plugins/workspace.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { BanneretRelayFeed } from "../relay/RelayFeed.ts";
 import { memoryEnabled, soloSkillsEnabled } from "./settings.ts";
-import { repoCommands } from "./repoSync.ts";
+import { gitCopyKeys, repoCommands } from "./repoSync.ts";
 import { allowsPersonalRepo } from "./gitCopy.ts";
 import { isMemoryFileError, makeMemoryScan, memoryScanUnavailable, scanMemory } from "./files.ts";
 import { withNotes, type NoteScope } from "./store.ts";
@@ -208,8 +208,10 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
         )
       : Effect.succeed(scanMemory);
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
+    const secrets = yield* Effect.serviceOption(ServerSecretStore);
     const repo = repoCommands({
       file,
+      keys: gitCopyKeys(secrets, file, run),
       personalFile: path.join(dir, personalStoreName),
       now: () => clock.currentTimeMillisUnsafe(),
       scan: () => run(secretScan),
@@ -243,7 +245,7 @@ export const memoryAccess = Effect.fn("BanneretMemory.access")(
       origin: login ? origin : undefined,
       run,
       relay: enrolment.relay,
-      secrets: yield* Effect.serviceOption(ServerSecretStore),
+      secrets,
       delay: (signal) => run(Effect.sleep("1200 millis"), { signal }),
       enabled: () => run(available),
     });

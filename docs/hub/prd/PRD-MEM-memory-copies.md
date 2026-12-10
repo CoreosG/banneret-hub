@@ -2,7 +2,13 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Partly built.
+Approved PRD · 2026-12-01. Built: R1, R2, R4, and R3's confirmation step. Open: a privacy check offered by a
+provider plugin.
+
+- Agent decision, pending review: only HTTPS and SSH addresses are accepted, and `github.com` over SSH is refused so the GitHub check cannot be skipped.
+- Agent decision, pending review: in a company workspace the person's confirmation is enough for a non-GitHub remote; the company's switch stays `memory.personalRepo`.
+- Agent decision, pending review: the confirmation uses the app's existing confirm dialog and is kept per exact address.
+- Agent decision, pending review: no separate feature flag; nothing changes until a person saves a non-GitHub address and confirms it.
 
 ## Current behaviour
 
@@ -10,8 +16,8 @@ The [local Personal memory layer](../map/memory.md#personal) is available withou
 copy. The local store also works independently of recovery-phrase encryption for copies (#182).
 
 - The relay copy is built: see the [map](../map/memory-copies-and-knowledge.md#relay-copy).
-- The Git copy's URL must be `https://github.com/...`, and the repository must be private and owned
-  by the signed-in login, checked through the GitHub API [apps/server/src/banneret/memory/gitCopy.ts:64-114].
+- The Git copy takes any HTTPS or SSH remote: see the [map](../map/memory-copies-and-knowledge.md#git-copy).
+  A GitHub repository is checked through the GitHub API; any other asks for the person's confirmation.
 
 ## Requirements
 
