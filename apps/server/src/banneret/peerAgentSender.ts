@@ -60,7 +60,7 @@ export const isPairedAgentSender = Effect.fn("Banneret.isPairedAgentSender")(
       yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
     );
     if (!request) return false;
-    const key = JSON.stringify([link.sessionId, destination, link.senderThread]);
+    const key = payloadHash([link.sessionId, destination, link.senderThread]);
     if (admitted.get(request) === key) return true;
     const proof = request.headers[PROOF_HEADER]?.match(proofPattern);
     if (!proof) return false;
