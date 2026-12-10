@@ -9,8 +9,9 @@ The section "Memory scopes and memory models" is an approved direction, 2026-12-
 [Memory page](../map/memory.md#change-memory-page-edits-and-undo-state-tables), [memory chip server side](../map/memory.md#the-memory-chips-server-side),
 and [memory chip screens](../map/memory.md#the-memory-chips-screens). The screens cover the composer's memory
 budget (S34), the memory models settings (S14, S16, S17, S19), and the roundup setting and card (S27).
-Summaries and reminders still need to use the memory models list (S18). The remaining memory behavior is
-specified below and tracked in the map's [known gaps](../map/memory.md#known-gaps).
+Chat summaries and rule reminders run on the memory models list (S15, S18). Idle learning (S36) and settable
+fade times (S37) are built on the server, with no screen yet. The remaining memory behavior is specified below
+and tracked in the map's [known gaps](../map/memory.md#known-gaps).
 
 S39–S41 are built on the server ([provider files](../map/memory.md#provider-files)), with matching off by default.
 Their screens are not built.
@@ -368,6 +369,20 @@ Each recommendation is an agent decision.
 | How long does **Undo** last after a delete?                                             | Five seconds, as for confirming a grouped proposal.                                                                                                                   |
 | Where is the Memory page reached from?                                                  | The main orchestrator's panel and Settings › Memory.                                                                                                                  |
 | Does a thread made without a memory option copy its creator's boxes?                    | No. It starts at its role's built-in boxes, as today. Copying would leak notes into unbiased work.                                                                    |
+
+### Agent decisions from the build of S15, S18, S36 and S37
+
+- Agent decision, pending review: with no entry listed (never set, or emptied), the shipped entry runs: the small text model of the provider whose chat is read.
+- Agent decision, pending review: "Same provider only" is judged against the provider whose turns are read, so a summary refreshed at a switch stays with the provider before it.
+- Agent decision, pending review: with "Same provider only" on, reminders leave another provider's home-folder rule files out; files in the project count as shared.
+- Agent decision, pending review: a model API entry counts as remote even when its address is on this machine, so it needs "Same provider only" off.
+- Agent decision, pending review: a reminder check on running work gets 20 seconds, one at a time per chat; the check before a turn keeps 1.5 seconds.
+- Agent decision, pending review: idle learning ships off and is turned on in `memory-capture.json`, with 30 minutes as the idle time.
+- Agent decision, pending review: idle learning leaves chats idle for more than a day past that time, and reads at most two chats a minute.
+- Agent decision, pending review: the allowance is low when the usage guard shows the memory model's account warned, stopped or switched in any workspace.
+- Agent decision, pending review: idle learning skips what the task-end or ten-message capture already read.
+- Agent decision, pending review: fade times are the machine's `memory-fade.json`, with their own pair for skills; a pair that archives before it is stale keeps the shipped days.
+- Agent decision, pending review: staleness is worked out from the note's last use, so no memory model is asked to find stale notes.
 
 ## Folds into
 

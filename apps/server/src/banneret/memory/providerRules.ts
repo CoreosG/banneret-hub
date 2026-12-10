@@ -5,6 +5,25 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { safeMemoryPayload, scanMemory } from "./files.ts";
 
+/**
+ * The excerpts a provider's own model may read under "Same provider only": the project's files, and the
+ * files in that provider's own folder under the home directory. Another provider's folder stays out.
+ */
+export function rulesOwnedBy<T extends { readonly path: string }>(
+  rules: ReadonlyArray<T>,
+  driver: string | undefined,
+  home = NodeOS.homedir(),
+): ReadonlyArray<T> {
+  const folders = [
+    { folder: NodePath.join(home, ".claude"), owner: "claudeAgent" },
+    { folder: NodePath.join(home, ".codex"), owner: "codex" },
+  ];
+  return rules.filter((rule) => {
+    const owned = folders.find(({ folder }) => rule.path.startsWith(folder + NodePath.sep));
+    return !owned || owned.owner === driver;
+  });
+}
+
 export async function providerRules(
   root: string,
   activity: string,

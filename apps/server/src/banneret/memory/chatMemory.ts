@@ -40,7 +40,8 @@ const withChats = <T>(file: string, run: (db: NodeSqlite.DatabaseSync) => T) => 
       deliveredEpoch integer, deliveredText text, deliveredInstance text);
       create table if not exists chat_memory_runs(thread text not null, run text not null,
       startEligible integer not null, eligible integer not null default 0,
-      primary key(thread, run)) without rowid;`);
+      primary key(thread, run)) without rowid;
+      create table if not exists chat_learned(thread text primary key, message text not null);`);
     return run(db);
   } finally {
     db.close();
@@ -171,15 +172,26 @@ export function chatMemory(dir: string) {
             ),
           )
         : new Set<string>(),
+    /** The last of the person's messages a memory read of this chat covered, so it is not read twice. */
+    learned: (thread: string) => {
+      if (!NodeFS.existsSync(file)) return undefined;
+      const row = open((db) =>
+        db.prepare("select message from chat_learned where thread=?").get(thread),
+      );
+      return row ? String(row.message) : undefined;
+    },
+    markLearned: (thread: string, message: string) =>
+      open((db) => {
+        db.prepare("insert or replace into chat_learned values(?,?)").run(thread, message);
+      }),
     forget: (thread: string) =>
       NodeFS.existsSync(file)
-        ? open(
-            (db) =>
-              Number(
-                db.prepare("delete from chat_memory_runs where thread=?").run(thread).changes,
-              ) +
-                Number(db.prepare("delete from chat_memory where thread=?").run(thread).changes) >
-              0,
+        ? open((db) =>
+            ["chat_memory_runs", "chat_memory", "chat_learned"]
+              .map((table) =>
+                Number(db.prepare(`delete from ${table} where thread=?`).run(thread).changes),
+              )
+              .some((removed) => removed > 0),
           )
         : false,
   };

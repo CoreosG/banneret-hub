@@ -1708,10 +1708,7 @@ export const rpcHandlers = {
       folders: s.folders(),
       nudges: s.nudges(threadId),
       watcher: {
-        enabled: !!s.reminders(threadId).setting(),
-        generator: "",
-        model: "",
-        ...s.reminders(threadId).setting(),
+        enabled: s.reminders(threadId).enabled(),
         muted: s.reminders(threadId).muted(),
       },
     }));
@@ -1737,9 +1734,7 @@ export const rpcHandlers = {
       s.configure(threadId, folders, nudges);
       if (watcher) {
         const r = s.reminders(threadId);
-        if (watcher.enabled && (!watcher.generator || !watcher.model.trim()))
-          throw new Error("Choose a generator and model.");
-        r.configure(watcher.generator, watcher.model, watcher.enabled);
+        r.configure(watcher.enabled);
         for (const k of r.muted()) if (!watcher.muted.includes(k)) r.mute(k, false);
         for (const k of watcher.muted) r.mute(k, true);
       }
@@ -2177,7 +2172,7 @@ export const rpcHandlers = {
           dropped: store.droppedCandidates(queue).length,
           place,
           main: access.main,
-          ...(watcher.setting()
+          ...(watcher.enabled()
             ? {
                 reminders: {
                   ...watcher.status(),

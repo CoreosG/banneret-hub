@@ -102,7 +102,7 @@ Tool shapes: [apps/server/src/banneret/agents/tools.ts:425-482]. Unknown name: "
 | Proposed                            | Person dismisses                                        | Removed                                                                                     | [apps/server/src/banneret/memory/store.ts:452-455]                                    |
 | Proposed                            | Person confirms, or edits and confirms (name unchanged) | Replaces the previous confirmed version in that scope                                       | [apps/server/src/banneret/memory/store.ts:427-442]                                    |
 | Confirmed                           | Person edits or removes it                              | Any pending proposal of that name gets a new version; removal lets the next layer supply it | [apps/server/src/banneret/memory/store.ts:443-450], [docs/banneret/agents.md:554-559] |
-| Confirmed                           | Unused 90 days / 180 days                               | `stale` / `archived` (archived leaves the catalog)                                          | [apps/server/src/banneret/memory/store.ts:24-25]                                      |
+| Confirmed                           | Unused 90 days / 180 days, as shipped                   | `stale` / `archived` (archived leaves the catalog)                                          | [apps/server/src/banneret/memory/noteFade.ts]                                         |
 
 A locked company skill shows "Locked by the company" in `/memory skills`
 [apps/web/src/banneret/MemoryStrip.tsx:190-201]. Shared skills for everyone go through review in the project

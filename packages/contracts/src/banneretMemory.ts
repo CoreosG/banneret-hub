@@ -171,8 +171,6 @@ const preferences = Schema.Struct({
   watcher: Schema.optional(
     Schema.Struct({
       enabled: Schema.Boolean,
-      generator: Schema.String.check(Schema.isMaxLength(128)),
-      model: Schema.String.check(Schema.isMaxLength(128)),
       muted: Schema.Array(bounded(96)).check(Schema.isMaxLength(256)),
     }),
   ),
