@@ -66,6 +66,7 @@ import { locatorForNeedsItem } from "../NeedsLocatorOf.ts";
 import { AGENT_ASK_ROUTING_FLAG, BANNERET_STATUS_COLUMNS_FLAG } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -669,11 +670,15 @@ const sectionFlags = (body: unknown, kind: string): ReadonlyArray<string> | null
 };
 
 const problemMessage = (error: RelayCallError, relay: string): string => {
-  if (error.status === 0) return `Cannot reach ${relay}.`;
+  if (error.code === "network") return `Cannot reach ${relay}.`;
+  if (error.code === "timeout") return `${relay} did not reply in time.`;
+  if (error.code === "invalid_capabilities") return `Could not verify ${relay}'s settings.`;
   if (error.code === "bad_response") return `${relay}'s answer did not match relay v1.`;
   if (error.code === "too_large_response") return `${relay}'s answer was too large.`;
   if (error.status === 401) return `${relay} refused this machine.`;
   if (error.status === 403) return `${relay} does not allow this.`;
+  if (error.status === 429) return `${relay} is limiting requests. Try again shortly.`;
+  if (error.status === 0) return `Cannot read from ${relay}.`;
   if (error.retryable) return `${relay} is unavailable.`;
   return `${relay} answered ${error.status}.`;
 };
@@ -872,6 +877,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   let teamSignature = "";
   let lastHint: string | undefined;
   let snapshotWake: Queue.Queue<void> | undefined;
+  let snapshotRetry: Deferred.Deferred<void> | undefined;
   let snapshotReader: ReturnType<typeof makeSnapshotReader> | undefined;
   let labels = new Map<string, string>();
   let labelsReadAt = Number.NEGATIVE_INFINITY;
@@ -1476,6 +1482,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
   const refreshSnapshot = Effect.fn("BanneretRelayFeed.refreshSnapshot")(function* (
     key: string,
     reader: ReturnType<typeof makeSnapshotReader>,
+    retry: boolean,
   ) {
     const current = joined;
     if (!stillJoined(key) || current === null || !sectionsKnown) return;
@@ -1625,7 +1632,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       graveyardProblem(notPublished("graveyard"));
       teamProblem(notPublished("team"));
     } else if (wantsAny) {
-      const outcome = yield* reader.read(wanted, true).pipe(Effect.result);
+      const outcome = yield* reader.read(wanted, true, retry).pipe(Effect.result);
       if (!stillJoined(key)) return;
       if (Result.isFailure(outcome)) {
         if (outcome.failure.code === "not_configured") return;
@@ -1888,7 +1895,12 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     const reader = makeSnapshotReader((target, request) => enrolment.signedGet(target, request));
     snapshotReader = reader;
     for (;;) {
-      yield* refreshSnapshot(key, reader);
+      const retry = snapshotRetry;
+      snapshotRetry = undefined;
+      const refresh = refreshSnapshot(key, reader, retry !== undefined);
+      yield* retry === undefined
+        ? refresh
+        : refresh.pipe(Effect.ensuring(Deferred.succeed(retry, undefined)));
       yield* Queue.take(wake).pipe(
         Effect.timeoutOrElse({
           duration: Duration.millis(options.snapshotPollMs),
@@ -1969,12 +1981,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
     adoptLock.withPermits(1)(
       Effect.gen(function* () {
         if (next?.key === joined?.key) return;
+        snapshotWake = undefined;
+        if (snapshotRetry !== undefined) Deferred.doneUnsafe(snapshotRetry, Effect.void);
+        snapshotRetry = undefined;
         if (follower !== undefined) yield* Fiber.interrupt(follower);
         if (snapshotFiber !== undefined) yield* Fiber.interrupt(snapshotFiber);
         if (sectionsReader !== undefined) yield* Fiber.interrupt(sectionsReader);
         follower = undefined;
         snapshotFiber = undefined;
-        snapshotWake = undefined;
         snapshotReader = undefined;
         boardSectionFlags = null;
         snapshotOffered = false;
@@ -2209,7 +2223,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       ),
     today: readToday,
     needs: readNeeds,
-    retrySnapshot: Effect.sync(wakeSnapshot),
+    retrySnapshot: Effect.gen(function* () {
+      if (snapshotWake === undefined) return;
+      if (snapshotRetry === undefined) {
+        snapshotRetry = Deferred.makeUnsafe<void>();
+        wakeSnapshot();
+      }
+      yield* Deferred.await(snapshotRetry);
+    }),
     agents: (cursor) =>
       Effect.suspend(() =>
         !teamFlags

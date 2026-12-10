@@ -1648,11 +1648,10 @@ describe("BanneretRelayFeed map from the snapshot", () => {
         yield* RelayFeed.rpcHandlers[BANNERET_RELAY_FEED_WS_METHODS.retrySnapshot]({
           relayOrigin: relay.origin,
         });
-        const recovered = yield* events.next(
-          (event) => event.feed?.value?.entries[0]?.type === "pr_merged",
-          "the recovered feed",
-        );
-        expect(recovered.feed?.problem).toBeUndefined();
+        const recovered = yield* subscribe;
+        const latest = yield* recovered.next(() => true, "the feed after Retry returns");
+        expect(latest.feed?.value?.entries[0]?.type).toBe("pr_merged");
+        expect(latest.feed?.problem).toBeUndefined();
       }).pipe(
         onFreshHub({ threads: [], reads: 0 }, { healthIntervalMs: 60_000, snapshotPollMs: 60_000 }),
       ),

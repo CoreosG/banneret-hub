@@ -57,11 +57,14 @@ export function SourceFailureDetails(props: {
   readonly lines: ReadonlyArray<BanneretFeedNotMeasured>;
 }) {
   const [first, ...others] = [...new Set(props.lines.map((line) => line.source))];
-  const line = props.lines.find(({ source }) => source === first);
+  const line =
+    props.lines.find(({ source, detail }) => source === first && detail?.trim()) ??
+    props.lines.find(({ source }) => source === first);
   if (line === undefined) return null;
   return (
     <span>
-      {sourceName(line.label, line.source)} · {notMeasuredReason(line.reason)}
+      {sourceName(line.label, line.source)} ·{" "}
+      {line.detail?.trim().replace(/\.$/, "") || notMeasuredReason(line.reason)}
       {others.length === 0
         ? "."
         : ` · ${others.length} more ${others.length === 1 ? "source" : "sources"}.`}

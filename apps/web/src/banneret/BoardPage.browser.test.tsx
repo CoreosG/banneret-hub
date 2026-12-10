@@ -708,7 +708,12 @@ describe("Enterprise board", () => {
           boardOf([], {
             state: "partial",
             notMeasured: [
-              { source: "claims", reason: "unreachable", since: "2026-11-26T09:00:00.000Z" },
+              {
+                source: "claims",
+                reason: "unreachable",
+                since: "2026-11-26T09:00:00.000Z",
+                detail: "The tracker did not reply in time.",
+              },
             ],
           }),
         ),
@@ -717,7 +722,9 @@ describe("Enterprise board", () => {
     await expect
       .element(page.getByText("Part of this board could not be read, so it may be incomplete."))
       .toBeVisible();
-    await expect.element(page.getByText("Claims · the source could not be reached.")).toBeVisible();
+    await expect
+      .element(page.getByText("Claims · The tracker did not reply in time."))
+      .toBeVisible();
     expect(page.getByText("No tasks yet.").elements()).toHaveLength(0);
     using retry = vi.spyOn(feedRpc, "retrySnapshot").mockResolvedValue(null);
     await page.getByRole("button", { name: "Retry" }).click();

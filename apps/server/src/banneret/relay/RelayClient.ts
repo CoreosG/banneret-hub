@@ -24,7 +24,7 @@ const MAX_SECRET_PATTERN_BYTES = 128 * 1024;
 
 /**
  * Any relay call that did not answer 2xx (or 304). `status` 0 means no HTTP answer at all; `code`
- * is the relay's error code, or `network`, `redirect`, `too_large_response`, `bad_response`.
+ * is the relay's error code, or `network`, `timeout`, `redirect`, `too_large_response`, `bad_response`.
  */
 export class RelayCallError extends Schema.TaggedError<RelayCallError>()("RelayCallError", {
   status: Schema.Number,
@@ -252,6 +252,7 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
     request.target === "/relay/v1/chat/secret-patterns"
       ? MAX_SECRET_PATTERN_BYTES
       : (request.maxResponseBytes ?? MAX_RESPONSE_BYTES);
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const { response, bytes } = yield* Effect.tryPromise({
     try: async (signal) => {
       if (scanBody) {
@@ -270,15 +271,24 @@ export const relayFetch = Effect.fn("BanneretRelay.fetch")(function* (request: R
         // A relay that redirects is refused, never followed: the next hop would get the token.
         redirect: "manual",
         ...(request.target === CAPABILITIES_PATH && { cache: "no-store" }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+        signal: AbortSignal.any([signal, timeout]),
       });
       return {
         response,
         bytes: await readCapped(response, maxBytes),
       };
     },
-    catch: (error) =>
-      isRelayCallError(error) ? error : network("The relay could not be reached."),
+    catch: (error) => {
+      if (isRelayCallError(error)) return error;
+      return timeout.aborted
+        ? new RelayCallError({
+            status: 0,
+            code: "timeout",
+            message: "The relay did not reply in time.",
+            retryable: true,
+          })
+        : network("The relay could not be reached.");
+    },
   });
 
   if (response.status >= 300 && response.status < 400 && response.status !== 304) {
