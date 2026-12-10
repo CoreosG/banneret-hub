@@ -5,7 +5,7 @@ import { DEFAULT_WORKSPACE_LABEL, type BanneretWorkspace } from "@t3tools/contra
 
 import type { ActiveWorkspaceId } from "./workspaces.logic";
 
-export type PopoutWorkspaceVerdict =
+type PopoutWorkspaceVerdict =
   /** Not enough has loaded to say. Nothing of the thread is drawn. */
   | { readonly kind: "wait" }
   /** The pop-out closes. */
