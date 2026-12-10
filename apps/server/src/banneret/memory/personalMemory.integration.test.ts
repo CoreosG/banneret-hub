@@ -124,7 +124,7 @@ const openProfile = (
   baseDir: string,
   relayLookup: () => never,
   messages: readonly OrchestrationV2ConversationMessage[] = [],
-  onThreadRead: () => void = () => {},
+  onThreadRead: (records: ReadonlyArray<string>) => void = () => {},
   providers: ReadonlyArray<ServerProvider> = [],
   providerThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [],
   /** What idle learning reads beyond a capture: the chats and their runs. */
@@ -145,9 +145,9 @@ const openProfile = (
     verifiedWorkDatabase(threadId, shell.activeRunId!),
     Layer.mock(ThreadManagementService)({
       ...reads,
-      getThreadRecords: () =>
+      getThreadRecords: (_thread, records) =>
         Effect.sync(() => {
-          onThreadRead();
+          onThreadRead(records);
           return {
             ...idleThreadProjection(shell),
             messages,
@@ -759,7 +759,7 @@ it.effect("learns from an idle chat once, and reads nothing while the allowance 
       ...shell,
       activeRunId: null,
       latestRunId: shell.activeRunId,
-      latestRunCompletedAt: DateTime.makeUnsafe(0),
+      latestRunCompletedAt: DateTime.makeUnsafe(1_000),
     };
     const run = {
       id: shell.activeRunId!,
@@ -799,12 +799,14 @@ it.effect("learns from an idle chat once, and reads nothing while the allowance 
       yield* pass;
       expect(onThreadRead).not.toHaveBeenCalled();
       yield* fs.writeFileString(config, '{"idleLearning":true}');
-      // The usage guard says the allowance is low: nothing is read and nothing is raised.
+      // The usage guard says the allowance is low: no message is read and nothing is raised.
+      const messagesRead = expect.arrayContaining(["messages"]);
       yield* pass;
-      expect(onThreadRead).not.toHaveBeenCalled();
+      expect(onThreadRead).not.toHaveBeenCalledWith(messagesRead);
       expect(model).not.toHaveBeenCalled();
       state = "normal";
       yield* pass;
+      expect(onThreadRead).toHaveBeenCalledWith(messagesRead);
       expect(model).toHaveBeenCalledTimes(1);
       expect(yield* rpcHandlers["memory.list"]({ threadId, pendingOnly: true })).toMatchObject([
         { text: "Run the focused tests first." },
