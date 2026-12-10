@@ -101,8 +101,15 @@ const TURN_REFUSALS: Partial<Record<PersonaHubResult["kind"], string>> = {
 const turnRefusal = (result: PersonaHubResult) =>
   TURN_REFUSALS[result.kind] ?? "Couldn't check this persona with your company. Try again.";
 
+class BundleWriteError extends Schema.TaggedError<BundleWriteError>()("BundleWriteError", {
+  cause: Schema.Defect(),
+}) {}
+
 const writeFiles = (folder: string, context: PersonaChatContext) =>
-  Effect.tryPromise(() => writeBundleFiles(folder, context));
+  Effect.tryPromise({
+    try: () => writeBundleFiles(folder, context),
+    catch: (cause) => new BundleWriteError({ cause }),
+  });
 
 const modelOf = Effect.fn("PersonaChats.modelOf")(function* (
   selection: PersonaTurn["modelSelection"],

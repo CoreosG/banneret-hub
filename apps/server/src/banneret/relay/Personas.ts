@@ -347,8 +347,9 @@ export function makePersonaDesk(relay: PersonaRelay) {
       known.proof.model.provider === model.provider &&
       known.proof.model.id === model.id
         ? yield* read({ op: "session_state", proof: known.proof }).pipe(
-            Effect.catch((error) =>
-              error.result.kind === "forbidden" ? Effect.succeed(null) : Effect.fail(error),
+            Effect.catchIf(
+              (error) => error.result.kind === "forbidden",
+              () => Effect.succeed(null),
             ),
           )
         : null;
@@ -535,14 +536,15 @@ export function makePersonaDesk(relay: PersonaRelay) {
   };
 
   const off = () => Effect.fail(refused({ kind: "forbidden" }));
+  const open = (chatId: string, personaId: string, model: PersonaHubModel) =>
+    Effect.suspend(() =>
+      feature?.permissions.includes("use")
+        ? lockFor("chat:" + chatId).withPermits(1)(openChat(chatId, personaId, model))
+        : off(),
+    );
   /** Personal chats: the server's side of `persona.use`. Refusals fail with the screen's result. */
   const personal = {
-    open: (chatId: string, personaId: string, model: PersonaHubModel) =>
-      Effect.suspend(() =>
-        feature?.permissions.includes("use")
-          ? lockFor("chat:" + chatId).withPermits(1)(openChat(chatId, personaId, model))
-          : off(),
-      ),
+    open,
     /** Posts one reply the person chose to the persona's reports. */
     report: Effect.fn("BanneretPersonas.shareReply")(function* (
       chatId: string,
@@ -550,7 +552,7 @@ export function makePersonaDesk(relay: PersonaRelay) {
       model: PersonaHubModel,
       text: string,
     ) {
-      yield* personal.open(chatId, personaId, model);
+      yield* open(chatId, personaId, model);
       const chat = chats.get(chatId);
       if (!chat) return yield* refused({ kind: "unavailable" });
       yield* send(personaId, { op: "report", proof: chat.proof, text }, "report");
