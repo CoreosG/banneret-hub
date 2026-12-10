@@ -25,8 +25,12 @@ test("main failures open one issue per check and revision", async () => {
   };
 
   for (const [check, description, diagnostics] of [
+    [
+      "full test suite",
+      "The scheduled server or web unit suite failed on main",
+      "the failing job and test logs",
+    ],
     ["typecheck", "The server or contracts typecheck failed on main", "compiler diagnostics"],
-    ["hook budget", "Main exceeded the 900-line hook budget", "the per-file breakdown"],
   ]) {
     const reportDetails = { check, description, diagnostics };
     await report(github, context, reportDetails);

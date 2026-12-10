@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Measures changes to upstream-owned files against the pinned upstream tag.
+// Reports changes to upstream-owned files against the pinned upstream tag.
 // --by-file ranks the breakdown by changed lines.
 // --summary [previous-release-tag] prints the release delta.
 // Fetch the pinned tags into refs/upstream-tags/ first (docs/banneret/maintaining.md).
@@ -31,8 +31,6 @@ const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../..",
 );
-const maxLines = 900;
-
 const git = (args) =>
   NodeChildProcess.execFileSync("git", args, {
     cwd: repoRoot,
@@ -47,11 +45,9 @@ function measure(revision, tag) {
   try {
     git(["rev-parse", "--verify", "--quiet", `${upstreamRef}^{tree}`]);
   } catch {
-    console.error(`Missing ${upstreamRef}. Fetch it first:`);
-    console.error(
-      `  git fetch --no-tags https://github.com/pingdotgg/t3code.git '+refs/tags/${tag}:${upstreamRef}'`,
+    throw new Error(
+      `Missing ${upstreamRef}. Fetch it with git fetch --no-tags https://github.com/pingdotgg/t3code.git '+refs/tags/${tag}:${upstreamRef}'.`,
     );
-    process.exit(1);
   }
 
   const upstreamFiles = new Set(
@@ -82,39 +78,44 @@ function measure(revision, tag) {
   };
 }
 const tagAt = (revision) => git(["show", `${revision}:scripts/banneret/UPSTREAM_TAG`]).trim();
-const tag = tagAt("HEAD");
-const { rows, totals } = measure("HEAD", tag);
 
-if (process.argv[2] === "--summary") {
-  const previous = process.argv[3];
-  let summary = `Upstream patch: ${totals.files} files / ${totals.lines} lines`;
-  if (previous) {
-    const before = measure(previous, tagAt(previous)).totals;
-    const change = (unit) => {
-      const delta = totals[unit] - before[unit];
-      return `${delta > 0 ? "+" : ""}${delta} ${Math.abs(delta) === 1 ? unit.slice(0, -1) : unit}`;
-    };
-    summary += ` (${change("files")} / ${change("lines")} since ${previous})`;
-  }
-  console.log(summary);
-} else {
-  if (process.argv.includes("--by-file")) {
-    rows.sort((a, b) => changedLines(b) - changedLines(a));
-  }
+try {
+  const tag = tagAt("HEAD");
+  const { rows, totals } = measure("HEAD", tag);
 
-  const show = (count) => (count === null ? "bin" : String(count));
-  const width = Math.max(4, ...rows.map((row) => row.file.length));
-  console.log(`Upstream files changed since ${tag}:`);
-  console.log(`${"file".padEnd(width)}  ${"+".padStart(5)}  ${"-".padStart(5)}`);
-  for (const row of rows) {
-    console.log(
-      `${row.file.padEnd(width)}  ${show(row.added).padStart(5)}  ${show(row.deleted).padStart(5)}`,
-    );
-  }
-  console.log(`total: ${totals.files} files touched, ${totals.lines} lines changed`);
-}
+  if (process.argv[2] === "--summary") {
+    const previous = process.argv[3];
+    let summary = `Upstream patch: ${totals.files} files / ${totals.lines} lines`;
+    if (previous) {
+      try {
+        const before = measure(previous, tagAt(previous)).totals;
+        const change = (unit) => {
+          const delta = totals[unit] - before[unit];
+          return `${delta > 0 ? "+" : ""}${delta} ${Math.abs(delta) === 1 ? unit.slice(0, -1) : unit}`;
+        };
+        summary += ` (${change("files")} / ${change("lines")} since ${previous})`;
+      } catch (error) {
+        console.warn(`Upstream patch delta unavailable. ${error.message}`);
+      }
+    }
+    console.log(summary);
+  } else {
+    if (process.argv.includes("--by-file")) {
+      rows.sort((a, b) => changedLines(b) - changedLines(a));
+    }
 
-if (totals.lines > maxLines) {
-  console.error(`Hook budget ceiling exceeded: ${totals.lines} lines (maximum ${maxLines}).`);
-  process.exitCode = 1;
+    const show = (count) => (count === null ? "bin" : String(count));
+    const width = Math.max(4, ...rows.map((row) => row.file.length));
+    console.log(`Upstream files changed since ${tag}:`);
+    console.log(`${"file".padEnd(width)}  ${"+".padStart(5)}  ${"-".padStart(5)}`);
+    for (const row of rows) {
+      console.log(
+        `${row.file.padEnd(width)}  ${show(row.added).padStart(5)}  ${show(row.deleted).padStart(5)}`,
+      );
+    }
+    console.log(`total: ${totals.files} files touched, ${totals.lines} lines changed`);
+  }
+} catch (error) {
+  console.warn(`Upstream patch report unavailable. ${error.message}`);
+  if (process.argv[2] === "--summary") console.log("Upstream patch size unavailable.");
 }

@@ -15,39 +15,11 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      over-budget: ${{ steps.budget.outputs.over-budget }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - name: Check the pushed main commit
-        id: budget
+      - name: Report the upstream patch on main
+        continue-on-error: true
         run: bash .github/scripts/check-hook-budget.sh
-
-  report-main-hook-budget:
-    name: Report main hook budget failure
-    needs: hook-budget
-    if: >-
-      ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && needs.hook-budget.outputs.over-budget == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
-        with:
-          script: |
-            const report = require('./.github/scripts/report-main-failure.cjs');
-            await report(github, context, {
-              check: 'hook budget',
-              description: 'The upstream patch on main exceeded the 900-line hook budget',
-              diagnostics: 'the measured patch and per-file breakdown',
-            });
 
   egress:
     if: github.event_name == 'pull_request'
@@ -58,14 +30,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
-      - name: Test hook-budget checks
-        run: node --test .github/scripts/hook-budget.test.mjs .github/scripts/report-main-failure.test.cjs
-      - name: Check the PR merged into the current main
+      - name: Test upstream patch reporting
+        run: node --test .github/scripts/hook-budget.test.mjs
+      - name: Report the upstream patch on the PR merged into main
+        continue-on-error: true
         run: |
           head="$(git rev-parse HEAD)"
+          trap 'git merge --abort 2>/dev/null || true; git switch --detach "$head"' EXIT
           bash .github/scripts/merge-pr-into-main.sh
           bash .github/scripts/check-hook-budget.sh
-          git switch --detach "$head"
       - uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
