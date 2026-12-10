@@ -30,18 +30,31 @@ const SH_PATH_FUNCTIONS_ANCHOR =
 const shText = (name) =>
   NodeFS.readFileSync(NodePath.join(repoRoot, "scripts/banneret", name), "utf8");
 
+// A mirror's checksums come from the mirror itself, so plain http would let anyone on the way
+// replace both. The checks sit right after each script's own fail function.
+const SH_AFTER_FAIL_ANCHOR = "# ANSI stays on stderr";
+const SH_REQUIRE_HTTPS_MIRROR = `case "$base_url" in
+  https://*) ;;
+  *) fail "BANNERET_RELEASE_BASE_URL must be an https URL" ;;
+esac
+
+`;
+const PS1_AFTER_FAIL_ANCHOR = "$terminal = -not [Console]::IsErrorRedirected";
+const PS1_REQUIRE_HTTPS_MIRROR = `if (-not $baseUrl.StartsWith("https://", [StringComparison]::OrdinalIgnoreCase)) {
+  Fail "BANNERET_RELEASE_BASE_URL must be an https URL"
+}
+
+`;
+
 /** [from, to, minimum count]: a count of 0 found means upstream changed the script; fail loudly. */
 const shRules = [
   ["T3CODE_", "BANNERET_", 15],
   ["(default: ~/.t3)", "(default: ~/.banneret)", 1],
+  // A mirror is reached over https only, and error text never repeats its URL, which can hold a token.
+  [SH_AFTER_FAIL_ANCHOR, `${SH_REQUIRE_HTTPS_MIRROR}${SH_AFTER_FAIL_ANCHOR}`, 1],
   [
-    'base_url="${BANNERET_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"',
-    'base_url="https://github.com/${repo}/releases/download"',
-    1,
-  ],
-  [
-    "BANNERET_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)",
-    "Updates use Banneret Hub releases on GitHub.",
+    String.raw`printf 'GET %s returned HTTP %s\n' "$1"`,
+    `printf 'GET %s returned HTTP %s\\n' "\${1##*/}"`,
     1,
   ],
   [`repo="pingdotgg/t3code"`, `repo="${REPO}"`, 1],
@@ -71,16 +84,7 @@ const shRules = [
 const ps1Rules = [
   ["T3CODE_", "BANNERET_", 15],
   ["(default: ~\\.t3)", "(default: ~\\.banneret)", 1],
-  [
-    '$baseUrl = if ($env:BANNERET_RELEASE_BASE_URL) { $env:BANNERET_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }',
-    '$baseUrl = "https://github.com/$repo/releases/download"',
-    1,
-  ],
-  [
-    "BANNERET_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)",
-    "Updates use Banneret Hub releases on GitHub.",
-    1,
-  ],
+  [PS1_AFTER_FAIL_ANCHOR, `${PS1_REQUIRE_HTTPS_MIRROR}${PS1_AFTER_FAIL_ANCHOR}`, 1],
   [`$repo = "pingdotgg/t3code"`, `$repo = "${REPO}"`, 1],
   [`Join-Path $HOME ".t3"`, `Join-Path $HOME ".banneret"`, 1],
   ["https://t3.codes/install.ps1", `${INSTALL_BASE}/install.ps1`, 1],

@@ -27,6 +27,7 @@ import {
 } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { skipsPrereleases } from "../banneret/releaseSource.ts";
 import { WINDOWS_LAUNCHER } from "../banneret/service/launcherNames.ts";
 import * as BootService from "../cloud/bootService.ts";
 import {
@@ -74,6 +75,7 @@ const ReleaseIndex = Schema.Array(
   Schema.Struct({
     tag_name: Schema.String,
     draft: Schema.optional(Schema.Boolean),
+    prerelease: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
@@ -155,6 +157,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     );
     const version = newestCliReleaseVersion(releases, channel, {
       includeDrafts: channel === "preview" && githubToken !== undefined,
+      skipPrereleases: skipsPrereleases(environment),
     });
     if (version !== undefined) return version;
     if (releases.length === 0) break;

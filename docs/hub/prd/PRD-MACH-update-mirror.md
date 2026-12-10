@@ -2,18 +2,11 @@
 
 ## Status
 
-Approved PRD · 2026-12-01. Not built.
+Approved PRD · 2026-12-01. Built; off unless a managed policy names a mirror.
 
 ## Current behaviour
 
-- Upstream T3 has three mirror seams: the CLI release base URL variable, the managed-policy feed URL
-  `limits.updates.feedUrl`, and the desktop feed URL from that policy [apps/server/src/policy/managedUpdates.ts:8-17;
-  docs/user/managed-policy.md:92, 126; apps/desktop/src/updates/DesktopUpdates.ts:1349-1356].
-- The fork removes all three at build time [scripts/banneret/egress/brand.mjs:51-64] and in the generated installers
-  [scripts/banneret/make-install-scripts.mjs:24-33, 62-71].
-- The version list (newest version per track, used by `banneret update` and by the update dialog for remote
-  servers) reads only `api.github.com/repos/CoreosG/banneret-hub/releases`, with no setting
-  [packages/shared/src/cliRelease.ts:135-137; apps/server/src/banneret/releaseLookup.ts:21].
+R1–R7 ship: see [map/updates-and-releases.md](../map/updates-and-releases.md), "Update sources".
 
 ## Requirements
 
@@ -55,6 +48,11 @@ R1–R5 are mechanisms. R6 is the shipped default. R5 and R7 are safety limits.
 
 - A mirror may carry the release notes the desktop shows. They are optional; the desktop shows none when they
   are missing.
+- Agent decision, pending review: an installed app takes a mirror only from managed policy; `BANNERET_RELEASE_BASE_URL` is read by the installers alone.
+- Agent decision, pending review: the installers refuse a mirror that is not https, as the policy field already does.
+- Agent decision, pending review: the desktop sends the policy's mirror URL, with any credential in it, to the SSH hosts it sets up so they download from it too.
+- Agent decision, pending review: a mirror has an exact version when `v<version>/SHA256SUMS` answers.
+- Agent decision, pending review: the installers keep asking GitHub for the newest version; a closed network sets `BANNERET_VERSION`.
 
 ## Open points
 
