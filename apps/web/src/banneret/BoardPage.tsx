@@ -596,7 +596,7 @@ function leaseDuration(seconds: number) {
 export function BoardPage() {
   const enterprise = useEnterpriseFeed();
   const activeAgents = useAgentActivity(
-    enterprise && offersSection(enterprise.feed, "board") ? enterprise.environmentId : null,
+    enterprise && offersSection(enterprise.feed, "board") ? enterprise.target : null,
   );
   const featureOn = useWorkspaceFeatures(
     enterprise?.environmentId,

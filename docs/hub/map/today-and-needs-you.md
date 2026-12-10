@@ -109,15 +109,20 @@ The relay holds at most 20 items per block (`TodayBlockMax`) [relay internal/hub
 The Hub keeps at most 20 relay items per block and 32 not-measured lines
 [apps/server/src/banneret/relay/RelayFeed.ts:351-357].
 
-**Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. Queued and
-ended runs add no row. The Hub reads the live shell of each directly connected environment, including threads
-hidden by sidebar tag filters. A confirmed client gets activity from the Hub's outgoing links through
+**Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. A thread
+the sidebar shows as working because its delegated task runs on another connected environment appears too. Other
+queued and ended runs add no row. The Hub reads each connected environment's threads as the sidebar does, also
+while the thread list resynchronizes, and includes threads hidden by sidebar tag filters. Of those, only the
+active workspace's threads and its main orchestrator appear, plus tasks they delegated to another connected
+environment, whichever workspace that environment files them under. A thread waiting on such a task shows as
+waiting when the task waits. A confirmed client gets activity from the Hub's outgoing links through
 `banneretRelay.linkedAgentActivity`. The server shares a poll across subscribers and refreshes it every 10 seconds
 while at least one subscribes. Each peer read times out after 4 seconds. The peer authenticates the link and
 shows the work it started that it can see through thread discovery. Confirmed Full access links use the
 source host's signing key to read other
-active threads the receiving host allows them to discover. A directly connected environment supplies its own
-state when the same host is also linked. The thread ID deduplicates observations across hosts and the relay.
+active threads the receiving host allows them to discover. A connected environment is the only source for its
+own threads, even when the same host is also linked. Peer reports carry no workspace, so runs reported for a host
+this client is not connected to appear in every workspace. The thread ID deduplicates observations across hosts and the relay.
 A host's live activity supersedes its relay `working` and `waiting` records. When that host disconnects,
 its rows disappear until the Hub observes new activity there
 [packages/contracts/src/banneretRelayFeed.ts] [apps/web/src/banneret/useAgentActivity.ts]

@@ -4,21 +4,25 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   environmentConnectionAtom,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  activeAgentThread,
-  BANNERET_RELAY_FEED_WS_METHODS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BANNERET_RELAY_FEED_WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { environmentSummaries } from "../state/presentation";
 import { useEnvironmentQuery } from "../state/query";
-import { liveShellEnvironmentIdsAtom } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
-import { collectAgentActivity, type ActiveAgent, type AgentActivity } from "./agentActivity.logic";
+import {
+  collectAgentActivity,
+  directActiveAgents,
+  type AgentActivity,
+  type DirectAgent,
+  type ScopeThread,
+} from "./agentActivity.logic";
+import { relayKey, type RelayTarget } from "./enrolmentStore";
+import { useOrchestrators } from "./orchestratorStore";
+import { useWorkspaceScopedThreads } from "./useWorkspaceScopedThreads";
 
 const linkedActivity = createEnvironmentSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-data:linked-agent-activity",
@@ -36,22 +40,33 @@ const connectedSession = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-const localActivity = Atom.make((get): ReadonlyArray<ActiveAgent> =>
-  get(environmentSummaries.identitiesAtom).flatMap(({ environmentId, label }) => {
-    if (!get(liveShellEnvironmentIdsAtom).has(environmentId)) return [];
-    return get(environmentThreadShells.environmentThreadsAtom(environmentId)).flatMap((thread) => {
-      const active = activeAgentThread(thread);
-      return active === null ? [] : [{ ...active, environmentId, label }];
-    });
-  }),
+const localActivity = Atom.make((get) =>
+  directActiveAgents(
+    get(environmentThreadShells.threadShellsAtom),
+    get(environmentSummaries.identitiesAtom),
+  ),
 ).pipe(Atom.withEquality((before, after) => JSON.stringify(before) === JSON.stringify(after)));
-const noLocalActivity = Atom.make<ReadonlyArray<ActiveAgent>>([]);
+const noLocalActivity = Atom.make<ReadonlyArray<DirectAgent>>([]);
 
 const emptyActivity: AgentActivity = { agents: [], knownHosts: new Set() };
 
-export function useAgentActivity(environmentId: EnvironmentId | null): AgentActivity {
-  const agents = useAtomValue(environmentId === null ? noLocalActivity : localActivity);
-  const live = useAtomValue(liveShellEnvironmentIdsAtom);
+const threadOf = (environmentId: EnvironmentId, threadId: string) => `${environmentId}:${threadId}`;
+
+/** Agents at work in the active workspace, whose relay is `target`. */
+export function useAgentActivity(target: RelayTarget | null): AgentActivity {
+  const environmentId = target?.environmentId ?? null;
+  const agents = useAtomValue(target === null ? noLocalActivity : localActivity);
+  const inWorkspace = new Set(
+    useWorkspaceScopedThreads<ScopeThread>([
+      ...agents,
+      ...agents.flatMap(({ delegator }) => delegator ?? []),
+    ]).map((thread) => threadOf(thread.environmentId, thread.id)),
+  );
+  // The sidebar shows the main orchestrator in its own row, whatever project it is in.
+  const main = useOrchestrators((state) =>
+    target === null ? undefined : state.byRelay[relayKey(target)]?.main,
+  );
+  const connected = useConnectedEnvironmentIds();
   const environments = useEnvironmentIdentities();
   const session = useAtomValue(
     environmentId === null ? disconnected : connectedSession(environmentId),
@@ -60,11 +75,28 @@ export function useAgentActivity(environmentId: EnvironmentId | null): AgentActi
     environmentId === null ? null : linkedActivity({ environmentId, input: {} }),
   );
   if (environmentId === null) return emptyActivity;
-  return collectAgentActivity({
+  const activity = collectAgentActivity({
     localAgents: agents,
     directHosts: environments.map(({ environmentId }) => environmentId),
-    liveDirectHosts: live,
+    connectedHosts: new Set(connected),
     peerReports: linked.data?.[1] ?? [],
     peerReportsAreCurrent: session !== null && linked.isSuccess && session === linked.data?.[0],
   });
+  const inScope = (thread: ScopeThread) =>
+    inWorkspace.has(threadOf(thread.environmentId, thread.id)) ||
+    (thread.environmentId === environmentId && thread.id === main);
+  // A delegated task follows the thread that delegated it: the other machine files a task sent to
+  // its No project under Personal. Filtered after the merge, so a peer's copy cannot bring back
+  // another workspace's thread.
+  const elsewhere = new Set(
+    agents
+      .filter((agent) => !inScope(agent) && !(agent.delegator && inScope(agent.delegator)))
+      .map((agent) => threadOf(agent.environmentId, agent.threadId)),
+  );
+  return {
+    ...activity,
+    agents: activity.agents.filter(
+      (agent) => !elsewhere.has(threadOf(agent.environmentId, agent.threadId)),
+    ),
+  };
 }

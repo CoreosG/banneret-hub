@@ -348,7 +348,7 @@ const VIEW_LABELS: Readonly<Record<MapView, string>> = {
 export function MapPage() {
   const enterprise = useEnterpriseFeed();
   const activeAgents = useAgentActivity(
-    enterprise && offersSection(enterprise.feed, "map") ? enterprise.environmentId : null,
+    enterprise && offersSection(enterprise.feed, "map") ? enterprise.target : null,
   );
   const openTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();

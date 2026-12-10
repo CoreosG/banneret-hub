@@ -11,6 +11,7 @@ import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../components/ui
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import { useQuietThreadShell } from "../state/entities";
+import { worksRemotely } from "./agentActivity.logic";
 import { relayKey, type RelayTarget } from "./enrolmentStore";
 import { isInactiveDesignation } from "./OrchestratorMarker";
 import { MainOrchestratorElsewhere } from "./OrchestratorElsewhere";
@@ -33,6 +34,7 @@ export function orchestratorStatus(shell: Shell): { label: string; dotClass: str
   if (needsYou && pill) return { label: "Needs you", dotClass: pill.dotClass };
   const status = shell.runtime?.status;
   const working =
+    worksRemotely(shell) ||
     (status === "running" && shell.blockedOnThreadWait !== true) ||
     status === "waiting" ||
     status === "preparing" ||
