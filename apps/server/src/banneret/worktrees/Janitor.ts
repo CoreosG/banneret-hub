@@ -65,6 +65,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -188,6 +189,7 @@ export const make = Effect.gen(function* () {
   const terminals = yield* TerminalManager.TerminalManager;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const home = yield* HostProcess.HomeDirectory;
   const state = yield* makeJanitorState(config.stateDir);
   const actions = yield* Semaphore.make(1);
@@ -585,7 +587,7 @@ export const make = Effect.gen(function* () {
             force: false,
             execute: git.execute,
             run: (args) => run(repository, args),
-          }),
+          }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
         );
       }).pipe(
         Effect.catch((cause) =>

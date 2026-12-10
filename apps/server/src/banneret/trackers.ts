@@ -3,16 +3,39 @@ import type { TaskLeaseError } from "@t3tools/contracts";
 // writes a tracker finds its driver here, from the ref's `tracker`, and passes the ref's host on every call.
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import type { IssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
-import { fromTrackers } from "../issue/IssueTrackerRegistry.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import {
-  type SourceControlDriverEntry,
-  SourceControlDrivers,
-} from "../sourceControl/builtInDrivers.ts";
+import type { SourceControlDriver } from "@t3tools/source-control-core/server/driver";
+import { SourceControlDrivers } from "../sourceControl/builtInDrivers.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+
+/** A driver this server runs, with the definition the tracker lookup reads its label and refs from. */
+export interface SourceControlDriverEntry {
+  readonly driver: Pick<SourceControlDriver, "kind" | "definition">;
+  readonly instance: SourceControlDriverInstance;
+}
+
+/**
+ * Every driver this server runs, built now. Upstream builds drivers on first use; the Hub's tracker
+ * lookup is synchronous, so its layers build them all at startup, as before v0.1.15.
+ */
+export const loadedDriverEntries = Effect.gen(function* () {
+  const drivers = yield* SourceControlDrivers;
+  const entries = yield* Effect.forEach(drivers.kinds, (kind) =>
+    drivers.get(kind).pipe(
+      Effect.map((instance): ReadonlyArray<SourceControlDriverEntry> => {
+        const definition = sourceControlDefinitions.definitions.find((d) => d.kind === kind);
+        return instance === null || definition === undefined
+          ? []
+          : [{ driver: { kind, definition }, instance }];
+      }),
+    ),
+  );
+  return entries.flat();
+});
 
 /** When the edit times of protocol comments were written and last edited, by comment id. */
 export interface CommentTimes {
@@ -74,9 +97,11 @@ export const Trackers = Context.Reference<FindTracker>("t3/banneret/Trackers", {
 
 /** The tracker lookup over the drivers this server runs, through upstream's issue tracker registry. */
 export const trackerDrivers = (drivers: ReadonlyArray<SourceControlDriverEntry>): FindTracker => {
-  const registry = fromTrackers(drivers.flatMap(({ instance }) => instance.issues ?? []));
+  const registry = new Map<string, IssueTrackerApi>(
+    drivers.flatMap(({ instance }) => (instance.issues ? [[instance.issues.kind, instance.issues]] : [])),
+  );
   return (tracker) => {
-    const issues = registry.get(tracker as Parameters<typeof registry.get>[0]) ?? undefined;
+    const issues = registry.get(tracker);
     const entry =
       drivers.find(({ instance }) => issues !== undefined && instance.issues === issues) ??
       drivers.find(({ driver }) => driver.kind === tracker);
@@ -155,4 +180,4 @@ export const asSignedIn = <A, E, R>(
   );
 };
 
-export const layer = Layer.effect(Trackers, Effect.map(SourceControlDrivers, trackerDrivers));
+export const layer = Layer.effect(Trackers, Effect.map(loadedDriverEntries, trackerDrivers));

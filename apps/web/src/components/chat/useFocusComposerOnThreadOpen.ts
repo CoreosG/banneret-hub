@@ -1,9 +1,10 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect } from "react";
 
+import { afterTabSelection } from "../../banneret/tabs/workspaceTabsStore";
 import { restoreFocusOnThreadEnter } from "../../lib/terminalFocus";
 
-/** Restores thread focus, landing the caret a frame after composer entry. */
+/** Restores thread focus as soon as the composer mounts. */
 export function useFocusComposerOnThreadOpen(
   threadRef: ScopedThreadRef | null,
   root: HTMLElement | null,
@@ -14,13 +15,13 @@ export function useFocusComposerOnThreadOpen(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores DOM focus on thread entry and after the drawer opens or closes
   useEffect(() => {
     if (!threadRef || !enabled || !root) return;
-    let frame: number | undefined;
+    let cancel = () => {};
     const leave = restoreFocusOnThreadEnter(threadRef, {
       root,
       focusComposer: () => {
-        frame = window.requestAnimationFrame(() => {
+        cancel = afterTabSelection(() => {
           // Keep focus on a sidebar rename input or the draft project picker trigger.
-          const active = document.activeElement;
+          const active = root.ownerDocument.activeElement;
           if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
           focusComposer();
         });
@@ -28,7 +29,7 @@ export function useFocusComposerOnThreadOpen(
     });
     return () => {
       leave();
-      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      cancel();
     };
   }, [
     threadRef,

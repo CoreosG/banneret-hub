@@ -10,7 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   type AgentFeedbackMode,
@@ -1158,6 +1158,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
+          mcpSession?.capabilities?.has("preview") === true,
         );
         // A person's own copy of a company server would skip the Hub's tool access and approvals.
         // A config that cannot be read fails the launch, so no copy goes unlooked for.
@@ -3548,12 +3549,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
           if (turnInput.resume) return [];
-          const text = (yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
-            attachments: turnInput.message.attachments,
-            resolveAttachmentPath: host.resolveAttachmentPath,
-            resolveExtractedTextPath: host.resolveExtractedTextPath,
-          })).trim();
+          const text = trimMessageText(
+            yield* providerMessageTextWithAttachmentPaths({
+              text: turnInput.message.text,
+              attachments: turnInput.message.attachments,
+              resolveAttachmentPath: host.resolveAttachmentPath,
+              resolveExtractedTextPath: host.resolveExtractedTextPath,
+            }),
+          );
           const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
@@ -4204,12 +4207,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
                 );
               }
-              const text = (yield* providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                resolveAttachmentPath: host.resolveAttachmentPath,
-                resolveExtractedTextPath: host.resolveExtractedTextPath,
-              })).trim();
+              const text = trimMessageText(
+                yield* providerMessageTextWithAttachmentPaths({
+                  text: steerInput.message.text,
+                  attachments: steerInput.message.attachments,
+                  resolveAttachmentPath: host.resolveAttachmentPath,
+                  resolveExtractedTextPath: host.resolveExtractedTextPath,
+                }),
+              );
               if (state.activeTurn !== turn || turn.interrupted || turn.finalized) {
                 return yield* protocolError(
                   `OpenCode turn ${steerInput.providerTurnId} is not active`,

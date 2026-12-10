@@ -13,6 +13,8 @@ export const BRAND_NAME = "Banneret Hub";
 const NAME_PATTERN = /\bT3 Code(?=s?\b)/g;
 const CATALOG_PATTERN = /[\\/]i18n[\\/]translations[\\/]([A-Za-z-]+)\.json$/;
 const SOURCE_PATTERN = /\.(?:[cm]?[jt]sx?)$/;
+// The server bundles its own manifest, whose `repository` field names upstream.
+const SERVER_MANIFEST = /[\\/]apps[\\/]server[\\/]package\.json$/;
 
 /**
  * Official T3 Code variables that would point Banneret Hub at official state, and the names shipped
@@ -92,7 +94,13 @@ const CLI_RULES = [
   [/\bresolveCommandPath\("t3"\)/g, `resolveCommandPath("${CLI_NAME}")`],
   [/(path\.join\((?:installBinDir|directory \|\| cwd), )"t3"\)/g, `$1"${CLI_NAME}")`],
   // The Windows launcher shim, looked up on PATH, in the install bin dir and in the recorded shims.
+  // The POSIX launcher beside the Windows shim, as uninstall looks for them.
+  [/("t3\.cmd" : )"t3"\)/g, `$1"${CLI_NAME}")`],
   [/"t3\.cmd"/g, `"${CLI_NAME}.cmd"`],
+  // The installer records the launchers it writes; the Hub's is named after the CLI.
+  [/(path\.basename\(launcher\) === )"t3"/g, `$1"${CLI_NAME}"`],
+  // The Linux process name `ps` and monitors show.
+  [/(writeFileSync\("\/proc\/self\/comm", )"t3"/g, `$1"${CLI_NAME}"`],
   // The update command the server tells the person to run.
   [/\["t3", "update"\]/g, `["${CLI_NAME}", "update"]`],
   // `t3 ...` and `t3` in messages, also as \`t3 ...\` inside template literals.
@@ -278,6 +286,7 @@ export function banneretBrandPlugin({ vite = false, cli = false } = {}) {
       order: "pre",
       handler(code, id) {
         const file = id.split("?")[0];
+        if (SERVER_MANIFEST.test(file)) return { code: brandEgress(code, file), map: null };
         if (!SOURCE_PATTERN.test(file) || file.includes("node_modules")) return null;
         const text = rebrandSource(code, file, { cli });
         const rebranded = cli ? titleServerEntry(text, file) : text;

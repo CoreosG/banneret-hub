@@ -4,13 +4,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
 import {
   asSignedIn,
   type FindTracker,
   isNamedHost,
   isRepositoryPath,
   TrackerSignInError,
+  loadedDriverEntries,
   trackerDrivers,
 } from "../trackers.ts";
 
@@ -150,5 +150,5 @@ export class LeaseTracker extends Context.Service<
 >()("t3/banneret/lease/LeaseTracker") {}
 export const layer = Layer.effect(
   LeaseTracker,
-  Effect.map(SourceControlDrivers, (drivers) => repositoryTracker(trackerDrivers(drivers))),
+  Effect.map(loadedDriverEntries, (drivers) => repositoryTracker(trackerDrivers(drivers))),
 );

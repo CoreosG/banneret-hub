@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
@@ -58,6 +60,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -132,6 +135,8 @@ export function AttachmentFilePreview(props: {
    */
   actionsTarget?: HTMLElement | null | undefined;
 }) {
+  const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
+  const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
@@ -173,6 +178,12 @@ export function AttachmentFilePreview(props: {
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy file`,
+        description: error.message,
+      }),
   });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
   // rebuild `asset` on every render, so the attachment resource derives only from its fields.
@@ -367,6 +378,7 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         src={url}
         sizeBytes={props.sizeBytes}
+        isLocalFile={isLocalFile}
         onRetry={() => setRevision((value) => value + 1)}
         delimiter={rendered ? delimiter : null}
         copyContents={copyContents}
@@ -388,13 +400,17 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -404,6 +420,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       kind={kind}
+      isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
     />
   ) : kind === "font" ? (
@@ -417,6 +434,7 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         kind={officeKind}
         sizeBytes={props.sizeBytes}
+        isLocalFile={isLocalFile}
       />
     </Suspense>
   ) : kind === "pdf" || kind === "html" ? (
@@ -424,6 +442,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       title={props.name}
       pdf={kind === "pdf"}
+      isLocalFile={isLocalFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
@@ -457,7 +476,8 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       mimeType={props.mimeType}
-      onError={() => setError(gt`Unable to load image.`)}
+      isLocalFile={isLocalFile}
+      onError={setError}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">

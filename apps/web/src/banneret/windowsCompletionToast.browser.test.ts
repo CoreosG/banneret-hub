@@ -151,7 +151,8 @@ it("lets completion toasts time out on Windows and replaces a thread's earlier o
     undefined,
     undefined,
   ]);
-  expect(second!.tag).toBe(first!.tag);
+  // Windows closes a toast that reuses a tag, so each has its own and the earlier one is closed.
+  expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalledOnce();
   expect(second!.close).not.toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(1);

@@ -543,6 +543,8 @@ export const mcpSafe = [
   "t3_queue",
   "t3_theme_set",
   "t3_thread_configure",
+  "t3_thread_force_stop",
+  "t3_thread_group",
   "t3_thread_interrupt",
   "t3_thread_launch",
   "t3_thread_organize",

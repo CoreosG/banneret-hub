@@ -190,7 +190,7 @@ const layerAssetServices = Layer.mergeAll(
   Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
   Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({}),
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, BuiltInDrivers.fromInstances([])),
 );
 
 const app = HttpRouter.toWebHandler(

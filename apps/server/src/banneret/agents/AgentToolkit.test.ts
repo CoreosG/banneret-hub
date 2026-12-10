@@ -1662,6 +1662,10 @@ describe("agent toolkit listing", () => {
               Layer.mergeAll(
                 Layer.succeed(PeerLinks, Context.get(sourceLinks, PeerLinks)),
                 Layer.succeed(HttpClient.HttpClient, observedHttp),
+                Layer.succeed(ServerEnvironment, {
+                  getEnvironmentId: Effect.succeed(source.environmentId),
+                  getDescriptor: Effect.succeed(source),
+                }),
               ),
             ),
           ),

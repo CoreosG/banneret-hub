@@ -75,6 +75,10 @@ const rules = {
   "apps/web/src/components/desktopUpdate.logic.ts": [
     ["import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY", '"CoreosG/banneret-hub"'],
   ],
+  "apps/desktop/src/window/DesktopFrontendPages.ts": [
+    ["https://t3.codes/docs/custom-frontends", repo + "/blob/main/docs/user/custom-frontends.md"],
+    ["https://t3.codes/terms-of-service#liability", repo + "/blob/main/LICENSE"],
+  ],
 };
 
 export function brandEgress(code, file) {

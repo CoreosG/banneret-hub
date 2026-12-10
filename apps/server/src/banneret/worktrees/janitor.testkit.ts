@@ -276,9 +276,12 @@ export const janitorWorld = Effect.fn("test.janitorWorld")(function* (
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       // One checkout, the worktree. Only its inspection runs: that is cleanup's own code.
       Effect.provideService(TaskFolders.TaskFolders, {
-        find: () => Effect.sync(() => (taskFolderRoot === null ? null : { root: taskFolderRoot })),
+        find: () =>
+          Effect.sync(() =>
+            taskFolderRoot === null ? null : { root: taskFolderRoot, repositories: [] },
+          ),
         remove: (input: Parameters<TaskFolders.TaskFolders["Service"]["remove"]>[0]) =>
-          input.inspect!({ worktreePath: worktree, repositoryPath: repo } as never).pipe(
+          input.inspect!({ worktreePath: worktree, repositoryPath: repo } as never, "remove").pipe(
             Effect.map(({ keep }) =>
               keep === null
                 ? { removed: [worktree], kept: [] }

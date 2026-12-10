@@ -11,13 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  EventNdjsonLogDirectoryError,
-  type PendingRecord,
-} from "../../provider/EventNdjsonLogger.ts";
+import { EventNdjsonLogDirectoryError } from "../../provider/EventNdjsonLogger.ts";
 import { redactLaneBriefFields } from "../chat/LaneText.ts";
 import { LocalSecretPolicy, REDACTED_JSON, redactSecretJson } from "./localSecretPolicy.ts";
 import {
@@ -198,7 +194,7 @@ export const layerPrivacy = Layer.merge(ProviderLogCleanup.layer, LocalSecretPol
 export const deleteProviderLogs = (threadId: Parameters<DeleteThread>[0]) =>
   Effect.flatMap(ProviderLogCleanup, (cleanup) => cleanup.deleteThread(threadId));
 
-type Flush = (timerFired: boolean, close: boolean) => Effect.Effect<void>;
+type Flush = Effect.Effect<void>;
 type SerializeEvent = (value: unknown) => Effect.Effect<string | undefined>;
 
 interface LogPrivacy {
@@ -216,15 +212,18 @@ interface LogPrivacy {
   };
 }
 
-interface LogBuffers {
-  readonly pending: readonly PendingRecord[];
-  readonly pendingBytes: number;
-  readonly sinks: ReadonlyMap<string, unknown>;
-  readonly writtenSinceRetention: ReadonlySet<string>;
+/** The log store's write buffers, as upstream's writer holds them. */
+export interface LogBuffers {
+  /** Runs `effect` while no batch is being written. */
+  readonly exclusive: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Forgets every open file, so the next write opens it again. */
+  readonly resetSinks: () => void;
+  /** Drops a thread's buffered records, its open file and its retention mark. */
+  readonly dropSegment: (segment: string) => void;
 }
 
-export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
-  stateRef: SynchronizedRef.SynchronizedRef<State>,
+export const make = Effect.fnUntraced(function* (
+  buffers: LogBuffers,
   directory: string,
   prefix: string,
   { privacy }: { readonly privacy?: Options },
@@ -259,34 +258,37 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
     Queue.offerUnsafe(wake, policy);
   });
 
-  const rotateActiveLogs = SynchronizedRef.modifyEffect(stateRef, (state) =>
-    Effect.gen(function* () {
-      const result = yield* Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const closed = [];
-        for (const name of yield* fs.readDirectory(directory)) {
-          const basename = providerLogBasename(name, prefix);
-          if (!basename) continue;
-          if (name !== basename) {
-            closed.push(name);
-            continue;
+  const rotateActiveLogs = buffers
+    .exclusive(
+      Effect.gen(function* () {
+        const result = yield* Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const closed = [];
+          for (const name of yield* fs.readDirectory(directory)) {
+            const basename = providerLogBasename(name, prefix);
+            if (!basename) continue;
+            if (name !== basename) {
+              closed.push(name);
+              continue;
+            }
+            const active = path.join(directory, name);
+            if ((yield* fs.lstat(active)).type !== "File") continue;
+            const archive = archiveName(active, now);
+            yield* fs.rename(active, archive);
+            closed.push(path.basename(archive));
           }
-          const active = path.join(directory, name);
-          if ((yield* fs.lstat(active)).type !== "File") continue;
-          const archive = archiveName(active, now);
-          yield* fs.rename(active, archive);
-          closed.push(path.basename(archive));
-        }
-        return closed;
-      }).pipe(Effect.result);
-      return [result, { ...state, sinks: new Map() }] as const;
-    }),
-  ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
+          return closed;
+        }).pipe(Effect.result);
+        buffers.resetSinks();
+        return result;
+      }),
+    )
+    .pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
 
   const runScrub = Effect.fnUntraced(function* (flush: Flush) {
     const policy = yield* Queue.take(wake);
     const isCurrent = () => requested === policy;
-    yield* flush(false, false);
+    yield* flush;
     if (!isCurrent()) return;
     let snapshot: readonly string[] | undefined;
     while (isCurrent()) {
@@ -313,28 +315,15 @@ export const make = Effect.fnUntraced(function* <State extends LogBuffers>(
 
   const deleteThread = Effect.fnUntraced(function* (segment: Parameters<DeleteThread>[0]) {
     const filename = path.basename(providerLogPath(directory, prefix, segment));
-    yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
-      Effect.gen(function* () {
-        deletedSegments.add(segment);
-        const pending = state.pending.filter((record) => record.threadSegment !== segment);
-        const sinks = new Map(state.sinks);
-        sinks.delete(segment);
-        const writtenSinceRetention = new Set(state.writtenSinceRetention);
-        writtenSinceRetention.delete(segment);
-
-        const removed = yield* removeLogFiles(fs, path, directory, filename).pipe(Effect.result);
-        return [
-          removed,
-          {
-            ...state,
-            pending,
-            pendingBytes: pending.reduce((total, record) => total + record.bytes, 0),
-            sinks,
-            writtenSinceRetention,
-          },
-        ] as const;
-      }),
-    ).pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
+    yield* buffers
+      .exclusive(
+        Effect.gen(function* () {
+          deletedSegments.add(segment);
+          buffers.dropSegment(segment);
+          return yield* removeLogFiles(fs, path, directory, filename).pipe(Effect.result);
+        }),
+      )
+      .pipe(Effect.flatMap(Effect.fromResult), Effect.uninterruptible);
   });
 
   const writer = (

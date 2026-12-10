@@ -66,7 +66,8 @@ function McpAutoSwitch({
   };
 
   return (
-    <label className="flex items-center gap-2 text-sm">
+    // A full-width line under the server row in the Tools table.
+    <label className="flex items-center gap-2 px-4 pb-2 text-sm @min-[42rem]/tools-table:col-span-full">
       <Switch
         aria-label={label}
         aria-describedby={descriptionId}

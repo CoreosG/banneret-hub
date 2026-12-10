@@ -251,6 +251,7 @@ it("lists every thread the sidebar shows as working, here and on a linked enviro
     Atom.make<OrchestrationV2ShellSnapshot | null>(null),
   );
   const shells = createEnvironmentThreadShellAtoms({
+    threadGroupsEnabledAtom: () => Atom.make(false),
     catalogValueAtom: Atom.make({
       isReady: true,
       entries: new Map(

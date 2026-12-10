@@ -82,6 +82,7 @@ import {
 } from "./upstreamMcpApproval.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 const withCompanyPolicy = Effect.provideService(WorkspacePolicySource, () => ({
   approvals: true,
@@ -519,6 +520,10 @@ it.live.each([true, false])(
           Layer.mergeAll(
             Layer.succeed(HttpClient.HttpClient, raw),
             Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
+            Layer.mock(ServerEnvironment)({
+              getEnvironmentId: Effect.succeed(here),
+              getDescriptor: Effect.succeed(descriptorOf(here, "Here")),
+            }),
             Layer.mock(PeerLinks)({
               get: () => Effect.succeedSome(link),
               resolve: () =>
@@ -642,7 +647,10 @@ it.live("scheduled sends and launches use an existing peer link without a fresh 
           Layer.provide(
             Layer.mergeAll(
               Layer.succeed(HttpClient.HttpClient, raw),
-              Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(here) }),
+              Layer.mock(ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(here),
+                getDescriptor: Effect.succeed(descriptorOf(here, "Here")),
+              }),
               Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(here) }),
               Layer.mock(ThreadManagementService)({}),
               Layer.mock(ThreadLaunchService)({}),
@@ -832,6 +840,7 @@ it.live("a recovered handoff cannot import the thread without a new approval", (
       Layer.mock(ProjectionStoreV2)({}),
       Layer.mock(RepositoryIdentityResolver)({}),
       Layer.mock(HandoffGit)({}),
+      Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
       Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make(() => {

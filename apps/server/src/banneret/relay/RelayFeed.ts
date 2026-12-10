@@ -97,8 +97,7 @@ import {
 import { makeDeliveries } from "../chat/Deliveries.ts";
 import { postReview } from "../chat/PostReview.ts";
 import { promote } from "../chat/Promote.ts";
-import { SourceControlDrivers } from "../../sourceControl/builtInDrivers.ts";
-import { type FindTracker, trackerDrivers } from "../trackers.ts";
+import { type FindTracker, loadedDriverEntries, trackerDrivers } from "../trackers.ts";
 import { catchUpChat, channelAction, chatUnavailable } from "./ChatSync.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { BanneretEnrolment, type RelayEnrolment } from "./Enrolment.ts";
@@ -2519,7 +2518,7 @@ export const layer = Layer.effect(
   BanneretRelayFeed,
   Effect.gen(function* () {
     const agents = yield* makeDeliveries;
-    const drivers = yield* SourceControlDrivers;
+    const drivers = yield* loadedDriverEntries;
     const services =
       yield* Effect.context<Effect.Services<ReturnType<typeof filterVerifiedRelayNeeds>>>();
     return yield* make(
