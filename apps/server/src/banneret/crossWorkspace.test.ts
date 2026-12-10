@@ -1727,7 +1727,7 @@ it.effect("lists and revokes linked threads' grants for Settings, which cannot g
   }).pipe(Effect.provide(testLayer), Effect.scoped, withCompanyPolicy),
 );
 
-it.effect("keeps grants revocable and hides unnamed requests when their link ends", () =>
+it.effect("lists no grant while policy is off, and drops unnamed rows of an ended link", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const { grants, requests } = yield* withRequests;
@@ -1747,14 +1747,18 @@ it.effect("keeps grants revocable and hides unnamed requests when their link end
     const handlers = yield* crossWorkspaceRpcHandlers(Effect.succeed(true));
     const list = handlers[CROSS_WORKSPACE_WS_METHODS.list];
     const dormant = yield* list();
-    expect(dormant.requests).toEqual([]);
-    expect(dormant.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
-      ["ended", null],
+    expect(dormant).toMatchObject({
+      grantsEnabled: false,
+      grants: [],
+      requests: [],
+      waiting: 0,
+    });
+    const result = yield* list().pipe(withCompanyPolicy);
+    expect(result.grantsEnabled).toBe(true);
+    expect(result.grants.map(({ linkId, title }) => [linkId, title])).toEqual([
       ["ended", "Plan the release"],
       ["live", null],
     ]);
-    const result = yield* list().pipe(withCompanyPolicy);
-    expect(result.grants).toEqual(dormant.grants);
     expect(result.requests).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: saved, threadTitle: "Plan the release" }),
@@ -2767,7 +2771,14 @@ it.effect("shows a session that is not a person no grant, link, environment or t
       Effect.provide(mocks),
     );
     const seen = yield* agent[CROSS_WORKSPACE_WS_METHODS.list]();
-    expect(seen).toEqual({ person: false, grants: [], requests: [], incoming: [], waiting: 1 });
+    expect(seen).toEqual({
+      grantsEnabled: true,
+      person: false,
+      grants: [],
+      requests: [],
+      incoming: [],
+      waiting: 1,
+    });
     expect(JSON.stringify(seen)).not.toMatch(/Laptop|laptop|remote-orchestrator|peer/);
     const person = yield* crossWorkspaceRpcHandlers(Effect.succeed(true)).pipe(
       Effect.provide(mocks),

@@ -1,4 +1,8 @@
-import { resolveWorkspacePolicy, type WorkspacePolicyTarget } from "./workspacePolicy.ts";
+import {
+  hasWorkspacePolicy,
+  resolveWorkspacePolicy,
+  type WorkspacePolicyTarget,
+} from "./workspacePolicy.ts";
 // A Full-access link can reach a thread by ID. With workspace grants on, reaching a thread
 // outside the links' own threads needs a grant for the authenticated link and calling thread.
 import {
@@ -102,6 +106,13 @@ export const makePeerReach = Effect.gen(function* () {
 });
 
 const failed = (message: string) => () => new BanneretCrossWorkspaceError({ message });
+
+/** Whether policy turns grants on for one grant or request. A thread here calls through no link. */
+const grantsOnFor = ({ threadId, linkId }: Pick<PersonRequest, "threadId" | "linkId">) =>
+  resolveWorkspacePolicy("crossWorkspaceGrants", {
+    threadId,
+    ...(linkId !== null && { sessionId: linkId }),
+  });
 
 const isoOf = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
@@ -227,13 +238,34 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
   return {
     [CROSS_WORKSPACE_WS_METHODS.list]: Effect.fn("Banneret.peerGrantsList")(
       function* () {
-        const open = (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
-          ? yield* requests.ready.pipe(Effect.andThen(requests.pending()))
+        // Policy can turn grants on for one thread or link alone, so each row is asked about itself.
+        const governed = yield* hasWorkspacePolicy;
+        const open = governed
+          ? yield* Effect.filter(
+              yield* requests.ready.pipe(Effect.andThen(requests.pending())),
+              grantsOnFor,
+            )
           : [];
+        const rows = governed
+          ? yield* Effect.filter(
+              yield* grants.ready.pipe(Effect.andThen(grants.listLinks)),
+              grantsOnFor,
+            )
+          : [];
+        const grantsEnabled =
+          (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
+          open.length > 0 ||
+          rows.length > 0;
         // What a grant or a request names is the person's to read: another session learns only how many wait.
         if (!(yield* personSession))
-          return { person: false, grants: [], requests: [], incoming: [], waiting: open.length };
-        const rows = yield* grants.ready.pipe(Effect.andThen(grants.listLinks));
+          return {
+            grantsEnabled,
+            person: false,
+            grants: [],
+            requests: [],
+            incoming: [],
+            waiting: open.length,
+          };
         const linked = yield* sessions.labels(rows.map((row) => row.linkId));
         const names = yield* environmentNames;
         const labels = yield* labelsFor(
@@ -247,28 +279,32 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const requestRows = yield* described(open);
         const incoming = yield* sessions.all;
         const liveLinks = new Set(incoming.map(({ linkId }) => linkId));
+        // A row on an ended link that nothing can name tells the person nothing.
+        const nameable = (linkId: string, title: string | null) =>
+          liveLinks.has(linkId) || !!title?.trim();
         const visibleRequests = requestRows.filter(
-          ({ linkId, threadTitle }) =>
-            linkId === null || !!threadTitle?.trim() || liveLinks.has(linkId),
+          ({ linkId, threadTitle }) => linkId === null || nameable(linkId, threadTitle),
         );
+        const listed = rows.map((row): BanneretPeerGrant => {
+          const session = linked.get(row.linkId);
+          const environmentId = session?.environmentId ?? null;
+          const saved = labels.get(`${row.linkId}/${row.threadId}`);
+          const title = row.title?.trim() ? row.title : (saved?.title ?? null);
+          return {
+            ...row,
+            title: title?.trim() ? title : null,
+            linkLabel: session?.label ?? null,
+            environmentId,
+            environmentLabel:
+              (environmentId === null ? undefined : names.get(environmentId)) ??
+              saved?.host ??
+              null,
+          };
+        });
         return {
+          grantsEnabled,
           person: true,
-          grants: rows.map((row): BanneretPeerGrant => {
-            const session = linked.get(row.linkId);
-            const environmentId = session?.environmentId ?? null;
-            const saved = labels.get(`${row.linkId}/${row.threadId}`);
-            const title = row.title?.trim() ? row.title : (saved?.title ?? null);
-            return {
-              ...row,
-              title: title?.trim() ? title : null,
-              linkLabel: session?.label ?? null,
-              environmentId,
-              environmentLabel:
-                (environmentId === null ? undefined : names.get(environmentId)) ??
-                saved?.host ??
-                null,
-            };
-          }),
+          grants: listed.filter(({ linkId, title }) => nameable(linkId, title)),
           requests: visibleRequests,
           incoming,
           waiting: visibleRequests.length,
@@ -279,11 +315,7 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
     [CROSS_WORKSPACE_WS_METHODS.act]: Effect.fn("Banneret.peerGrantAct")(function* (
       input: BanneretPeerGrantAct,
     ) {
-      if (
-        input.kind !== "revoke" &&
-        !(yield* resolveWorkspacePolicy("crossWorkspaceGrants", { threadId: input.threadId }))
-      )
-        return null;
+      if (input.kind !== "revoke" && !(yield* grantsOnFor(input))) return null;
       if (!(yield* personSession))
         return yield* new BanneretCrossWorkspaceError({
           message: "Only a person can do this, from the Hub on their device.",

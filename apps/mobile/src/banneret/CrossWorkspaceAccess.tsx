@@ -58,6 +58,7 @@ type Loaded =
   | { readonly kind: "failed"; readonly message: string }
   | {
       readonly kind: "ready";
+      readonly grantsEnabled: boolean;
       readonly grants: ReadonlyArray<BanneretPeerGrant>;
       /** Whether this session is a person's: any other is sent no grant, only how many requests wait. */
       readonly person: boolean;
@@ -153,6 +154,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
           ? { kind: "failed", message: failure(reply, "Could not load the grants.") }
           : {
               kind: "ready",
+              grantsEnabled: reply.value.grantsEnabled ?? true,
               grants: reply.value.grants,
               person: reply.value.person,
               waiting: reply.value.waiting,
@@ -163,7 +165,18 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
       current = false;
     };
   }, [canRead, environmentId, confirmationKey]);
-  if (!canRead) return null;
+  const answered =
+    loadedSnapshot?.environmentId === environmentId ? loadedSnapshot.value : undefined;
+  const grantsOff = answered?.kind === "ready" && !answered.grantsEnabled;
+  // Device confirmation has its own policy, and the server reports none of these while it is off.
+  const hasDeviceRows =
+    confirmedAt != null ||
+    (deviceState !== null &&
+      (deviceState.firstDeviceAvailable ||
+        waiting > 0 ||
+        !!deviceState.firstDeviceCode ||
+        deviceState.devices.some((device) => device.confirmedOn)));
+  if (!canRead || !answered || (grantsOff && !hasDeviceRows)) return null;
 
   const revoke = async (grant: BanneretPeerGrant) => {
     const key = grantKey(grant);
@@ -208,14 +221,14 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
   };
 
   return (
-    <SettingsSection title="Cross-workspace access">
+    <SettingsSection title={grantsOff ? "Device confirmation" : "Cross-workspace access"}>
       {loaded.kind === "ready" && loaded.waiting > 0 ? (
         <Text className="px-4 pt-3 text-sm text-foreground-muted">
           {loaded.waiting} request{loaded.waiting === 1 ? "" : "s"} from a terminal wait for a
           person to confirm in the web app.
         </Text>
       ) : null}
-      {loaded.kind === "loading" ? (
+      {grantsOff ? null : loaded.kind === "loading" ? (
         <Text className="p-4 text-sm text-foreground-muted">Loading grants…</Text>
       ) : loaded.kind === "failed" ? (
         <Text selectable className="p-4 text-sm text-danger-foreground">
@@ -243,7 +256,7 @@ export function CrossWorkspaceAccess({ environmentId }: { readonly environmentId
             <View key={key}>
               <View className="gap-1 px-4 pt-3">
                 <Text numberOfLines={1} className="text-base text-foreground">
-                  {grant.title ?? "Thread title unavailable"}
+                  {grant.title ?? grant.threadId}
                 </Text>
                 <Text numberOfLines={2} className="text-sm text-foreground-muted">
                   {grant.environmentLabel ?? grant.linkLabel ?? "Host unavailable"}

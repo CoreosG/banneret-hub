@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
+  CROSS_WORKSPACE_WS_METHODS,
   ORCHESTRATOR_SETUP_METHOD,
   EnvironmentId,
   ThreadId,
@@ -19,6 +20,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import { ProjectService } from "../project/ProjectService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { crossWorkspaceGrants } from "./crossWorkspace.ts";
+import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import { crossWorkspaceRpcHandlers } from "./crossWorkspacePeers.ts";
 import { saveDesignations } from "./OrchestratorState.ts";
 import { bindPeerLinkEnvironment } from "./peerLinkEnvironment.ts";
@@ -46,7 +48,7 @@ const machine = (patch: Partial<SetupMachine> & { id: string }): SetupMachine =>
   ...patch,
 });
 
-const world = () => {
+const world = (overrides: Partial<SetupSources> = {}) => {
   const state = {
     relayOrigin: undefined as string | undefined,
     held: true,
@@ -152,7 +154,7 @@ const world = () => {
       }),
     skills: () => Effect.succeed(state.skills),
   };
-  return { state, tab: makeSetupTab(sources) };
+  return { state, tab: makeSetupTab({ ...sources, ...overrides }) };
 };
 const yes = Effect.succeed(true);
 const no = Effect.succeed(false);
@@ -314,13 +316,42 @@ it.effect(
       expect(
         (yield* person.grants).map(({ linkId, threadId, title }) => [linkId, threadId, title]),
       ).toEqual([["peer", remote, null]]);
+      // Its link has ended and nothing names the thread: not listed, still stored.
       yield* sql`UPDATE auth_sessions SET revoked_at = issued_at WHERE session_id = 'peer'`;
-      expect(yield* person.grants).toMatchObject([
-        { linkId: "peer", threadId: remote, title: null },
-      ]);
-      yield* person.revokeGrant("peer", remote);
       expect(yield* person.grants).toEqual([]);
-    }).pipe(Effect.provide(live)),
+      const stored = yield* crossWorkspaceGrants;
+      expect(yield* stored.hasLink("peer", remote)).toBe(true);
+      yield* person.revokeGrant("peer", remote);
+      expect(yield* stored.hasLink("peer", remote)).toBe(false);
+    }).pipe(
+      Effect.provide(live),
+      Effect.provideService(WorkspacePolicySource, () => ({ crossWorkspaceGrants: true })),
+    ),
+);
+
+it.effect("lists and removes a grant that policy turns on for its thread alone", () =>
+  Effect.gen(function* () {
+    yield* seedLink;
+    const stored = yield* crossWorkspaceGrants;
+    yield* stored.grant(ThreadId.make("ungoverned"), "peer");
+    const handlers = yield* crossWorkspaceRpcHandlers(yes);
+    expect((yield* handlers[CROSS_WORKSPACE_WS_METHODS.list]()).grantsEnabled).toBe(true);
+
+    const { tab } = world(grantSources(handlers));
+    const reached = (view: { access: ReadonlyArray<{ direction: string; title: string }> }) =>
+      view.access.filter((row) => row.direction === "reached").map((row) => row.title);
+    expect(reached(yield* tab.read("personal", MAIN, yes))).toEqual([
+      `T3 Code · Laptop · ${remote}`,
+    ]);
+    const grant = { type: "grant", linkId: "peer", threadId: remote } as const;
+    expect(reached(yield* tab.removeAccess("personal", MAIN, grant, yes))).toEqual([]);
+    expect(yield* stored.hasLink("peer", remote)).toBe(false);
+  }).pipe(
+    Effect.provide(live),
+    Effect.provideService(WorkspacePolicySource, ({ threadId }) =>
+      threadId === remote ? { crossWorkspaceGrants: true } : undefined,
+    ),
+  ),
 );
 
 it.effect(

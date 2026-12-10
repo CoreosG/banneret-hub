@@ -35,6 +35,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (load) => {
     runAtomCommand: async () => ({
       _tag: "Success",
       value: {
+        grantsEnabled: true,
         person: true,
         incoming: [
           {

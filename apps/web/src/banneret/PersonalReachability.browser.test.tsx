@@ -247,6 +247,7 @@ async function mountPersonal({
     ],
   });
   reply(CROSS_WORKSPACE_WS_METHODS.list, {
+    grantsEnabled: true,
     person: true,
     grants: [],
     requests: [],
