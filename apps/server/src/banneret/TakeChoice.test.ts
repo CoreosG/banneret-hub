@@ -39,6 +39,7 @@ import {
   type ThreadManagementSendResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
@@ -103,6 +104,10 @@ interface WorldOptions {
   readonly orchestrator?: boolean;
   /** Folders another workspace already claims. */
   readonly otherClaims?: ReadonlyArray<string>;
+  /** A folder that is a checkout of a repository the other workspace claims. */
+  readonly otherCheckout?: string;
+  /** A folder that is a new checkout of a repository the company claims. */
+  readonly ownCheckout?: string;
 }
 
 const world = (options: WorldOptions = {}) => {
@@ -174,6 +179,16 @@ const world = (options: WorldOptions = {}) => {
               return { id: input.projectId, workspaceRoot: input.workspaceRoot } as never;
             }),
     }),
+    Layer.mock(ProjectEnrichmentService)({
+      readRepositoryIdentity: (root) =>
+        Effect.succeed(
+          root === options.otherCheckout
+            ? ({ canonicalKey: "github.com/example/other" } as never)
+            : root === options.ownCheckout
+              ? ({ canonicalKey: "github.com/example/own" } as never)
+              : null,
+        ),
+    }),
     Layer.mock(ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH }),
@@ -220,7 +235,10 @@ const world = (options: WorldOptions = {}) => {
           name: "Company",
           kind: "enterprise",
           updatedAt: "2026-11-20T00:00:00Z",
-          projectKeys: ["path:local:/repo"],
+          projectKeys: [
+            "path:local:/repo",
+            ...(options.ownCheckout ? ["repo:github.com/example/own"] : []),
+          ],
           relay: { origin: relayOrigin, displayName: "Company" },
         },
         {
@@ -228,7 +246,10 @@ const world = (options: WorldOptions = {}) => {
           name: "Other",
           kind: "enterprise",
           updatedAt: "2026-11-20T00:00:00Z",
-          projectKeys: (options.otherClaims ?? []).map((root) => `path:local:${root}`),
+          projectKeys: [
+            ...(options.otherClaims ?? []).map((root) => `path:local:${root}`),
+            ...(options.otherCheckout ? ["repo:github.com/example/other"] : []),
+          ],
           relay: { origin: "https://other.example", displayName: "Other" },
         },
       ],
@@ -477,6 +498,40 @@ it.effect("start here: an existing folder joins the workspace, unless another on
       const result = yield* w.take(w.input(here({ kind: "folder", path: free })));
       expect(result.destination).toMatchObject({ kind: "started" });
       expect(yield* claimedClaimsOf).toContain(`path:local:${free}`);
+    }),
+  );
+});
+
+it.effect("start here: refuses a checkout of a repository another workspace claims", () => {
+  const checkout = NodePath.join(NodeOS.tmpdir(), `take-choice-checkout-${process.pid}`);
+  const w = world({ otherCheckout: checkout });
+  return w.run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(checkout, { recursive: true });
+      yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(checkout, { recursive: true })));
+      expect(
+        yield* Effect.flip(w.take(w.input(here({ kind: "folder", path: checkout })))),
+      ).toMatchObject({ reason: "refused" });
+      expect(w.tracker.writes).toEqual([]);
+    }),
+  );
+});
+
+it.effect("start here: a new checkout of the company's own repository joins by its folder", () => {
+  const checkout = NodePath.join(NodeOS.tmpdir(), `take-choice-own-${process.pid}`);
+  const w = world({ ownCheckout: checkout });
+  return w.run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(checkout, { recursive: true });
+      yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(checkout, { recursive: true })));
+      const root = yield* fs.realPath(checkout);
+      expect(yield* w.take(w.input(here({ kind: "folder", path: checkout })))).toMatchObject({
+        outcome: "taken",
+        destination: { kind: "started" },
+      });
+      expect(yield* claimedClaimsOf).toContain(`path:local:${root}`);
     }),
   );
 });

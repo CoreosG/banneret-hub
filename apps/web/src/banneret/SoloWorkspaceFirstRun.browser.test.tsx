@@ -192,6 +192,9 @@ it("a new workspace keeps the chat it takes; an empty one keeps New thread and A
   await expect.element(projectDraft).toBeVisible();
   await expect.element(switchQuestion()).not.toBeInTheDocument();
   expect(useWorkspacesStore.getState().activeId).toBe(client);
+  // The palette is still closing and the draft still resolving; either one shuts a menu opened now.
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.poll(() => router.state.resolvedLocation?.pathname).toBe(path());
 
   const solo = await createWorkspace("Side projects");
   expect(solo).not.toBeNull();

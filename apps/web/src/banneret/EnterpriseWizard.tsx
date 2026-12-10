@@ -52,16 +52,17 @@ import {
   useEnrolmentView,
   useJoinedElsewhere,
 } from "./enrolmentStore";
-import { deleteWorkspace } from "./workspaces.logic";
+import { deleteWorkspace, effectiveWorkspaceId } from "./workspaces.logic";
 import {
-  ownerOfGroup,
   ProjectChecklist,
   usePickableProjectGroups,
   WorkspaceKindChoice,
+  workspaceIdsOfGroup,
   workspaceWithProjects,
 } from "./WorkspaceProjectPicker";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import {
+  currentWorkspaces,
   openWorkspaceDialog,
   loadEnvironmentWorkspaces,
   saveWorkspaces,
@@ -472,7 +473,7 @@ function ProjectStep(props: {
   const switchWorkspace = useSwitchWorkspace();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const [matched, setMatched] = useState<ReadonlySet<string> | null>(null);
-  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const remoteUrls = remoteUrlsOf(groups.flatMap((group) => group.memberProjects));
   const remoteKey = remoteUrls.join("\n");
   const { environmentId, relayOrigin } = props.target;
@@ -491,20 +492,30 @@ function ProjectStep(props: {
     };
   }, [environmentId, relayOrigin, remoteKey]);
 
-  const preselected = new Set(
-    groups
+  // The company's own repositories come ticked unless a workspace holds them; saving claims them.
+  const changes = new Map<string, boolean>([
+    ...groups
       .filter(
         (group) =>
-          (workspace !== null && ownerOfGroup(group, workspaces) === workspace.id) ||
+          workspaceIdsOfGroup(group, workspaces).length === 0 &&
           group.memberProjects.some(
             (project) =>
               project.repositoryIdentity != null &&
               matched?.has(project.repositoryIdentity.locator.remoteUrl) === true,
           ),
       )
+      .map((group) => [group.projectKey, true] as const),
+    ...toggled,
+  ]);
+  const selection = new Set(
+    groups
+      .filter(
+        (group) =>
+          changes.get(group.projectKey) ??
+          (workspace !== null && workspaceIdsOfGroup(group, workspaces).includes(workspace.id)),
+      )
       .map((group) => group.projectKey),
   );
-  const selection = picked ?? preselected;
 
   const save = () => {
     if (workspace === null) return;
@@ -513,7 +524,7 @@ function ProjectStep(props: {
         workspaces,
         workspace,
         groups,
-        selection,
+        changes,
         now: new Date().toISOString(),
       }),
     );
@@ -553,12 +564,9 @@ function ProjectStep(props: {
           workspaces={workspaces}
           editingId={workspace?.id ?? null}
           selection={selection}
-          onToggle={(projectKey, checked) => {
-            const next = new Set(selection);
-            if (checked) next.add(projectKey);
-            else next.delete(projectKey);
-            setPicked(next);
-          }}
+          onToggle={(projectKey, checked) =>
+            setToggled((previous) => new Map(previous).set(projectKey, checked))
+          }
         />
       </div>
       <div className="flex justify-end gap-2">
@@ -582,9 +590,15 @@ function RevokedStep(props: {
   const keepWorkspace = useJoinedElsewhere(props.target.environmentId, props.target.relayOrigin);
   const workspaces = useAllWorkspaces();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
+  const switchWorkspace = useSwitchWorkspace();
   const remove = () => {
     if (workspace !== null) {
-      void saveWorkspaces([deleteWorkspace(workspace, new Date().toISOString())]);
+      void saveWorkspaces(
+        deleteWorkspace(workspace, currentWorkspaces(), new Date().toISOString()),
+      );
+      switchWorkspace(
+        effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces()),
+      );
     }
     props.onClose();
   };

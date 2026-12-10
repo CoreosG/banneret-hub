@@ -112,6 +112,7 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  newProjectsRoot?: string,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -121,6 +122,7 @@ const makeServerConfig = (
     auth,
     cwd: "/workspace/render",
     ...(scratchWorkspaceRoot !== undefined ? { scratchWorkspaceRoot } : {}),
+    ...(newProjectsRoot !== undefined ? { newProjectsRoot } : {}),
     keybindingsConfigPath: "/workspace/.t3/keybindings.json",
     keybindings: [],
     issues: [],
@@ -599,6 +601,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    readonly newProjectsRoot?: string;
   },
 ): Disposable {
   threads = fixtures;
@@ -608,6 +611,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.newProjectsRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };

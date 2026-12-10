@@ -5,6 +5,7 @@ import { VerifiedInputAuthor } from "./messageProvenance.ts";
 import {
   CommandId,
   ProjectId,
+  repositoryGroupingKeyOf,
   TaskLeaseError,
   withWorkspaceClaims,
   type OrchestrationProjectShell,
@@ -22,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { ManagedProjectFolders } from "../project/ManagedProjectFolders.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import {
   launchThread,
@@ -32,7 +34,7 @@ import {
   type TaskHandoff,
 } from "./Orchestrator.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
-import { ownerOf, ownersByKey, projectPathKey } from "./relay/Facts.ts";
+import { ownersByKey, projectPathKey } from "./relay/Facts.ts";
 import { relayHash } from "./relay/Enrolment.ts";
 import { lastTakeChoice, rememberTakeChoice } from "./TakeChoiceStore.ts";
 import * as Workspaces from "./Workspaces.ts";
@@ -81,15 +83,17 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     if (!shell) return yield* refuse("invalid", "That project is not on this machine.");
     return yield* belongsHere(shell);
   });
-  // A folder no workspace claims yet may join this one; a folder another workspace claims may not.
-  const freeToClaim = (root: string) => {
-    const owner = ownerOf(
-      owners,
-      { id: ProjectId.make("take-place"), workspaceRoot: root },
-      environmentId,
+  // A folder may join this workspace, also as a new checkout of its own repository, unless another
+  // workspace claims the folder or the repository.
+  const freeToClaim = Effect.fn("TakeDelivery.freeToClaim")(function* (root: string) {
+    const identity = yield* (yield* ProjectEnrichmentService).readRepositoryIdentity(root);
+    return [
+      projectPathKey(environmentId, root),
+      ...(identity ? [`repo:${repositoryGroupingKeyOf(identity)}`] : []),
+    ].every(
+      (key) => !owners.contested.has(key) && (owners.get(key)?.id ?? scope.key) === scope.key,
     );
-    return owner === undefined || owner?.id === scope.key;
-  };
+  });
   // The folder as the disk has it: ownership is judged on this path, never on an alias of it, and the
   // folder itself may not be a link.
   const canonical = Effect.fn("TakeDelivery.canonical")(function* (given: string, what: string) {
@@ -123,7 +127,7 @@ const resolvePlace = Effect.fn("TakeDelivery.resolvePlace")(function* (
     const real = yield* canonical(place.path, "The folder");
     const existing = yield* projectAt(real);
     if (existing) return yield* belongsHere(existing);
-    if (!freeToClaim(real))
+    if (!(yield* freeToClaim(real)))
       return yield* refuse("refused", "That folder belongs to another workspace.");
     return { kind: "create", root: real, title: path.basename(real), named: false } as const;
   }

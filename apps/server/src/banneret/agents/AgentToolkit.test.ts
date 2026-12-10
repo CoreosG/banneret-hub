@@ -1839,7 +1839,10 @@ describe("agent toolkit listing", () => {
             workspaces: [
               {
                 ...workspace("ent-company", "enterprise", "/work/company", ORIGIN),
-                projectKeys: ["repo:github.com/example/example-company"],
+                projectKeys: [
+                  "repo:github.com/example/example-company",
+                  `path:${target.environmentId}:/work/company`,
+                ],
               },
             ],
           }),

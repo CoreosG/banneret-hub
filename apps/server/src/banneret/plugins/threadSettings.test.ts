@@ -591,14 +591,16 @@ it.effect("Auto never applies in delegated or subagent threads, even on the pers
   ).pipe(withCompanyPolicy),
 );
 
-it.effect("a company claims a project by its repository even before the identity is cached", () =>
+it.effect("a clone of a company repository asks until the company claims its folder", () =>
   run(
     Effect.gen(function* () {
-      expect(yield* row("repo", "relay")).toEqual({ value: "ask", source: "lock" });
-      expect((yield* state("repo")).company).toBe("Company");
+      // Its identity is not cached yet; without it the clone would pass for a personal project.
+      yield* set(null, "relay", "auto");
+      expect(yield* row("repo", "relay")).toEqual({ value: "ask", source: "unavailable" });
+      expect((yield* state("repo")).company).toBeUndefined();
     }),
     { repo: { projectId: byRepository, turn: {} } },
-    { tools: { relay: { value: "ask", locked: true } } },
+    { tools: {} },
   ).pipe(withCompanyPolicy),
 );
 

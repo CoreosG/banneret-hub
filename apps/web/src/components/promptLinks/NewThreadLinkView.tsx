@@ -29,6 +29,8 @@ import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { claimNewProject } from "~/banneret/claimNewProject";
+import { useWorkspacesStore } from "~/banneret/workspacesStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -218,10 +220,12 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     setState({ status: "opening" });
     const remoteUrl = `https://github.com/${repository.owner}/${repository.name}.git`;
     const settings = serverConfig.settings;
+    const requestedProjectId = newProjectId();
+    const workspaceId = useWorkspacesStore.getState().activeId;
     const result = await startProjectClone({
       environmentId,
       input: {
-        projectId: newProjectId(),
+        projectId: requestedProjectId,
         title: repository.name,
         createdAt: new Date().toISOString(),
         remoteUrl,
@@ -246,6 +250,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       }
       setState({ status: "missing-repository", repository });
       return;
+    }
+    // Another id means the server cloned for a project that already had this folder.
+    if (result.value.projectId === requestedProjectId) {
+      claimNewProject(workspaceId, { environmentId, workspaceRoot: result.value.cwd, remoteUrl });
     }
     void suggestAppAccessForRemote(
       environmentId,

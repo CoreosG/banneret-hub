@@ -25,6 +25,7 @@ import {
   type RelayDesignation,
 } from "./relay/Designations.ts";
 import { BanneretEnrolment } from "./relay/Enrolment.ts";
+import { ownerOf, ownersByKey } from "./relay/Facts.ts";
 import type { RelayCallError } from "./relay/RelayClient.ts";
 import { projectKeyFromRemote } from "./relay/projectKey.ts";
 import {
@@ -35,6 +36,7 @@ import {
   saveProjectDesignationLocked,
 } from "./OrchestratorState.ts";
 import { loadScopes, type DesignationScope } from "./OrchestratorScope.ts";
+import * as Workspaces from "./Workspaces.ts";
 
 import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
 import { payloadHash } from "./sensitiveActions.ts";
@@ -92,11 +94,17 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
   const bySlot = new Map(records.map((record) => [record.slot, record]));
   const slotsOfProjects = yield* projectSlots();
 
+  const owners = ownersByKey((yield* Workspaces.list()).workspaces);
+  const shells = yield* (yield* ProjectService).listShells();
+
   const wanted = new Map<string, ThreadId>();
   if (local.main !== null) wanted.set("main", local.main);
   for (const [projectId, thread] of Object.entries(local.projects)) {
     const slot = slotsOfProjects.get(projectId as ProjectId);
-    if (slot !== undefined) wanted.set(slot, thread);
+    const project = shells.find((candidate) => candidate.id === projectId);
+    // A project with no owner is not published. What the relay already holds for it stays.
+    if (slot !== undefined && project && ownerOf(owners, project, here) !== null)
+      wanted.set(slot, thread);
   }
 
   for (const [slot, thread] of wanted) {

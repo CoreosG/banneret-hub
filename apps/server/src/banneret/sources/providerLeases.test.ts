@@ -41,6 +41,7 @@ import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
 import { ManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import { BanneretAgentRelays } from "../agents/AgentRelays.ts";
 import * as AgentHandlers from "../agents/handlers.ts";
@@ -318,6 +319,9 @@ const handoffDependencies = (isScratch: boolean) =>
     Layer.mock(ServerSettingsService)({}),
     Layer.mock(ThreadLaunchService)({}),
     Layer.mock(ScheduledTaskService)({}),
+    Layer.mock(ProjectEnrichmentService)({
+      readRepositoryIdentity: () => Effect.succeed(null),
+    }),
   );
 
 const setUp = (

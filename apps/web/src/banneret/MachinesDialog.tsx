@@ -44,9 +44,9 @@ import {
 import {
   openWorkspaceDialog,
   loadEnvironmentWorkspaces,
-  setActiveWorkspace,
   useWorkspacesStore,
 } from "./workspacesStore";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
 
 function machineStatus(machine: BanneretRelayMachine): string {
   if (machine.revokedAt !== undefined) return "Removed";
@@ -376,6 +376,7 @@ export function LeavePanel(props: {
     identities.find((entry) => entry.environmentId === environmentId)?.label ?? environmentId;
   const keepWorkspace = useJoinedElsewhere(environmentId, props.origin);
   const view = useEnrolmentView(environmentId, props.origin);
+  const switchWorkspace = useSwitchWorkspace();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const company = view?.displayName ?? "the company";
@@ -396,7 +397,7 @@ export function LeavePanel(props: {
     }
     storeEnrolmentView(environmentId, result.value);
     if (!keepWorkspace && useWorkspacesStore.getState().activeId === view?.workspaceId)
-      setActiveWorkspace(null);
+      switchWorkspace(null);
     void loadEnvironmentWorkspaces(environmentId);
     if (props.switchAccount)
       openWorkspaceDialog({ kind: "enterprise", environmentId, origin: props.origin });

@@ -24,8 +24,12 @@ import {
   resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
+  workspaceIdForProject,
   workspaceProjectKey,
 } from "./workspaces.logic";
+import { workspaceWithProjects } from "./WorkspaceProjectPicker";
+import { claimNewProject } from "./claimNewProject";
+import { useWorkspacesStore } from "./workspacesStore";
 
 function project(
   id: string,
@@ -494,12 +498,134 @@ describe("assignProjects and deleteWorkspace", () => {
       now,
     });
     expect(released?.projectKeys).toEqual([]);
-    expect(deleteWorkspace(a, now)).toMatchObject({
-      ...a,
-      projectKeys: [],
-      deleted: true,
-      updatedAt: now,
+    expect(deleteWorkspace(a, [a, c], now)).toMatchObject([
+      { ...a, projectKeys: [], deleted: true, updatedAt: now },
+    ]);
+  });
+});
+
+describe("a folder and its repository claimed by two workspaces", () => {
+  // Two checkouts of one repository: Solo claims the folder of one, the company the repository.
+  const mine = project("mine", { repo: "github.com/example/shared" });
+  const theirs = project("theirs", { repo: "github.com/example/shared" });
+  const [repoKey, minePath] = projectIdentityKeys(mine) as [string, string];
+  const company = (updatedAt = "2026-11-26T10:00:00.000Z") =>
+    workspace({
+      id: "company",
+      name: "Company",
+      kind: "enterprise",
+      relay: { origin: "https://relay.example", displayName: "Company" },
+      projectKeys: [repoKey],
+      updatedAt,
     });
+  const solo = workspace({
+    id: "solo",
+    name: "Solo",
+    projectKeys: [minePath],
+    updatedAt: "2026-11-26T11:00:00.000Z",
+  });
+  const groups = [{ projectKey: "group", memberProjects: [mine, theirs] } as never];
+  const now = "2026-11-26T13:00:00.000Z";
+  const owners = (...lists: BanneretWorkspace[][]) => {
+    const workspaces = resolveWorkspaces(...lists);
+    return [mine, theirs].map((entry) => workspaceIdForProject(entry, workspaces));
+  };
+  const save = (id: string, changes: [string, boolean][]) => {
+    const workspaces = resolveWorkspaces([company(), solo]);
+    return workspaceWithProjects({
+      workspaces,
+      workspace: workspaces.find((entry) => entry.id === id)!,
+      groups,
+      changes: new Map(changes),
+      now,
+    });
+  };
+
+  it.each(["2026-11-26T10:00:00.000Z", "2026-11-26T12:00:00.000Z"])(
+    "gives the folder to its own claimant, whenever the repository was claimed (%s)",
+    (claimedAt) => {
+      expect(owners([company(claimedAt), solo])).toEqual(["solo", "company"]);
+    },
+  );
+
+  it("sends a deleted workspace's folder to Default, not to the repository's claimant", () => {
+    const workspaces = resolveWorkspaces([company(), solo]);
+    const changed = deleteWorkspace(
+      workspaces.find((entry) => entry.id === "solo")!,
+      workspaces,
+      now,
+    );
+    expect(owners([company(), solo], changed)).toEqual([null, "company"]);
+  });
+
+  const theirsPath = projectIdentityKeys(theirs)[1]!;
+
+  it.each([
+    ["solo", [minePath]],
+    // The company also claims the folder of the checkout it shows, and not the one Solo holds.
+    ["company", [theirsPath, repoKey]],
+  ])("moves nothing when %s saves without a change", (id, keys) => {
+    for (const changes of [[], [["group", true]]] as [string, boolean][][]) {
+      const changed = save(id, changes);
+      expect(changed.map((entry) => entry.id)).toEqual([id]);
+      expect(changed[0]?.projectKeys).toEqual(keys);
+      expect(owners([company(), solo], changed)).toEqual(["solo", "company"]);
+    }
+  });
+
+  it("does not claim a folder the company released when it saves", () => {
+    const released = withWorkspaceClaims(company(), new Map([[theirsPath, true]]), now);
+    const workspaces = resolveWorkspaces([released]);
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces[0]!,
+      groups,
+      changes: new Map(),
+      now,
+    });
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
+    expect(owners([released], changed)).toEqual(["company", null]);
+  });
+
+  it("releases a fully unticked row's folders and the repository with them", () => {
+    expect(owners([company(), solo], save("solo", [["group", false]]))).toEqual([null, "company"]);
+    const changed = save("company", [["group", false]]);
+    expect(changed.map((entry) => [entry.id, entry.projectKeys])).toEqual([["company", []]]);
+    expect(owners([company(), solo], changed)).toEqual(["solo", null]);
+  });
+
+  it("keeps the repository while another checkout of it stays ticked", () => {
+    const workspaces = resolveWorkspaces([company()]);
+    const rows = [mine, theirs].map(
+      (member) => ({ projectKey: member.id, memberProjects: [member] }) as never,
+    );
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces[0]!,
+      groups: rows,
+      changes: new Map([[theirs.id, false]]),
+      now,
+    });
+    expect(changed.map((entry) => entry.projectKeys)).toEqual([[minePath, repoKey]]);
+    expect(owners([company()], changed)).toEqual(["company", null]);
+  });
+
+  it("claims the folder of a checkout added in the company that already claims its repository", () => {
+    useWorkspacesStore.setState({ local: [company()], byEnvironment: {} });
+    expect(claimNewProject("company", mine)).toBe(true);
+    expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([minePath, repoKey]);
+    useWorkspacesStore.setState({ local: [] });
+  });
+
+  it("keeps a checkout added in Default out of the company that claims its repository", () => {
+    useWorkspacesStore.setState({ local: [company()], byEnvironment: {} });
+    claimNewProject(null, {
+      environmentId: theirs.environmentId,
+      workspaceRoot: theirs.workspaceRoot,
+      remoteUrl: "https://github.com/example/shared.git",
+    });
+    expect(owners([...useWorkspacesStore.getState().local])).toEqual(["company", null]);
+    useWorkspacesStore.setState({ local: [] });
   });
 });
 

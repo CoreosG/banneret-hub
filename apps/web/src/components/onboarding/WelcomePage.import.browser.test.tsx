@@ -191,6 +191,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ) => state[command]) as never,
 }));
 
+import { keepBrowserStorage } from "../../banneret/test/browserStorage";
+import { setActiveWorkspace, useWorkspacesStore } from "../../banneret/workspacesStore";
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
@@ -421,6 +423,42 @@ it("completes accepted imports when permission is revoked after the final server
   expect(state.importThreads).toHaveBeenCalledOnce();
   expect(state.completeOnboarding).toHaveBeenCalledOnce();
   expect(state.onDone).toHaveBeenCalledOnce();
+});
+
+it("adds the projects it creates to the active workspace, and leaves existing ones", async () => {
+  using _now = setup();
+  using stack = new DisposableStack();
+  stack.use(keepBrowserStorage());
+  const before = useWorkspacesStore.getState();
+  stack.defer(() => useWorkspacesStore.setState(before, true));
+  useWorkspacesStore.setState({
+    byEnvironment: {},
+    local: [
+      {
+        id: "client",
+        name: "Client",
+        kind: "solo",
+        projectKeys: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  });
+  setActiveWorkspace("client");
+  appAtomRegistry.set(projectsAtom(), [
+    { id: ProjectId.make("existing"), environmentId: primaryId, workspaceRoot: "/projects/second" },
+  ]);
+  await using _screen = await mountWelcome();
+  await click("Review all 2");
+  await click("Select all");
+  // Both are picked; only the first is new.
+  await click("Import 1 project and start");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+
+  expect(state.importThreads).toHaveBeenCalledTimes(2);
+  expect(state.createProject).toHaveBeenCalledOnce();
+  expect(useWorkspacesStore.getState().local[0]?.projectKeys).toEqual([
+    "path:primary:/projects/first",
+  ]);
 });
 
 it("waits for a ready agent to start, and Start without an agent still finishes setup", async () => {

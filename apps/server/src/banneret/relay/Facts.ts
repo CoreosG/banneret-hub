@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   hasProviderIntegration,
+  uncontestedWorkspaceOwnerOfKeys,
   workspaceOwnersByKey,
   type BanneretWorkspace,
   ManagedPolicyDocument,
@@ -150,9 +151,12 @@ export const ownersByKey = workspaceOwnersByKey;
 export const projectPathKey = (environmentId: string, root: string) =>
   `path:${environmentId}:${normalizeProjectPathForComparison(root)}`;
 
-/** The one workspace a project belongs to, undefined when unclaimed, null when its keys name different workspaces. */
+/**
+ * The one workspace a project belongs to, undefined when unclaimed, null when two workspaces claim it
+ * or a company claims its repository but not this folder. Every server check uses this.
+ */
 export const ownerOf = (
-  owner: ReadonlyMap<string, BanneretWorkspace>,
+  owner: ReturnType<typeof ownersByKey>,
   project: FactsProject,
   environmentId: string,
 ) => {
@@ -161,15 +165,13 @@ export const ownerOf = (
     projectPathKey(environmentId, project.workspaceRoot),
     ...(identity === null ? [] : [`repo:${repositoryGroupingKeyOf(identity)}`]),
   ];
-  const owners = new Set(keys.flatMap((key) => owner.get(key) ?? []));
-  const [only] = owners;
-  return owners.size > 1 ? null : only;
+  return uncontestedWorkspaceOwnerOfKeys(owner, keys);
 };
 
 /**
  * The projects of this relay's Enterprise workspace, with their `projectKey`. Claims resolve as the
- * web's `resolveWorkspaces` does (newest workspace wins a key). A project any other workspace also
- * claims, or with no hashable git remote, is left out: when in doubt, nothing is reported.
+ * web's `resolveWorkspaces` does (newest workspace wins a key). A project whose folder the workspace
+ * does not claim, one another workspace also claims, or one with no hashable git remote is left out.
  */
 export function enterpriseProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
@@ -183,8 +185,7 @@ export function enterpriseProjects(input: {
     const identity = project.repositoryIdentity ?? null;
     const only = ownerOf(owner, project, input.environmentId);
     if (
-      only == null ||
-      only.kind !== "enterprise" ||
+      only?.kind !== "enterprise" ||
       only.relay?.origin !== input.relayOrigin ||
       identity === null
     ) {
@@ -199,7 +200,7 @@ export function enterpriseProjects(input: {
 
 /**
  * The relay of the Enterprise workspace a project belongs to, by the same claims as `enterpriseProjects`.
- * Undefined for a Solo project, or one that no workspace or more than one claims.
+ * Undefined for a Solo project, one whose folder no company claims, or one two workspaces claim.
  */
 export function enterpriseRelayOf(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
