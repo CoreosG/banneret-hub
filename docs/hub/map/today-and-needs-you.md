@@ -101,29 +101,38 @@ Not-measured reasons in plain words [apps/web/src/banneret/relayFeed.logic.ts:11
 | ----------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Needs you   | The person's Needs you items (see below), first 20 items, `nextCursor` continues in `GET /needs` | Ordered by class, then oldest first                                                                                                                                                                                                                  | [relay internal/hub/enrolment/needs.go:447-457] [docs/banneret/relay-v1/README.md:272-275]            |
 | Shipped     | Merged pull requests from the work source                                                        | Only merges strictly after `since` when the Hub sends one                                                                                                                                                                                            | [relay internal/hub/relayviews/relayviews.go:285-295]                                                 |
-| Working now | Live agent sessions from machine facts, working and waiting only                                 | One row per session, with `since`; a held claim with no session adds no row; the Hub also drops any other state                                                                                                                                      | [relay internal/hub/relayviews/relayviews.go:297-328] [apps/web/src/banneret/today.logic.ts:101-107]  |
+| Working now | Active runs on the Hub and its linked hosts, supplemented by relay agent sessions                | One row per active thread. Relay records for the same thread merge into its row. Relay sessions outside the known hosts also appear.                                                                                                                 | [apps/web/src/banneret/useAgentActivity.ts] [apps/web/src/banneret/agentActivity.logic.ts]            |
 | Stuck       | Stuck rows from the work source, merged per task and pull-request author                         | Rules in fixed priority; items without a task are one per subject and rule. When the relay sends a cutoff, items older than it fold into one "N older items" line; with more than one board a board filter narrows the block (see Stuck block below) | [relay internal/hub/relayviews/relayviews.go:257, 329-374] [docs/banneret/relay-v1/README.md:221-251] |
 | Health      | Configured health sources and active alarms                                                      | Shown only to holders of `hub.health` and only when sources are configured                                                                                                                                                                           | [relay internal/hub/enrolment/needs.go:427-431] [relay internal/hub/enrolment/alarms.go:127-161]      |
 
-Each block holds at most 20 items (`TodayBlockMax`) [relay internal/hub/enrolment/needs.go:22-23, 439-441]. The
-Hub keeps at most 20 items per block and 32 not-measured lines [apps/server/src/banneret/relay/RelayFeed.ts:351-357].
+The relay holds at most 20 items per block (`TodayBlockMax`) [relay internal/hub/enrolment/needs.go:22-23, 439-441].
+The Hub keeps at most 20 relay items per block and 32 not-measured lines
+[apps/server/src/banneret/relay/RelayFeed.ts:351-357].
 
-**Working now row.** The block lists agents that are working or waiting on someone; idle, stopped and not-heard-from
-sessions are left out (Team shows them). The relay sends one row per live top-level session in one of those two
-states, and none for a held claim that has no session [relay internal/hub/relayviews/relayviews.go:315]. A row carries
-`since`: the time the relay first saw the session in its current state, kept while the state holds and moved when it
-changes [relay internal/hub/source/workspaces/store.go:138-141] [relay internal/hub/relayviews/relayviews.go:324-327].
-The Hub requires an explicit `working` or `waiting` state. Rows without a state are excluded even when they carry a
-positive session count [apps/web/src/banneret/today.logic.ts:93-98].
+**Working now row.** A Hub thread appears while it has a run preparing, starting, running or waiting. Queued and
+ended runs add no row. The Hub reads the live shell of each directly connected environment, including threads
+hidden by sidebar tag filters. A confirmed client gets activity from the Hub's outgoing links through
+`banneretRelay.linkedAgentActivity`. The server shares a poll across subscribers and refreshes it every 10 seconds
+while at least one subscribes. Each peer read times out after 4 seconds. The peer authenticates the link and
+shows the work it started that it can see through thread discovery. Confirmed Full access links use the
+source host's signing key to read other
+active threads the receiving host allows them to discover. A directly connected environment supplies its own
+state when the same host is also linked. The thread ID deduplicates observations across hosts and the relay.
+A host's live activity supersedes its relay `working` and `waiting` records. When that host disconnects,
+its rows disappear until the Hub observes new activity there
+[packages/contracts/src/banneretRelayFeed.ts] [apps/web/src/banneret/useAgentActivity.ts]
+[apps/server/src/banneret/linkedAgentActivity.ts].
 
-- Title: the task's title; else the thread's own title when this app holds that thread, read locally from the row's
-  deep link and never sent by the relay; else "Agent session on <machine label>" ("another machine" when the relay
-  names none). A branch name is never the title [apps/web/src/banneret/today.logic.ts:109-123]
+The relay contributes sessions marked working or waiting and does not add a row for a held claim alone. A relay
+row's `since` is when the relay first saw that state. A running Hub row uses the run's start when available
+[relay internal/hub/relayviews/relayviews.go:297-328] [apps/web/src/banneret/agentActivity.logic.ts].
+
+- Title: the task's title, the thread's title from its host, or "Agent session on <machine label>" when neither
+  title is available. If there is no machine label, the fallback reads "another machine"
+  [apps/web/src/banneret/today.logic.ts:109-123]
   [apps/web/src/banneret/TodayRows.tsx:333-400].
-- Meta: login, "agent working" or "agent waiting", how long the agent has been in that state ("4 min", "1 h") when the
-  relay sends `since`, and the session count [apps/web/src/banneret/TodayRows.tsx:333-400]. "Waiting" means waiting on
-  anyone [docs/banneret/relay-v1/README.md:817]. `since` is the time the agent entered its state: an agent fact, not a
-  person's activity time.
+- Meta: "agent working" or "agent waiting", elapsed time when `since` is available, and the session count. Relay-only
+  rows also show the relay's login [apps/web/src/banneret/TodayRows.tsx]. These timestamps are agent facts.
 - A green dot means working and amber means waiting [apps/web/src/banneret/today.logic.ts:77-85].
 - The relay maps session states: working and live-at-usage-limit to `working`; waiting-for-you to `waiting`; idle and
   uncertain to `idle`; not heard from to `not_heard_from`; every other state to `stopped`

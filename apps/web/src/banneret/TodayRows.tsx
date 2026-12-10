@@ -43,6 +43,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useThreadShell } from "../state/entities";
 import { useEnvironment } from "../state/environments";
 import { loginOrUnknown, loginSuffix } from "./enterprise.logic";
+import type { WorkingRowItem } from "./agentActivity.logic";
 import {
   deepLinkTarget,
   needsKindLabel,
@@ -62,7 +63,6 @@ import { SectionRow } from "./ui/Section";
 import { LAYOUT_PAGE, TYPE, toneProps } from "./ui/tokens";
 
 type ShippedItem = BanneretFeedToday["shipped"]["items"][number];
-type WorkingItem = BanneretFeedToday["working"]["items"][number];
 type StuckItem = BanneretFeedToday["stuck"]["items"][number];
 
 /** A readable page under the workspace header that names the company; the page scrolls. */
@@ -363,11 +363,11 @@ export function StuckRow(props: { readonly item: StuckItem }) {
 }
 
 /** One person at work: who, on what, in what state; the avatar is ringed while an agent works. */
-export function WorkingRow(props: { readonly item: WorkingItem }) {
+export function WorkingRow(props: { readonly item: WorkingRowItem }) {
   const { item } = props;
-  const login = loginOrUnknown(item.person.login);
+  const login = item.person === undefined ? null : loginOrUnknown(item.person.login);
   const state = workingStateLabel(item.state);
-  const atWork = item.state === "working";
+  const atWork = item.person === undefined || item.state === "working";
   const environmentId =
     item.deepLink === undefined ? null : EnvironmentId.make(item.deepLink.environmentId);
   const threadId = item.deepLink?.threadId;
@@ -378,7 +378,7 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
   );
   const named = workingTitle({
     taskTitle: item.task?.title,
-    threadTitle: thread?.title,
+    threadTitle: item.threadTitle ?? thread?.title,
     machineLabel: item.deepLink?.machineLabel,
   });
   const title = named.text;
@@ -392,7 +392,7 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
             atWork && "ring-2 ring-primary ring-offset-2 ring-offset-card",
           )}
         >
-          {initial(login)}
+          {login === null ? <BotIcon className="size-3.5" /> : initial(login)}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className={cn(TYPE.cardTitle, "truncate")}>
@@ -410,7 +410,7 @@ export function WorkingRow(props: { readonly item: WorkingItem }) {
             />
             <span className="line-clamp-2 break-words">
               {login}
-              {state === null ? null : ` · agent ${state}`}
+              {state === null ? null : `${login === null ? "Agent" : " · agent"} ${state}`}
               {item.since === undefined || exactTimeLabel(item.since) === "" ? null : (
                 <>
                   {" · "}

@@ -709,7 +709,7 @@ describe("Enterprise build map", () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openMap(stack);
     await using _screen = screen;
-    await emit(state(["map"], mapRead(MAP(), { atWork: ["t_profile"] })));
+    await emit(state(["map"], mapRead(MAP(), { atWork: [{ taskId: "t_profile" }] })));
     await expect.element(page.getByText("Profile blocks")).toBeVisible();
     const ringed = [...document.querySelectorAll("[data-at-work]")].map((row) =>
       row.getAttribute("data-item-id"),

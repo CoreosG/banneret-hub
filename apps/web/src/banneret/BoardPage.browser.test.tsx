@@ -528,7 +528,12 @@ describe("Enterprise board", () => {
     using stack = new DisposableStack();
     const { emit, screen } = await openBoard(stack);
     await using _screen = screen;
-    await emit(state(["board"], boardRead(boardOf(CARDS()), { atWork: ["3", "gone"] })));
+    await emit(
+      state(
+        ["board"],
+        boardRead(boardOf(CARDS()), { atWork: [{ taskId: "3" }, { taskId: "gone" }] }),
+      ),
+    );
     await expect.element(page.getByText("Profile blocks")).toBeVisible();
     const ringed = [...document.querySelectorAll("[data-at-work]")].map(
       (element) => (element as HTMLElement).dataset.taskId,

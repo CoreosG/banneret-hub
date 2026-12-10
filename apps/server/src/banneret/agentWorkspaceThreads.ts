@@ -46,6 +46,7 @@ import { wasConfirmedDevice } from "./personSession.ts";
 import { isLiveIncomingPeer } from "./peerLinkEnvironment.ts";
 import { PeerThreadCall } from "./peerThreadCall.ts";
 import {
+  filterPeerThreadWorkspaces,
   makeThreadWorkspace,
   makeWorkspaceResolver,
   makeWorkspaceThreadListFilter,
@@ -249,17 +250,20 @@ export const makeAgentWorkspaceThreads = Effect.fn("Banneret.makeAgentWorkspaceT
     if (live.length === 0) return live;
     if (yield* reachesEveryWorkspace(caller)) return yield* assigned(live);
     const link = linkOf(caller);
-    const within = (parent: ThreadShell | null | undefined, shown: ReadonlyArray<T>) =>
-      filter(projects, caller.environmentId, parent, shown).pipe(Effect.orElseSucceed(() => []));
-    // A full-access peer has no local caller thread. Resolve each target in its own workspace.
-    if (link?.access === "full-access") {
-      return (yield* Effect.forEach(live, (target) => within(target, [target]))).flat();
-    }
+    if (link)
+      return yield* filterPeerThreadWorkspaces(
+        filter,
+        projects,
+        caller.environmentId,
+        link.access,
+        link.access === "full-access"
+          ? live
+          : live.filter((target) => target.linkOrigin?.sessionId === link.sessionId),
+      );
     const parent = yield* callerShell(caller);
     if (parent?.deletedAt) return [];
-    return yield* within(
-      parent,
-      link ? live.filter((target) => target.linkOrigin?.sessionId === link.sessionId) : live,
+    return yield* filter(projects, caller.environmentId, parent, live).pipe(
+      Effect.orElseSucceed(() => []),
     );
   });
 

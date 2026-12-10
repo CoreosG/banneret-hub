@@ -109,7 +109,7 @@ import { RelayCallError, type RelayReply } from "./RelayClient.ts";
 import {
   boardTaskIndex,
   boardTaskRef,
-  liveTaskIds,
+  liveTaskActivity,
   makeSnapshotReader,
   boardHeadKeys,
   reshapeBoards,
@@ -140,6 +140,7 @@ const decodeOfficeDirectory = Schema.decodeUnknownOption(OfficeDirectory);
 const decodeOfficeSummary = Schema.decodeUnknownOption(OfficeSummary);
 const decodeOfficeAgentPage = Schema.decodeUnknownOption(OfficeAgentPage);
 const decodeOfficeRoomPage = Schema.decodeUnknownOption(OfficeRoomPage);
+const encodeActivitySignature = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const DEFAULT_OPTIONS: RelayFeedOptions = {
   retryMs: 2000,
   maxRetryMs: 60_000,
@@ -1664,6 +1665,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       } else {
         refreshed = true;
         const { refs, files, errors } = outcome.success;
+        const taskActivity = liveTaskActivity(files.work);
         const fileProblem = (...keys: ReadonlyArray<string>) => {
           for (const key of keys) {
             const error = errors.get(key);
@@ -1682,14 +1684,14 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           else if (refs.boards === undefined) boardProblem(notPublished("boards"));
           else if (value === undefined) boardProblem(unreadable);
           else {
-            const atWork = files.work === undefined ? [] : liveTaskIds(files.work);
+            const atWork = taskActivity;
             // Every board file's hash: a change on one board republishes, an unchanged read does not.
             const boardRefs = boardHeadKeys(Object.keys(refs))
               .map((key) => `${key}=${refs[key]}`)
               .toSorted()
               .join(",");
             // The work file changes on every heartbeat; only the ring it yields counts.
-            const signature = `${boardRefs} ${atWork.join(",")} ${leases} ${checked} ${statusColumns}`;
+            const signature = `${boardRefs} ${encodeActivitySignature(atWork)} ${leases} ${checked} ${statusColumns}`;
             if (signature === boardSignature && board !== null && board.problem === undefined) {
               // Unchanged: keep the newer age for the next publish without sending it again.
               board = { ...board, fetchedAt: at };
@@ -1711,12 +1713,11 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
           else {
             const items = maps?.flatMap((entry) => entry.map?.items ?? []) ?? value?.items ?? [];
             const tasks = new Set(defined(items.map((item) => item.task?.id)));
-            const live = files.work === undefined ? [] : liveTaskIds(files.work);
-            const atWork = live.filter((id) => tasks.has(id));
+            const atWork = taskActivity.filter(({ taskId }) => tasks.has(taskId));
             const mapRefs = maps
               ?.map(({ id, map }) => `${id}=${refs[`map.${id}`] ?? ""}:${map !== null}`)
               .join(",");
-            const signature = `${refs[indexKey]} ${mapRefs ?? ""} ${atWork.join(",")} ${restsOn} ${mapChecked}`;
+            const signature = `${refs[indexKey]} ${mapRefs ?? ""} ${encodeActivitySignature(atWork)} ${restsOn} ${mapChecked}`;
             if (signature === mapSignature && mapRead !== null && mapRead.problem === undefined) {
               mapRead = { ...mapRead, fetchedAt: at };
             } else {

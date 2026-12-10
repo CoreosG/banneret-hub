@@ -1,10 +1,11 @@
 // Banneret Hub: Today for an Enterprise workspace, drawn from the relay's GET /today. Needs you and
 // Stuck on the left, Working now and Shipped on the right, Health tiles below. An empty block
 // collapses into one quiet line. A shared notice covers missing source data.
-import type {
-  BanneretBoards,
-  BanneretFeedNotMeasured,
-  BanneretFeedToday,
+import {
+  allBoardCards,
+  type BanneretBoards,
+  type BanneretFeedNotMeasured,
+  type BanneretFeedToday,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import {
@@ -39,7 +40,6 @@ import {
   stuckBoards,
   stuckOnBoard,
   todayCounts,
-  workingNow,
   type TodayCounts,
 } from "./today.logic";
 import { AlarmRow, FeedFrame, NeedsRow, ShippedRow, StuckRow, WorkingRow } from "./TodayRows";
@@ -51,6 +51,8 @@ import { useNowMs } from "./ui/RelativeTime";
 import { Section, SectionRow } from "./ui/Section";
 import { LAYOUT_HEALTH_TILES, LAYOUT_TODAY_COLUMNS, TYPE } from "./ui/tokens";
 import { approvalReceiptItems, useEnterpriseFeed } from "./useEnterpriseFeed";
+import { workingAgentRows, type WorkingRowItem } from "./agentActivity.logic";
+import { useAgentActivity } from "./useAgentActivity";
 
 /** The Feed page's frame. Today and Needs you use `FeedFrame`. */
 export function FeedPage(props: { readonly title: string; readonly children: React.ReactNode }) {
@@ -223,12 +225,40 @@ function StuckBlock(props: {
   );
 }
 
+function WorkingNowBlock(props: {
+  readonly rows: ReadonlyArray<WorkingRowItem>;
+  readonly source: BanneretFeedToday["working"] | undefined;
+}) {
+  return (
+    <Block
+      title="Working now"
+      icon={ActivityIcon}
+      items={props.rows}
+      state={props.source?.state ?? "not_measured"}
+      notMeasured={props.source?.notMeasured ?? []}
+      empty={{
+        fact: "No agent is working right now.",
+        hint: "Agents that are working, or waiting on someone, show here.",
+      }}
+    >
+      <ul aria-label="Working now items">
+        {props.rows.map((item, index) => (
+          <WorkingRow key={item.deepLink?.threadId ?? index} item={item} />
+        ))}
+      </ul>
+    </Block>
+  );
+}
+
 export function TodayPage() {
   const enabled = useActiveFeature("today");
   const enterprise = useEnterpriseFeed();
   const held = useHeldCallCount();
   const environmentId = enterprise?.environmentId ?? null;
   const relayOrigin = enterprise?.target.relayOrigin ?? null;
+  const activeAgents = useAgentActivity(
+    enabled && enterprise && offersSection(enterprise.feed, "today") ? environmentId : null,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opening Today (of this workspace's company) is the one read that counts as a visit
   useEffect(() => {
@@ -274,6 +304,12 @@ export function TodayPage() {
   }
 
   const needs = needsFigure(feed, held);
+  const working = workingAgentRows(
+    activeAgents,
+    today?.working.items ?? [],
+    allBoardCards(feed.board?.value).map(({ task }) => task),
+  );
+  const workingBlock = <WorkingNowBlock rows={working} source={today?.working} />;
   const counts = todayCounts(today, needs, feed.sinceVisit);
   const health = feed.sections.includes("health") ? today?.health : undefined;
   const healthItems = health?.items.filter(({ state }) => state !== "not_measured") ?? [];
@@ -294,9 +330,18 @@ export function TodayPage() {
   };
   let body: ReactNode = null;
   if (today === null) {
-    if (feed.todayProblem === null && !feed.unreachable) body = <QuietLine fact="Loading…" />;
+    const loading =
+      feed.todayProblem === null && !feed.unreachable ? <QuietLine fact="Loading…" /> : null;
+    body =
+      working.length === 0 ? (
+        loading
+      ) : (
+        <div {...LAYOUT_TODAY_COLUMNS}>
+          <div>{loading}</div>
+          <div>{workingBlock}</div>
+        </div>
+      );
   } else {
-    const working = workingNow(today.working.items);
     const healthWarnings = healthSummary(healthItems);
     const healthTiles = !health
       ? []
@@ -368,26 +413,7 @@ export function TodayPage() {
             <StuckBlock stuck={today.stuck} boards={feed.board?.value ?? null} />
           </div>
           <div>
-            <Block
-              title="Working now"
-              icon={ActivityIcon}
-              items={working}
-              state={today.working.state}
-              notMeasured={today.working.notMeasured}
-              empty={{
-                fact: "No agent is working right now.",
-                hint: "Agents that are working, or waiting on someone, show here.",
-              }}
-            >
-              <ul aria-label="Working now items">
-                {working.map((item) => (
-                  <WorkingRow
-                    key={`${item.person.login}:${item.task?.title ?? ""}:${item.deepLink?.environmentId ?? ""}:${item.deepLink?.threadId ?? item.branch ?? ""}`}
-                    item={item}
-                  />
-                ))}
-              </ul>
-            </Block>
+            {workingBlock}
             <Block
               title="Shipped"
               icon={PullRequestGlyph.merged}

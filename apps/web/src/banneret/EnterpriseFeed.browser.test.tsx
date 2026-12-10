@@ -40,6 +40,7 @@ import { closeSetupCard, useSetupCard } from "./orchestratorSetupStore";
 import { feedRpc, refreshToday, useRelayFeedStore } from "./relayFeedStore";
 import { FILTER_MEMORY_KEY } from "./filterMemory";
 import { TodayPage } from "./TodayPage";
+import { useAgentActivity } from "./useAgentActivity";
 import { useWorkspacesStore } from "./workspacesStore";
 import { keepBrowserStorage } from "./test/browserStorage";
 import {
@@ -62,6 +63,7 @@ vi.mock("./orchestratorSurface/inWorkspace", () => ({
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("./CallApprovals", { spy: true });
+vi.mock("./useAgentActivity", { spy: true });
 
 const LOCAL = EnvironmentId.make("local");
 const WORKSPACE_ID = "ent-0123456789abcdef";
@@ -205,7 +207,7 @@ function setup(
     id === LOCAL ? ({ environmentId: LOCAL } as never) : null,
   );
   vi.mocked(useThreadShell).mockImplementation((ref) =>
-    ref?.environmentId === LOCAL && ref.threadId === "th_1"
+    ref?.environmentId === LOCAL && (ref.threadId === "th_1" || ref.threadId === "th_review")
       ? ({
           environmentId: LOCAL,
           id: ref.threadId,
@@ -379,7 +381,7 @@ function todayWithGaps(now: number): BanneretFeedToday {
           branch: "master",
           state: "waiting",
           since: minutesAgo(now, 12),
-          deepLink: { environmentId: "local", threadId: "th_1", machineLabel: "Ada laptop" },
+          deepLink: { environmentId: "local", threadId: "th_review", machineLabel: "Local" },
         },
         {
           person: { login: "bo-example" },
@@ -1260,6 +1262,37 @@ it.each([
   }
   await act(() => useFeatureChoices.setState({ [LOCAL]: [] }));
   await expect.element(row).toBeVisible();
+});
+
+it("shows a live Hub run when the relay has no activity", async () => {
+  using stack = new DisposableStack();
+  await prepareScreen(stack);
+  const { emit, server } = setup();
+  server.today = {
+    joined: true,
+    fetchedAt: "2026-11-26T10:00:00.000Z",
+    value: { ...TODAY, working: { ...TODAY.working, items: [] } },
+  };
+  vi.mocked(useAgentActivity).mockReturnValue({
+    agents: [
+      {
+        environmentId: LOCAL,
+        threadId: ThreadId.make("active-orchestrator"),
+        title: "Plan the release",
+        label: "Local",
+        state: "working",
+        issues: [],
+      },
+    ],
+    knownHosts: new Set([LOCAL]),
+  });
+  stack.defer(() => vi.mocked(useAgentActivity).mockRestore());
+  const router = createFeedRouter("/today");
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  await emit(snapshot(["today"], 4));
+  const rows = screen.getByRole("list", { name: "Working now items" });
+  await expect.element(rows.getByText("Plan the release")).toBeVisible();
+  await expect.element(rows.getByText("Agent working", { exact: false })).toBeVisible();
 });
 
 forEachViewport("Today lays out its two columns", async (at) => {

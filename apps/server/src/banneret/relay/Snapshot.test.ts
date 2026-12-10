@@ -55,7 +55,7 @@ import { focus, type Forwarder, withFake } from "./relayHarness.testkit.ts";
 import {
   boardHeadKeys,
   boardTaskRef,
-  liveTaskIds,
+  liveTaskActivity,
   reshapeBoard,
   reshapeBoards,
   reshapeFeedPage,
@@ -1368,20 +1368,27 @@ describe("snapshot reshaping", () => {
     });
   });
 
-  it("joins the work file's live sessions by task id", () => {
+  it("retains the host and thread of each active task observation", () => {
     const work = {
       working: {
         items: [
           { person: { login: "ada" }, task: { id: "t_1" }, state: "working" },
-          { person: { login: "bo" }, task: { id: "t_2" }, state: "waiting" },
+          {
+            task: { id: "t_2" },
+            state: "waiting",
+            deepLink: { environmentId: "peer", threadId: "thread" },
+          },
           { person: { login: "cy" }, task: { id: "t_3" }, state: "idle" },
           { person: { login: "di" }, task: { id: "t_4" }, state: "not_heard_from" },
           { person: { login: "ed" }, state: "working" },
         ],
       },
     };
-    expect(liveTaskIds(work)).toEqual(["t_1", "t_2"]);
-    expect(liveTaskIds(null)).toEqual([]);
+    expect(liveTaskActivity(work)).toEqual([
+      { taskId: "t_1" },
+      { taskId: "t_2", environmentId: "peer", threadId: "thread" },
+    ]);
+    expect(liveTaskActivity(null)).toEqual([]);
   });
 
   it("matches a linked issue on tracker, host, scope and key, and drops a malformed card", () => {

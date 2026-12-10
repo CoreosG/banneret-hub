@@ -85,6 +85,8 @@ import {
 } from "./ui/tokens";
 import { FilterBox } from "./ui/FilterBox";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { agentWorkOnTasks } from "./agentActivity.logic";
+import { useAgentActivity } from "./useAgentActivity";
 import { useOpenTask } from "./useOpenTask";
 import { useUrlSearch } from "./useUrlSearch";
 
@@ -593,6 +595,9 @@ function leaseDuration(seconds: number) {
 
 export function BoardPage() {
   const enterprise = useEnterpriseFeed();
+  const activeAgents = useAgentActivity(
+    enterprise && offersSection(enterprise.feed, "board") ? enterprise.environmentId : null,
+  );
   const featureOn = useWorkspaceFeatures(
     enterprise?.environmentId,
     enterprise?.workspace.id ?? null,
@@ -683,7 +688,11 @@ export function BoardPage() {
   const cards = filterCards(viewCards, search);
   const filtered = hasFilters(search);
   const columns = board === null ? [] : boardColumns(board, cards);
-  const atWork = new Set(read?.atWork ?? []);
+  const { atWork, count: atWorkCount } = agentWorkOnTasks(
+    activeAgents,
+    cards.map(({ task }) => task),
+    read?.atWork ?? [],
+  );
   const counts = statusCounts(cards);
   const statuses = legendStatuses(counts).filter(
     (status) => read?.checked === true || status !== "checked",
@@ -790,11 +799,7 @@ export function BoardPage() {
                 />
               )}
               {(active?.mode !== "status" || !board.project) && (
-                <StatusLegend
-                  counts={counts}
-                  statuses={statuses}
-                  atWorkCount={cards.filter((card) => atWork.has(card.task.id)).length}
-                />
+                <StatusLegend counts={counts} statuses={statuses} atWorkCount={atWorkCount} />
               )}
               {!review && toReview.length > 0 ? (
                 <div

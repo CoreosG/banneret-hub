@@ -804,7 +804,7 @@ function TaskPanelBody(props: {
       <TaskHeader
         target={target}
         view={view}
-        atWork={feed.board?.atWork.includes(taskId) === true}
+        atWork={feed.board?.atWork.some((row) => row.taskId === taskId) === true}
         route={route}
         hasIssueRef={issueRef !== null}
         leases={claims}

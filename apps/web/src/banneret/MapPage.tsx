@@ -49,6 +49,8 @@ import {
 import { FilterBox } from "./ui/FilterBox";
 import { rememberFilters } from "./filterMemory";
 import { useEnterpriseFeed } from "./useEnterpriseFeed";
+import { agentWorkOnTasks } from "./agentActivity.logic";
+import { useAgentActivity } from "./useAgentActivity";
 import { useOpenTask } from "./useOpenTask";
 import { useUrlSearch } from "./useUrlSearch";
 
@@ -345,6 +347,9 @@ const VIEW_LABELS: Readonly<Record<MapView, string>> = {
 
 export function MapPage() {
   const enterprise = useEnterpriseFeed();
+  const activeAgents = useAgentActivity(
+    enterprise && offersSection(enterprise.feed, "map") ? enterprise.environmentId : null,
+  );
   const openTask = useOpenTask(enterprise?.target ?? null);
   const [rawSearch, setSearch] = useUrlSearch();
   const query = queryFromUrl(rawSearch);
@@ -412,7 +417,11 @@ export function MapPage() {
     rememberFilters(workspace.id, "map", params);
     setSearch({ ...params, q: undefined, plan: id });
   };
-  const atWork = new Set(read?.atWork ?? []);
+  const { atWork, count: atWorkCount } = agentWorkOnTasks(
+    activeAgents,
+    map?.items.flatMap(({ task }) => (task ? [task] : [])) ?? [],
+    read?.atWork ?? [],
+  );
   const hasItems =
     map !== null &&
     map.items.length > 0 &&
@@ -536,11 +545,7 @@ export function MapPage() {
       );
     }
     const legend = (
-      <StatusLegend
-        counts={map.counters.byStatus}
-        statuses={statuses}
-        atWorkCount={map.items.filter((item) => isAtWork(item, atWork)).length}
-      />
+      <StatusLegend counts={map.counters.byStatus} statuses={statuses} atWorkCount={atWorkCount} />
     );
     body = (
       <>

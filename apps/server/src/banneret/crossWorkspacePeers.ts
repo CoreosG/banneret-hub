@@ -164,8 +164,9 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const lastTitle =
           row.linkId === null
             ? undefined
-            : (yield* savedTitles(row.threadId, row.linkId)).find((candidate) => candidate.title)
-                ?.title;
+            : (yield* savedTitles(row.threadId, row.linkId)).find((candidate) =>
+                candidate.title?.trim(),
+              )?.title;
         return {
           id: row.id,
           action: row.action,
@@ -224,11 +225,18 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
         const names = yield* environmentNames;
         const labels = yield* labelsFor(
           rows
-            .filter((row) => row.title === null)
+            .filter((row) => !row.title?.trim())
             .map((row) => ({
               ...row,
               ...labelTarget(linked.get(row.linkId)),
             })),
+        );
+        const requestRows = yield* described(open);
+        const incoming = yield* sessions.all;
+        const liveLinks = new Set(incoming.map(({ linkId }) => linkId));
+        const visibleRequests = requestRows.filter(
+          ({ linkId, threadTitle }) =>
+            linkId === null || !!threadTitle?.trim() || liveLinks.has(linkId),
         );
         return {
           person: true,
@@ -236,9 +244,10 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
             const session = linked.get(row.linkId);
             const environmentId = session?.environmentId ?? null;
             const saved = labels.get(`${row.linkId}/${row.threadId}`);
+            const title = row.title?.trim() ? row.title : (saved?.title ?? null);
             return {
               ...row,
-              title: row.title ?? saved?.title ?? null,
+              title: title?.trim() ? title : null,
               linkLabel: session?.label ?? null,
               environmentId,
               environmentLabel:
@@ -247,9 +256,9 @@ export const crossWorkspaceRpcHandlers = Effect.fn("Banneret.crossWorkspaceRpcHa
                 null,
             };
           }),
-          requests: yield* described(open),
-          incoming: yield* sessions.all,
-          waiting: open.length,
+          requests: visibleRequests,
+          incoming,
+          waiting: visibleRequests.length,
         };
       },
       Effect.mapError(failed("Could not read the cross-workspace grants.")),

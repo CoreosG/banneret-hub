@@ -8,12 +8,17 @@ import { NeedsLocator } from "./banneretNeedsLocator.ts";
 // views below; clients never see the token or key. Relay failures are data, not errors, so a screen
 // always has the last good answer and its age to show.
 import * as Rpc from "effect/rpc/Rpc";
+import * as DateTime from "effect/DateTime";
 import { ElsewhereOwners } from "./banneretCapabilityOwners.ts";
 import * as Schema from "effect/Schema";
+import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
+import { ThreadIssueKey } from "./issue.ts";
+import type { OrchestrationV2ThreadShell } from "./orchestrationV2.ts";
 
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 
@@ -30,6 +35,7 @@ export const BANNERET_RELAY_FEED_WS_METHODS = {
   chat: "banneretRelay.chat",
   roles: "banneretRelay.roles",
   today: "banneretRelay.today",
+  linkedAgentActivity: "banneretRelay.linkedAgentActivity",
   needs: "banneretRelay.needs",
   feed: "banneretRelay.feed",
   retrySnapshot: "server.banneretRelayRetrySnapshot",
@@ -50,6 +56,13 @@ export const BanneretFeedDeepLink = Schema.Struct({
   machineLabel: Schema.optional(Schema.String),
 });
 export type BanneretFeedDeepLink = typeof BanneretFeedDeepLink.Type;
+
+const BanneretTaskActivity = Schema.Struct({
+  taskId: Schema.String,
+  environmentId: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(Schema.String),
+});
+export type BanneretTaskActivity = typeof BanneretTaskActivity.Type;
 
 export const BanneretFeedPerson = Schema.Struct({ login: Schema.String });
 
@@ -144,6 +157,52 @@ export const BanneretFeedWorkingItem = Schema.Struct({
   since: Schema.optional(Schema.String),
   deepLink: Schema.optional(BanneretFeedDeepLink),
 });
+
+export const BanneretActiveThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  issues: Schema.Array(ThreadIssueKey),
+  state: Schema.Literals(["working", "waiting"]),
+  since: Schema.optionalKey(Schema.String),
+});
+export type BanneretActiveThread = typeof BanneretActiveThread.Type;
+export const BanneretActiveThreads = Schema.Array(BanneretActiveThread);
+const BanneretLinkedAgentActivity = Schema.Array(
+  Schema.Struct({
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    threads: BanneretActiveThreads,
+  }),
+);
+export type BanneretLinkedAgentActivity = typeof BanneretLinkedAgentActivity.Type;
+
+export function activeAgentThread(thread: OrchestrationV2ThreadShell): BanneretActiveThread | null {
+  const { activeRunId, activityRunStatus, pendingRuntimeRequest } = thread;
+  if (
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    (activeRunId === null && activityRunStatus == null)
+  )
+    return null;
+  const waiting =
+    activityRunStatus === "waiting" ||
+    (pendingRuntimeRequest !== null &&
+      pendingRuntimeRequest.blocking !== false &&
+      pendingRuntimeRequest.kind !== "auth_refresh");
+  const started = thread.activityRunStartedAt ?? thread.latestRunStartedAt;
+  return {
+    threadId: thread.id,
+    title: thread.title,
+    issues: (thread.issues ?? []).map(({ tracker, host, scope, key }) => ({
+      tracker,
+      host,
+      scope,
+      key,
+    })),
+    state: waiting ? "waiting" : "working",
+    ...(started == null || waiting ? {} : { since: DateTime.formatIso(started) }),
+  };
+}
 
 /** What a stuck item without a task is about: `owner/name`, a CI run, a watched job. At least repo or job. */
 export const BanneretFeedStuckSubject = Schema.Struct({
@@ -429,13 +488,13 @@ export function allBoardCards(
 
 /**
  * The boards as last read from the relay's snapshot, kept with their age when the relay is away.
- * `atWork` are task ids with a live agent session in the snapshot `work` file (the ring);
+ * `atWork` identifies live task sessions in the snapshot `work` file (the ring);
  * `leases` and `checked` are the board section's flags of those names.
  */
 export const BanneretFeedBoardRead = Schema.Struct({
   value: Schema.NullOr(BanneretBoards),
   fetchedAt: Schema.NullOr(Schema.String),
-  atWork: Schema.Array(Schema.String),
+  atWork: Schema.Array(BanneretTaskActivity),
   leases: Schema.Boolean,
   checked: Schema.Boolean,
   problem: Schema.optional(BanneretFeedProblem),
@@ -548,7 +607,7 @@ export type BanneretMapEntry = typeof BanneretMapEntry.Type;
 
 /**
  * The map as last read from the relay's snapshot, kept with its age when the relay is away.
- * `atWork` are task ids with a live agent session in the `work` file (the ring); `restsOn` is the
+ * `atWork` identifies live task sessions in the `work` file (the ring); `restsOn` is the
  * map section's flag of that name; `checked` says the relay applies the sign-off rule.
  */
 export const BanneretFeedMapRead = Schema.Struct({
@@ -556,7 +615,7 @@ export const BanneretFeedMapRead = Schema.Struct({
   /** Present when the relay publishes a readable multi-map index. Order comes from the relay. */
   maps: Schema.optional(Schema.Array(BanneretMapEntry)),
   fetchedAt: Schema.NullOr(Schema.String),
-  atWork: Schema.Array(Schema.String),
+  atWork: Schema.Array(BanneretTaskActivity),
   restsOn: Schema.Boolean,
   checked: Schema.Boolean,
   problem: Schema.optional(BanneretFeedProblem),
@@ -859,6 +918,12 @@ export class BanneretOfficeError extends Schema.TaggedError<BanneretOfficeError>
 const OfficeRpcError = Schema.Union([EnvironmentAuthorizationError, BanneretOfficeError]);
 
 export const BANNERET_RELAY_FEED_RPCS = [
+  Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity, {
+    payload: Schema.Struct({}),
+    success: BanneretLinkedAgentActivity,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  }),
   Rpc.make(BANNERET_RELAY_FEED_WS_METHODS.roles, {
     payload: Schema.Struct({ relayOrigin: Schema.String, action: RoleAction }),
     success: ChannelResult,
@@ -907,6 +972,7 @@ export const BANNERET_RELAY_FEED_RPCS = [
 ] as const;
 
 export const BANNERET_RELAY_FEED_RPC_SCOPES = {
+  [BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]: AuthOrchestrationReadScope,
   [BANNERET_RELAY_FEED_WS_METHODS.roles]: AuthEnvironmentMaintainScope,
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: AuthOrchestrationOperateScope,
   [BANNERET_RELAY_FEED_WS_METHODS.today]: AuthOrchestrationOperateScope,
@@ -923,6 +989,7 @@ export const BANNERET_RELAY_FEED_RPC_SCOPES = {
 } as const;
 
 export const BANNERET_RELAY_FEED_RPC_AGGREGATES = {
+  [BANNERET_RELAY_FEED_WS_METHODS.linkedAgentActivity]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.roles]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.chat]: "banneret-relay",
   [BANNERET_RELAY_FEED_WS_METHODS.today]: "banneret-relay",

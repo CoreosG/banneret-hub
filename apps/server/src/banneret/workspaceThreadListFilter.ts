@@ -1,4 +1,5 @@
 import {
+  type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationProjectShell,
   type ProjectId,
@@ -153,3 +154,20 @@ export const makeWorkspaceThreadListFilter = Effect.gen(function* () {
       : threads.filter((thread) => workspaceId(thread) === callerWorkspace);
   });
 });
+
+/** Full access checks each target's workspace. Narrower peers have Personal workspace scope. */
+export const filterPeerThreadWorkspaces = <T extends ThreadProject>(
+  filter: Effect.Success<typeof makeWorkspaceThreadListFilter>,
+  projects: Pick<ProjectService["Service"], "listShells">,
+  environmentId: EnvironmentId,
+  access: AuthMcpClientAccess,
+  threads: ReadonlyArray<T>,
+) => {
+  const within = (caller: T | undefined, targets: ReadonlyArray<T>) =>
+    filter(projects, environmentId, caller, targets).pipe(Effect.orElseSucceed(() => []));
+  return access === "full-access"
+    ? Effect.forEach(threads, (thread) => within(thread, [thread])).pipe(
+        Effect.map((rows) => rows.flat()),
+      )
+    : within(undefined, threads);
+};
