@@ -2661,6 +2661,11 @@ paths:
             X-Banneret-Capabilities-Signature:
               description: Required for enrolled callers. Base64 Ed25519 signature.
               schema: { type: string, pattern: "^[A-Za-z0-9+/]{86}==$" }
+            X-Banneret-Capabilities-Key-Rotation:
+              description: |
+                Sent on enrolled answers after the relay changes its signing key. The next public key,
+                a space, then a base64 Ed25519 signature by the previous key (README, Rotating the key).
+              schema: { type: string, pattern: "^[A-Za-z0-9+/]{43}= [A-Za-z0-9+/]{86}==$" }
             Cache-Control:
               description: Required for enrolled callers.
               schema: { type: string, const: no-store }

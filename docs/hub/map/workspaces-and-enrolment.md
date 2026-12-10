@@ -90,6 +90,8 @@ change the policy. An empty section explicitly clears locks. Workspace features 
 support is known and the current member has no valid policy. Pages for a workspace that has never
 advertised lock support open immediately with no company locks. Leaving or losing the enrolment
 discards its policy.
+A machine set to [fail closed](relay.md#capabilities) instead turns a pinned company workspace's features
+off while its relay's answers fail verification.
 Policy changes use the same feature-change stream as member edits. Background work and cached tool
 calls check the effective value, and connected agents receive MCP `tools/list_changed`. Turning a
 feature off suspends new work and leaves the safety controls and limits on running work in force.
@@ -244,7 +246,7 @@ A pairing is stored in the relay database (`relay_pairings`). Its state is persi
    is accepted. With a key, it must verify and match the member and device; the pin is saved only then,
    together with that answer's revision and policy. A poll without a key enrols unpinned (HTTPS only).
    Joining again replaces a join whose answers stopped verifying, keeping its locks and pool rule until
-   the replacement is set up.
+   the replacement is set up. A relay that [rotates its key](relay.md#capabilities) needs no new join.
    [Relay contract](../../banneret/relay-v1/README.md#authenticating-the-enrolled-response)
 9. While `configured`, the Hub sends `POST /facts` every 30 s and refetches capabilities when
    `capabilitiesVersion` changes [Enrolment.ts:1175-1210, 322-325].
