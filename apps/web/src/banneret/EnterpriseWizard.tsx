@@ -60,6 +60,7 @@ import {
   WorkspaceKindChoice,
   workspaceWithProjects,
 } from "./WorkspaceProjectPicker";
+import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import {
   openWorkspaceDialog,
   loadEnvironmentWorkspaces,
@@ -468,6 +469,7 @@ function ProjectStep(props: {
 }) {
   const workspaces = useAllWorkspaces();
   const groups = usePickableProjectGroups();
+  const switchWorkspace = useSwitchWorkspace();
   const workspace = workspaces.find((entry) => entry.id === props.view.workspaceId) ?? null;
   const [matched, setMatched] = useState<ReadonlySet<string> | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
@@ -515,7 +517,7 @@ function ProjectStep(props: {
         now: new Date().toISOString(),
       }),
     );
-    setActiveWorkspace(workspace.id);
+    switchWorkspace(workspace.id);
     props.onClose();
   };
 
