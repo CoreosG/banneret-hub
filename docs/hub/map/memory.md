@@ -148,7 +148,7 @@ matching Layered launch. Instruction files keep their normal access checks.
 ### Note trust (worked out on every read, never stored)
 
 Trust is computed from the stored times and counts each time a note is read
-[apps/server/src/banneret/memory/store.ts:20-27]. First match wins:
+[apps/server/src/banneret/memory/store.ts]. First match wins:
 
 | Trust       | Condition                                                                 |
 | ----------- | ------------------------------------------------------------------------- |
