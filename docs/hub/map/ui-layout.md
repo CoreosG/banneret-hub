@@ -248,6 +248,7 @@ open (the sheet has the brand mark), hidden while any other sheet is open (the r
 - **New workspace…** opens the Solo form from any workspace. **Solo (no company)** and **Enterprise**
   remain available throughout the Enterprise wizard, including for a linked company. Choosing Solo opens
   the name and project form. Saving it creates a workspace with no relay or company policy.
+  The wizard applies a code renewal response and opens sign-in only while the same Enterprise dialog is active.
   [apps/web/src/banneret/WorkspaceDialog.tsx] [apps/web/src/banneret/EnterpriseWizard.tsx]
 - The trigger shows "Outside collaborator" for an outside admission [apps/web/src/banneret/WorkspaceSwitcher.tsx:109-113].
 - The choice is kept on this device under `banneret:active-workspace` [apps/web/src/banneret/workspacesStore.ts:61-68, 106-111].

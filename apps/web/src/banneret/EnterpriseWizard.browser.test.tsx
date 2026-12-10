@@ -938,6 +938,34 @@ describe("EnterpriseWizard", () => {
     expect(page.getByText("This code expired.").query()).toBeNull();
   });
 
+  it("discards the renewal response when switching to Solo", async () => {
+    using stack = new DisposableStack();
+    await prepareScreen(stack);
+    const server = setup();
+    await using _screen = await render(<Harness />);
+    const expired = expiredCode(server.pending);
+    await server.setView(expired);
+    await act(() => openWorkspaceDialog({ kind: "enterprise", origin: ORIGIN }));
+    const renewal = Promise.withResolvers<Awaited<ReturnType<typeof enrolmentRpc.start>>>();
+    server.spies.start.mockReturnValueOnce(renewal.promise);
+
+    await userEvent.click(page.getByRole("button", { name: "Get a new code" }));
+    expect(server.spies.start).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "Solo (no company)" }));
+    await expect.element(page.getByRole("button", { name: "Create workspace" })).toBeVisible();
+
+    await act(async () => {
+      renewal.resolve({
+        ok: true,
+        value: { ...server.pending, confirmCode: "EFGH6789", pairingId: "pr_2" },
+      });
+      await renewal.promise;
+    });
+
+    expect(state.openExternal).not.toHaveBeenCalled();
+    expect(useEnrolmentStore.getState().views[LOCAL]).toEqual([expired]);
+  });
+
   it("keeps the expired screen and says why when a new code cannot be had", async () => {
     using stack = new DisposableStack();
     await prepareScreen(stack);
