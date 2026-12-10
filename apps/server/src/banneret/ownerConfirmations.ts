@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { anyWorkspacePolicy } from "./workspacePolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - A fresh challenge binds each signed reply to this request.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId, ThreadId, linkOriginIsFenced } from "@t3tools/contracts";
@@ -66,7 +66,7 @@ const decodeChallenge = Schema.decodeUnknownOption(Schema.fromJsonString(challen
 const decodeResponse = Schema.decodeUnknownOption(Schema.fromJsonString(response));
 const denied = HttpServerResponse.empty({ status: 403 });
 const ownerLinkEnabled = Effect.gen(function* () {
-  if (!(yield* resolveWorkspacePolicy("deviceConfirmation"))) return false;
+  if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return false;
   const settings = yield* ServerSettingsService;
   const ceiling = settings.managedPolicy?.limits?.maxRuntimeMode;
   return (
@@ -279,8 +279,7 @@ export const syncOwnerConfirmations = Effect.fn("BanneretOwnerConfirmation.sync"
 
 export const readOwnerThreadTitles = Effect.fn("BanneretOwnerConfirmation.readRemoteTitles")(
   function* (to: EnvironmentId, publicKey: string, threadIds: ReadonlyArray<ThreadId>) {
-    if (!(yield* resolveWorkspacePolicy("deviceConfirmation", { environmentId: to })))
-      return undefined;
+    if (!(yield* anyWorkspacePolicy("deviceConfirmation"))) return undefined;
     const links = (yield* Effect.serviceOption(PeerLinks.PeerLinks)).valueOrUndefined;
     const identity = (yield* Effect.serviceOption(ServerEnvironmentIdentity)).valueOrUndefined;
     const http = (yield* Effect.serviceOption(HttpClient.HttpClient)).valueOrUndefined;

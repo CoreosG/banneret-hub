@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "../workspacePolicy.ts";
+import { resolveWorkspacePolicy, toolAsksFirst, anyWorkspacePolicy } from "../workspacePolicy.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   type EnvironmentId,
@@ -73,6 +73,9 @@ const isOrganizationFailure = Schema.is(OrchestratorMcpFailure);
 const isPersonDeviceError = Schema.is(PersonDeviceError);
 const refuse = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
+/** The tool a linked organization change is listed as on a role's approval list. */
+const listedAs = (action: string) =>
+  action === "set" || action === "clear" ? "banneret_orchestrator" : "banneret_thread_move";
 const onlyMain = refuse("Only your active main orchestrator can organize a linked environment.");
 const relayDenied = refuse("This operation is unavailable in relay-started turns.");
 const linkDenied = refuse("This operation needs an authenticated Full-access link.");
@@ -133,7 +136,7 @@ const sourceAuthority = Effect.fn("BanneretLinkedOrganization.source")(function*
   if (!run || run.id !== caller.activeRunId) return yield* onlyMain;
   if (relayMessageId(run.userMessageId)) return yield* relayDenied;
   const sql = yield* SqlClient.SqlClient;
-  const personPolicy = yield* resolveWorkspacePolicy("personAuthority", {
+  const personPolicy = yield* resolveWorkspacePolicy("deviceConfirmation", {
     environmentId: scope.environmentId,
     threadId: caller.id,
   });
@@ -240,10 +243,10 @@ const linkedOrganizationFrom = Effect.fn("BanneretLinkedOrganization.forward")(f
       if (
         operation.action !== "plan" &&
         !personApproved &&
-        (yield* resolveWorkspacePolicy("approvals", {
-          environmentId: scope.environmentId,
-          threadId: caller.id,
-        }))
+        (yield* toolAsksFirst(
+          { tool: listedAs(operation.action) },
+          { environmentId: scope.environmentId, threadId: caller.id },
+        ))
       )
         return yield* refuse(sensitiveApprovalRequired);
       const proof = yield* signLinkedOrganization(
@@ -302,8 +305,8 @@ const destinationAuthority = Effect.fn("BanneretLinkedOrganization.destination")
   const client = scope.client;
   if (scope.thread || !client?.linked || scope.linkedEnvironments !== true)
     return yield* linkDenied;
-  const policyTarget = { environmentId: scope.environmentId, sessionId: client.sessionId };
-  const confirmation = yield* resolveWorkspacePolicy("deviceConfirmation", policyTarget);
+  // The target thread is read from the signed request, which only a checked link can open.
+  const confirmation = yield* anyWorkspacePolicy("deviceConfirmation");
   const unconfirmed = confirmation ? unconfirmedPeer(yield* localMachineLabel) : linkDenied;
   if (!confirmation && client.access !== "full-access") return yield* linkDenied;
   const checkLink = confirmation
@@ -442,11 +445,10 @@ const applyLinkedOrganization = (proof: typeof LinkedOrganizationAttestation.Typ
       if (
         operation.action !== "plan" &&
         claims.personApproved !== true &&
-        (yield* resolveWorkspacePolicy("approvals", {
-          environmentId,
-          workspaceId,
-          threadId: target.id,
-        }))
+        (yield* toolAsksFirst(
+          { tool: listedAs(operation.action) },
+          { environmentId, workspaceId, threadId: target.id },
+        ))
       )
         return yield* refuse(sensitiveApprovalRequired);
       const attribution = `by ${auditLabel(claims.title, "Main orchestrator")} from ${auditLabel(device, "Linked device")}`;
@@ -616,7 +618,7 @@ export const linkedMoveRequest = Effect.fn("BanneretLinkedOrganization.moveReque
   }
   let rolePlan = yield* ApprovedLinkedMovePlan;
   if (!rolePlan) {
-    if (yield* resolveWorkspacePolicy("approvals", { environmentId, threadId }))
+    if (yield* toolAsksFirst({ tool: listedAs(action) }, { environmentId, threadId }))
       return yield* refuse(sensitiveApprovalRequired);
     const plan = yield* linkedOrganizationFrom(
       environmentId,

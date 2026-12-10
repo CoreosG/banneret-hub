@@ -1,5 +1,9 @@
 import { installStoredWorkspacePolicy } from "./safeguards.ts";
-import { hasWorkspacePolicy, resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import {
+  hasWorkspacePolicy,
+  resolveWorkspacePolicy,
+  anyWorkspacePolicy,
+} from "./workspacePolicy.ts";
 // Banneret Hub: `thread cross-workspace grant|revoke|list`. Anyone with a shell can run these, so `grant` and
 // `revoke` only record a request that a person confirms in the app (personRequests.ts). No MCP tool grants.
 // A linked thread's grant names the link session it calls through: `--link` names it; `--from` only narrows.
@@ -444,8 +448,7 @@ const listCommand = Command.make("list", { ...projectLocationFlags, from: fromFl
           : [];
         const linked = governed ? yield* Effect.filter(yield* grants.listLinks, grantsOnFor) : [];
         const grantsEnabled =
-          (yield* resolveWorkspacePolicy("crossWorkspaceGrants")) ||
-          local.length + linked.length > 0;
+          (yield* anyWorkspacePolicy("crossWorkspaceGrants")) || local.length + linked.length > 0;
         const labels = yield* links.labels(linked.map((grant) => grant.linkId));
         const outgoing = yield* links.outgoing;
         if (!grantsEnabled)

@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { toolAsksFirst } from "./workspacePolicy.ts";
 // Banneret Hub: a company's designations live on its relay (docs/banneret/relay-v1, "Orchestrator
 // designations") so the person's other machines can see where the main orchestrator is. This machine's
 // `orchestrators.json` stays what it acts on; this file keeps the two alike and never replaces a role
@@ -42,6 +42,9 @@ import { sensitiveCardKey, raiseSensitiveCard } from "./sensitiveCards.ts";
 import { payloadHash } from "./sensitiveActions.ts";
 
 /** The relay of a company this machine has joined, or nothing. */
+/** A role change from a relay follows the list entry of the tool that makes one. */
+const roleTool = { tool: "banneret_orchestrator" };
+
 export const joinedRelay = Effect.fn("BanneretOrchestratorRelay.joinedRelay")(function* (
   relayOrigin: string,
 ) {
@@ -143,7 +146,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         Effect.orElseSucceed(() => false),
       );
       if (
-        !(yield* resolveWorkspacePolicy("approvals", {
+        !(yield* toolAsksFirst(roleTool, {
           environmentId: here,
           workspaceId: scope.key,
           threadId: thread,
@@ -155,6 +158,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
       yield* raiseSensitiveCard(here, {
         key: sensitiveCardKey("reconcile", scope.key, slot, thread, record.revision),
         name: "orchestrator.reconcile",
+        tool: roleTool,
         threadId: thread,
         target: {
           workspace: scope.key,
@@ -204,7 +208,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         Effect.orElseSucceed(() => false),
       );
       if (
-        yield* resolveWorkspacePolicy("approvals", {
+        yield* toolAsksFirst(roleTool, {
           environmentId: here,
           workspaceId: scope.key,
           threadId: thread,
@@ -213,6 +217,7 @@ const syncCompany = Effect.fn("BanneretOrchestratorRelay.syncCompany")(function*
         yield* raiseSensitiveCard(here, {
           key: sensitiveCardKey("publish-role", payloadHash(target)),
           name: "orchestrator.reconcile",
+          tool: roleTool,
           threadId: thread,
           target: { ...target, payloadHash: payloadHash(target) },
           approve: designationLock.withPermits(1)(apply),
@@ -423,6 +428,7 @@ export const followRoles = Effect.fn("BanneretOrchestratorRelay.followRoles")(fu
     yield* raiseSensitiveCard(here, {
       key: sensitiveCardKey("follow", scope.key, slot, arrived.threadId, record.revision),
       name: "orchestrator.handoff",
+      tool: { tool: "banneret_thread_move" },
       threadId: arrived.threadId,
       target: {
         workspace: scope.key,

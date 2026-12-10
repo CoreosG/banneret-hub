@@ -2,6 +2,7 @@ import {
   policyTargetOf,
   resolveWorkspacePolicy,
   WorkspacePolicyContext,
+  anyWorkspacePolicy,
 } from "../workspacePolicy.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS as methods,
@@ -34,6 +35,7 @@ import {
   sensitiveAction,
 } from "../sensitiveActions.ts";
 import { deviceConfirmationRefusal, localMachineLabel } from "../deviceConfirmationRefusal.ts";
+import { isUnconfirmedDevice } from "../personSession.ts";
 
 // A handler's original RPC tag supplies its payload, error, and service types.
 type HandlerValue =
@@ -109,9 +111,16 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
   ...auth: Parameters<typeof makeSetupOwnerCheck>
 ) {
   const person = yield* makeSetupOwnerCheck(...auth);
+  const deviceContext =
+    yield* Effect.context<Effect.Services<ReturnType<typeof isUnconfirmedDevice>>>();
   yield* installPeerTranscriptViewer(handlers, person);
   installThreadRpcPrivacy(handlers, person);
   const threads = yield* ThreadManagementService;
+  installCompanyDeviceGate(
+    handlers,
+    isUnconfirmedDevice(auth[0], auth[1]).pipe(Effect.provideContext(deviceContext)),
+    yield* localMachineLabel,
+  );
   installSensitiveWsDispatch(
     handlers,
     person,
@@ -154,6 +163,40 @@ export const protectThreadRpc = Effect.fnUntraced(function* (
 
 type RuntimeQuestion = NonNullable<ReturnType<typeof runtimeQuestionTarget>>;
 
+/**
+ * A company workspace that asks for device confirmation is closed to a device nobody has confirmed:
+ * any call naming its thread, project or relay is refused. Everything else stays open.
+ */
+function installCompanyDeviceGate(
+  handlers: object,
+  unconfirmed: Effect.Effect<boolean>,
+  machine = "this machine",
+) {
+  const table = handlers as Record<string, Handler>;
+  for (const [name, handle] of Object.entries(table)) {
+    table[name] = (input, options) => {
+      const target = policyTargetOf(input);
+      if (Object.keys(target).length === 0) return handle(input, options);
+      const authorize = Effect.gen(function* () {
+        if (
+          (yield* anyWorkspacePolicy("deviceConfirmation")) &&
+          (yield* resolveWorkspacePolicy("deviceConfirmation", target)) &&
+          (yield* unconfirmed)
+        )
+          return yield* new EnvironmentAuthorizationError({
+            message: deviceConfirmationRefusal(machine).message,
+            requiredScope: AuthOrchestrationOperateScope,
+          });
+      });
+      return Rpc.wrapMap(handle(input, options), (response) =>
+        isStream(response)
+          ? Stream.unwrap(Effect.as(authorize, response))
+          : Effect.andThen(authorize, response),
+      );
+    };
+  }
+}
+
 /** Apply the registry to the complete handler table before the RPC transport registers it. */
 export function installSensitiveWsDispatch(
   handlers: object,
@@ -177,7 +220,7 @@ export function installSensitiveWsDispatch(
       const authorize = Effect.gen(function* () {
         if (
           knownDispatch("ws", name) &&
-          (!(yield* resolveWorkspacePolicy("personAuthority", target)) ||
+          (!(yield* resolveWorkspacePolicy("deviceConfirmation", target)) ||
             (yield* person.pipe(Effect.provideService(WorkspacePolicyContext, target))))
         )
           return;

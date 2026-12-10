@@ -1,4 +1,4 @@
-import { resolveWorkspacePolicy } from "./workspacePolicy.ts";
+import { resolveWorkspacePolicy, anyWorkspacePolicy } from "./workspacePolicy.ts";
 // Banneret Hub: who may reach threads in every workspace here: a thread a person granted. `thread
 // cross-workspace` only asks (personRequests.ts); the person confirms in the app. Grants are database
 // rows, so no file an agent can place grants anything. A linked thread's grant names the link session a person here
@@ -29,10 +29,10 @@ export const grantsOnFor = ({
   readonly threadId: ThreadId;
   readonly linkId: string | null;
 }) =>
-  resolveWorkspacePolicy("crossWorkspaceGrants", {
-    threadId,
-    ...(linkId !== null && { sessionId: linkId }),
-  });
+  // A link's grant names a thread on the other machine, which has no workspace here.
+  linkId === null
+    ? resolveWorkspacePolicy("crossWorkspaceGrants", { threadId })
+    : anyWorkspacePolicy("crossWorkspaceGrants");
 
 /** Each change is one statement, so a reported revoke is never undone by a concurrent grant. */
 export const crossWorkspaceGrants = Effect.gen(function* () {
@@ -107,12 +107,9 @@ export const crossWorkspaceGrants = Effect.gen(function* () {
  */
 export const makeCrossWorkspaceScope = Effect.gen(function* () {
   const grants = yield* crossWorkspaceGrants;
-  if (yield* resolveWorkspacePolicy("crossWorkspaceGrants"))
-    yield* grants.ready.pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not prepare cross-workspace grants.", cause),
-      ),
-    );
+  yield* grants.ready.pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not prepare cross-workspace grants.", cause)),
+  );
   return Effect.fnUntraced(function* (caller: McpInvocationScope) {
     if (caller.thread !== undefined) {
       if (
