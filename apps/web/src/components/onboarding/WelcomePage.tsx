@@ -1,5 +1,7 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
+import { claimNewProject } from "../../banneret/claimNewProject";
+import { useWorkspacesStore } from "../../banneret/workspacesStore";
 import type {
   AgentSessionProjectCandidate,
   EnvironmentId,
@@ -1726,6 +1728,7 @@ function useProjectImport({
       return;
     }
     setIsImporting(true);
+    const workspaceId = useWorkspacesStore.getState().activeId;
     importWarningRef.current = "";
     lastImportSelectionRef.current = selection.map((candidate) => candidate.key);
     const importGeneration = importGenerationRef.current;
@@ -1771,6 +1774,9 @@ function useProjectImport({
               defaultModelSelection: null,
             },
           });
+          if (result._tag === "Success") {
+            claimNewProject(workspaceId, { environmentId, workspaceRoot: candidate.path });
+          }
           if (importGeneration !== importGenerationRef.current) return false;
           if (result._tag !== "Success") {
             if (!isAtomCommandInterrupted(result)) {

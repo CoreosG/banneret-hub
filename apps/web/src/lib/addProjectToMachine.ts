@@ -14,6 +14,8 @@ import type {
 import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
+import { claimNewProject } from "../banneret/claimNewProject";
+import { useWorkspacesStore } from "../banneret/workspacesStore";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
@@ -133,6 +135,7 @@ export async function addProjectToMachine(
   input: AddProjectToMachineInput,
   options?: { readonly waitUntilReady: true },
 ): Promise<ProjectId> {
+  const workspaceId = useWorkspacesStore.getState().activeId;
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -176,11 +179,14 @@ export async function addProjectToMachine(
   const { projectId } = started.value;
   const targetRef = { environmentId: input.target.environmentId, projectId };
   const copyKey = scopedProjectKey(targetRef);
-  if (projectId !== input.projectId) {
-    if (reads.length > 0) {
-      setFileCopy(copyKey, { phase: "copying" });
-      setFileCopy(requestedKey, null);
-    }
+  if (projectId === input.projectId) {
+    claimNewProject(workspaceId, {
+      environmentId: input.target.environmentId,
+      workspaceRoot: started.value.cwd,
+    });
+  } else if (reads.length > 0) {
+    setFileCopy(copyKey, { phase: "copying" });
+    setFileCopy(requestedKey, null);
   }
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
   if (reads.length === 0 && !options) return projectId;

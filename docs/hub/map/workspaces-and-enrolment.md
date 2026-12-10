@@ -6,8 +6,10 @@
 
 A workspace's project claims merge by claim key. Each claim records its own update time and removal marker.
 Editing workspace metadata or assigning a different folder preserves the times of untouched claims.
-The newest live claim wins a key, with workspace id breaking ties. A path and a repository that resolve to
-different owners make the project ambiguous for server-side membership checks.
+The newest live claim wins a key, with workspace id breaking ties. When a project's folder key and its
+repository key belong to different workspaces, the earlier claim keeps the project, with workspace id
+breaking ties. This happens when a folder is claimed before its repository is known. The web app and the
+server use the same rule.
 [packages/contracts/src/banneretWorkspaces.ts] [apps/server/src/banneret/relay/Facts.ts]
 
 ## What it is
@@ -107,7 +109,11 @@ Rules:
   [workspacesStore.ts:33-47].
 - A project belongs to at most one workspace. Assigning projects removes them from every other workspace
   [workspaces.logic.ts:135-157]. When two claims for a key disagree, the newest claim keeps the project
-  [workspaces.logic.ts:38-57].
+  [workspaces.logic.ts:38-57]. A project that is taken out of a workspace loses its keys in every other
+  one too, so it goes to Default [apps/web/src/banneret/WorkspaceProjectPicker.tsx].
+- A project created while a named workspace is active joins it: added, cloned (from the palette or a link),
+  imported during setup or added to another machine. An existing project never moves this way
+  [apps/web/src/banneret/claimNewProject.ts].
 - Deleting a workspace leaves a tombstone; its projects go back to Default [workspaces.logic.ts:159-162].
 - **Agent decision, pending approval.** Each No project thread has one workspace on the machine that runs it.
   The machine keeps one scratch project. Its Banneret state file `scratch-owners.json` keys ownership by thread ID
@@ -128,6 +134,9 @@ Rules:
   workspaces.logic.ts:71-77].
 - A route to another workspace names that workspace and asks before showing the thread. Cancelling returns to
   the previous route [apps/web/src/banneret/WorkspacesHost.tsx] [apps/web/src/banneret/useWorkspaceThreadRoute.ts].
+- Switching workspace, or editing one so the open chat leaves it, moves off that chat to the workspace's
+  last view or Home. In Settings and Usage the page stays open and closing it goes Home
+  [apps/web/src/banneret/useSwitchWorkspace.ts].
 - A client with environment maintenance authority can name a workspace when launching a new No project thread.
   An Enterprise destination also requires a configured join on that machine. The server stores ownership before
   publishing the creation. An existing thread keeps

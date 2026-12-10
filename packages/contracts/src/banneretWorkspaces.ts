@@ -131,6 +131,23 @@ export function workspaceOwnersByKey(workspaces: readonly BanneretWorkspace[]) {
 }
 
 /**
+ * The one workspace a project belongs to, from every key it matches by. A folder claimed before its
+ * repository was known can name a second workspace: the earlier claim keeps the project.
+ */
+export function workspaceOwnerOfKeys(
+  owners: ReadonlyMap<string, BanneretWorkspace>,
+  keys: ReadonlyArray<string>,
+): BanneretWorkspace | undefined {
+  return keys
+    .flatMap((key) => {
+      const workspace = owners.get(key);
+      return workspace ? [{ workspace, at: claimsOf(workspace)[key]!.updatedAt }] : [];
+    })
+    .sort((a, b) => a.at.localeCompare(b.at) || a.workspace.id.localeCompare(b.workspace.id))[0]
+    ?.workspace;
+}
+
+/**
  * Merges copies of workspaces by id: the newest `updatedAt` wins, ties broken deterministically so
  * every client converges. Tombstones are kept.
  */

@@ -11,12 +11,8 @@ import {
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnrolmentViews } from "../enrolmentStore";
 import { effectiveWorkspaceId } from "../workspaces.logic";
-import {
-  openWorkspaceDialog,
-  setActiveWorkspace,
-  useWorkspaces,
-  useWorkspacesStore,
-} from "../workspacesStore";
+import { useSwitchWorkspace } from "../useSwitchWorkspace";
+import { openWorkspaceDialog, useWorkspaces, useWorkspacesStore } from "../workspacesStore";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -70,6 +66,7 @@ function RolesElsewhere({ open }: { open: (workspaceId: string) => void }) {
   const maintain = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const views = useEnrolmentViews(environmentId);
   const workspaces = useWorkspaces();
+  const switchWorkspace = useSwitchWorkspace();
   const companies = workspaces.filter((workspace) => workspace.relay);
   const activeId = effectiveWorkspaceId(
     useWorkspacesStore((state) => state.activeId),
@@ -101,7 +98,7 @@ function RolesElsewhere({ open }: { open: (workspaceId: string) => void }) {
               aria-label={"Switch to " + workspace.name}
               onClick={() => {
                 open(workspace.id);
-                setActiveWorkspace(workspace.id);
+                switchWorkspace(workspace.id);
               }}
             >
               Switch

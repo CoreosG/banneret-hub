@@ -754,7 +754,7 @@ describe("Facts", () => {
     }) satisfies BanneretWorkspace;
   const repoKey = `repo:${ENTERPRISE.repositoryIdentity!.canonicalKey}`;
 
-  it("a project a newer Solo workspace also claims is not Enterprise", () => {
+  it("a project a folder claim and a repository claim disagree on stays with the earlier", () => {
     const solo: BanneretWorkspace = {
       id: "solo",
       name: "Mine",
@@ -768,6 +768,12 @@ describe("Facts", () => {
     );
     expect(
       Facts.enterpriseProjects({ ...input, workspaces: [enterprise([repoKey]), solo] }).size,
+    ).toBe(1);
+    expect(
+      Facts.enterpriseProjects({
+        ...input,
+        workspaces: [enterprise([repoKey], "2026-11-26T12:00:00.000Z"), solo],
+      }).size,
     ).toBe(0);
     // Another relay's Enterprise workspace, or a deleted one, does not count.
     expect(

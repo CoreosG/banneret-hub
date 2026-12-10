@@ -20,7 +20,7 @@ import { Label } from "../components/ui/label";
 import { EnterpriseWizard } from "./EnterpriseWizard";
 import { LeavePanel, MachinesPanel } from "./MachinesDialog";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import { deleteWorkspace, notSignedInWorkspaces } from "./workspaces.logic";
+import { deleteWorkspace, effectiveWorkspaceId, notSignedInWorkspaces } from "./workspaces.logic";
 import {
   ownerOfGroup,
   ProjectChecklist,
@@ -30,6 +30,7 @@ import {
 } from "./WorkspaceProjectPicker";
 import { useSwitchWorkspace } from "./useSwitchWorkspace";
 import {
+  currentWorkspaces,
   openWorkspaceDialog,
   saveWorkspaces,
   setActiveWorkspace,
@@ -199,7 +200,13 @@ function WorkspaceEditor(props: {
         now,
       }),
     );
-    if (editing === null) switchWorkspace(workspace.id);
+    // A new workspace becomes active. An edit can take the open chat's project out of the active
+    // one, and switching to it again leaves that chat.
+    switchWorkspace(
+      editing === null
+        ? workspace.id
+        : effectiveWorkspaceId(useWorkspacesStore.getState().activeId, currentWorkspaces()),
+    );
     props.onClose();
   };
   const remove = () => {

@@ -113,7 +113,6 @@ export const authorizeWorkspaceTransfer = Effect.fn("BanneretThreadMove.authoriz
         { ...project.value, repositoryIdentity },
         environmentId,
       );
-      if (owner === null) return yield* denied();
       target = owner;
     }
   }

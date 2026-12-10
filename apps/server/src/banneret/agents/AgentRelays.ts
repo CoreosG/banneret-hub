@@ -146,11 +146,9 @@ export const makeThreadRelayResolvers = Effect.gen(function* () {
       );
       return workspace ? { workspace, projectId: thread.projectId } : undefined;
     }
-    const owner = ownerOf(ownersByKey(workspaces), project.value, environmentId);
-    let workspace = owner ?? undefined;
+    let workspace = ownerOf(ownersByKey(workspaces), project.value, environmentId);
     if (
       !workspace &&
-      owner !== null &&
       !thread.archivedAt &&
       !thread.deletedAt &&
       (yield* folders.isScratchProject(thread.projectId))

@@ -5,6 +5,7 @@ import {
   DEFAULT_WORKSPACE_LABEL,
   mergeBanneretWorkspaces,
   withWorkspaceClaims,
+  workspaceOwnerOfKeys,
   workspaceOwnersByKey,
   type ScratchOwners,
   type ThreadId,
@@ -80,10 +81,12 @@ export function resolveJoinedWorkspaces(
 export function workspaceIdForProject(
   project: ProjectIdentity,
   workspaces: ReadonlyArray<BanneretWorkspace>,
-): ActiveWorkspaceId | undefined {
-  const owners = workspaceOwnersByKey(workspaces);
-  const matches = new Set(projectIdentityKeys(project).flatMap((key) => owners.get(key)?.id ?? []));
-  return matches.size > 1 ? undefined : ([...matches][0] ?? PERSONAL_WORKSPACE_ID);
+): ActiveWorkspaceId {
+  const owner = workspaceOwnerOfKeys(
+    workspaceOwnersByKey(workspaces),
+    projectIdentityKeys(project),
+  );
+  return owner?.id ?? PERSONAL_WORKSPACE_ID;
 }
 
 /**

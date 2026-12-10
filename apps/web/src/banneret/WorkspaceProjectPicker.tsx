@@ -52,7 +52,8 @@ const groupKeys = (group: SidebarProjectSnapshot) => [
 /**
  * The workspace with exactly the picked projects; other workspaces give them up. Keys of projects
  * on environments that are not connected now stay as they were. Every key a listed project matches
- * by counts as known, so an old path key is dropped when it is unchecked.
+ * by counts as known, so an old path key is dropped when it is unchecked. A project that joins or
+ * leaves takes its keys out of every other workspace, so no later claim picks it up.
  */
 export function workspaceWithProjects(input: {
   readonly workspaces: ReadonlyArray<BanneretWorkspace>;
@@ -67,13 +68,16 @@ export function workspaceWithProjects(input: {
   const kept = input.workspace.projectKeys.filter((key) => !known.has(key));
   const pickedGroups = input.groups.filter((group) => input.selection.has(group.projectKey));
   const picked = pickedGroups.flatMap((group) => groupKeys(group));
+  const moved = input.groups.filter(
+    (group) =>
+      input.selection.has(group.projectKey) !==
+      (ownerOfGroup(group, input.workspaces) === input.workspace.id),
+  );
   return assignProjects({
     workspaces: input.workspaces,
     workspace: input.workspace,
     projectKeys: [...kept, ...picked],
-    claimedKeys: pickedGroups
-      .filter((group) => ownerOfGroup(group, input.workspaces) !== input.workspace.id)
-      .flatMap(identityKeys),
+    claimedKeys: moved.flatMap(identityKeys),
     now: input.now,
   });
 }

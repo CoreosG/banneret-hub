@@ -453,7 +453,6 @@ export const guardHandoffImport = Effect.fn("Banneret.guardHandoffImport")(funct
     { id: project.id, workspaceRoot: project.workspaceRoot, repositoryIdentity: identity },
     here.environmentId,
   );
-  if (owner === null) return yield* deny("Several workspaces claim this project.");
   const listedIn = (company: BanneretWorkspace) =>
     company.relay !== undefined && source.environmentId !== null
       ? relayHasMachine(company.relay.origin, source.environmentId)

@@ -24,8 +24,10 @@ import {
   resolveJoinedWorkspaces,
   resolveWorkspaces,
   staleOnEnvironment,
+  workspaceIdForProject,
   workspaceProjectKey,
 } from "./workspaces.logic";
+import { workspaceWithProjects } from "./WorkspaceProjectPicker";
 
 function project(
   id: string,
@@ -500,6 +502,47 @@ describe("assignProjects and deleteWorkspace", () => {
       deleted: true,
       updatedAt: now,
     });
+  });
+});
+
+describe("a folder and its repository claimed by two workspaces", () => {
+  const checkout = project("second", { repo: "shared" });
+  const [repoKey, pathKey] = projectIdentityKeys(checkout) as [string, string];
+  const byRepo = (updatedAt: string) =>
+    workspace({ id: "repo", name: "Repo", projectKeys: [repoKey], updatedAt });
+  const byPath = (updatedAt: string) =>
+    workspace({ id: "folder", name: "Folder", projectKeys: [pathKey], updatedAt });
+  const early = "2026-11-26T10:00:00.000Z";
+  const late = "2026-11-26T11:00:00.000Z";
+
+  it.each([
+    ["repo", byRepo(early), byPath(late)],
+    ["folder", byPath(early), byRepo(late)],
+  ])("stays with the earlier claim (%s)", (owner, first, second) => {
+    for (const lists of [
+      [first, second],
+      [second, first],
+    ]) {
+      const workspaces = resolveWorkspaces(lists);
+      expect(workspaceIdForProject(checkout, workspaces)).toBe(owner);
+      expect(
+        workspaces.filter(
+          (entry) => filterProjectsForWorkspace([checkout], workspaces, entry.id).length,
+        ),
+      ).toHaveLength(1);
+    }
+  });
+
+  it("goes back to Default when its owner gives it up, not to the later claim", () => {
+    const workspaces = resolveWorkspaces([byRepo(early), byPath(late)]);
+    const changed = workspaceWithProjects({
+      workspaces,
+      workspace: workspaces.find((entry) => entry.id === "repo")!,
+      groups: [{ projectKey: "group", memberProjects: [checkout] } as never],
+      selection: new Set(),
+      now: "2026-11-26T12:00:00.000Z",
+    });
+    expect(workspaceIdForProject(checkout, resolveWorkspaces(workspaces, changed))).toBeNull();
   });
 });
 

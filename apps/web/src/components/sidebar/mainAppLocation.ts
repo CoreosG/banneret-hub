@@ -93,6 +93,13 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
 
+/** Points Settings and Usage back Home, for when the view they opened over must not come back. */
+export function returnAppModalHome() {
+  mainAppHref = appModalReturnHref = "/";
+  appModalReturnHistoryIndex = null;
+  appModalReturnThreadTarget = null;
+}
+
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
   return () => navigate({ href: mainAppHref ?? "/" });

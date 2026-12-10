@@ -51,7 +51,6 @@ export const layer = Layer.effect(
           { ...row.value, repositoryIdentity },
           yield* environment.getEnvironmentId,
         );
-        if (owner === null) return undefined;
         return owner?.relay?.origin ?? (owner?.kind === "enterprise" ? undefined : null);
       },
       Effect.orElseSucceed(() => undefined),

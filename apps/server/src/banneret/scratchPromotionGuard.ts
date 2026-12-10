@@ -36,10 +36,6 @@ const guard = Effect.fn("Banneret.guardScratchPromotion")(function* (
     },
     environment,
   );
-  if (target === null)
-    return yield* new BanneretThreadMoveError({
-      message: "This folder has conflicting workspace owners.",
-    });
   const snapshot = yield* Effect.flatten(threads.readShellSnapshot({ worktreePath: folder }));
   const candidates = new Map(
     [...snapshot.threads, ...snapshot.archivedThreads, thread].map((shell) => [shell.id, shell]),
