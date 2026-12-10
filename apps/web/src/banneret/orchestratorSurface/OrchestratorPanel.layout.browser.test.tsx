@@ -22,7 +22,7 @@ import {
   windowRect,
 } from "../test/viewports";
 import { OrchestratorPanel } from "./OrchestratorPanel";
-import { call, cleanUp, item, run, setUp, shell, thread } from "./surface.testkit";
+import { agent, call, cleanUp, item, setUp, thread } from "./surface.testkit";
 
 vi.mock("../../state/entities", { spy: true });
 vi.mock("../../state/environments", () => ({ useConnectedEnvironmentIds: () => ["desk"] }));
@@ -64,7 +64,7 @@ forEachViewport("Orchestrator surface Work tab", async (at) => {
   using _clean = cleanUp();
   setUp({
     calls: [call],
-    shells: [shell("run", run("running", { title: LONG })), shell("stuck", run("failed"))],
+    agents: [agent("run", "running", { title: LONG }), agent("stuck", "failed")],
     items: [
       item({ title: LONG }),
       item({ id: "oi_000000000000000000000002", title: "Second", updated: false }),

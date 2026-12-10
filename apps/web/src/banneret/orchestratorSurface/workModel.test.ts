@@ -1,3 +1,5 @@
+import { deriveThreadSubagentsOverview } from "@t3tools/client-runtime/state/thread-subagents";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pullRequestRows, projectOrchestratorRow, workRows, workStatus } from "./workModel";
@@ -37,33 +39,146 @@ describe("workStatus", () => {
 });
 
 describe("workRows", () => {
-  it("lists only live children of this orchestrator, stuck first, with plain meta", () => {
+  const at = (iso: string) => DateTime.makeUnsafe(iso);
+  /** A thread under `parent` as the Subagents tab reads it. */
+  const agent = (id: string, parent: string, status: string, extra: Record<string, unknown> = {}) =>
+    ({
+      id,
+      title: `Agent ${id}`,
+      status,
+      activityRunStatus: status === "running" ? "running" : null,
+      activityRunStartedAt: at("2026-12-06T11:48:00.000Z"),
+      createdAt: at("2026-12-06T10:00:00.000Z"),
+      updatedAt: at("2026-12-06T11:00:00.000Z"),
+      creationSource: "agent",
+      pendingBackgroundTasks: [],
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: "orch" },
+      ...extra,
+    }) as never;
+  /** A task the orchestrator delegated; without a child thread unless one is named. */
+  const task = (id: string, extra: Record<string, unknown>) =>
+    ({
+      id,
+      runId: null,
+      origin: "app_owned",
+      childThreadId: null,
+      prompt: "",
+      title: null,
+      model: null,
+      status: "running",
+      result: null,
+      startedAt: at("2026-12-06T11:48:00.000Z"),
+      completedAt: null,
+      updatedAt: at("2026-12-06T11:48:00.000Z"),
+      ...extra,
+    }) as never;
+  const tree = (shells: never[], subagents: never[] = []) =>
+    deriveThreadSubagentsOverview({
+      currentThreadId: "orch" as never,
+      projection: { runs: [], subagents },
+      shells,
+    });
+  const chat = (id: string, extra: Record<string, unknown> = {}) =>
+    shell(id, {
+      lineage: { parentThreadId: "orch", relationshipToParent: "fork", rootThreadId: "orch" },
+      ...extra,
+    });
+  const summary = (rows: ReturnType<typeof workRows>) =>
+    rows.map((row) => [row.title, row.kind, row.depth, row.word]);
+
+  it("nests agents as the Subagents tab does, with its status words", () => {
     const rows = workRows(
+      tree([
+        agent("a", "orch", "completed"),
+        agent("a1", "a", "running"),
+        agent("a2", "a1", "completed"),
+      ]),
+      [],
+      orch,
+      NOW,
+    );
+    expect(summary(rows)).toEqual([
+      ["Agent a", "agent", 0, "Done"],
+      ["Agent a1", "agent", 1, "Running"],
+      ["Agent a2", "agent", 2, "Done"],
+    ]);
+    expect(rows[1]?.meta).toBe("Agent · running since 12 min ago");
+    expect(rows[1]?.thread).toEqual({ environmentId: "desk", threadId: "a1" });
+  });
+
+  it("keeps chats beside the agents, and an agent with everything under it, stuck first", () => {
+    const rows = workRows(
+      tree([
+        agent("done", "orch", "completed"),
+        agent("parent", "orch", "completed"),
+        agent("broken", "parent", "failed"),
+      ]),
       [
-        shell("run", run("running")),
-        shell("stuck", run("failed")),
-        shell("chat", {
-          lineage: { parentThreadId: "orch", relationshipToParent: "fork", rootThreadId: "orch" },
+        // The tree's own threads are also in the thread list, and must not be listed twice.
+        shell("done"),
+        shell("parent"),
+        chat("talk", run("running")),
+        chat("gone", { archivedAt: "2026-12-06T10:00:00.000Z" }),
+        chat("elsewhere", {
+          lineage: { parentThreadId: "else", relationshipToParent: "fork", rootThreadId: "else" },
         }),
-        shell("other", {
-          lineage: {
-            parentThreadId: "else",
-            relationshipToParent: "subagent",
-            rootThreadId: "else",
-          },
-        }),
-        shell("gone", { archivedAt: "2026-12-06T10:00:00.000Z" }),
       ],
       orch,
       NOW,
     );
-    expect(rows.map((row) => [row.threadId, row.status, row.kind])).toEqual([
-      ["stuck", "stuck", "agent"],
-      ["run", "running", "agent"],
-      ["chat", "finished", "chat"],
+    expect(summary(rows)).toEqual([
+      ["Agent parent", "agent", 0, "Done"],
+      ["Agent broken", "agent", 1, "Failed"],
+      ["Thread talk", "chat", 0, "Running"],
+      ["Agent done", "agent", 0, "Done"],
     ]);
-    expect(rows[1]?.meta).toBe("Agent · running since 12 min ago");
-    expect(rows[2]?.meta).toBe("Chat · 1 h ago");
+    expect(rows[2]?.meta).toBe("Chat · running since 12 min ago");
+  });
+
+  it("lists a side chat as a chat, which the tree leaves out", () => {
+    const lineage = {
+      parentThreadId: "orch",
+      relationshipToParent: "subagent",
+      rootThreadId: "orch",
+      sideChat: true,
+    };
+    const rows = workRows(
+      tree([agent("side", "orch", "completed", { lineage })]),
+      [shell("side", { lineage })],
+      orch,
+      NOW,
+    );
+    expect(summary(rows)).toEqual([["Thread side", "chat", 0, "Finished"]]);
+  });
+
+  it("lists an agent on another machine, and one that has no thread", () => {
+    const remote = { environmentId: "mac", threadId: "r", label: "Mac", title: "Build on the Mac" };
+    const rows = workRows(
+      tree(
+        [],
+        [task("t1", { remoteChild: remote }), task("t2", { title: "Search", status: "completed" })],
+      ),
+      [],
+      orch,
+      NOW,
+    );
+    expect(summary(rows)).toEqual([
+      ["Build on the Mac", "agent", 0, "Running"],
+      ["Search", "agent", 0, "Done"],
+    ]);
+    expect(rows[0]?.meta).toBe("Agent · on Mac · running since 12 min ago");
+    expect(rows[0]?.thread).toEqual({ environmentId: "mac", threadId: "r" });
+    expect(rows[1]?.thread).toBeNull();
+  });
+
+  it("says when an agent waits for the person", () => {
+    const rows = workRows(
+      tree([agent("a", "orch", "running", { pendingRuntimeRequest: { kind: "command" } })]),
+      [],
+      orch,
+      NOW,
+    );
+    expect([rows[0]?.status, rows[0]?.word]).toEqual(["waiting", "Needs approval"]);
   });
 });
 

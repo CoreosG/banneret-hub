@@ -16,7 +16,7 @@ import { render } from "../../../test/render";
 import { keepBrowserStorage } from "../test/browserStorage";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { personKey, useSurfaceState } from "./surfaceState";
-import { call, cleanUp, item, places, run, setUp, shell, thread } from "./surface.testkit";
+import { agent, call, cleanUp, item, places, setUp, shell, thread } from "./surface.testkit";
 
 vi.mock("../../state/entities", { spy: true });
 vi.mock("../../state/environments", () => ({ useConnectedEnvironmentIds: () => ["desk"] }));
@@ -184,15 +184,13 @@ it("keeps Decide later open and moves a dismissed item to Closed", async () => {
 it("lists agents and chats with status words, stuck first, and project orchestrators with their own icon", async () => {
   using _storage = keepBrowserStorage();
   using _clean = cleanUp();
-  setUp({ shells: [shell("run", run("running")), shell("stuck", run("failed"))] });
+  setUp({ agents: [agent("run", "running"), agent("stuck", "failed")] });
   await using screen = await mount();
   const rows = screen.getByTestId("agent-row");
   await expect.poll(() => rows.elements().length).toBe(2);
-  expect(rows.elements()[0]?.textContent).toContain("Stuck");
+  expect(rows.elements()[0]?.textContent).toContain("Failed");
   expect(rows.elements()[1]?.textContent).toContain("Running");
-  await expect
-    .element(screen.getByText("2 running · 1 stuck").or(screen.getByText("1 running · 1 stuck")))
-    .toBeVisible();
+  await expect.element(screen.getByText("1 running · 1 stuck")).toBeVisible();
 });
 
 it("hides empty sections and says so in one line when there is nothing", async () => {

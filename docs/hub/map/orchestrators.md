@@ -765,6 +765,10 @@ The current tab and folded sections are remembered on the device. Empty sections
 - **Work** shows [Needs you](today-and-needs-you.md#needs-you), open items, the orchestrator’s agents and chats,
   project orchestrators and pull requests. Open a Needs you row to answer at its source. Recipe reports addressed
   to this orchestrator also appear here.
+- **Agents and chats** lists the agents of the thread's **Subagents** tab, with that tab's status words: each
+  agent with the agents under it indented below, including agents on a linked machine. It also lists the other
+  chats the orchestrator started, side chats among them. An agent or chat that failed or was interrupted comes
+  first, and an agent moves together with everything under it. [apps/web/src/banneret/orchestratorSurface/workModel.ts]
 - **Memory** shows notes by layer. The main orchestrator has the **To review** queue and can restore dropped
   proposals. A project orchestrator shows what it still holds for its project.
   [Where memory appears](memory.md#where-memory-appears-in-the-ui)
@@ -852,6 +856,10 @@ See [safety](safety.md), [chat](chat.md) and [memory](memory.md).
 Subagents are T3's own child threads (`delegate_task`) or provider-native subagents [docs/user/subagents.md:5-12].
 They are never designated. A designation names one thread id, so a parent's children get no orchestrator role.
 Stopping a parent stops its delegated subagents [docs/user/subagents.md:18].
+
+On web and desktop, T3 opens the **Subagents** tab by itself when a thread delegates. On a main or project
+orchestrator thread it does not; the tab still opens by hand
+[apps/web/src/banneret/orchestratorSurface/subagentsAutoOpen.ts].
 
 ### Default model for a new orchestrator thread
 
