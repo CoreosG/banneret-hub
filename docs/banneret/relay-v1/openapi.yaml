@@ -4438,8 +4438,42 @@ components:
           type: boolean
         permissions:
           $ref: '#/components/schemas/RolePermissions'
+        safeguards:
+          description: Absent keeps the stored value; `{}` clears it.
+          $ref: '#/components/schemas/RoleSafeguards'
       allOf:
       - $ref: '#/components/schemas/OutsideRolePermissionConstraint'
+    RoleSafeguards:
+      type: object
+      additionalProperties: false
+      properties:
+        approvals:
+          type: object
+          additionalProperties: false
+          properties:
+            expiryMinutes: {type: integer, enum: [2, 5, 10, 30]}
+            tools: {$ref: '#/components/schemas/SafeguardTools'}
+        deviceConfirmation: {type: boolean}
+        crossWorkspaceGrants: {type: boolean}
+    SafeguardTools:
+      type: object
+      maxProperties: 256
+      propertyNames:
+        pattern: '^([a-z][a-z0-9_]{0,79}|mcp:[a-z0-9][a-z0-9_-]{0,63}(/[A-Za-z0-9_.-]{1,128})?)$'
+      additionalProperties: {type: string, enum: [ask, auto]}
+    MemberSafeguards:
+      description: The caller's own role's safeguards, fully filled in.
+      type: object
+      required: [approvals, deviceConfirmation, crossWorkspaceGrants]
+      properties:
+        approvals:
+          type: object
+          required: [expiryMinutes, tools]
+          properties:
+            expiryMinutes: {type: integer, enum: [2, 5, 10, 30]}
+            tools: {$ref: '#/components/schemas/SafeguardTools'}
+        deviceConfirmation: {type: boolean}
+        crossWorkspaceGrants: {type: boolean}
     RoleDetail:
       type: object
       additionalProperties: false
@@ -4459,6 +4493,8 @@ components:
           type: boolean
         permissions:
           $ref: '#/components/schemas/RolePermissions'
+        safeguards:
+          $ref: '#/components/schemas/RoleSafeguards'
         template:
           type: string
           enum:
@@ -9151,6 +9187,7 @@ components:
       properties:
         featureLocks: {$ref: '#/components/schemas/FeatureLocks'}
         toolPolicy: {$ref: '#/components/schemas/ToolPolicy'}
+        safeguards: {$ref: '#/components/schemas/MemberSafeguards'}
         memoryPolicy: {$ref: '#/components/schemas/MemoryPolicy'}
         pool:
           type: object

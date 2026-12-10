@@ -230,6 +230,9 @@ confirmation, and reach across workspaces. Absent means off.
 - Each change saves at once through `PUT /roles/{id}`, on top of the role as the relay holds it then. The screen
   sends the whole `safeguards` object, or `{}` when no tool is listed and both switches are off.
 - A save without `safeguards` keeps the stored value, so the Roles screen never sends it.
+- The Add list offers the Hub's write tools, the company's MCP servers (keyed `mcp:<id>`) and this machine's own.
+  One whose calls skip the Hub is marked **Can't be enforced**. What a member's Hub does with the list is on
+  [safety](safety.md#safeguards).
 - A relay that refuses the field, or accepts the save and returns something else, gets an error that nothing
   changed.
 - Settings → Banneret shows a member one line naming what their role turns on, for the company workspace that is
@@ -259,9 +262,8 @@ confirmation, and reach across workspaces. Absent means off.
 
 ## Known gaps
 
-- No relay stores a role's `safeguards` yet, no Hub reads `workflow.safeguards` into a member's view, and nothing
-  enforces them. So a save is refused and the member's line never shows. →
-  [PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md) RL1–RL8, H1–H8
+- Device confirmation does not yet ask when an unconfirmed device opens or reads a company thread. →
+  [PRD-SAFE-workspace-policy-per-role](../prd/PRD-SAFE-workspace-policy-per-role.md) H5
 - A connection without the maintain scope, to a person who holds `relay.admin`, gets a blank Roles section; so does a relay that does not offer the `roles` section.
   [apps/web/src/banneret/chat/Roles.tsx:50, 91] → no PRD.
 - New members get `staff`, which sees more than public things; there is no public-only Member role. →

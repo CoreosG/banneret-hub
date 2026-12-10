@@ -1,10 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, WsRpcGroup } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
@@ -72,10 +67,7 @@ import {
   sensitiveAction,
 } from "./sensitiveActions.ts";
 import { mcpSensitive } from "./dispatchCatalog.ts";
-import {
-  approveUpstreamCall,
-  gatewayAction,
-} from "./upstreamMcpApproval.ts";
+import { approveUpstreamCall, gatewayAction } from "./upstreamMcpApproval.ts";
 
 import { WorkspacePolicySource } from "./workspacePolicy.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";

@@ -284,9 +284,7 @@ const hub = Effect.fn(function* (origin: string, machine: Machine, approvals = t
     effect.pipe(
       Effect.provideContext(context),
       Effect.provideService(WorkspacePolicySource, () =>
-        approvals
-          ? { approvals: everyToolAsks, deviceConfirmation: true }
-          : undefined,
+        approvals ? { approvals: everyToolAsks, deviceConfirmation: true } : undefined,
       ),
     );
   /** A link session here that was paired by `from`, as the receiver's own record names it. */

@@ -161,6 +161,9 @@ only, and replaces it on every capabilities read; leaving the relay clears it. T
 the join page read that copy [apps/server/src/banneret/relay/WorkflowDocument.ts:55-95],
 [apps/server/src/banneret/relay/RelayFeed.ts:899]. A key that is absent or malformed has no rule.
 
+`workflow.safeguards`, the caller's role's [safeguards](safety.md#safeguards), is the exception: the Hub saves the
+last valid value with the join, so it still applies after a restart or while the relay cannot be reached.
+
 | Key                    | Shape                                  | Limits the Hub applies                                                                                                                                                                                                                             | When absent                                      |
 | ---------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | `release.reasons`      | `[{id, label, freeToContinueDefault}]` | at most 32; `id` an open token, never `other`, `lost_claim` or `take_failed`; first of a repeated id wins; label 1–80 Unicode code points, non-blank after trimming, with no line breaks, shown exactly as given; a broken entry alone is left out | the Hub's shipped list (7 reasons)               |

@@ -56,10 +56,7 @@ import { pluginHandlers } from "./registry.ts";
 import { McpSessionRegistry } from "./session.ts";
 import { BanneretEnrolment } from "../relay/Enrolment.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
-import {
-  approvalTimeoutMessage,
-  raiseSensitiveCard,
-} from "../sensitiveCards.ts";
+import { approvalTimeoutMessage, raiseSensitiveCard } from "../sensitiveCards.ts";
 
 import { WorkspacePolicySource } from "../workspacePolicy.ts";
 import { everyToolAsks } from "../safeguards.testkit.ts";
@@ -590,7 +587,9 @@ it.live.each([true, false])(
           yield* Effect.flip(
             decide(true).pipe(
               Effect.provideService(WorkspacePolicySource, (target) =>
-                target.threadId === "other-company-thread" ? { approvals: everyToolAsks } : undefined,
+                target.threadId === "other-company-thread"
+                  ? { approvals: everyToolAsks }
+                  : undefined,
               ),
             ),
           ),

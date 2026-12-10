@@ -55,9 +55,7 @@ export const makeServerAddresses = Effect.gen(function* () {
     return yield* decodeSaved(yield* fs.readFileString(file));
   }).pipe(
     Effect.catch((error) =>
-      Effect.logWarning("Could not read the saved MCP server addresses", error).pipe(
-        Effect.as({}),
-      ),
+      Effect.logWarning("Could not read the saved MCP server addresses", error).pipe(Effect.as({})),
     ),
   );
   const known = new Map<string, Set<string>>(
@@ -89,12 +87,8 @@ export const makeServerAddresses = Effect.gen(function* () {
     yield* writing
       .withPermits(1)(
         Effect.suspend(() =>
-          encodeSaved(
-            Object.fromEntries([...known].map(([name, seen]) => [name, [...seen]])),
-          ).pipe(
-            Effect.flatMap((contents) =>
-              writeFileStringAtomically({ filePath: file, contents }),
-            ),
+          encodeSaved(Object.fromEntries([...known].map(([name, seen]) => [name, [...seen]]))).pipe(
+            Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
           ),
         ),
       )
