@@ -29,7 +29,8 @@ class SandboxTest(unittest.TestCase):
         self.policy = {"limits":{"id":"dev", "sandbox_slots":{"gpu":1}}, "sizes":{"gpu":{"cpu":1,"disk":"1G","memory":"1G"}}}
         cfg = dict(origin="https://relay.example", **self.policy, runner=dict(time_limit="1h", idle_limit="5m",
                                                                             images={self.digest:"example/image"}))
-        self.jobs = Bookings(Path(directory.name), cfg, self.runtime, self.report, "boot", now=lambda:1)
+        # Sign-in sources may not be reached through a symlink, and the macOS temporary folder is.
+        self.jobs = Bookings(Path(directory.name).resolve(), cfg, self.runtime, self.report, "boot", now=lambda:1)
         key = self.key = Ed25519PrivateKey.generate()
         self.sign_offer()
         self.seats = [dict(person="p1", name="user-a", uid=1234)]

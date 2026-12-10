@@ -54,6 +54,13 @@ const codexSummary = { bytes: 20000 };
 const samePath = (a: string, b: string) =>
   NodePath.sep === "\\" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
+/**
+ * A folder the person chose, a project or a provider's home, with its symlinks resolved. It may be
+ * reached through one (macOS `/tmp`, a home linked from dotfiles); nothing below it may be one.
+ */
+export const realFolder = (folder: string) =>
+  NodeFSP.realpath(folder).catch(() => NodePath.resolve(folder));
+
 /** A regular file reached through no symlink, or nothing. */
 async function openPlain(path: string) {
   if (!samePath(await NodeFSP.realpath(path).catch(() => ""), path)) return null;
@@ -112,8 +119,11 @@ export async function providerFiles(input: {
   /** Codex keeps its memories in the account's own home when one is set; null reads none. */
   readonly codexMemoryHome?: string | null | undefined;
 }): Promise<ProviderFile[]> {
-  const { claudeHome, codexHome } = input;
-  const root = input.root ? NodePath.resolve(input.root) : undefined;
+  const [root, claudeHome, codexHome, codexMemoryHome] = await Promise.all(
+    [input.root, input.claudeHome, input.codexHome, input.codexMemoryHome].map((folder) =>
+      folder ? realFolder(folder) : undefined,
+    ),
+  );
   const found: ProviderFile[] = [];
   const add = async (file: ProviderFile) => {
     if (!(await exists(file.path))) return false;
@@ -193,7 +203,7 @@ export async function providerFiles(input: {
     const memories =
       input.codexMemoryHome === null
         ? undefined
-        : NodePath.join(input.codexMemoryHome ?? codexHome, "memories");
+        : NodePath.join(codexMemoryHome ?? codexHome, "memories");
     for (const [name, atStart] of [
       ["memory_summary.md", codexSummary],
       ["MEMORY.md", undefined],
