@@ -182,6 +182,25 @@ it.effect("an unconfirmed operate session cannot publish a company channel post"
   ),
 );
 
+it.effect("an unconfirmed operate session can read a Team person but not wake them", () =>
+  Effect.gen(function* () {
+    const method = "server.banneretTeamPerson";
+    const relayOrigin = "https://relay.example.test";
+    const wake = { relayOrigin, action: { kind: "wake", personId: "u_ada", key: "k_1" } };
+    expect(yield* Effect.flip(dispatchWs(method, wake, false))).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+    });
+    expect(yield* dispatchWs(method, wake, true)).toBe("dispatched");
+    expect(
+      yield* dispatchWs(
+        method,
+        { relayOrigin, action: { kind: "read", personId: "u_ada" } },
+        false,
+      ),
+    ).toBe("dispatched");
+  }).pipe(Effect.provideService(WorkspacePolicySource, () => ({ personAuthority: true }))),
+);
+
 it.effect("ACP session management requires confirmation even when listing", () =>
   Effect.gen(function* () {
     const input = { instanceId: "fixture", projectId: "fixture-project" };

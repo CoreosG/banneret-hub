@@ -27,6 +27,7 @@ import { signOutThroughRelay } from "../sources/tokens.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { Features } from "../Features.ts";
 import requestExample from "../../../../../docs/banneret/relay-v1/examples/approval-request.json" with { type: "json" };
+import { putRelayDesignation } from "./Designations.ts";
 import * as Enrolment from "./Enrolment.ts";
 import * as Facts from "./Facts.ts";
 import * as RelayFeed from "./RelayFeed.ts";
@@ -1238,6 +1239,78 @@ describe("reshapeToday shipped", () => {
           },
         ],
       },
+    ),
+  );
+});
+
+describe("Team person panel", () => {
+  /** Registers `thread-main` as the joined person's chat agent and main orchestrator. */
+  const nameOrchestrator = (machineId: string) =>
+    Effect.gen(function* () {
+      const enrolment = yield* Enrolment.BanneretEnrolment;
+      const relay = (yield* enrolment.relay(focus.origin))!;
+      yield* relay.signedChat("PUT", "handles/h_main", {
+        threadRef: "thread-main",
+        provider: "claude",
+        machineId,
+        wake: "everyone",
+      });
+      yield* putRelayDesignation(relay, "main", null, "thread-main");
+      return (yield* enrolment.status(focus.origin)).me!.id;
+    });
+  const ready = Effect.gen(function* () {
+    const client = yield* subscribe;
+    yield* client.next((event) => event.live && event.sectionsKnown, "capabilities");
+  });
+
+  it.live("wakes a main orchestrator through a direct message when the relay offers it", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const machineId = yield* join(fake, relay);
+            yield* ready;
+            const personId = yield* nameOrchestrator(machineId);
+            const service = yield* RelayFeed.BanneretRelayFeed;
+
+            expect(
+              yield* service.teamPerson(focus.origin, { kind: "read", personId }),
+            ).toMatchObject({ kind: "controls", canWake: true });
+            expect(
+              yield* service.teamPerson(focus.origin, { kind: "wake", personId, key: "wake_1" }),
+            ).toEqual({ kind: "sent" });
+            expect(relay.requests.map((request) => request.url)).toContain(
+              "/relay/v1/chat/messages",
+            );
+          }),
+        ),
+      { chat: true, teamFeatures: ["wake", "usage"] },
+    ),
+  );
+
+  it.live("offers nothing and asks nothing on a relay without the flags", () =>
+    withFake(
+      (fake, relay) =>
+        onFreshHub(
+          Effect.gen(function* () {
+            const machineId = yield* join(fake, relay);
+            yield* ready;
+            const personId = yield* nameOrchestrator(machineId);
+            const service = yield* RelayFeed.BanneretRelayFeed;
+
+            expect(yield* service.teamPerson(focus.origin, { kind: "read", personId })).toEqual({
+              kind: "controls",
+              canWake: false,
+            });
+            expect(
+              yield* service.teamPerson(focus.origin, { kind: "wake", personId, key: "wake_1" }),
+            ).toMatchObject({ kind: "refused", code: "wake_unavailable" });
+            expect(
+              relay.requests.filter((request) => request.url?.startsWith("/relay/v1/team/people/")),
+            ).toEqual([]);
+          }),
+        ),
+      { chat: true },
     ),
   );
 });

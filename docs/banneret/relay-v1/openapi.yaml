@@ -2975,6 +2975,31 @@ paths:
                 $ref: '#/components/schemas/SnapshotTeamPeople'
         default:
           $ref: '#/components/responses/Error'
+  /team/people/{personId}:
+    get:
+      operationId: readTeamPersonAgents
+      description: |
+        One person's panel facts. Served only while the Team section has the `wake` or `usage` flag; 404
+        otherwise, and for a person outside the caller's people scope.
+      parameters:
+      - $ref: '#/components/parameters/Device'
+      - $ref: '#/components/parameters/Counter'
+      - $ref: '#/components/parameters/SentAt'
+      - $ref: '#/components/parameters/Signature'
+      - name: personId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamPersonAgents'
+        default:
+          $ref: '#/components/responses/Error'
   /team/rooms/{board}/sessions:
     get:
       operationId: listRoomSessions
@@ -7632,7 +7657,7 @@ components:
           then:
             properties:
               version: { const: 2 }
-              flags: { type: array, uniqueItems: true, items: { enum: [presence,status,sharing,meeting_links] } }
+              flags: { type: array, uniqueItems: true, items: { enum: [presence,status,sharing,meeting_links,wake,usage] } }
         - if: { properties: { kind: { const: board } } }
           then:
             required: [params]
@@ -10009,6 +10034,33 @@ components:
           $ref: '#/components/schemas/TeamStatus'
         seatBoard:
           $ref: '#/components/schemas/Id'
+    TeamPersonAgents:
+      description: What the caller may do with one person's agents, and how much of their usage windows is used.
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        wake:
+          description: Present only with the `wake` flag, while the caller may wake this person's main orchestrator.
+          type: object
+          additionalProperties: false
+          required:
+          - handleId
+          properties:
+            handleId:
+              $ref: '#/components/schemas/Id'
+        usage:
+          description: |
+            Present only with the `usage` flag, for the person themself or a caller with `usage.seeShared`, and only
+            when a machine the person shares usage from reports any. One entry per provider and window, ordered by
+            provider then window.
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/UsageFact'
     SnapshotTeamPeople:
       x-maxJsonBytes: 163840
       type: object
