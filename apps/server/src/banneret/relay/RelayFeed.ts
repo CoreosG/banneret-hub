@@ -86,6 +86,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { acceptNeedsOrchestrator, makeHandoffs } from "../chat/Handoffs.ts";
+import { ServedSkills } from "../skills/ServedSkills.ts";
 import {
   NO_WORKFLOW_DOCUMENTS,
   readWorkflow,
@@ -807,6 +808,7 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
       Effect.Services<ReturnType<typeof writeSavedOwnership | typeof readSavedOwnership>>
     >();
   const features = yield* Features;
+  const servedSkills = yield* ServedSkills;
   if (enrolment.installFeatureChoices) yield* enrolment.installFeatureChoices(features.enabled);
   const enabled = (feature: BanneretFeature) => features.enabled(feature, enrolment.origin);
   const changes = yield* PubSub.unbounded<BanneretFeedState>();
@@ -1400,11 +1402,15 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         yield* refreshSections(key);
         yield* syncAgents;
         yield* syncChat(key);
+        yield* servedSkills.notice(enrolment.origin);
         wakeSnapshot();
         yield* bump;
         return;
+      case "bundle.changed":
+        yield* servedSkills.notice(enrolment.origin);
+        return;
       default:
-        // bundle.changed belongs to other parts of the Hub; unknown events are ignored.
+        // Unknown events are ignored.
         return;
     }
   });
@@ -2005,6 +2011,8 @@ const makeRelayFeed = Effect.fn("BanneretRelayFeed.makeRelayFeed")(function* (
         Effect.gen(function* () {
           yield* syncAgents;
           yield* syncChat(key);
+          // At Hub start, and after a gap in which a change may have been missed.
+          yield* servedSkills.notice(enrolment.origin);
           connections += 1;
           delay = 0;
           yield* setLive(key, true);
@@ -2331,6 +2339,7 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
 ) {
   const options = { ...DEFAULT_OPTIONS, ...overrides };
   const features = yield* Features;
+  const servedSkills = yield* ServedSkills;
   const enrolment = yield* BanneretEnrolment;
   const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
   const layerScope = yield* Effect.scope;
@@ -2361,7 +2370,11 @@ const make = Effect.fn("BanneretRelayFeed.make")(function* (
           handoffs,
           workflowDocuments,
           filterLocalNeeds,
-        ).pipe(Effect.provideContext(files), Effect.provideService(Features, features));
+        ).pipe(
+          Effect.provideContext(files),
+          Effect.provideService(Features, features),
+          Effect.provideService(ServedSkills, servedSkills),
+        );
         feeds.set(relay.origin, added);
         return added;
       }),

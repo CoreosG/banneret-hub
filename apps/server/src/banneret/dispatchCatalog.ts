@@ -371,6 +371,7 @@ export const wsSensitive = [
   "server.banneretScratchOwnersContinue",
   "server.banneretScratchOwnersHeld",
   "server.banneretScratchOwnersRepair",
+  "server.banneretServedSkills",
   "server.banneretSettingsSet",
   "server.banneretSetupSync",
   "server.banneretTakeChoice",

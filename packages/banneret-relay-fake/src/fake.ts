@@ -65,6 +65,7 @@ import {
   BANNERET_STATUS_COLUMNS_FLAG,
   CHAT_PAUSE_CHANGED_EVENT,
   CHAT_SECRET_SCAN_FLAG,
+  servedSkillsCanonical,
   APPROVAL_REQUESTS_FLAG,
   APPROVAL_REQUEST_NEEDS_KIND,
   APPROVAL_REQUEST_NEEDS_TITLE,
@@ -440,6 +441,7 @@ interface MachineFacts {
   readonly hubVersion: string;
   readonly policyFingerprint: string | null;
   readonly sandbox: { readonly enabled: boolean; readonly image: string | null };
+  readonly setup?: { readonly state: string; readonly bundleSha?: string };
 }
 
 interface UsageFact {
@@ -1083,6 +1085,8 @@ export interface FakeRelay {
    */
   readonly setOwnership: (next: Pick<FakeRelayOptions, "owners" | "sources">) => string;
   readonly publishBundle: (bundleSha: string) => void;
+  /** An admin's edit of the company's skills: serves the new set and emits `bundle.changed`. */
+  readonly setSkills: (skills: NonNullable<FakeRelayOptions["skills"]>) => string;
   /** Removes a person: their machines are revoked and `staff.removed` goes to everyone. */
   readonly removeStaff: (login: string) => void;
   /** What a source's server would learn about a token. The fake has no introspection route. */
@@ -2051,6 +2055,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       hubVersion: machine.facts.hubVersion,
       policyFingerprint: machine.facts.policyFingerprint,
       sandbox: machine.facts.sandbox,
+      ...(machine.facts.setup && { setup: machine.facts.setup }),
       enrolledAt: iso(machine.enrolledAt),
       lastHeardAt: machine.lastHeardAt === null ? null : iso(machine.lastHeardAt),
       connected:
@@ -3392,6 +3397,18 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
 
   const publishBundle = (bundleSha: string) =>
     emit("bundle.changed", "BundleChangedEvent", { at: iso(Date.now()), bundleSha }, null);
+  let skills = options.skills;
+  const bundleShaOf = (set: NonNullable<FakeRelayOptions["skills"]>) =>
+    NodeCrypto.createHash("sha256")
+      .update(servedSkillsCanonical(set), "utf8")
+      .digest("hex")
+      .slice(0, 40);
+  const setSkills = (next: NonNullable<FakeRelayOptions["skills"]>) => {
+    skills = next;
+    const bundleSha = bundleShaOf(next);
+    publishBundle(bundleSha);
+    return bundleSha;
+  };
 
   const ownersAllowingDmReads = new Set<string>();
   const preferences = new Map<string, ChatNotifications>();
@@ -4877,7 +4894,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
             pool: { sandboxes: { required: "on" } },
           }),
           ...(personas && { personas: personas.capability }),
-          ...(options.skills && { skills: { registry: true } }),
+          ...(skills && { skills: { registry: true } }),
           ...(options.feedback && { feedback: options.feedback }),
           ...(memoryCapability && { memory: memoryCapability }),
           me: {
@@ -5067,10 +5084,10 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
       return;
     }
 
-    if (method === "GET" && route === "/skills" && options.skills) {
+    if (method === "GET" && route === "/skills" && skills) {
       authenticate(request, body);
       requireFeatures("skills");
-      sendJson(response, 200, "SkillsCatalog", { skills: options.skills });
+      sendJson(response, 200, "SkillsCatalog", { bundleSha: bundleShaOf(skills), skills });
       return;
     }
     const isPool = route === "/pool" || route.startsWith("/pool/");
@@ -9781,6 +9798,7 @@ export const startFakeRelay = async (options: FakeRelayOptions = {}): Promise<Fa
     setOwnership,
     setFeatureLocks,
     publishBundle,
+    setSkills,
     removeStaff,
     introspectSource,
   };

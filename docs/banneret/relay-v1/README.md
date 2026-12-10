@@ -34,7 +34,7 @@ All under `/relay/v1`.
 | `GET /needs` | Needs-you items, paged, most urgent first. |
 | `GET /orchestrators`; `PUT`, `DELETE` on `/orchestrators/{slot}` | The caller's own orchestrator designations: which machine and thread hold the main orchestrator and each project orchestrator. See "Orchestrator designations". |
 | `GET /memory/notes`; `GET`, `PUT`, `DELETE` on `/memory/notes/{id}` | [Private encrypted memory copies](memory-copies.md), scoped to the authenticated person ID, when advertised in enrolled capabilities. |
-| `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. |
+| `GET /skills` | Signed company skill catalog, available when the enrolled capabilities document includes `skills.registry: true`. Each entry has the plugin kit name, description, full SKILL.md text and a company lock. `bundleSha` names the whole set (see [Served skills](#served-skills)). |
 | `GET /repositories` | The company's repository list, paged: `projectKey`, `name`, optional `url`. |
 | `GET /events` | Server-sent events: `needs.changed`, `mention`, `chat.changed`, `chat.delivery`, `chat.pause.changed`, `bundle.changed`, `staff.removed`, `capabilities.changed`, `roles.changed`, `reset`. |
 | `GET /snapshot/head` | The caller's current snapshot head: the SHA-256 of each snapshot file. |
@@ -198,6 +198,19 @@ file contents. Shared threads and messages explicitly posted to chat use separat
   example `github.com/example-org/example-app` is lowercased, with no scheme, credentials, port or `.git`. It is
   never the T3 project id and never a path. The relay hashes its configured repository list the same way to match
   projects. [Orchestrator]
+
+## Served skills
+
+Admins edit the company's skills in the relay's storage. The set holds no secrets.
+
+- `bundleSha` in `GET /skills` is the first 40 hex characters of the SHA-256 of these UTF-8 bytes: the skills
+  ordered by name, each as name, lock (`1` or `0`), text length in bytes and text, every part followed by a
+  newline. A Hub recomputes it and installs nothing from a set that does not match.
+- The relay emits `bundle.changed {at, bundleSha}` when the set changes. A Hub also reads the set when its
+  event stream opens and on `reset`.
+- A machine whose person turned local install on reports `setup {state, bundleSha}` in its machine facts and
+  the installed `bundleSha` in its activity facts. `GET /machines` returns `setup`. A Hub sends neither to a
+  relay that serves no `bundleSha`.
 
 ## Today and visits
 
